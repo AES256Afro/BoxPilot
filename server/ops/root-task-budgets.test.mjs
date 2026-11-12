@@ -29,6 +29,8 @@ async function rootTaskLimits(operation, timeScale) {
       inspect: async ({ id } = {}) => ({ applications: [{ id, installed: true, container: { running: true }, urls: [{ host: 8080 }] }] }),
       // Moving an app's data (M64): the helper stops the app and hands the copy back to the operation.
       moveData: async (_parameters, { copy }) => copy({}),
+      // No secret settings of its own: Connect Cloudflare reads the tunnel app's key before its task (M65.3).
+      secrets: async ({ id } = {}) => ({ id, secrets: [] }),
     },
     credentials: { read: async () => "x", set: async () => ({}), remove: async () => ({}) },
     jobLog: { path: null },
