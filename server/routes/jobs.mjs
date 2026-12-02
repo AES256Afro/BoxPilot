@@ -205,10 +205,10 @@ export function createJobsRouter({ state, jobs, scheduler, flows = null, autoRec
     }
   });
 
-  router.get("/jobs/:id/approval", (request, response) => {
+  router.get("/jobs/:id/approval", async (request, response) => {
     const subject = state.getJob(request.params.id);
     if (!subject || !mayRead(request, subject)) return response.status(404).json({ error: "Job not found", code: "job_not_found" });
-    const policy = jobs.describeApproval(request.params.id, request.boxpilotSession);
+    const policy = await jobs.describeApprovalNow(request.params.id, request.boxpilotSession);
     if (!policy) return response.status(404).json({ error: "Job not found", code: "job_not_found" });
     return response.json({ jobId: request.params.id, ...policy });
   });

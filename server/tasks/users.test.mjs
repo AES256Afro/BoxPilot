@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { onWindows } from "../../test/platform.mjs";
-import { accessFacts, authorizedKeyPaths, keyAdmins, keyOnlyRefusal, lockedAccounts, parseEffectiveSshd, readSudoers, sshPasswordAuthSet, userAdd, userKeysImport, userLock, userRemove, userSudoSet, userUnlock, validKeyLines } from "./users.mjs";
+import { accessFacts, authorizedKeyPaths, keyAdmins, keyOnlyRefusal, lockedAccounts, matchedByAddress, parseEffectiveSshd, readSudoers, sshPasswordAuthSet, userAdd, userKeysImport, userLock, userRemove, userSudoSet, userUnlock, validKeyLines } from "./users.mjs";
 
 const ED_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKk3Fake0000000000000000000000000000000000 laptop";
 const RSA_KEY = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCfake+key/lines== work";
@@ -203,10 +203,11 @@ describe("key-only login that is key-only", () => {
     "alex:x:1000:1000::/home/alex:/bin/bash",
     "pat:x:1001:1001::/home/pat:/bin/bash",
   ].join("\n");
-  /** sshd -T before and after the reload, from the given lines; everything else succeeds. */
+  /** sshd -T before and after the reload, from the given lines; everything else succeeds. A per-account read (-C) is "before". */
   const sshdSaying = (before, after = "passwordauthentication no\nkbdinteractiveauthentication no\n") => {
     let reads = 0;
     return vi.fn(async (binary, args) => {
+      if (binary === "/usr/sbin/sshd" && args[0] === "-T" && args.includes("-C")) return { ok: true, stdout: before, stderr: "" };
       if (binary === "/usr/sbin/sshd" && args[0] === "-T") { reads += 1; return { ok: true, stdout: reads === 1 ? before : after, stderr: "" }; }
       return { ok: true, stdout: "", stderr: "" };
     });
@@ -243,6 +244,26 @@ describe("key-only login that is key-only", () => {
     expect(files.written["/etc/ssh/sshd_config.d/00-boxpilot.conf"]).toMatch(/^PasswordAuthentication no\nKbdInteractiveAuthentication no\n$/m);
     await expect(sshPasswordAuthSet({ enabled: true }, { run: sshdSaying("passwordauthentication yes\nkbdinteractiveauthentication yes\n"), files })).resolves.toEqual({ passwordAuthentication: true, keyboardInteractive: true, dropIn: "/etc/ssh/sshd_config.d/00-boxpilot.conf" });
     expect(files.written["/etc/ssh/sshd_config.d/00-boxpilot.conf"]).not.toContain("KbdInteractive");
+  });
+
+  // M94: sshd -T without -C applies no Match block. "Match Group sudo / AuthenticationMethods
+  // publickey,keyboard-interactive" was invisible, and key-only then locked every admin out.
+  it("reads each account as sshd applies Match blocks to it, and refuses where the address decides", async () => {
+    const files = () => fakeFiles({ "/etc/passwd": passwd, "/etc/group": "sudo:x:27:alex\n", "/etc/shadow": shadow, "/home/alex/.ssh/authorized_keys": `${ED_KEY}\n` });
+    const totp = sshdSaying("permitrootlogin no\n");
+    const global = totp.getMockImplementation();
+    totp.mockImplementation(async (binary, args) => (binary === "/usr/sbin/sshd" && args.includes("-C") && args.at(-1).startsWith("user=alex,") ? { ok: true, stdout: "permitrootlogin no\nauthenticationmethods publickey,keyboard-interactive\n", stderr: "" } : global(binary, args)));
+    const refused = files();
+    await expect(sshPasswordAuthSet({ enabled: false }, { run: totp, files: refused })).rejects.toThrow("alex: sshd asks it for more than a key (AuthenticationMethods publickey,keyboard-interactive)");
+    expect(refused.written["/etc/ssh/sshd_config.d/00-boxpilot.conf"]).toBeUndefined();
+    expect(totp).toHaveBeenCalledWith("/usr/sbin/sshd", ["-T", "-C", "user=alex,host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22"], expect.anything());
+    // Passwords still on for the LAN in a Match Address block: off would not be off from there.
+    const lan = fakeFiles({ "/etc/passwd": passwd, "/etc/group": "sudo:x:27:alex\n", "/etc/shadow": shadow, "/home/alex/.ssh/authorized_keys": `${ED_KEY}\n`, "/etc/ssh/sshd_config": "Include /etc/ssh/sshd_config.d/*.conf\nMatch Address 192.168.0.0/16\n  PasswordAuthentication yes\n" });
+    await expect(sshPasswordAuthSet({ enabled: false }, { run: sshdSaying("permitrootlogin no\n"), files: lan })).rejects.toThrow('"Match Address 192.168.0.0/16" in /etc/ssh/sshd_config (passwordauthentication)');
+    expect(lan.written["/etc/ssh/sshd_config.d/00-boxpilot.conf"]).toBeUndefined();
+    // A Match block on the address that sets nothing about signing in is not in the way, nor is one on the user.
+    const harmless = fakeFiles({ "/etc/passwd": passwd, "/etc/group": "sudo:x:27:alex\n", "/etc/shadow": shadow, "/home/alex/.ssh/authorized_keys": `${ED_KEY}\n`, "/etc/ssh/sshd_config": "Match Address 10.0.0.0/8\n  X11Forwarding yes\nMatch User backup\n  PasswordAuthentication yes\n" });
+    await expect(sshPasswordAuthSet({ enabled: false }, { run: sshdSaying("permitrootlogin no\n"), files: harmless })).resolves.toMatchObject({ passwordAuthentication: false });
   });
 
   it("does not report key-only login when sshd still takes passwords after the reload", async () => {
@@ -303,6 +324,30 @@ describe("locking and removing an account", () => {
     expect(box.shadow.alex.password).toBe("!$6$hash");
     await expect(userUnlock({ username: "alex" }, { ...box, now })).resolves.toMatchObject({ passwordUnlocked: true });
     expect(box.shadow.alex).toEqual({ password: "$6$hash", expire: "" });
+  });
+
+  it("counts another administrator only as sshd's Match blocks let them in, and refuses where the address decides (M94)", async () => {
+    const keys = { "/home/sam/.ssh/authorized_keys": `${ED_KEY}\n`, "/etc/sudoers": "%sudo ALL=(ALL:ALL) ALL\nsam ALL=(ALL) NOPASSWD: ALL\n" };
+    // sam's only way in is a key and a one-time code, so locking alex would leave nobody who can sign in.
+    const box = system({ sudoMembers: ["alex", "sam"], extraFiles: keys });
+    const plain = box.run.getMockImplementation();
+    box.run.mockImplementation(async (binary, args) => (binary === "/usr/sbin/sshd" && args.includes("-C") && args.at(-1).startsWith("user=sam,") ? { ok: true, stdout: "passwordauthentication yes\nusepam yes\nauthenticationmethods publickey,keyboard-interactive\n", stderr: "" } : plain(binary, args)));
+    await expect(userLock({ username: "alex" }, { ...box, now })).rejects.toThrow("alex is the last administrator who can sign in");
+    expect(box.shadow.alex.expire).toBe("");
+    const byAddress = system({ sudoMembers: ["alex", "sam"], extraFiles: { ...keys, "/etc/ssh/sshd_config": "Match Address 192.168.0.0/16\n  AllowUsers alex\n" } });
+    await expect(userLock({ username: "alex" }, { ...byAddress, now })).rejects.toThrow('cannot tell whether alex is the last administrator');
+    await expect(userRemove({ username: "alex" }, { ...byAddress, now })).rejects.toThrow('"Match Address 192.168.0.0/16" in /etc/ssh/sshd_config (allowusers)');
+    const unreadable = system({ sudoMembers: ["alex", "sam"], extraFiles: keys });
+    const reads = unreadable.files.readFile.getMockImplementation();
+    unreadable.files.readFile.mockImplementation(async (file) => (file === "/etc/ssh/sshd_config" ? Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" })) : reads(file)));
+    await expect(userLock({ username: "alex" }, { ...unreadable, now })).rejects.toThrow("Could not read /etc/ssh/sshd_config");
+    // With nothing in the way, sam's key still lets them in, and alex can be locked.
+    await expect(userLock({ username: "alex" }, { ...system({ sudoMembers: ["alex", "sam"], extraFiles: keys }), now })).resolves.toMatchObject({ locked: true, changed: true });
+  });
+
+  it("does not let a block that only turns passwords on for an address stop a lock (M94 review)", async () => {
+    const keys = { "/home/sam/.ssh/authorized_keys": `${ED_KEY}\n`, "/etc/sudoers": "%sudo ALL=(ALL:ALL) ALL\nsam ALL=(ALL) NOPASSWD: ALL\n", "/etc/ssh/sshd_config": "PasswordAuthentication no\nMatch Address 192.168.0.0/16\n  PasswordAuthentication yes\n" };
+    await expect(userLock({ username: "alex" }, { ...system({ sudoMembers: ["alex", "sam"], extraFiles: keys }), now })).resolves.toMatchObject({ locked: true });
   });
 
   it("refuses root, system accounts, the account BoxPilot runs as, and the last administrator", async () => {
@@ -496,5 +541,37 @@ describe("the last administrator who can sign in, as it is", () => {
     await expect(userLock({ username: "alex" }, { ...blind, now })).rejects.toThrow("Could not read the effective SSH configuration, so BoxPilot cannot tell whether alex is the last administrator who can sign in. Nothing was changed.");
     await expect(userLock({ username: "pat" }, { ...blind, now })).resolves.toMatchObject({ locked: true });
     expect(blind.run).not.toHaveBeenCalledWith("/usr/sbin/usermod", ["--lock", "--expiredate", "1", "alex"], expect.anything());
+  });
+});
+
+describe("reading sshd's Match blocks on the address (M94)", () => {
+  const enoent = () => Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+  const blocksOf = async (files, folders = {}) => {
+    const found = await matchedByAddress({ read: async (file) => (file in files ? files[file] : enoent()), list: async (folder) => folders[folder] ?? [] });
+    return { found: found.blocks.map((block) => [block.criteria, block.keywords.join(" "), block.widensOnly]), unreadable: found.unreadable };
+  };
+  const main = "/etc/ssh/sshd_config";
+
+  it("reads Keyword=value, aliases and every setting that decides who gets in", async () => {
+    expect((await blocksOf({ [main]: "Match Address 10.0.0.0/8\n  PubkeyAuthentication=no\n" })).found).toEqual([["Address 10.0.0.0/8", "pubkeyauthentication", false]]);
+    expect((await blocksOf({ [main]: "Match Address 1.2.3.4\n ChallengeResponseAuthentication yes\n" })).found).toEqual([["Address 1.2.3.4", "challengeresponseauthentication", true]]);
+    expect((await blocksOf({ [main]: "Match Host *.lan\n ForceCommand /bin/false\n" })).found).toEqual([["Host *.lan", "forcecommand", false]]);
+    expect((await blocksOf({ [main]: "Match User x Address 192.168.0.0/16\n PasswordAuthentication yes\n" })).found).toEqual([["User x Address 192.168.0.0/16", "passwordauthentication", true]]);
+  });
+
+  it("follows Include as sshd does, relative to /etc/ssh, with globs, once per file", async () => {
+    expect((await blocksOf({ [main]: "Include /etc/ssh/extra.conf\n", "/etc/ssh/extra.conf": "Match Address 10.0.0.0/8\n AllowUsers bob\n" })).found).toEqual([["Address 10.0.0.0/8", "allowusers", false]]);
+    expect((await blocksOf({ [main]: "Include sshd_config.d/*.conf\n", "/etc/ssh/sshd_config.d/50-x.conf": "Match LocalPort 2222\n DenyUsers eve\n" }, { "/etc/ssh/sshd_config.d": ["50-x.conf", "README"] })).found).toEqual([["LocalPort 2222", "denyusers", false]]);
+    expect((await blocksOf({ [main]: "Include /etc/ssh/a.conf\n", "/etc/ssh/a.conf": "Include /etc/ssh/sshd_config\nMatch Host *.lan\n DenyUsers eve\n" })).found).toHaveLength(1);
+    const files = { [main]: "Include /etc/ssh/secret.conf\n" };
+    const found = await matchedByAddress({ read: async (file) => (file in files ? files[file] : Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }))), list: async () => [] });
+    expect(found.unreadable).toEqual(["/etc/ssh/secret.conf"]);
+  });
+
+  it("is not fooled by a criteria value, a comment or Match all", async () => {
+    expect((await blocksOf({ [main]: "Match Group host-admins\n PasswordAuthentication no\n" })).found).toEqual([]);
+    expect((await blocksOf({ [main]: "Match User bob # not by Address\n PasswordAuthentication no\n" })).found).toEqual([]);
+    expect((await blocksOf({ [main]: "Match Address 10.0.0.0/8\n X11Forwarding yes\nMatch all\n PasswordAuthentication no\n" })).found).toEqual([]);
+    expect((await blocksOf({})).found).toEqual([]);
   });
 });

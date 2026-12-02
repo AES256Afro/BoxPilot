@@ -106,6 +106,36 @@ describe("the private catalog, merged by the catalog service", () => {
     expect(problemsOf(mount("/var/log"))).toBe("");
   });
 
+  // M94: a sidecar's host binds are read-only, and that was taken to mean harmless. /run is Docker's
+  // socket (a read-only bind does not stop connect()), /etc the password hashes, and a ".." walked a
+  // writable folder out of /mnt into a home.
+  it("counts a sidecar's read-only host binds by the same rule, and Docker's socket through /run", () => {
+    const problemsOf = (extra) => {
+      const { manifest, errors } = validateManifest(YAML.parse(`${manifestText({ id: "private-exporter" })}${extra}`));
+      expect(errors).toEqual([]);
+      return privateManifestProblems(manifest).join("; ");
+    };
+    const sidecarMount = (hostPath) => `sidecars:\n  - id: probe\n    image: ghcr.io/example/probe:1.0@${digest("b")}\n    volumes:\n      - id: v\n        container: /host\n        hostPath: ${hostPath}\n`;
+    expect(problemsOf(sidecarMount("/run"))).toContain("sidecar probe: Docker's socket");
+    expect(problemsOf(sidecarMount("/var/run"))).toContain("Docker's socket");
+    expect(problemsOf(sidecarMount("/var"))).toContain("Docker's socket");
+    expect(problemsOf(sidecarMount("/"))).toContain("Docker's socket");
+    for (const folder of ["/etc", "/root", "/home", "/mnt/boxpilot"]) expect(problemsOf(sidecarMount(folder))).toContain(`sidecar probe: reads ${folder}`);
+    // LXD's and Incus's sockets, and /var/backups with shadow.bak (M94 review).
+    for (const folder of ["/var/backups", "/var/snap/lxd/common/lxd", "/var/lib/incus"]) expect(problemsOf(sidecarMount(folder))).toContain(`reads ${folder}`);
+    expect(problemsOf(sidecarMount("/srv/photos"))).toBe("");
+  });
+
+  it("refuses a host path with empty, . or .. segments, in the app's volumes and a sidecar's", () => {
+    const errorsOf = (extra) => validateManifest(YAML.parse(`${manifestText({ id: "private-walker" })}${extra}`)).errors.join("; ");
+    for (const hostPath of ["/mnt/../home/admin/.ssh", "/srv/./etc", "/mnt//data", "/mnt/media/.."]) {
+      expect(errorsOf(`volumes:\n  - id: v\n    container: /data\n    hostPath: ${hostPath}\n`)).toContain("clean absolute path");
+      expect(errorsOf(`sidecars:\n  - id: probe\n    image: ghcr.io/example/probe:1.0@${digest("b")}\n    volumes:\n      - id: v\n        container: /host\n        hostPath: ${hostPath}\n`)).toContain("clean absolute path");
+    }
+    expect(errorsOf("volumes:\n  - id: v\n    container: /data\n    hostPath: /mnt/media/\n")).toBe("");
+    expect(errorsOf("volumes:\n  - id: v\n    container: /data\n    hostPath: /\n    readOnly: true\n")).toBe("");
+  });
+
   it("asks a private app's own tier to update or rebuild it, and nothing more of a built-in one", async () => {
     const manifests = { "private-socket": { id: "private-socket", source: "private", risk: "high" }, "private-plain": { id: "private-plain", source: "private", risk: "medium" }, jellyfin: { id: "jellyfin", source: "built-in", risk: "high" } };
     const lookup = privateDeployRiskLookup({ get: async (id) => manifests[id] ?? null });

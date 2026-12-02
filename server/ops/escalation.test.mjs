@@ -61,11 +61,20 @@ describe("a medium operation is high for what it acts on", () => {
     expect(await adminAccountRisk({ read: sources(etc).read, list: async () => { throw new Error("EACCES"); } })({ username: "pat" })).toBe("high");
     expect(await adminAccountRisk(sources(etc, ["unread"]))({ username: "pat" })).toBe("high");
     expect(await adminAccountRisk(sources({ ...etc, "/etc/sudoers": `User_Alias OPS = pat\n${etc["/etc/sudoers"]}` }))({ username: "pat" })).toBe("high");
-    // As the web service sees it on Ubuntu: sudoers is root's alone. The groups decide then (M90).
-    const denied = (files) => ({ read: async (file) => (file === "/etc/sudoers" ? Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" })) : files[file]), list: async () => [] });
-    expect(await adminAccountRisk(denied(etc))({ username: "pat" })).toBeNull();
-    expect(await adminAccountRisk(denied(etc))({ username: "alex" })).toBe("high");
-    expect(await adminAccountRisk(denied({ ...etc, "/etc/group": `${etc["/etc/group"]}docker:x:900:pat\n` }))({ username: "pat" })).toBe("high");
+    // As the web service sees it on Ubuntu: sudoers is root's alone. The root helper's users.inspect,
+    // which reads sudoers and sudoers.d in full, decides then (M94); an admin named only in
+    // sudoers.d was medium when the groups alone decided (M90).
+    const denied = (files, inspect) => ({ read: async (file) => (file === "/etc/sudoers" ? Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" })) : files[file]), list: async () => [], inspect });
+    const inspected = (users) => async () => ({ users });
+    expect(await adminAccountRisk(denied(etc, inspected([{ name: "pat", rootEquivalent: false }])))({ username: "pat" })).toBeNull();
+    expect(await adminAccountRisk(denied(etc, inspected([{ name: "pat", rootEquivalent: true }])))({ username: "pat" })).toBe("high");
+    expect(await adminAccountRisk(denied(etc, inspected([{ name: "alex", rootEquivalent: false }])))({ username: "pat" })).toBe("high");
+    expect(await adminAccountRisk(denied(etc, async () => { throw new Error("helper_unavailable"); }))({ username: "pat" })).toBe("high");
+    expect(await adminAccountRisk(denied(etc))({ username: "pat" })).toBe("high");
+    expect(await adminAccountRisk(denied(etc, inspected([{ name: "alex", rootEquivalent: false }])))({ username: "alex" })).toBe("high");
+    for (const name of ["docker", "boxpilot", "disk"]) {
+      expect(await adminAccountRisk(denied({ ...etc, "/etc/group": `${etc["/etc/group"]}${name}:x:900:pat\n` }, inspected([{ name: "pat", rootEquivalent: false }])))({ username: "pat" }), name).toBe("high");
+    }
     for (const id of ["users.lock", "users.unlock"]) expect(id in escalationRiskHooks, id).toBe(true);
     expect(registry.get("users.remove").risk).toBe("high");
   });

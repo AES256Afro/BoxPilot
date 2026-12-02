@@ -1251,6 +1251,10 @@ describe("a tier that depends on what an operation acts on", () => {
       await expect(jobs.approveAndRun(job.id, owner.id, { session: store.getSession(store.createSession(owner.id).token) })).rejects.toMatchObject({ code: "password_required", message: expect.stringMatching(/high risk now/) });
       expect(helper.request).not.toHaveBeenCalled();
       expect(store.getJob(job.id).state).toBe("awaiting_approval");
+      // What the approve dialog reads says so too (M94): it used to say medium, and hid the password field again.
+      const ownerSession = store.getSession(store.createSession(owner.id).token);
+      expect(jobs.describeApproval(job.id, ownerSession)).toMatchObject({ tier: "medium", passwordRequired: false });
+      expect(await jobs.describeApprovalNow(job.id, ownerSession)).toMatchObject({ tier: "high", stagedTier: "medium", passwordRequired: true });
       // With it, it runs, and the record says the tier it was approved at.
       await expect(jobs.approveAndRun(job.id, owner.id, { password: "correct horse battery" })).resolves.toMatchObject({ state: "completed" });
       const done = store.getJob(job.id);

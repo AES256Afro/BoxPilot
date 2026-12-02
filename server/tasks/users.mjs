@@ -133,11 +133,12 @@ const dayMs = 86_400_000;
 const rootKeyLogin = new Set(["yes", "prohibit-password", "without-password"]);
 
 /**
- * Groups whose members are root in all but name: sudo and its older names, and the daemons that run
- * whatever a member asks as root (a container or VM with / mounted). Locking or opening one of these
- * accounts changes who administers this server.
+ * Groups whose members are root in all but name: sudo and its older names, the daemons that run
+ * whatever a member asks as root (a container or VM with / mounted), boxpilot (the root helper's
+ * socket answers its members) and disk (raw block devices are every file). Locking or opening one
+ * of these accounts changes who administers this server.
  */
-export const rootEquivalentGroups = Object.freeze(["sudo", "admin", "wheel", "docker", "lxd", "libvirt"]);
+export const rootEquivalentGroups = Object.freeze(["sudo", "admin", "wheel", "docker", "lxd", "libvirt", "boxpilot", "disk"]);
 
 /**
  * Accounts whose login is shut: an expiry date that has passed. `usermod -L` alone locks only the
@@ -374,6 +375,7 @@ export async function accessFacts({ read, list, today, sshd = null }) {
 }
 
 /** @typedef {Awaited<ReturnType<typeof accessFacts>>["accounts"][number]} AccessAccount */
+/** @typedef {ReturnType<typeof parseEffectiveSshd>} EffectiveSshd */
 
 const keyOnlyAllowed = (sshd) => !sshd.methodLists || sshd.methodLists.some((list) => list.length > 0 && list.every((method) => method === "publickey"));
 const passwordOnlyAllowed = (sshd) => !sshd.methodLists || sshd.methodLists.some((list) => list.length > 0 && list.every((method) => method === "password" || method === "keyboard-interactive" || method.startsWith("keyboard-interactive:")));
@@ -389,6 +391,8 @@ function sudoGap(account) {
 
 /** Why this account could not sign in with a key and then use sudo; null when it could. */
 function keyAdminGap(account, sshd) {
+  if (!sshd.pubkey) return "key logins are off for it (PubkeyAuthentication no)";
+  if (asksForPassword(sshd) || !keyOnlyAllowed(sshd)) return `sshd asks it for more than a key (AuthenticationMethods ${sshd.authenticationMethods})`;
   if (account.keyCount === 0) return `it has no key in ${sshd.authorizedKeysFiles.join(" ")} (where sshd reads keys)`;
   if (account.locked) return "the account is locked";
   if (account.name === "root" && !rootKeyLogin.has(sshd.permitRootLogin)) return `PermitRootLogin ${sshd.permitRootLogin} keeps root out`;
@@ -402,12 +406,11 @@ function keyAdminGap(account, sshd) {
  * Who could still sign in over SSH with a key alone and use sudo: an account with a key in a file
  * sshd reads, not locked, admitted by AllowUsers/DenyUsers/AllowGroups/DenyGroups, root only while
  * PermitRootLogin lets a key in, and able to sudo (a password, or a NOPASSWD rule for every command).
- * @param {{ accounts: AccessAccount[], sshd: ReturnType<typeof parseEffectiveSshd> }} facts
+ * @param {{ accounts: AccessAccount[], sshd: EffectiveSshd, sshdFor?: Map<string, EffectiveSshd> | null }} facts
  * @returns {string[]}
  */
-export function keyAdmins({ accounts, sshd }) {
-  if (!sshd.pubkey || !keyOnlyAllowed(sshd)) return [];
-  return accounts.filter((account) => keyAdminGap(account, sshd) === null).map((account) => account.name);
+export function keyAdmins({ accounts, sshd, sshdFor = null }) {
+  return accounts.filter((account) => keyAdminGap(account, sshdFor?.get(account.name) ?? sshd) === null).map((account) => account.name);
 }
 
 /** Could this account sign in with its password, as sshd is set now? */
@@ -418,29 +421,125 @@ function passwordSignIn(account, sshd) {
   return shutOutBy(account, sshd) === null;
 }
 
-/** Accounts that could sign in over SSH today, with a key or a password, and then use sudo. */
-function signInAdmins({ accounts, sshd }) {
-  const byKey = new Set(keyAdmins({ accounts, sshd }));
-  return accounts.filter((account) => byKey.has(account.name) || (passwordSignIn(account, sshd) && sudoGap(account) === null)).map((account) => account.name);
+/**
+ * Accounts that could sign in over SSH today, with a key or a password, and then use sudo.
+ * @param {{ accounts: AccessAccount[], sshd: EffectiveSshd, sshdFor?: Map<string, EffectiveSshd> | null }} facts
+ */
+function signInAdmins({ accounts, sshd, sshdFor = null }) {
+  const byKey = new Set(keyAdmins({ accounts, sshd, sshdFor }));
+  return accounts.filter((account) => byKey.has(account.name) || (passwordSignIn(account, sshdFor?.get(account.name) ?? sshd) && sudoGap(account) === null)).map((account) => account.name);
 }
+
+/**
+ * `sshd -T` alone applies no Match block, so "Match Group sudo / AuthenticationMethods
+ * publickey,keyboard-interactive" was invisible and key-only locked those admins out (M94). Each
+ * account is read as sshd would for it: `-C user=…` applies Match User and Match Group. The address
+ * is loopback; blocks that depend on where a person signs in from are matchedByAddress's to refuse.
+ * @param {Function} run
+ * @param {string[]} names
+ * @returns {Promise<Map<string, EffectiveSshd> | null>} null when one could not be read
+ */
+export async function sshdForEach(run, names) {
+  const sshdFor = new Map();
+  for (const name of names) {
+    const read = await run("/usr/sbin/sshd", ["-T", "-C", `user=${name},host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22`], { timeout: 15_000 });
+    if (!read.ok) return null;
+    sshdFor.set(name, parseEffectiveSshd(read.stdout));
+  }
+  return sshdFor;
+}
+
+// Settings that decide whether a person gets in, which a Match block on the address can change.
+const accessKeywords = new Set(["passwordauthentication", "kbdinteractiveauthentication", "challengeresponseauthentication", "pubkeyauthentication", "authenticationmethods", "allowusers", "denyusers", "allowgroups", "denygroups", "permitrootlogin", "authorizedkeysfile", "authorizedkeyscommand", "authorizedprincipalsfile", "authorizedprincipalscommand", "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes", "forcecommand"]);
+// Of those, the ones that can only let more people in when they say yes.
+const wideningKeywords = new Set(["passwordauthentication", "kbdinteractiveauthentication", "challengeresponseauthentication", "pubkeyauthentication"]);
+const addressCriteria = new Set(["address", "host", "localaddress", "localport", "rdomain"]);
+
+/** One sshd_config line as sshd reads it: a keyword, then its value after spaces or one "=". */
+const directive = (line) => {
+  const match = line.trim().match(/^([^\s=#][^\s=]*)(?:\s*=\s*|\s+)?(.*)$/);
+  return match ? { keyword: match[1].toLowerCase(), value: match[2].trim() } : null;
+};
+
+/** Does a Match line's criteria name where a session comes from? Criteria are keyword-value pairs; "all" stands alone. */
+const criteriaOnAddress = (criteria) => {
+  const words = [];
+  for (const word of criteria.split(/\s+/).filter(Boolean)) { if (word.startsWith("#")) break; words.push(word); }
+  for (let index = 0; index < words.length;) {
+    const keyword = words[index].toLowerCase();
+    if (keyword === "all") { index += 1; continue; }
+    if (addressCriteria.has(keyword)) return true;
+    index += 2;
+  }
+  return false;
+};
+
+/**
+ * Match blocks in sshd's own files whose criteria depend on where a session comes from (Address,
+ * Host, LocalAddress, LocalPort, RDomain) and that set who gets in. What they do differs per address,
+ * so no single reading says whether passwords are off or an admin can still sign in. Files are read
+ * as sshd does: /etc/ssh/sshd_config and whatever it Includes, in order. `widensOnly` marks a block
+ * that only turns sign-in methods on, which can never shut anyone out.
+ * @param {{ read: (file: string) => Promise<string>, list: (dir: string) => Promise<string[]> }} sources
+ * @returns {Promise<{ blocks: { file: string, criteria: string, keywords: string[], widensOnly: boolean }[], unreadable: string[] }>}
+ */
+export async function matchedByAddress({ read, list }) {
+  /** @type {{ file: string, criteria: string, keywords: string[], widensOnly: boolean }[]} */
+  const blocks = []; const unreadable = []; const seen = new Set();
+  /** @type {{ file: string, criteria: string, keywords: string[], widensOnly: boolean } | null} */
+  let current = null;
+  const expand = async (pattern) => {
+    const full = pattern.startsWith("/") ? pattern : `/etc/ssh/${pattern}`;
+    const slash = full.lastIndexOf("/");
+    const [folder, name] = [full.slice(0, slash) || "/", full.slice(slash + 1)];
+    if (!/[*?[]/.test(name)) return [full];
+    const names = await Promise.resolve().then(() => list(folder)).catch(() => []);
+    return names.filter((entry) => globMatches(name, entry)).sort().map((entry) => `${folder}/${entry}`);
+  };
+  const readFileInto = async (file, depth) => {
+    if (seen.has(file) || depth > 8) return;
+    seen.add(file);
+    // A missing file sets nothing (sshd uses its defaults); one that is there and cannot be read might.
+    const text = await Promise.resolve().then(() => read(file)).catch((error) => (error?.code === "ENOENT" ? "" : null));
+    if (text === null) { unreadable.push(file); return; }
+    for (const line of String(text).split("\n")) {
+      const parsed = directive(line);
+      if (!parsed) continue;
+      if (parsed.keyword === "include") {
+        for (const pattern of parsed.value.split(/\s+/).filter(Boolean)) for (const included of await expand(pattern)) await readFileInto(included, depth + 1);
+      } else if (parsed.keyword === "match") {
+        current = criteriaOnAddress(parsed.value) ? { file, criteria: parsed.value.replace(/\s+#.*$/, "").trim(), keywords: [], widensOnly: true } : null;
+        if (current) blocks.push(current);
+      } else if (current && accessKeywords.has(parsed.keyword)) {
+        if (!current.keywords.includes(parsed.keyword)) current.keywords.push(parsed.keyword);
+        if (!(wideningKeywords.has(parsed.keyword) && /^yes$/i.test(parsed.value))) current.widensOnly = false;
+      }
+    }
+  };
+  await readFileInto("/etc/ssh/sshd_config", 0);
+  return { blocks: blocks.filter((block) => block.keywords.length > 0), unreadable };
+}
+
+const describeBlocks = (blocks) => blocks.map((block) => `"Match ${block.criteria}" in ${block.file} (${block.keywords.join(", ")})`).join("; ");
 
 /**
  * Why turning password login off would lock everyone out, in words for the owner; null when an
  * administrator could still sign in with a key and use sudo.
- * @param {Awaited<ReturnType<typeof accessFacts>> & { sshd: ReturnType<typeof parseEffectiveSshd> }} facts
+ * @param {Awaited<ReturnType<typeof accessFacts>> & { sshd: EffectiveSshd, sshdFor?: Map<string, EffectiveSshd> | null, byAddress?: Awaited<ReturnType<typeof matchedByAddress>> | null }} facts
  */
-export function keyOnlyRefusal({ accounts, sshd, unreadable }) {
+export function keyOnlyRefusal({ accounts, sshd, unreadable, sshdFor = null, byAddress = null }) {
   if (unreadable.length > 0) return `Could not read ${unreadable.join(", ")}, so BoxPilot cannot tell who could still sign in. Nothing was changed.`;
+  if (byAddress?.blocks.length) return `This server's SSH configuration changes who may sign in, and how, by the address a session comes from: ${describeBlocks(byAddress.blocks)}. BoxPilot cannot tell from here whether password login would really be off, or an administrator could still get in, from every address. Edit those blocks in /etc/ssh by hand, or leave password login on. Nothing was changed.`;
   if (!sshd.pubkey) return "This server's SSH configuration has key logins turned off (PubkeyAuthentication no), so turning off password logins would leave no way in over SSH.";
   if (asksForPassword(sshd) || !keyOnlyAllowed(sshd)) {
     return `This server's SSH configuration asks for more than a key to sign in (AuthenticationMethods ${sshd.authenticationMethods}), such as a key and then a password or one-time code. Turning password login off turns keyboard-interactive off too, so nobody could complete that and sign in. Change AuthenticationMethods in /etc/ssh/sshd_config first, or leave password login on. Nothing was changed.`;
   }
-  if (keyAdmins({ accounts, sshd }).length > 0) return null;
+  if (keyAdmins({ accounts, sshd, sshdFor }).length > 0) return null;
   const command = sshd.authorizedKeysCommand ? ` Keys that AuthorizedKeysCommand (${sshd.authorizedKeysCommand}) hands sshd cannot be checked from here, so they are not counted.` : "";
   const defaultFiles = sshd.authorizedKeysFiles.join(" ") === ".ssh/authorized_keys .ssh/authorized_keys2";
   if (!accounts.some((account) => account.keyCount > 0)) return `No user has an SSH key${defaultFiles ? "" : ` in ${sshd.authorizedKeysFiles.join(" ")} (where sshd reads keys)`} yet. Import a key first so key-only login still works.${command}`;
   const considered = accounts.filter((account) => account.keyCount > 0 || (account.name !== "root" && account.canSudo));
-  const reasons = considered.map((account) => `${account.name}: ${keyAdminGap(account, sshd)}`);
+  const reasons = considered.map((account) => `${account.name}: ${keyAdminGap(account, sshdFor?.get(account.name) ?? sshd)}`);
   return `No administrator could sign in with a key and use sudo afterwards. ${reasons.join("; ")}.${command} Import a key for an administrator who has a password first. Nothing was changed.`;
 }
 
@@ -463,9 +562,16 @@ export async function sshPasswordAuthSet({ enabled } = {}, { run = fixedRun, log
     if (!effective.ok) throw new Error("Could not read the effective SSH configuration, so BoxPilot cannot confirm key logins would still work. Nothing was changed.");
     const sshd = parseEffectiveSshd(effective.stdout);
     const facts = await accessFacts({ ...factSources(files), today: Math.floor(now / dayMs), sshd });
-    const refusal = keyOnlyRefusal({ ...facts, sshd });
+    const byAddress = await matchedByAddress(factSources(files));
+    if (byAddress.unreadable.length > 0) facts.unreadable.push(...byAddress.unreadable);
+    // What can be said without reading each account is said first, naming the block that is in the way.
+    const early = facts.unreadable.length > 0 || byAddress.blocks.length > 0 ? keyOnlyRefusal({ ...facts, sshd, byAddress }) : null;
+    if (early) throw new Error(early);
+    const sshdFor = await sshdForEach(run, facts.accounts.map((account) => account.name));
+    if (!sshdFor) throw new Error("Could not read the SSH configuration as sshd applies it to each account, so BoxPilot cannot confirm key logins would still work. Nothing was changed.");
+    const refusal = keyOnlyRefusal({ ...facts, sshd, sshdFor, byAddress });
     if (refusal) throw new Error(refusal);
-    log?.(`Administrators who can sign in with a key and use sudo: ${keyAdmins({ accounts: facts.accounts, sshd }).join(", ")}`, "stdout");
+    log?.(`Administrators who can sign in with a key and use sudo: ${keyAdmins({ accounts: facts.accounts, sshd, sshdFor }).join(", ")}`, "stdout");
   }
   // Off writes both: with KbdInteractiveAuthentication on, PAM still asks for the password. On drops
   // the keyboard-interactive line, so it goes back to what the rest of sshd's configuration says.
@@ -539,7 +645,15 @@ async function assertAnotherAdmin(run, files, username, today, doing) {
   const sshd = parseEffectiveSshd(effective.stdout);
   const facts = await accessFacts({ ...factSources(files), today, sshd });
   if (facts.unreadable.length > 0) throw cannotTell(`Could not read ${facts.unreadable.join(", ")}`);
-  const others = signInAdmins({ accounts: facts.accounts.filter((account) => account.name !== username), sshd });
+  const byAddress = await matchedByAddress(factSources(files));
+  if (byAddress.unreadable.length > 0) throw cannotTell(`Could not read ${byAddress.unreadable.join(", ")}`);
+  // A block that only turns sign-in methods on for some addresses never shuts an administrator out.
+  const narrowing = byAddress.blocks.filter((block) => !block.widensOnly);
+  if (narrowing.length > 0) throw cannotTell(`The SSH configuration changes who may sign in by the address a session comes from (${describeBlocks(narrowing)})`);
+  const remaining = facts.accounts.filter((account) => account.name !== username);
+  const sshdFor = await sshdForEach(run, remaining.map((account) => account.name));
+  if (!sshdFor) throw cannotTell("Could not read the SSH configuration as sshd applies it to each account");
+  const others = signInAdmins({ accounts: remaining, sshd, sshdFor });
   if (others.length === 0) {
     throw new Error(`${username} is the last administrator who can sign in; ${doing} would leave nobody who can sign in over SSH and use sudo. First give another administrator a way in: an SSH key sshd accepts, or a password while password login is on, and a password (or a NOPASSWD sudo rule) so sudo works.`);
   }

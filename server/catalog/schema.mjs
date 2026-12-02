@@ -3,6 +3,7 @@
  * declaratively; the generic deployer (server/app-helper.mjs) turns it into a compose project.
  * Validation is strict: unknown keys are errors so typos never silently deploy something else.
  */
+import { posix } from "node:path";
 import { isBackupDestinationPath } from "../backup-mount.mjs";
 
 const idPattern = /^[a-z0-9][a-z0-9-]{1,62}$/;
@@ -16,6 +17,9 @@ const envNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const keyPattern = /^[a-z][a-z0-9-]{0,31}$/;
 const containerPathPattern = /^\/[^\0]*$/;
 const relativePathPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+// "/mnt/../home/admin/.ssh" passes a prefix test for /mnt and mounts an admin's keys (M94). A
+// manifest's host path is held to the rule resolveValues applies to a folder the owner picks.
+const cleanHostPath = (hostPath) => hostPath.replace(/\/+$/, "").split("/").every((segment, index) => index === 0 || (segment !== "" && segment !== "." && segment !== ".."));
 
 export const exposures = Object.freeze(["loopback", "lan"]);
 /**
@@ -289,6 +293,7 @@ export function validateManifest(raw) {
     if (managed === external) fail(errors, path, "must set exactly one of path (managed, under the app directory) or hostPath (external)");
     if (managed && (typeof volume.path !== "string" || !relativePathPattern.test(volume.path))) fail(errors, `${path}.path`, "must be a simple relative directory name");
     if (external && (typeof volume.hostPath !== "string" || !containerPathPattern.test(volume.hostPath))) fail(errors, `${path}.hostPath`, "must be an absolute host path");
+    else if (external && !cleanHostPath(volume.hostPath)) fail(errors, `${path}.hostPath`, "must be a clean absolute path (no empty, . or .. segments)");
     for (const flag of ["readOnly", "backup", "configurable"]) if (volume[flag] !== undefined && typeof volume[flag] !== "boolean") fail(errors, `${path}.${flag}`, "must be boolean");
     if (volume.configurable && !external) fail(errors, `${path}.configurable`, "only external hostPath volumes can be configurable");
   });
@@ -438,6 +443,7 @@ export function validateManifest(raw) {
       if (volume.hostPath !== undefined) {
         if (volume.path !== undefined) fail(errors, volumePath, "set either path or hostPath, not both");
         if (typeof volume.hostPath !== "string" || !containerPathPattern.test(volume.hostPath)) fail(errors, `${volumePath}.hostPath`, "must be an absolute host path");
+        else if (!cleanHostPath(volume.hostPath)) fail(errors, `${volumePath}.hostPath`, "must be a clean absolute path (no empty, . or .. segments)");
         if (volume.readOnly === false) fail(errors, `${volumePath}.readOnly`, "a sidecar host mount is always read-only");
       } else if (typeof volume.path !== "string" || !relativePathPattern.test(volume.path) || managedPaths.has(volume.path)) {
         fail(errors, `${volumePath}.path`, "must be a unique relative directory name (sidecar data is always managed)");
@@ -572,7 +578,15 @@ export function validateManifest(raw) {
 }
 
 const strongCapabilities = Object.freeze(["CAP_SYS_ADMIN", "CAP_SYS_MODULE", "CAP_SYS_RAWIO", "CAP_SYS_PTRACE", "CAP_NET_ADMIN", "CAP_DAC_READ_SEARCH"]);
-const dockerSocket = (hostPath) => typeof hostPath === "string" && /docker\.sock$/.test(hostPath);
+// hostReachOf reads raw manifests too, so every path is normalised before a prefix test.
+const normalizedHostPath = (hostPath) => posix.normalize(hostPath).replace(/\/+$/, "") || "/";
+// A read-only bind of /run, /var/run or anything holding them still lets the container connect()
+// to docker.sock inside: a read-only mount does not stop a socket being used (M94).
+const dockerSocket = (hostPath) => {
+  if (typeof hostPath !== "string") return false;
+  const normalized = normalizedHostPath(hostPath);
+  return /docker\.sock$/.test(normalized) || ["/run", "/var/run"].some((holder) => holder === normalized || holder.startsWith(normalized === "/" ? "/" : `${normalized}/`));
+};
 
 /**
  * What in one container (the app, or a sidecar) gives it the server rather than a box of its own:
@@ -602,6 +616,21 @@ const insideDataRoots = (folder) => dataRoots.some((root) => folder.replace(/\/+
 const readsHomes = (folder) => { const trimmed = folder.replace(/\/+$/, "") || "/"; return trimmed === "/" || trimmed === "/home" || trimmed.startsWith("/home/"); };
 
 /**
+ * The read-only host binds among these volumes that read what is the server's: a protected location,
+ * the backups, or the homes. A sidecar's host binds are read-only whether or not they say so.
+ *
+ * @param {any} volumes
+ * @param {{ readOnlyUnlessSaid?: boolean }} [options]
+ * @returns {string[]}
+ */
+function readsOfServer(volumes, { readOnlyUnlessSaid = false } = {}) {
+  return (Array.isArray(volumes) ? volumes : [])
+    .filter((volume) => typeof volume?.hostPath === "string" && (readOnlyUnlessSaid ? volume.readOnly !== false : Boolean(volume.readOnly)) && !/docker\.sock$/.test(volume.hostPath))
+    .map((volume) => normalizedHostPath(volume.hostPath))
+    .filter((folder) => isDeniedHostPath(folder) || isBackupDestinationPath(folder) || readsHomes(folder));
+}
+
+/**
  * Everything in a validated manifest that reaches the server itself, sidecars included, in words
  * for a refusal: Docker's socket, the host's network (or offering it as a choice), a kernel-level
  * capability, or a host folder it may write that is outside the data roots, a protected location,
@@ -618,23 +647,23 @@ export function hostReachOf(manifest) {
   const reach = systemReach(manifest);
   if (manifest?.network !== "host" && Array.isArray(manifest?.networkModes) && manifest.networkModes.includes("host")) reach.push("the host's network, offered as a choice");
   const writable = (Array.isArray(manifest?.volumes) ? manifest.volumes : [])
-    .filter((volume) => typeof volume?.hostPath === "string" && !volume.readOnly && !dockerSocket(volume.hostPath))
-    .map((volume) => volume.hostPath)
+    .filter((volume) => typeof volume?.hostPath === "string" && !volume.readOnly && !/docker\.sock$/.test(volume.hostPath))
+    .map((volume) => normalizedHostPath(volume.hostPath))
     .filter((folder) => isDeniedHostPath(folder) || !insideDataRoots(folder) || isBackupDestinationPath(folder));
   if (writable.length) reach.push(`writes ${writable.join(", ")}`);
   // Reading is reaching too where what it reads is the server's: /etc/shadow, root's or a person's
   // SSH keys, every app's .env and the controller database in the backups (review of M72).
-  const read = (Array.isArray(manifest?.volumes) ? manifest.volumes : [])
-    .filter((volume) => typeof volume?.hostPath === "string" && volume.readOnly && !dockerSocket(volume.hostPath))
-    .map((volume) => volume.hostPath)
-    .filter((folder) => isDeniedHostPath(folder) || isBackupDestinationPath(folder) || readsHomes(folder));
+  const read = readsOfServer(manifest?.volumes);
   if (read.length) reach.push(`reads ${read.join(", ")}`);
   // A device is the hardware itself: a raw disk is every file on it, whatever the mounts say.
   const devices = [...(manifest?.devices ?? []), ...(manifest?.optionalDevices ?? [])];
   if (devices.length) reach.push(`devices ${devices.join(", ")}`);
-  // A sidecar's host mounts are always read-only (above), so only its socket, capabilities and devices count.
+  // A sidecar's host mounts are always read-only, but read-only is not harmless: /run is Docker's
+  // socket and /etc is the password hashes, so they count by the same read rule as the app's (M94).
   for (const sidecar of Array.isArray(manifest?.sidecars) ? manifest.sidecars : []) {
     const sidecarReach = systemReach(sidecar);
+    const sidecarRead = readsOfServer(sidecar?.volumes, { readOnlyUnlessSaid: true });
+    if (sidecarRead.length) sidecarReach.push(`reads ${sidecarRead.join(", ")}`);
     if (Array.isArray(sidecar?.devices) && sidecar.devices.length) sidecarReach.push(`devices ${sidecar.devices.join(", ")}`);
     if (sidecarReach.length) reach.push(`sidecar ${sidecar.id}: ${sidecarReach.join(", ")}`);
   }
@@ -643,8 +672,10 @@ export function hostReachOf(manifest) {
 
 // Each is a place a container writing as root turns into root on the server: cron's spool, dpkg's
 // maintainer scripts, cloud-init's per-boot scripts, polkit's rules, containerd's own state.
+// Also denied below, for what reading them gives (M94): LXD's and Incus's root-equivalent sockets
+// under /var/snap and /var/lib, and /var/backups, which holds shadow.bak.
 export const rootReachableLocations = Object.freeze(["/var/lib/containerd", "/var/spool", "/var/lib/dpkg", "/var/lib/cloud", "/var/lib/polkit-1"]);
-const hostPathDenyPrefixes = ["/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/run", "/var/run", "/var/lib/boxpilot", "/var/lib/boxpilot-managed", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/var/lib/docker", "/var/lib/libvirt", "/opt/boxpilot", "/snap", "/var/lib/snapd", ...rootReachableLocations];
+const hostPathDenyPrefixes = ["/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/run", "/var/run", "/var/lib/boxpilot", "/var/lib/boxpilot-managed", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/var/lib/docker", "/var/lib/libvirt", "/opt/boxpilot", "/snap", "/var/lib/snapd", "/var/snap", "/var/lib/lxd", "/var/lib/incus", "/var/backups", ...rootReachableLocations];
 
 /**
  * True when a (resolved) host path is one the deployer must never bind-mount: a protected location,
