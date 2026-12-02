@@ -13,6 +13,71 @@ import { SpecError, diffSpecs, normalizeSpec, specText } from "./spec.mjs";
 import { digestToken, finishedStates } from "./store.mjs";
 import { templateById, templateQuestions } from "./templates.mjs";
 
+const modelOrders = Object.freeze({ route: ["local", "auto", "claude"], dataPolicy: ["redacted", "as-is"] });
+
+/**
+ * The model fields (M72) that send more of an agent's data to Claude than BoxPilot gives an agent
+ * unasked. The route counts from claude only: BoxPilot itself gives a new agent auto once Claude is
+ * connected (M45.4), so an auto made by an operator while connected is not theirs to answer for.
+ * An unknown value counts as raised, as in checkModel.
+ * @param {any} model
+ * @returns {string[]}
+ */
+function fieldsAboveDefault(model) {
+  const above = (order, value, from) => {
+    const at = order.indexOf(value ?? order[0]);
+    return at < 0 || at > from;
+  };
+  const fields = [];
+  if (above(modelOrders.route, model?.route, 1)) fields.push("route");
+  if (above(modelOrders.dataPolicy, model?.dataPolicy, 0)) fields.push("dataPolicy");
+  if (model?.claudeReadsDocuments === true) fields.push("claudeReadsDocuments");
+  if (model?.claudeForViewers === true) fields.push("claudeForViewers");
+  return fields;
+}
+
+/**
+ * Agents still sending data to Claude on a non-owner's say (audit S17). Before 1.255.0 an operator
+ * could raise their own agent's model, and checkModel lets a value left as it was stand, so those
+ * raises outlived the fix. A field is listed when the version that first set its current value was
+ * made by an account that is not the owner now; a version BoxPilot made (createdBy null) is not
+ * anyone's raise. Pure: the caller hands in the agents and how to read a version and an account.
+ * @param {{
+ *   agents: Array<{ id: string, name?: string, version: number, spec: any }>,
+ *   versionOf: (agentId: string, version: number) => { spec: any, createdBy: string | null } | null,
+ *   accountOf: (id: string) => { username?: string, role?: string } | null,
+ * }} input
+ * @returns {Array<{ agentId: string, name: string, fields: string[], raisedBy: string }>}
+ */
+export function operatorRaisedAgents({ agents, versionOf, accountOf }) {
+  const found = [];
+  for (const agent of Array.isArray(agents) ? agents : []) {
+    const fields = [];
+    const by = new Set();
+    for (const field of fieldsAboveDefault(agent?.spec?.model)) {
+      const current = agent.spec.model[field];
+      let setter = null;
+      // The owner saving the agent since, with the value in front of them, has made it theirs: the
+      // finding said "you can choose it again yourself", and that has to be enough to clear it.
+      let ownerKept = false;
+      // Two hundred versions back is far past any real history; the walk only has to end.
+      for (let version = agent.version; version >= 1 && version > agent.version - 200; version -= 1) {
+        const saved = versionOf(agent.id, version);
+        if (!saved || saved.spec?.model?.[field] !== current) break;
+        if (setter && setter.createdBy && accountOf(setter.createdBy)?.role === "owner") ownerKept = true;
+        setter = saved;
+      }
+      if (!setter?.createdBy || ownerKept) continue;
+      const account = accountOf(setter.createdBy);
+      if (account?.role === "owner") continue;
+      fields.push(field);
+      by.add(account?.username ?? setter.createdBy);
+    }
+    if (fields.length) found.push({ agentId: agent.id, name: agent.spec?.name ?? agent.name ?? agent.id, fields, raisedBy: [...by].join(", ") });
+  }
+  return found;
+}
+
 /**
  * @param {{
  *   store: any, registry: any, cloud: any, limits: Record<string, number>, now: () => Date,
@@ -30,9 +95,10 @@ import { templateById, templateQuestions } from "./templates.mjs";
  *   enqueueSystem: (agent: any, kind: string, trigger?: object) => any,
  *   sharingFor: (agent: any, spec?: any) => any, seedAgentExamples: (agent: any) => void,
  *   normalizeQuestions: (input: any) => any[], rememberExample: (run: any, signal: string) => any,
+ *   accountOf?: (id: string) => { username?: string, role?: string } | null,
  * }} deps
  */
-export function createAgentAdmin({ store, registry, cloud, limits, now, audit, redact, clip, refuse, productVersion, AgentError, personOf, agentFor, canEdit, canSeeRun, ownActor, presentAgent, runEnded, enqueueSystem, sharingFor, seedAgentExamples, normalizeQuestions, rememberExample }) {
+export function createAgentAdmin({ store, registry, cloud, limits, now, audit, redact, clip, refuse, productVersion, AgentError, personOf, agentFor, canEdit, canSeeRun, ownActor, presentAgent, runEnded, enqueueSystem, sharingFor, seedAgentExamples, normalizeQuestions, rememberExample, accountOf = () => null }) {
   function createAgent(caller, { template = null, spec = null } = {}) {
     const person = personOf(caller);
     if (!["owner", "operator"].includes(person.role)) refuse(403, "Only the owner and operators make agents", "forbidden");
@@ -102,7 +168,7 @@ export function createAgentAdmin({ store, registry, cloud, limits, now, audit, r
    */
   function checkModel(person, next, previous) {
     if (person.role === "owner") return;
-    const was = previous?.model ?? { route: cloud?.settings().connected ? "auto" : "local", dataPolicy: "redacted", claudeForViewers: false, claudeReadsDocuments: false };
+    const was = previous?.model ?? defaultModel();
     const model = next?.model ?? {};
     // An unknown value counts as a raise: a route added to spec.mjs and not here fails closed.
     const towards = (order, before, after) => {
@@ -114,6 +180,36 @@ export function createAgentAdmin({ store, registry, cloud, limits, now, audit, r
       || (model.claudeReadsDocuments === true && was.claudeReadsDocuments !== true)
       || (model.claudeForViewers === true && was.claudeForViewers !== true);
     if (raised) refuse(403, "Only the owner chooses where an agent's data goes: whether it reaches Claude, unredacted, or with the owner's documents", "forbidden");
+  }
+
+  /** What BoxPilot gives an agent's model unasked, as checkModel measures a new one. */
+  const defaultModel = () => ({ route: cloud?.settings().connected ? "auto" : "local", dataPolicy: "redacted", claudeForViewers: false, claudeReadsDocuments: false });
+
+  /** operatorRaisedAgents over every saved agent: what Repair lists for the owner (audit S17). */
+  function agentsRaisedByOperators() {
+    return operatorRaisedAgents({ agents: store.listAgents(), versionOf: (agentId, version) => store.getVersion(agentId, version), accountOf });
+  }
+
+  /**
+   * The owner's fix for an agent operatorRaisedAgents lists: just those fields go back to the
+   * default, in a version of their own, and everything else stays. Owner only, as raising is, and
+   * never run unasked: the owner may want the agent to keep reaching Claude, by saving it themselves.
+   * @param {any} caller
+   * @param {string} agentId
+   */
+  function lowerRaisedModel(caller, agentId) {
+    const person = personOf(caller);
+    if (person.role !== "owner") refuse(403, "Only the owner chooses where an agent's data goes", "forbidden");
+    const agent = agentFor(person, agentId, { edit: true });
+    const raised = operatorRaisedAgents({ agents: [agent], versionOf: (id, version) => store.getVersion(id, version), accountOf })[0];
+    if (!raised) return { ...presentAgent(person, agent, { detail: true }), unchanged: true, lowered: [] };
+    const base = defaultModel();
+    const model = { ...agent.spec.model };
+    for (const field of raised.fields) model[field] = base[field];
+    const normalized = wrapSpecError(() => normalizeSpec({ ...agent.spec, model }));
+    const version = store.addVersion(agent.id, { spec: normalized, note: "Lowered: only the owner chooses where an agent's data goes", createdBy: person.id, nextRunAt: nextRunFor(normalized) });
+    audit("agents.updated", { actorId: person.id, subjectId: agent.id, details: { version, fields: raised.fields.map((field) => `model.${field}`), lowered: true } });
+    return { ...presentAgent(person, store.getAgent(agent.id), { detail: true }), lowered: raised.fields };
   }
 
   /** Sharing turned off (M44): what it shared is forgotten, so nobody reads it after the owner said no. */
@@ -286,5 +382,5 @@ export function createAgentAdmin({ store, registry, cloud, limits, now, audit, r
     return "accepted";
   }
 
-  return { createAgent, updateAgent, rollbackAgent, deleteAgent, versionDetail, nextRunFor, giveFeedback, exportAgent, importAgent, mintAgentWebhook, clearAgentWebhook, fireAgentWebhook };
+  return { createAgent, updateAgent, rollbackAgent, deleteAgent, versionDetail, nextRunFor, giveFeedback, exportAgent, importAgent, mintAgentWebhook, clearAgentWebhook, fireAgentWebhook, agentsRaisedByOperators, lowerRaisedModel };
 }

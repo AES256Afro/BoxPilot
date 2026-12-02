@@ -134,6 +134,20 @@ describe("Notification settings", () => {
     expect((screen.getByLabelText("Topic") as HTMLInputElement).value).toBe("my-own-topic");
   });
 
+  // M103: the topic "boxpilot" was saved on many servers before the form stopped suggesting it.
+  it("warns about a saved topic anyone can read, and Change fills in a new one", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url.endsWith("/settings/notifications")) return json({ configured: true, kind: "ntfy", url: "https://ntfy.sh", topic: "boxpilot", hasToken: false, guessable: true });
+      return json({ applications: [], host: {} });
+    }));
+    render(<NotificationSettings csrfToken="csrf-token" />);
+    expect(await screen.findByText("Anyone can read these alerts")).toBeTruthy();
+    expect(screen.getByText(/readable by anyone/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect((screen.getByLabelText("Topic") as HTMLInputElement).value).toMatch(randomTopic);
+  });
+
   it("says a short topic on a public server can be read by anyone who knows it, and not on this house's own", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = input.toString();

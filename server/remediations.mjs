@@ -17,7 +17,7 @@
  * before approving and a fix that surprises them is one they stop halfway.
  */
 import { createHash } from "node:crypto";
-import { backupMountpoint, legacyBackupMountpoint, mountpointFor } from "./backup-mount.mjs";
+import { backupMountpoint, isBackupDestinationPath, legacyBackupMountpoint, mountpointFor } from "./backup-mount.mjs";
 import { coversEveryAddress, findPortConflicts, freePortNear, holderWords, portHolders, serveTargetPort, serveUrl } from "./ports.mjs";
 import { dnsAppIds } from "./dns-resilience.mjs";
 import { nameLookupVerdict, stubAddress, stubLinkTarget, tailscaleBackupPath, tailscaleResolver } from "./name-lookups.mjs";
@@ -673,6 +673,63 @@ export function nothingCanReachYou({ notifications = null, apps = [], ntfy = nul
 }
 
 /**
+ * A notification target anyone can read (M103): the "boxpilot" topic the form once filled in, or any
+ * short topic, on ntfy.sh or another public server. Every alert goes there, sign-in pushes included.
+ * The fix is a new topic, which Settings fills in, and changing the target asks for the password there.
+ */
+export function readableNotificationTarget({ notifications = null } = {}) {
+  if (!notifications?.configured || !notifications.guessable) return [];
+  return [finding({
+    id: "notifications-topic-public",
+    severity: "warning",
+    title: "Anyone can read BoxPilot's alerts on this ntfy topic",
+    detail: "Alerts go to a short topic on a public ntfy server. Anyone who subscribes to the same name there gets every push, including sign-ins from new addresses and failed jobs. Earlier versions suggested the topic \"boxpilot\", which many servers kept.",
+    evidence: [`ntfy server: ${notifications.url ?? "public"}`, "topic is shorter than 16 characters or is \"boxpilot\""],
+    manual: "In Settings, Notifications, press Change: it fills in a new topic nobody can guess. Save with your password, then subscribe to that topic in the ntfy app on your phone and press Send a test.",
+    view: "settings",
+  })];
+}
+
+/**
+ * Agents an operator pointed at Claude, sending data as-is or the owner's documents, before 1.255.0
+ * made those the owner's choices (M103). 1.255.0 stops new ones; these kept going, and the operator
+ * could go on editing them. One finding per agent, with the owner's one-step fix.
+ */
+export function agentsRaisedByOperators({ raisedAgents = [] } = {}) {
+  const words = { route: "sends its work to Claude", dataPolicy: "sends what it reads as it is, unredacted", claudeReadsDocuments: "lets Claude read your documents", claudeForViewers: "uses Claude for viewers" };
+  return raisedAgents.map((agent) => finding({
+    id: `agent-raised-by-operator:${agent.agentId}`,
+    severity: "warning",
+    title: `Agent "${agent.name}" sends data off this server on an operator's choice`,
+    detail: `${agent.raisedBy} set this agent so that it ${listOf(agent.fields.map((field) => words[field] ?? field))}. Since 1.255.0 only the owner chooses where an agent's data goes, but a choice made before that stayed.`,
+    evidence: agent.fields.map((field) => `${field} set by ${agent.raisedBy}`),
+    fixes: [{ operationId: "agents.model.lower", parameters: { agentId: agent.agentId }, label: "Keep its data on this server", preview: `Sets back to the default only what ${agent.raisedBy} chose about where ${agent.name}'s data goes, in a new version of the agent. Everything else about it stays. You can choose Claude for it again yourself.` }],
+    manual: "Or open it on the Agents page and choose its model and data settings yourself.",
+  }));
+}
+
+/**
+ * A file share of the backups (M103). Since 1.255.0 neither Samba nor NFS may share where the backups
+ * are kept, but a share made before that keeps serving it: every app's settings with their secrets,
+ * the controller database and the machine snapshots, to anyone the share reaches.
+ */
+export function sharesServingBackups({ sambaShares = [], nfsExports = [] } = {}) {
+  const served = [
+    ...sambaShares.filter((share) => isBackupDestinationPath(share.path)).map((share) => ({ kind: "Samba", name: share.name, path: share.path })),
+    ...nfsExports.filter((entry) => isBackupDestinationPath(entry.path)).map((entry) => ({ kind: "NFS", name: entry.path, path: entry.path })),
+  ];
+  return served.map((share) => finding({
+    id: `share-serves-backups:${share.kind.toLowerCase()}:${share.path}`,
+    severity: "critical",
+    title: `${share.kind} share ${share.kind === "Samba" ? `"${share.name}" ` : ""}serves the backups`,
+    detail: `${share.path} is where the backups are kept: every app's settings and secrets, the controller database and the machine snapshots. A share of it was allowed before 1.255.0 and keeps serving them to every device it reaches. A change to any share is refused until it is removed.`,
+    evidence: [`${share.kind} share of ${share.path}`],
+    manual: "On the Storage page, under File sharing, remove this share. To reach backups from another computer, use Backups, Off this server, which copies them over SSH with a key.",
+    view: "storage",
+  }));
+}
+
+/**
  * The house's DNS leaning on this server alone (M39.2, ADR-008). On 2026-09-29 the server lost power
  * and every device lost its lookups with it, because the router handed out nothing but this server.
  * Said only on evidence (server/dns-resilience.mjs): a DHCP lease naming nothing else, a router whose
@@ -1238,6 +1295,9 @@ export function detectRemediations(facts = {}) {
     ...unwritableShares(facts),
     ...permissionlessMounts(facts),
     ...nothingCanReachYou(facts),
+    ...readableNotificationTarget(facts),
+    ...sharesServingBackups(facts),
+    ...agentsRaisedByOperators(facts),
     ...dnsLeansOnThisServer(facts),
     ...windowsCannotDiscover(facts),
     ...backupDestinationToMove(facts),

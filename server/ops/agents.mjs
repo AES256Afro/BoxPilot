@@ -77,6 +77,15 @@ export function agentsOperations() {
       run: (parameters) => checkDownloaded(parameters, { paths: agentsPaths }),
     }),
     defineOperation({
+      // M103: an agent an operator pointed at Claude, as-is or with the owner's documents, before
+      // 1.255.0 made that the owner's choice. The change is the agents service's (record hook in
+      // index.mjs), which refuses anyone but the owner again; this only carries which agent.
+      id: "agents.model.lower", title: "Keep an agent's data on this server", risk: "medium", minimumRole: "owner", timeoutMs: 30_000,
+      description: "Sets back to the default only the choices an operator made about where one agent's data goes (Claude, data sent as-is, your documents), in a new version of the agent. Everything else about the agent stays as it is, and you can choose those again yourself.",
+      parameters: { fields: { agentId: { type: "string", pattern: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ } } },
+      run: async (parameters) => ({ agentId: parameters.agentId }),
+    }),
+    defineOperation({
       id: "agents.model.remove", title: "Remove a downloaded model", risk: "medium", minimumRole: "owner", timeoutMs: minutes(2),
       description: "Deletes a downloaded model and its vision projector to free the space. The model agents use now cannot be removed.",
       parameters: { fields: { ...modelFields, current: { type: "string", maxLength: 260, optional: true, nullable: true } } },

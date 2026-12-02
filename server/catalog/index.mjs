@@ -235,6 +235,26 @@ export function privateDeployRiskLookup(catalog) {
 }
 
 /**
+ * The same for "Update every app that has an update", whose apps are decided when it runs (M103):
+ * every installed private app counts, less the ones it is told to leave alone. Without it an operator
+ * approved it alone at medium and it deployed a private manifest that asks for high. When the
+ * installed apps cannot be read it throws: staging then fails closed with that reason, and a
+ * schedule skips this run and tries at its next time, where counting every private app in the
+ * catalog as installed switched "Update every app" off for good after one helper hiccup.
+ * @param {{ get: (id: string) => Promise<any> }} catalog
+ * @param {() => Promise<string[] | null>} listInstalled
+ */
+export function privateUpdateAvailableRiskLookup(catalog, listInstalled) {
+  const lookup = privateDeployRiskLookup(catalog);
+  return async (parameters) => {
+    const skip = new Set(Array.isArray(parameters?.exclude) ? parameters.exclude : []);
+    const installed = await Promise.resolve().then(listInstalled).catch(() => null);
+    if (!Array.isArray(installed)) throw new Error("BoxPilot could not read which apps are installed, so it cannot tell how risky updating them is. Try again in a moment.");
+    return lookup({ ids: installed.filter((id) => !skip.has(id)) });
+  };
+}
+
+/**
  * Which of an app's settings are secrets, from its manifest: `(appId) => names`, or null when the
  * catalog does not have the app. Null is "cannot tell", never "none": a mistyped id, a retired app
  * or a flow step that names its app as {{ steps.pick.id }} must not let a token through as an

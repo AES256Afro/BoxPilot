@@ -146,6 +146,31 @@ describe("an operation whose tier depends on what it acts on", () => {
     await expect(scheduler.create({ ...base, parameters: { id: "jellyfin" } })).resolves.toMatchObject({ operationId: "app.install" });
     store.close();
   });
+
+  // M103: a schedule saved while what it acts on was medium (an update of a private app, before M72)
+  // failed at every run asking for a password, and said it would try again.
+  it("is paused once, with the reason, when what it acts on has become high risk", async () => {
+    let clock = new Date("2026-08-20T03:00:30");
+    const { store, owner } = await setup({ now: () => clock });
+    const helper = { request: vi.fn() };
+    let tier = null;
+    const jobs = createJobService(store, helper, { operationRiskHooks: { "app.install": async () => tier } });
+    const startSpy = vi.spyOn(jobs, "approveAndStart");
+    const scheduler = createSchedulerService({ store, jobs, now: () => clock });
+    const schedule = await scheduler.create({ operationId: "app.install", parameters: { id: "private-tool" }, frequency: "hourly", minute: 0, createdBy: owner.id });
+    tier = "high";
+    clock = new Date("2026-08-20T04:00:30");
+    await scheduler.tick();
+    const after = store.getSchedule(schedule.id);
+    expect(after.enabled).toBe(false);
+    expect(after.lastResult).toBe("paused: it is high risk now, which a schedule cannot run");
+    expect(startSpy).not.toHaveBeenCalled();
+    expect(store.getJob(after.lastJobId).state).toBe("cancelled");
+    expect(store.listAudit()).toEqual(expect.arrayContaining([expect.objectContaining({ type: "schedule.paused", details: expect.objectContaining({ reason: "high risk" }) })]));
+    clock = new Date("2026-08-20T05:00:30");
+    expect(await scheduler.tick()).toBe(0);
+    store.close();
+  });
 });
 
 describe("scheduler hygiene", () => {

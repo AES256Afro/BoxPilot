@@ -36,7 +36,7 @@ export const layoutOperations = Object.freeze([
   "host.snapshot.restore",
   "storage.mount", "storage.unmount", "storage.writable", "storage.format", "storage.lvm.extend", "share.mount", "share.unmount",
   "samba.apply", "samba.share.writable", "nfs.apply",
-  "firewall.set", "firewall.rule.add", "firewall.rule.delete", "firewall.profile.apply",
+  "firewall.set", "firewall.rule.add", "firewall.rule.narrow", "firewall.rule.delete", "firewall.profile.apply",
   "tailscale.set", "system.web.lan.set", "system.web.tls.provision", "system.hostname.set",
   "backup.remote.setup", "backup.cloud.setup",
 ]);

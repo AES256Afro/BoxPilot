@@ -2,13 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { firewallProfileApply, firewallRuleAdd, firewallRuleDelete, firewallSet, readWebEnv, sourceProblem, validateRule } from "./firewall.mjs";
+import { firewallProfileApply, firewallRuleAdd, firewallRuleDelete, firewallRuleNarrow, firewallSet, readWebEnv, sourceProblem, validateRule } from "./firewall.mjs";
 
 const okRun = () => vi.fn(async (binary, args) => {
   if (args[0] === "status") return { ok: true, stdout: "Status: active\nTo  Action  From\n22/tcp  ALLOW IN  Anywhere", stderr: "" };
   return { ok: true, stdout: "Rule added", stderr: "" };
 });
-const lanEnv = { envPath: "/nonexistent/boxpilot.env", dockerSync: vi.fn(async ({ enabled }) => ({ synced: true, enabled })) };
+// No LAN by default, so a profile's service rules do not follow whichever network this machine is on.
+const lanEnv = { envPath: "/nonexistent/boxpilot.env", dockerSync: vi.fn(async ({ enabled }) => ({ synced: true, enabled })), getNetworkInterfaces: () => ({}) };
 const readLan = () => "BOXPILOT_HOST=0.0.0.0\nBOXPILOT_PORT=8787\n";
 
 describe("root firewall tasks", () => {
@@ -116,7 +117,7 @@ describe("root firewall tasks", () => {
     const readEnvFile = vi.fn(async () => readLan());
     const { readFile } = await import("node:fs/promises");
     void readFile;
-    const result = await firewallProfileApply({ profile: "home-server", services: ["dns", "web"], sshRateLimit: true }, { run, envPath: "/tmp/x.env", now: () => new Date("2026-08-21T16:00:00Z"), ...(await (async () => ({}))()) }).catch((error) => error);
+    const result = await firewallProfileApply({ profile: "home-server", services: ["dns", "web"], sshRateLimit: true }, { run, envPath: "/tmp/x.env", now: () => new Date("2026-08-21T16:00:00Z"), getNetworkInterfaces: lanEnv.getNetworkInterfaces }).catch((error) => error);
     // The default env file does not exist in tests, so the LAN port is not opened here...
     expect(result).toMatchObject({ profile: "home-server", services: ["dns", "web"], sshRateLimit: true, appliedAt: "2026-08-21T16:00:00.000Z" });
     const calls = run.mock.calls.filter(([binary]) => binary === "/usr/sbin/ufw").map(([, args]) => args.join(" "));
@@ -489,5 +490,131 @@ describe("sources the review found accepted", () => {
     expect(sourceProblem("1.2.3.4/32")).toBeNull();
     expect(sourceProblem("100.64.0.0/10")).toBeNull();
     expect(sourceProblem("::1")).toBeNull();
+  });
+});
+
+// M103: profile service rules open from this LAN, and the next apply keeps a LAN-only one.
+describe("a profile's service rules from this LAN", () => {
+  const hex = (text) => Buffer.from(text).toString("hex");
+  const interfaces = () => ({ eth0: [{ address: "192.168.1.20", family: "IPv4", internal: false, cidr: "192.168.1.20/24" }] });
+
+  it("writes Samba from the LAN and keeps a LAN-only Samba rule instead of closing it", async () => {
+    const rules = [
+      `### tuple ### allow tcp 445 0.0.0.0/0 any 192.168.1.0/24 in comment=${hex("BoxPilot service: Windows file sharing (SMB)")}`,
+      `### tuple ### allow tcp 139 0.0.0.0/0 any 192.168.1.0/24 in comment=${hex("BoxPilot service: Windows file sharing (SMB)")}`,
+    ].join("\n");
+    const run = okRun();
+    // Closing nothing was previewed: on the old keptByChoice the plan closed both LAN rules and this refused.
+    await firewallProfileApply({ profile: "home-server", services: ["samba"], closes: [] }, { run, ...lanEnv, getNetworkInterfaces: interfaces, readRules: async (file) => (file.endsWith("/user.rules") ? rules : "") });
+    const calls = run.mock.calls.map(([, args]) => args.join(" "));
+    expect(calls).toContain("allow from 192.168.1.0/24 to any port 445 proto tcp comment BoxPilot service: Windows file sharing (SMB)");
+    expect(calls).toContain("allow from 192.168.1.0/24 to any port 139 proto tcp comment BoxPilot service: Windows file sharing (SMB)");
+    expect(calls.some((call) => call.startsWith("allow 445/tcp"))).toBe(false);
+    expect(calls.filter((call) => call.includes("delete"))).toEqual([]);
+  });
+});
+
+/**
+ * A ufw that keeps its rules in memory and writes them as user.rules / user6.rules lines, so the
+ * narrow task's read-back sees what the commands did. `failDelete` makes the delete remove the IPv4
+ * rule and then fail, as a ufw that dies between its two files would; `failPutBack` refuses the re-add.
+ */
+function fakeUfw({ failDelete = false, failPutBack = false, ignoreAdd = false, sshPorts = "port 22\n", comment = "Jellyfin" } = {}) {
+  const hex = (text) => Buffer.from(text).toString("hex");
+  const tail = comment ? ` comment=${hex(comment)}` : "";
+  const files = {
+    v4: new Set([`### tuple ### allow tcp 8096 0.0.0.0/0 any 0.0.0.0/0 in${tail}`]),
+    v6: new Set([`### tuple ### allow tcp 8096 ::/0 any ::/0 in${tail}`]),
+  };
+  let deletes = 0;
+  const run = vi.fn(async (binary, args) => {
+    if (binary.endsWith("sshd")) return { ok: true, stdout: sshPorts, stderr: "" };
+    const words = args.join(" ");
+    if (args[0] === "status") return { ok: true, stdout: "Status: active", stderr: "" };
+    if (words.startsWith("allow from ")) {
+      if (!ignoreAdd) files.v4.add(`### tuple ### allow ${args[8]} ${args[6]} 0.0.0.0/0 any ${args[2]} in${args[9] === "comment" ? ` comment=${hex(args[10])}` : ""}`);
+      return { ok: true, stdout: "Rule added", stderr: "" };
+    }
+    if (words.startsWith("allow 8096/tcp")) {
+      if (failPutBack) return { ok: false, stdout: "", stderr: "ERROR: Could not update running firewall" };
+      files.v4.add(`### tuple ### allow tcp 8096 0.0.0.0/0 any 0.0.0.0/0 in${tail}`);
+      files.v6.add(`### tuple ### allow tcp 8096 ::/0 any ::/0 in${tail}`);
+      return { ok: true, stdout: "Rule added\nRule added (v6)", stderr: "" };
+    }
+    if (words === "--force delete allow 8096/tcp") {
+      deletes += 1;
+      files.v4.delete(`### tuple ### allow tcp 8096 0.0.0.0/0 any 0.0.0.0/0 in${tail}`);
+      if (failDelete) return { ok: false, stdout: "", stderr: "ERROR: problem running ip6tables" };
+      files.v6.delete(`### tuple ### allow tcp 8096 ::/0 any ::/0 in${tail}`);
+      return { ok: true, stdout: "Rule deleted\nRule deleted (v6)", stderr: "" };
+    }
+    return { ok: true, stdout: "", stderr: "" };
+  });
+  const readRules = async (file) => [...(file.endsWith("/user6.rules") ? files.v6 : files.v4)].join("\n");
+  const ufwCalls = () => run.mock.calls.filter(([binary]) => binary.endsWith("ufw")).map(([, args]) => args.join(" ")).filter((call) => !call.startsWith("status"));
+  return { run, readRules, files, ufwCalls, deletes: () => deletes };
+}
+
+describe("limiting a rule from anywhere to this LAN", () => {
+  const lan = "192.168.1.0/24";
+
+  it("adds the LAN rule, finds it in ufw's files, then deletes the rule from anywhere in both families", async () => {
+    const ufw = fakeUfw();
+    const result = await firewallRuleNarrow({ port: 8096, protocol: "tcp", source: lan }, { run: ufw.run, ...lanEnv, readRules: ufw.readRules });
+    expect(ufw.ufwCalls()).toEqual(["allow from 192.168.1.0/24 to any port 8096 proto tcp comment Jellyfin", "--force delete allow 8096/tcp"]);
+    expect(result).toMatchObject({ port: 8096, protocol: "tcp", source: lan, comment: "Jellyfin", removed: ["v4", "v6"] });
+    expect([...ufw.files.v6]).toEqual([]);
+    expect([...ufw.files.v4]).toEqual([expect.stringContaining("allow tcp 8096 0.0.0.0/0 any 192.168.1.0/24 in")]);
+  });
+
+  // Review of M103: "BoxPilot service: X" failed the typed-comment pattern and was dropped, so the
+  // narrowed rule was no longer known as a service rule and unticking the service never closed it.
+  it("keeps BoxPilot's own service comment on the LAN rule", async () => {
+    const ufw = fakeUfw({ comment: "BoxPilot service: Web (HTTP/HTTPS)" });
+    const result = await firewallRuleNarrow({ port: 8096, protocol: "tcp", source: lan }, { run: ufw.run, ...lanEnv, readRules: ufw.readRules });
+    expect(result.comment).toBe("BoxPilot service: Web (HTTP/HTTPS)");
+    expect(ufw.ufwCalls()[0]).toBe("allow from 192.168.1.0/24 to any port 8096 proto tcp comment BoxPilot service: Web (HTTP/HTTPS)");
+  });
+
+  it("puts back the rule from anywhere when the delete fails part way, and says so", async () => {
+    const ufw = fakeUfw({ failDelete: true });
+    const failure = await firewallRuleNarrow({ port: 8096, protocol: "tcp", source: lan }, { run: ufw.run, ...lanEnv, readRules: ufw.readRules }).catch((error) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure.message).toContain("problem running ip6tables");
+    expect(failure.message).toContain("It had removed the rule from anywhere (IPv4); that was put back");
+    expect(failure.message).toContain("The rule from 192.168.1.0/24 stays in place.");
+    expect(ufw.ufwCalls()).toEqual([
+      "allow from 192.168.1.0/24 to any port 8096 proto tcp comment Jellyfin",
+      "--force delete allow 8096/tcp",
+      "allow 8096/tcp comment Jellyfin",
+    ]);
+    expect([...ufw.files.v4].some((line) => line.includes("8096 0.0.0.0/0 any 0.0.0.0/0 in"))).toBe(true);
+  });
+
+  it("says what is open now when the put-back fails too", async () => {
+    const ufw = fakeUfw({ failDelete: true, failPutBack: true });
+    const failure = await firewallRuleNarrow({ port: 8096, protocol: "tcp", source: lan }, { run: ufw.run, ...lanEnv, readRules: ufw.readRules }).catch((error) => error);
+    expect(failure.message).toContain("could not put it back, so 8096/tcp is now open to 192.168.1.0/24 only and, over IPv6, to anywhere");
+    expect(failure.message).not.toContain("was put back");
+  });
+
+  it("leaves the rule from anywhere when the LAN rule is not in ufw's files after adding it", async () => {
+    const ufw = fakeUfw({ ignoreAdd: true });
+    await expect(firewallRuleNarrow({ port: 8096, protocol: "tcp", source: lan }, { run: ufw.run, ...lanEnv, readRules: ufw.readRules })).rejects.toThrow("the rule from anywhere was left in place");
+    expect(ufw.deletes()).toBe(0);
+  });
+
+  it("refuses SSH's real port, Tailscale's, BoxPilot's, a source that is not a private LAN, and a rule that is not there, running no ufw command", async () => {
+    const ufw = fakeUfw({ sshPorts: "port 2222\n" });
+    const options = { run: ufw.run, ...lanEnv, readRules: ufw.readRules };
+    await expect(firewallRuleNarrow({ port: 22, protocol: "tcp", source: lan }, options)).rejects.toThrow("SSH");
+    await expect(firewallRuleNarrow({ port: 2222, protocol: "tcp", source: lan }, options)).rejects.toThrow("SSH");
+    await expect(firewallRuleNarrow({ port: 41641, protocol: "udp", source: lan }, options)).rejects.toThrow("Tailscale");
+    await expect(firewallRuleNarrow({ port: 8787, protocol: "tcp", source: lan }, options)).rejects.toThrow("BoxPilot");
+    await expect(firewallRuleNarrow({ port: 8096, protocol: "tcp", source: "100.64.0.0/10" }, options)).rejects.toThrow("private LAN range");
+    await expect(firewallRuleNarrow({ port: 8096, protocol: "tcp", source: "203.0.113.0/24" }, options)).rejects.toThrow("private LAN range");
+    await expect(firewallRuleNarrow({ port: 8096, protocol: "tcp" }, options)).rejects.toThrow("private LAN range");
+    await expect(firewallRuleNarrow({ port: 9000, protocol: "tcp", source: lan }, options)).rejects.toThrow("no allow rule for 9000/tcp from anywhere");
+    expect(ufw.ufwCalls()).toEqual([]);
   });
 });
