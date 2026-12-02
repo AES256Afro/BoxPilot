@@ -4,11 +4,11 @@ name: Maintainerr
 category: Media
 icon: "🧹"
 description: Finds what nobody watches and offers to clear it. Build rules like "films added over a year ago that nobody has played", see exactly what matches, and have it removed from Plex and from Radarr together.
-website: https://github.com/jorenn92/Maintainerr
+website: https://maintainerr.info/
 risk: medium
 image:
-  reference: ghcr.io/jorenn92/maintainerr:2.19.0@sha256:bee84707edaf589cda3d18b6813cbfe3a137b52786210c3a28190e10910c1240
-  version: 2.19.0
+  reference: ghcr.io/maintainerr/maintainerr:3.33.0@sha256:124b53cfec9c17dae03a69243b0a2e7b6de740150112b5210b784ce8fa0a2852
+  version: 3.33.0
 ports:
   - id: web
     label: Web UI
