@@ -94,6 +94,19 @@ describe("firewall operations", () => {
     expect(operations["firewall.rule.add"].risk).toBe("medium");
   });
 
+  // M103: one job swaps an allow from anywhere for the same allow from this LAN.
+  it("stages narrowing as one medium root task, from a private LAN range only", async () => {
+    const runUnit = { runTask: vi.fn(async () => ({ ok: true })) };
+    const operation = operations["firewall.rule.narrow"];
+    expect(operation.risk).toBe("medium");
+    await operation.run({ port: 8096, protocol: "tcp", source: "192.168.1.0/24" }, { runUnit, jobLog: null });
+    expect(runUnit.runTask).toHaveBeenCalledWith("firewall.rule-narrow", { port: 8096, protocol: "tcp", source: "192.168.1.0/24" }, expect.anything());
+    const check = (source) => validateParameters(operation.parameters, { port: 8096, protocol: "tcp", source }, "t");
+    for (const good of ["192.168.1.0/24", "10.0.0.0/8", "172.16.0.0/12", "172.20.5.0/24"]) expect(check(good), good).toBeNull();
+    for (const bad of ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "8.8.8.0/24", "192.168.1.5/24", "192.168.1.7", "172.0.0.0/8", "0.0.0.0/0", "lan"]) expect(check(bad), bad).toContain("source");
+    expect(validateParameters(operation.parameters, { port: 8096, protocol: "tcp" }, "t")).toContain("source");
+  });
+
   it("stages profile application as a high-risk root task with validated profile and service ids", async () => {
     const runUnit = { runTask: vi.fn(async () => ({ ok: true })) };
     const operation = operations["firewall.profile.apply"];

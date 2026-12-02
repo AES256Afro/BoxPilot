@@ -476,13 +476,20 @@ export function describeProtection(result) {
   return `Brute-force protection: fail2ban is installed and ${result.running === true ? "running" : result.running === false ? "not running" : "in an unknown state"}.${settings}${banned}`;
 }
 
+/** sshd takes a password through keyboard-interactive too, so password login is off only when both are. */
+function passwordLogin(sshd) {
+  if (sshd.passwordAuthentication) return "password login allowed";
+  if (sshd.keyboardInteractive === false) return "password login off";
+  return "password login off but passwords are still accepted through keyboard-interactive";
+}
+
 /** users.access: the accounts, who has sudo and keys, and how SSH is set. No key, hash or secret is in it. */
 export function describeUsers(result) {
   if (!result) return "Users and SSH access could not be read.";
   const users = Array.isArray(result.users) ? result.users : [];
   const lines = [`${plural(users.length, "account")} that can log in${users.length ? `: ${users.map((user) => `${user.name}${user.sudo ? " (sudo)" : ""}${Number.isInteger(user.keyCount) ? `, ${plural(user.keyCount, "SSH key")}` : ""}`).join("; ")}` : ""}.`];
   const sshd = result.sshd;
-  if (sshd) lines.push(`SSH (${result.sshActive === false ? "not running" : "running"}) on port ${sshd.port ?? 22}: password login ${sshd.passwordAuthentication ? "allowed" : "off"}, keys ${sshd.pubkeyAuthentication === false ? "off" : "allowed"}, root login ${sshd.permitRootLogin ?? "unknown"}.`);
+  if (sshd) lines.push(`SSH (${result.sshActive === false ? "not running" : "running"}) on port ${sshd.port ?? 22}: ${passwordLogin(sshd)}, keys ${sshd.pubkeyAuthentication === false ? "off" : "allowed"}, root login ${sshd.permitRootLogin ?? "unknown"}.`);
   else lines.push(`SSH settings could not be read${result.sshActive === false ? "; the SSH service is not running" : ""}.`);
   return lines.join("\n");
 }

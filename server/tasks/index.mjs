@@ -6,7 +6,7 @@
 import { aptAutoremove, aptInstall, aptRemove, aptRepair, aptUnattendedSet, aptUpdate, aptUpgrade } from "./apt.mjs";
 import { dockerLoggingDefaults, setHostname, setLocale, setSwappiness, setTimezone, systemReboot } from "./system.mjs";
 import { sshPasswordAuthSet, userAdd, userKeysImport, userLock, userRemove, userSudoSet, userUnlock } from "./users.mjs";
-import { firewallProfileApply, firewallRuleAdd, firewallRuleDelete, firewallSet } from "./firewall.mjs";
+import { firewallProfileApply, firewallRuleAdd, firewallRuleDelete, firewallRuleNarrow, firewallSet } from "./firewall.mjs";
 import { storageCheck, storageClearMark, storageFormat, storageLvmExtend, storageLvmSnapshotCreate, storageLvmSnapshotDelete, storageLvmSnapshotRollback, storageMount, storageRemount, storageUnmount, swapFileSet } from "./storage.mjs";
 import { storageDockerOrder, storageVolumeState } from "./drive-shutdown.mjs";
 import { clearBootPartitionMark } from "./boot-partition.mjs";
@@ -68,6 +68,7 @@ export const tasks = Object.freeze({
   "ssh.password-auth": sshPasswordAuthSet,
   "firewall.set": firewallSet,
   "firewall.rule-add": firewallRuleAdd,
+  "firewall.rule-narrow": firewallRuleNarrow,
   "firewall.rule-delete": firewallRuleDelete,
   "firewall.profile-apply": firewallProfileApply,
   "storage.mount": storageMount,

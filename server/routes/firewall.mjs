@@ -80,8 +80,11 @@ export function createFirewallRouter({ state, helper, catalogService, webPort, w
         return;
       }
     }
+    // The same LAN the task writes service rules from (M103), so the preview says what it will do.
+    let planLan = null;
+    try { planLan = lanSubnets(getNetworkInterfaces())[0] ?? null; } catch { /* none known: anywhere */ }
     try {
-      const plan = buildPlan({ profileId: typeof request.query.profile === "string" ? request.query.profile : undefined, serviceIds: chosen, replace, sshRateLimit: request.query.sshRateLimit === "true", webPort, webHost, tlsPort, sshPorts, existing });
+      const plan = buildPlan({ profileId: typeof request.query.profile === "string" ? request.query.profile : undefined, serviceIds: chosen, replace, sshRateLimit: request.query.sshRateLimit === "true", webPort, webHost, tlsPort, sshPorts, existing, lan: planLan });
       response.json(plan);
     } catch (error) {
       response.status(400).json({ error: error.message, code: "invalid_plan" });

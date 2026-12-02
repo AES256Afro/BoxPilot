@@ -34,6 +34,9 @@
 .firewall-advice__detail { color: var(--text-muted); font-size: 13px; line-height: 1.4; }
 .firewall-advice__action { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 
+/* M103: "anywhere" on an allow BoxPilot does not keep open, with its tag on the same line. */
+.firewall-anywhere { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+
 /* A row's actions in the rules table: right-aligned, a size smaller than the page's. */
 .firewall-actions-cell { width: 1%; }
 .firewall-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 4px; white-space: nowrap; }

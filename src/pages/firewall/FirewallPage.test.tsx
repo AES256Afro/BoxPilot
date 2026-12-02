@@ -317,6 +317,33 @@ describe("Firewall page", () => {
     await waitFor(() => expect(staged["firewall.profile.apply"]).toMatchObject({ parameters: { closes: [{ action: "allow", port: 32400, protocol: "tcp", source: null }] } }));
   });
 
+  // M103: rules from anywhere written before M90 read "anywhere" in plain text beside LAN-only ones.
+  it("marks an allow from anywhere on a port BoxPilot does not keep open, in words, and limits it to this LAN in one job", async () => {
+    const staged: Record<string, unknown> = {};
+    window.history.replaceState(null, "", "/?view=firewall&tab=rules");
+    mockFetch(overview({
+      sources: { lan: "192.168.1.0/24", tailnet: ["100.64.0.0/10", "fd7a:115c:a1e0::/48"] },
+      advice: [{ id: "narrow-8096-tcp", level: "warn", title: "Jellyfin's port 8096 is open to anywhere", detail: "A rule allows 8096/tcp from anywhere.", operationId: "firewall.rule.narrow", parameters: { port: 8096, protocol: "tcp", source: "192.168.1.0/24" }, actionLabel: "Limit to this LAN" }],
+    }), staged);
+    render(<FirewallPage csrfToken="csrf" now={now} />);
+    const table = await screen.findByRole("table", { name: "Firewall rules from ufw" });
+    await within(table).findByText("Jellyfin");
+    const rows = within(table).getAllByRole("row");
+    const row = (text: string) => rows.find((entry) => entry.textContent?.includes(text)) as HTMLElement;
+    expect(within(row("Jellyfin")).getByText("not LAN-only").getAttribute("title")).toContain("public IPv6 address");
+    expect(within(row("BoxPilot keeps SSH")).queryByText("not LAN-only")).toBeNull();
+    expect(row("BoxPilot keeps SSH").textContent).toContain("anywhere");
+
+    fireEvent.click(screen.getByRole("tab", { name: /Overview/ }));
+    const suggestions = await screen.findByRole("region", { name: "Suggestions" });
+    const limit = within(suggestions).getByRole("button", { name: "Limit to this LAN" });
+    expect(limit.getAttribute("data-risk")).toBe("medium");
+    fireEvent.click(limit);
+    expect(await screen.findByText("Medium risk")).toBeTruthy();
+    expect(screen.getByText(/deletes the rule from anywhere \(IPv4 and IPv6\)/)).toBeTruthy();
+    await waitFor(() => expect(staged["firewall.rule.narrow"]).toEqual({ parameters: { port: 8096, protocol: "tcp", source: "192.168.1.0/24" } }));
+  });
+
   it("turns suggestions into one-click operations with their tier", async () => {
     const staged: Record<string, unknown> = {};
     mockFetch(overview({ advice: [

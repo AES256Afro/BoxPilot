@@ -59,7 +59,7 @@ describe("failed-job notifications", () => {
     const { store, owner, service, requests } = await setup();
     expect(service.describe()).toMatchObject({ configured: false });
     service.setTarget({ kind: "gotify", url: "http://127.0.0.1:8091", token: "secret-token" }, { updatedBy: owner.id });
-    expect(service.describe()).toEqual({ configured: true, kind: "gotify", url: "http://127.0.0.1:8091", topic: null, hasToken: true });
+    expect(service.describe()).toEqual({ configured: true, kind: "gotify", url: "http://127.0.0.1:8091", topic: null, hasToken: true, guessable: false });
     expect(JSON.stringify(service.describe())).not.toContain("secret-token");
     await expect(service.send({ title: "T", message: "M" })).resolves.toEqual({ sent: true, kind: "gotify" });
     expect(requests).toHaveLength(1);

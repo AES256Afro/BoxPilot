@@ -5,7 +5,7 @@ import { openView } from "../../activityEvents";
 import { alertDestination } from "../../home/alertDestination";
 import { passwordAsked, passwordAskedWords, useOwnerPassword } from "../../ownerPassword";
 
-interface NotificationState { configured: boolean; kind: "ntfy" | "gotify" | "webhook" | null; url: string | null; topic: string | null; hasToken: boolean }
+interface NotificationState { configured: boolean; kind: "ntfy" | "gotify" | "webhook" | null; url: string | null; topic: string | null; hasToken: boolean; guessable?: boolean }
 interface WatchCondition { key: string; label: string; active: boolean; details: Array<{ title: string; since: string | null }> }
 interface WatchStatus { targetConfigured: boolean; activeCount: number; conditions: WatchCondition[] }
 interface QuietHoursState { enabled: boolean; start: string; end: string; holdHigh: boolean; held: number; quietNow: boolean }
@@ -303,13 +303,18 @@ export default function NotificationsPanel({ csrfToken, onChange }: { csrfToken:
       <div className="settings-column">
         <Panel
           title="Where alerts go"
-          count={current ? { status: configured ? "good" : "neutral", label: configured ? `On · ${serviceLabel(current.kind)}` : "Off" } : undefined}
+          count={current ? { status: configured ? (current.guessable ? "warning" : "good") : "neutral", label: configured ? `On · ${serviceLabel(current.kind)}${current.guessable ? " · readable by anyone" : ""}` : "Off" } : undefined}
           padded
           className="settings-panel"
           footer="A push for a failed job, a new BoxPilot release, a sign-in from a new address, a watched condition turning bad and clearing, and the weekly report."
         >
           {configured && !editing && current && (
             <>
+              {current.guessable && (
+                <Notice tone="warning" title="Anyone can read these alerts">
+                  This topic is short enough to guess on a public ntfy server, so anyone who subscribes to it gets every push, sign-ins included. Press Change: it fills in a new topic nobody can guess. Then subscribe to that topic in the ntfy app.
+                </Notice>
+              )}
               <KeyValue layout="rows" items={[
                 { id: "kind", label: "Service", value: serviceLabel(current.kind) },
                 { id: "url", label: "Sends to", value: current.url ?? "", mono: true },
@@ -318,7 +323,7 @@ export default function NotificationsPanel({ csrfToken, onChange }: { csrfToken:
               ]} />
               <div className="settings-actions">
                 <Button disabled={busy} onClick={() => void test()}>Send a test</Button>
-                <Button variant="ghost" onClick={() => { setEditing(true); setKind(current.kind ?? "ntfy"); setUrl(current.url ?? ""); setTopic(current.topic || newTopic()); }}>Change</Button>
+                <Button variant="ghost" onClick={() => { setEditing(true); setKind(current.kind ?? "ntfy"); setUrl(current.url ?? ""); setTopic(current.guessable || !current.topic ? newTopic() : current.topic); }}>Change</Button>
               </div>
             </>
           )}

@@ -1,9 +1,10 @@
 import { copyFile, readFile, rm } from "node:fs/promises";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fixedRun } from "../exec.mjs";
 import { envFileValue, webListenFromEnv } from "../env-file.mjs";
-import { buildPlan, isProtected, mergeRuleFamilies, parseUserRules, protectedRules, removalKey, ruleTarget, sourcesFor, sshPortsFromSshdT } from "../firewall-profiles.mjs";
+import { buildPlan, isProtected, lanSourceProblem, lanSubnets, mergeRuleFamilies, parseUserRules, protectedRules, removalKey, ruleTarget, sourcesFor, sshPortsFromSshdT } from "../firewall-profiles.mjs";
 import { tlsPortOf } from "../tls-listener.mjs";
 import { syncDockerRules } from "./firewall-docker.mjs";
 
@@ -24,6 +25,8 @@ export const defaultEnvPath = "/etc/boxpilot/boxpilot.env";
 export const ruleActions = Object.freeze(["allow", "deny", "limit"]);
 export const ruleProtocols = Object.freeze(["tcp", "udp", "any"]);
 export const commentPattern = /^[A-Za-z0-9 ._-]{1,60}$/;
+/** A comment read back from ufw that may be written again: one a person may type, or one BoxPilot writes. */
+const keepableComment = (comment) => commentPattern.test(comment) || /^BoxPilot (?:service|profile): [A-Za-z0-9 ._()/-]{1,80}$/.test(comment);
 
 /** An IPv6 address as a 128-bit number, or null; written without an embedded IPv4 part. */
 function ipv6Number(address) {
@@ -244,6 +247,100 @@ export async function firewallRuleDelete({ action, port, protocol, source = null
   return { deleted: { action, port, protocol, source, ...(source ? { sources: deleted } : {}) }, docker, status };
 }
 
+/** A plain incoming allow for this port and protocol, from anywhere (no source) or from `source` only. */
+function plainAllow(rule, { port, protocol, source }) {
+  return !rule.raw && rule.action === "allow" && rule.port === port && (rule.protocol ?? "any") === protocol
+    && (rule.source ?? null) === source && !rule.destination && !rule.interface && !rule.app && rule.direction !== "out";
+}
+
+/** Which families (v4, v6) hold a plain allow; a merged "both" counts as each. */
+function familiesOf(rules, target) {
+  const families = new Set();
+  for (const rule of rules) {
+    if (!plainAllow(rule, target)) continue;
+    if (rule.family === "both") { families.add("v4"); families.add("v6"); } else families.add(rule.family);
+  }
+  return [...families].sort();
+}
+
+const familyWords = (families) => (families.length === 2 ? "IPv4 and IPv6" : families[0] === "v6" ? "IPv6" : "IPv4");
+
+/**
+ * Swap a port's allow from anywhere for the same allow from this LAN, as one job (M103). 1.254.0's
+ * "Allow <app>" and the profiles' service rules wrote `ufw allow 8096/tcp`, which also admits the
+ * server's global IPv6 address. The order keeps the port open throughout: the LAN rule goes in and
+ * is read back from ufw's own files before the rule from anywhere is deleted (one `ufw delete` removes
+ * both families). If the delete fails, or leaves part of it, whatever went is added back with its
+ * comment, and the message says what is in place now, read back, not what was meant (M73).
+ *
+ * Refused before anything runs: SSH's ports (sshd -T's, not only 22), Tailscale's, BoxPilot's own
+ * web and HTTPS ports, a source that is not a private LAN range, and a port with no allow from anywhere.
+ * @param {{ port?: number, protocol?: string, source?: string }} [parameters]
+ */
+export async function firewallRuleNarrow({ port, protocol, source } = {}, { run = fixedRun, log = null, envPath = defaultEnvPath, dockerSync = syncDockerRules, ufwDirectory: rulesDirectory = ufwDirectory, readRules = (file) => readFile(file, "utf8") } = {}) {
+  const problem = validateRule({ action: "allow", port, protocol, source: typeof source === "string" ? source : null });
+  if (problem) throw new Error(`Invalid rule: ${problem}`);
+  const lanProblem = lanSourceProblem(source);
+  if (lanProblem) throw new Error(`Nothing was changed: the source ${lanProblem}`);
+  const hit = await protectedHit({ port, protocol }, { envPath, run, log });
+  if (hit) throw new Error(`Nothing was changed: port ${port} is ${hit.label}, which BoxPilot keeps open as it is. ${hit.reason}`);
+  const words = ruleSpec({ port, protocol });
+  const anywhere = { port, protocol, source: null };
+  const lan = { port, protocol, source };
+  const read = () => readExistingRules(rulesDirectory, readRules);
+
+  const before = await read();
+  const open = familiesOf(before, anywhere);
+  if (!open.length) throw new Error(`Nothing was changed: there is no allow rule for ${words} from anywhere any more. Refresh the page.`);
+  // The rule's own comment goes with it, BoxPilot's "BoxPilot service: Web (HTTP/HTTPS)" included:
+  // closingRules knows a service rule by it, so a narrowed one without it was never closed again.
+  const comment = before.find((rule) => plainAllow(rule, anywhere) && typeof rule.comment === "string" && keepableComment(rule.comment))?.comment ?? null;
+
+  const addArgs = ["allow", ...ruleTarget(lan), ...(comment ? ["comment", comment] : [])];
+  log?.(`$ ufw ${addArgs.join(" ")}`, "stdout");
+  const added = await Promise.resolve(run(ufw, addArgs, { timeout: 30_000 })).catch((error) => ({ ok: false, stdout: "", stderr: error.message }));
+  if (!added.ok) throw new Error(`Nothing was changed: ufw would not add the rule from ${source} (${tail(added.stderr) || "ufw returned an error"}). The rule from anywhere is still in place.`);
+  if (!familiesOf(await read(), lan).length) {
+    throw new Error(`ufw accepted the rule from ${source}, but it is not in its rule files, so the rule from anywhere was left in place. Port ${words} is still open to anywhere.`);
+  }
+  log?.(`The rule from ${source} is in place; removing the one from anywhere (${familyWords(open)})`, "stdout");
+
+  const deleteArgs = ["--force", "delete", "allow", ...ruleTarget(anywhere)];
+  log?.(`$ ufw ${deleteArgs.join(" ")}`, "stdout");
+  const deleted = await Promise.resolve(run(ufw, deleteArgs, { timeout: 30_000 })).catch((error) => ({ ok: false, stdout: "", stderr: error.message }));
+  const afterDelete = await read();
+  const left = familiesOf(afterDelete, anywhere);
+  if (deleted.ok && !left.length) {
+    const status = await statusLines(run);
+    const docker = await syncIfActive(status, dockerSync, run, log);
+    return { port, protocol, source, comment, removed: open, docker, status };
+  }
+
+  // The delete failed or left part of it: put back what went, then say what is there now.
+  const why = deleted.ok ? `the rule from anywhere was still there afterwards (${familyWords(left)})` : (tail(deleted.stderr) || tail(deleted.stdout) || "ufw returned an error");
+  const gone = open.filter((family) => !left.includes(family));
+  let restored = "";
+  if (gone.length) {
+    const putBackArgs = ["allow", ...ruleTarget(anywhere), ...(comment ? ["comment", comment] : [])];
+    log?.(`$ ufw ${putBackArgs.join(" ")}  # put back the rule from anywhere this job removed`, "stdout");
+    const putBack = await Promise.resolve(run(ufw, putBackArgs, { timeout: 30_000 })).catch((error) => ({ ok: false, stdout: "", stderr: error.message }));
+    if (!putBack.ok) log?.(`The rule from anywhere could not be put back: ${tail(putBack.stderr) || "ufw returned an error"}`, "stderr");
+    const back = familiesOf(await read(), anywhere);
+    const missing = gone.filter((family) => !back.includes(family));
+    restored = missing.length === 0
+      ? ` It had removed the rule from anywhere (${familyWords(gone)}); that was put back, so ${words} is open as it was.`
+      : missing.length === gone.length
+        ? ` It had removed the rule from anywhere (${familyWords(gone)}) and could not put it back, so ${words} is now open to ${source} only${back.length ? ` and, over ${familyWords(back)}, to anywhere` : ""}.`
+        : ` It had removed the rule from anywhere (${familyWords(gone)}); ${familyWords(gone.filter((family) => !missing.includes(family)))} was put back, ${familyWords(missing)} could not be.`;
+  } else {
+    restored = ` The rule from anywhere was not removed, so ${words} is open as it was.`;
+  }
+  const lanKept = familiesOf(afterDelete, lan).length ? ` The rule from ${source} stays in place.` : "";
+  const status = await statusLines(run);
+  await syncIfActive(status, dockerSync, run, log).catch((error) => log?.(`Docker rules not refreshed: ${error.message}`, "stderr"));
+  throw new Error(`Removing the rule for ${words} from anywhere failed: ${why}.${restored}${lanKept}`);
+}
+
 /** A removal in words: `allow 8443/tcp`, `limit 2222/tcp from 192.168.1.0/24`. */
 function ruleWords({ action, port, protocol, source = null }) {
   return `${action} ${ruleSpec({ port, protocol: protocol ?? "any" })}${source ? ` from ${source}` : ""}`;
@@ -302,7 +399,7 @@ const keptThroughReset = new Set(["before.rules", "before6.rules", "after.rules"
  *    error says what was closed, what was put back and what could not be.
  * @param {{ profile?: string, services?: string[], replace?: boolean, sshRateLimit?: boolean, closes?: Array<{ action: string, port: number, protocol: string, source?: string | null }> | null }} [parameters]
  */
-export async function firewallProfileApply({ profile, services = [], replace = false, sshRateLimit = false, closes = null } = {}, { run = fixedRun, log = null, envPath = defaultEnvPath, now = () => new Date(), dockerSync = syncDockerRules, ufwDirectory: rulesDirectory = ufwDirectory, readEnv = undefined, readRules = (file) => readFile(file, "utf8") } = {}) {
+export async function firewallProfileApply({ profile, services = [], replace = false, sshRateLimit = false, closes = null } = {}, { run = fixedRun, log = null, envPath = defaultEnvPath, now = () => new Date(), dockerSync = syncDockerRules, ufwDirectory: rulesDirectory = ufwDirectory, readEnv = undefined, readRules = (file) => readFile(file, "utf8"), getNetworkInterfaces = os.networkInterfaces } = {}) {
   if (!Array.isArray(services) || services.some((id) => typeof id !== "string")) throw new Error("services must be a list of service ids");
   if (typeof replace !== "boolean" || typeof sshRateLimit !== "boolean") throw new Error("replace and sshRateLimit must be true or false");
   if (closes !== null && (!Array.isArray(closes) || closes.some((entry) => !entry || typeof entry !== "object"))) throw new Error("closes must be the list of rules the preview showed closing");
@@ -313,7 +410,10 @@ export async function firewallProfileApply({ profile, services = [], replace = f
   // M90: the rules in place now, read as the page reads them, so the plan closes what the new
   // choice no longer keeps — the same deletions the preview listed from the same files.
   const existing = replace ? [] : await readExistingRules(rulesDirectory, readRules);
-  const plan = buildPlan({ profileId: profile, serviceIds: services, replace, sshRateLimit, ...env, sshPorts, existing });
+  // M103: the chosen services are opened from this LAN, worked out as the Firewall page's route does.
+  let lan = null;
+  try { lan = lanSubnets(getNetworkInterfaces())[0] ?? null; } catch { /* services open from anywhere */ }
+  const plan = buildPlan({ profileId: profile, serviceIds: services, replace, sshRateLimit, ...env, sshPorts, existing, lan });
   const previewed = new Set((closes ?? []).map((entry) => removalKey(entry)));
   const unseen = plan.steps.filter((step) => step.removes && !previewed.has(removalKey(step.removes)));
   if (unseen.length) {

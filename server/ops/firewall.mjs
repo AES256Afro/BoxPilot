@@ -1,7 +1,7 @@
 import { access, readFile } from "node:fs/promises";
 import { defineOperation } from "./registry.mjs";
 import { commentPattern, ruleActions, ruleProtocols, sourceProblem } from "../tasks/firewall.mjs";
-import { mergeRuleFamilies, parseUserRules, profileIds, serviceIds, sshPortsFromSshdT } from "../firewall-profiles.mjs";
+import { lanSourceProblem, mergeRuleFamilies, parseUserRules, profileIds, serviceIds, sshPortsFromSshdT } from "../firewall-profiles.mjs";
 import { hasDockerRules } from "../tasks/firewall-docker.mjs";
 
 const minutes = (value) => value * 60_000;
@@ -88,6 +88,17 @@ export function firewallOperations() {
         source: { type: "string", optional: true, nullable: true, maxLength: 64, validate: sourceProblem },
       } },
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("firewall.rule-delete", { action: parameters.action, port: parameters.port, protocol: parameters.protocol, source: parameters.source ?? null }, { timeoutMs: minutes(1), logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
+      // M103: narrowing only takes access away, so it stays medium; ADR-015 raises what widens it.
+      id: "firewall.rule.narrow", title: "Limit a firewall rule to this LAN", risk: "medium", timeoutMs: minutes(2),
+      description: "Replaces a port's allow rule from anywhere (IPv4 and IPv6) with the same allow from this LAN: adds the LAN rule, checks it is in place, then deletes the one from anywhere, and puts it back if that fails. SSH, Tailscale, and BoxPilot's own ports are left as they are.",
+      parameters: { fields: {
+        port: { type: "number", validate: (value) => (Number.isInteger(value) && value >= 1 && value <= 65535 ? null : "must be a port between 1 and 65535") },
+        protocol: { type: "string", enum: [...ruleProtocols] },
+        source: { type: "string", maxLength: 64, validate: (value) => sourceProblem(value) ?? lanSourceProblem(value) },
+      } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("firewall.rule-narrow", { port: parameters.port, protocol: parameters.protocol, source: parameters.source }, { timeoutMs: minutes(1), logPath: jobLog?.path ?? null }),
     }),
     defineOperation({
       id: "firewall.profile.apply", title: "Apply a firewall profile", risk: "high", timeoutMs: minutes(5),

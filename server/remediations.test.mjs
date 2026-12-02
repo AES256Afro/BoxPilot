@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseUncleanMounts } from "./ops/storage.mjs";
-import { releasesNotChecked } from "./remediations.mjs";
+import { agentsRaisedByOperators, readableNotificationTarget, releasesNotChecked, sharesServingBackups } from "./remediations.mjs";
+import { guessableNtfyTarget } from "./notifications.mjs";
 import { appsWithoutContainer, backupDestinationToMove, backupsDue, bootPartitionUnclean, scheduledBackupApps, containersOnStaleMounts, detectRemediations, fingerprintOf, mountFor, nameLookupsBroken, nothingCanReachYou, splitDataFolders, failedRehearsals, permissionlessMounts, portConflicts, staleMounts, unwritableAppFolders, unwritableShares, vpnLeaks, windowsCannotDiscover, readOnlyRemounts, exfatCheckerMissing, flakyDrives, drivesNeedingCheck, installDriveToolsFix, drivesNotOrderedAroundDocker } from "./remediations.mjs";
 
 /**
@@ -988,5 +989,54 @@ describe("releases nothing checks", () => {
   it("treats a key file that is set but unreadable as a key, not as nothing", () => {
     // git will refuse the update and say so; that is not "nobody is checking".
     expect(releasesNotChecked({ releaseSigner: { available: true, signer: { type: null, fingerprint: null, unreadable: true } } })).toEqual([]);
+  });
+});
+
+// M103: what 1.255.0 refuses to save, but a server upgraded from 1.254.0 already had saved.
+describe("state saved before 1.255.0 that it now refuses", () => {
+  it("names a notification topic anyone can read on a public ntfy, and nothing else", () => {
+    expect(guessableNtfyTarget({ kind: "ntfy", url: "https://ntfy.sh", topic: "boxpilot" })).toBe(true);
+    expect(guessableNtfyTarget({ kind: "ntfy", url: "https://ntfy.example.org", topic: "alerts" })).toBe(true);
+    expect(guessableNtfyTarget({ kind: "ntfy", url: "https://ntfy.sh", topic: "boxpilot-q8Zr0wLk2mVn7xTsa1c" })).toBe(false);
+    for (const url of ["http://192.168.1.20:8093", "http://ntfy.lan", "https://box.tail1234.ts.net", "http://100.101.2.3:8093", "http://localhost:8093"]) {
+      expect(guessableNtfyTarget({ kind: "ntfy", url, topic: "boxpilot" }), url).toBe(false);
+    }
+    expect(guessableNtfyTarget({ kind: "gotify", url: "https://gotify.example.org", topic: null })).toBe(false);
+    // Names that look like private addresses are names on the internet; a mapped private address is private.
+    for (const url of ["https://10.example.com", "https://fd.example.com", "https://192.168.evil.com"]) expect(guessableNtfyTarget({ kind: "ntfy", url, topic: "boxpilot" }), url).toBe(true);
+    expect(guessableNtfyTarget({ kind: "ntfy", url: "http://[::ffff:192.168.1.5]:8093", topic: "boxpilot" })).toBe(false);
+    expect(guessableNtfyTarget({ kind: "ntfy", url: "http://[fd12::5]:8093", topic: "boxpilot" })).toBe(false);
+    const found = readableNotificationTarget({ notifications: { configured: true, guessable: true, url: "https://ntfy.sh" } });
+    expect(found).toEqual([expect.objectContaining({ id: "notifications-topic-public", severity: "warning", view: "settings", fix: null })]);
+    expect(readableNotificationTarget({ notifications: { configured: true, guessable: false } })).toEqual([]);
+    expect(readableNotificationTarget({ notifications: { configured: false, guessable: true } })).toEqual([]);
+    expect(detectRemediations({ notifications: { configured: true, guessable: true, url: "https://ntfy.sh" } }).findings.map((entry) => entry.id)).toContain("notifications-topic-public");
+  });
+
+  it("names a Samba share or NFS export of where the backups are kept, the old place included", () => {
+    const found = sharesServingBackups({
+      sambaShares: [{ name: "media", path: "/mnt/media" }, { name: "backups", path: "/mnt/boxpilot-backup" }, { name: "all", path: "/mnt" }],
+      nfsExports: [{ path: "/mnt/boxpilot/backup/apps" }, { path: "/srv/photos" }],
+    });
+    expect(found.map((entry) => entry.id)).toEqual([
+      "share-serves-backups:samba:/mnt/boxpilot-backup",
+      "share-serves-backups:samba:/mnt",
+      "share-serves-backups:nfs:/mnt/boxpilot/backup/apps",
+    ]);
+    expect(found[0]).toMatchObject({ severity: "critical", view: "storage", title: "Samba share \"backups\" serves the backups" });
+    expect(sharesServingBackups({ sambaShares: [{ name: "media", path: "/mnt/media" }], nfsExports: [] })).toEqual([]);
+    expect(detectRemediations({ nfsExports: [{ path: "/mnt/boxpilot-backup" }] }).counts.critical).toBe(1);
+  });
+
+  it("names each agent an operator pointed at Claude, with the owner's one-step fix", () => {
+    const agentId = "0b3a2f1e-6c4d-4e5f-8a9b-0c1d2e3f4a5b";
+    const found = agentsRaisedByOperators({ raisedAgents: [{ agentId, name: "Logs digest", fields: ["route", "claudeReadsDocuments"], raisedBy: "sam" }] });
+    expect(found).toEqual([expect.objectContaining({
+      id: `agent-raised-by-operator:${agentId}`, severity: "warning",
+      fix: expect.objectContaining({ operationId: "agents.model.lower", parameters: { agentId } }),
+      evidence: ["route set by sam", "claudeReadsDocuments set by sam"],
+    })]);
+    expect(found[0].detail).toContain("sends its work to Claude and lets Claude read your documents");
+    expect(agentsRaisedByOperators({})).toEqual([]);
   });
 });

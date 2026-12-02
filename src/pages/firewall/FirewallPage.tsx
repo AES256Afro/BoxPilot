@@ -102,6 +102,7 @@ const actionStatus = (action?: string): Status => (action === "allow" ? "good" :
 /** What a suggestion's one-click rule change does, for one that names no label: "Remove 53/tcp", "Allow 53/tcp". */
 function operationWords(entry: Advice): string {
   const { action, port, protocol } = (entry.parameters ?? {}) as { action?: string; port?: number; protocol?: string };
+  if (entry.operationId === "firewall.rule.narrow") return "Limit to this LAN";
   if (entry.operationId === "firewall.rule.delete") return port ? `Remove ${spec(port, protocol)}` : "Remove the rule";
   if (entry.operationId === "firewall.rule.add" && action && port) return `${action === "limit" ? "Rate-limit" : `${action[0].toUpperCase()}${action.slice(1)}`} ${spec(port, protocol)}`;
   return "Do it";
@@ -283,6 +284,17 @@ export default function FirewallPage({ csrfToken, role = "owner", now = Date.now
   };
 
   const followAdvice = (entry: Advice) => {
+    if (entry.operationId === "firewall.rule.narrow" && entry.parameters) {
+      const { port = 0, protocol, source = null } = entry.parameters as { port?: number; protocol?: string; source?: string | null };
+      const portSpec = spec(port, protocol);
+      start({
+        operationId: entry.operationId,
+        title: entry.actionLabel ? `${entry.actionLabel}: ${portSpec}` : entry.title,
+        parameters: entry.parameters,
+        preview: <span>Adds an allow for {portSpec} from {fromWords(source, sources)}, checks it is in place, then deletes the rule from anywhere (IPv4 and IPv6). Devices outside this LAN can no longer reach port {portSpec}, unless another rule lets them; if the delete fails, the rule from anywhere is put back. <code>ufw {ufwWords("allow", port, protocol, source)}</code>, then <code>ufw delete {ufwWords("allow", port, protocol, null)}</code></span>,
+      });
+      return;
+    }
     if (entry.operationId && entry.parameters) {
       const parameters = entry.parameters as { action?: string; port?: number; protocol?: string; source?: string | null };
       start({
@@ -328,6 +340,18 @@ export default function FirewallPage({ csrfToken, role = "owner", now = Date.now
     preview: <span>{ruleWords(rule.action, spec(rule.port ?? 0, rule.protocol), { deleting: true, comment: rule.comment, source: rule.source, sources })} <code>ufw delete {ufwWords(rule.action, rule.port ?? 0, rule.protocol ?? "any", rule.source)}</code></span>,
   });
 
+  /**
+   * M103: an allow from anywhere on a port BoxPilot does not keep open. Rules written before M90
+   * look like this and read "anywhere" in plain text beside LAN-only ones; the tag says it in words.
+   */
+  const openToAnywhere = (rule: FirewallRule) => !rule.raw && rule.action === "allow" && !rule.source && !rule.interface && !rule.destination && !rule.app && rule.direction !== "out" && typeof rule.port === "number" && !isProtectedPort(rule.port, rule.protocol);
+  const fromCell = (rule: FirewallRule): ReactNode => {
+    if (rule.raw) return "—";
+    if (rule.source) return <code className="firewall-source" title={fromWords(rule.source, sources)}>{rule.source}{rule.source === sources.lan ? " (this LAN)" : sources.tailnet.includes(rule.source) ? " (tailnet)" : ""}</code>;
+    if (!openToAnywhere(rule)) return <span>anywhere</span>;
+    return <span className="firewall-anywhere">anywhere <Tag tone="warning" title={`Any device that can reach this server${rule.family === "v4" ? "" : ", including over its public IPv6 address if it has one"}.${sources.lan ? " Overview offers to limit it to this LAN." : ""}`}>not LAN-only</Tag></span>;
+  };
+
   /** Why a rule has no Delete, when it has none: kept open by BoxPilot, or not a rule Delete can name. */
   const ruleTag = (rule: FirewallRule): ReactNode => {
     if (!rule.raw && (rule.action === "allow" || rule.action === "limit") && isProtectedPort(rule.port, rule.protocol)) return <Tag title="BoxPilot keeps this open, so it cannot be deleted here">kept open</Tag>;
@@ -365,7 +389,7 @@ export default function FirewallPage({ csrfToken, role = "owner", now = Date.now
     { id: "protocol", header: "Protocol", cell: ({ rule }) => (rule.raw ? "—" : <code>{rule.protocol ?? "any"}</code>) },
     // M90: where a rule lets traffic in from. A LAN-only rule and one open to anywhere looked the
     // same; this is the column that tells them apart, so it stays on a phone.
-    { id: "from", header: "From", sortValue: ({ rule }) => rule.source ?? "", cell: ({ rule }) => (rule.raw ? "—" : rule.source ? <code className="firewall-source" title={fromWords(rule.source, sources)}>{rule.source}{rule.source === sources.lan ? " (this LAN)" : sources.tailnet.includes(rule.source) ? " (tailnet)" : ""}</code> : <span>anywhere</span>) },
+    { id: "from", header: "From", sortValue: ({ rule }) => rule.source ?? "", cell: ({ rule }) => fromCell(rule) },
     { id: "where", header: "Where", hideOnPhone: true, cell: ({ rule }) => (rule.raw ? "—" : <>{rule.interface ? `on ${rule.interface}` : rule.direction === "out" ? "outgoing" : "incoming"}{rule.destination ? <>, to <code>{rule.destination}</code></> : null}{rule.family === "v6" ? " (IPv6)" : ""}</>) },
     { id: "comment", header: "Comment", cell: ({ rule }) => (rule.comment ? <span className="firewall-comment">{rule.comment}</span> : <span className="firewall-quiet">—</span>) },
     {
