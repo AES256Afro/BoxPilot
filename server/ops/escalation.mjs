@@ -69,12 +69,12 @@ const below = (value, floor) => value !== undefined && value !== null && Number(
  *
  * One exception (M90): this runs in the web service, which is not root, and /etc/sudoers is 0440
  * root on Ubuntu. Counting "permission denied" as "an administrator" raised every lock and unlock
- * to high on a real server. There the groups decide: they are how BoxPilot itself grants
- * administration (users.sudo.set). An account named only by a sudoers rule is the one this cannot
- * see, and the root task's own last-administrator guard (tasks/users.mjs) still reads sudoers in full.
- * @param {{ read?: (file: string) => Promise<string>, list?: (dir: string) => Promise<string[]> }} [sources]
+ * to high on a real server. There the root helper's own read (users.inspect, which reads sudoers
+ * and sudoers.d in full) decides, so an admin named only in /etc/sudoers.d is still the owner's
+ * (M94). Without that read, or when it fails, the account counts as an administrator.
+ * @param {{ read?: (file: string) => Promise<string>, list?: (dir: string) => Promise<string[]>, inspect?: () => Promise<any> }} [sources]
  */
-export function adminAccountRisk({ read = (file) => readFile(file, "utf8"), list = (dir) => readdir(dir) } = {}) {
+export function adminAccountRisk({ read = (file) => readFile(file, "utf8"), list = (dir) => readdir(dir), inspect } = {}) {
   return async (parameters) => {
     const username = String(parameters?.username ?? "");
     const [passwd, group] = await Promise.all(["/etc/passwd", "/etc/group"].map((file) => Promise.resolve().then(() => read(file)).catch(() => null)));
@@ -82,7 +82,11 @@ export function adminAccountRisk({ read = (file) => readFile(file, "utf8"), list
     const groups = groupsOf(username, passwd, group);
     if (groups.some((name) => rootEquivalentGroups.includes(name))) return "high";
     const denied = await Promise.resolve().then(() => read("/etc/sudoers")).then(() => false, (error) => error?.code === "EACCES" || error?.code === "EPERM");
-    if (denied) return null;
+    if (denied) {
+      const inspected = inspect ? await Promise.resolve().then(inspect).catch(() => null) : null;
+      const account = Array.isArray(inspected?.users) ? inspected.users.find((user) => user?.name === username) : undefined;
+      return account && account.rootEquivalent === false ? null : "high";
+    }
     const sudoers = await readSudoers({ read, list }).catch(() => null);
     if (!sudoers?.readable || !sudoers.complete) return "high";
     return high(sudoers.rules.some((rule) => sudoRuleNames(rule, { name: username, groups })));

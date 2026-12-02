@@ -655,11 +655,28 @@ export function createJobService(store, helper, {
     return store.getJob(jobId);
   }
 
-  /** Read-only: what approving this job would require for the given session. */
+  /** Read-only: what approving this job would require for the given session, at the tier it was staged at. */
   function describeApproval(jobId, session = null) {
     const job = store.getJob(jobId);
     if (!job) return null;
     return approvalPolicy(job, session);
+  }
+
+  /**
+   * The same, at the tier approving would ask for now (M94). prepareApproval re-checks the tier of a
+   * waiting job (M72); when it rose, this answer used to keep the staged tier, so the approve dialog
+   * hid the password field again and the owner could only withdraw the job and stage it anew.
+   * `stagedTier` says what it was staged at. A risk hook that fails leaves the staged tier.
+   */
+  async function describeApprovalNow(jobId, session = null) {
+    const policy = describeApproval(jobId, session);
+    if (!policy) return null;
+    const job = store.getJob(jobId);
+    const operationId = job?.type?.startsWith("op:") ? job.type.slice(3) : null;
+    const current = operationId && job?.state === "awaiting_approval" ? await effectiveRisk(operationId, job.parameters ?? {}).catch(() => null) : null;
+    const tier = higherTier(policy.tier, current);
+    if (tier === policy.tier) return { ...policy, stagedTier: policy.tier };
+    return { ...policy, ...approvalRequirement({ jobType: job.type, atLeast: tier, mode: policy.mode, elevatedUntil: session?.elevatedUntil ?? null, now: () => new Date(now()) }), stagedTier: policy.tier };
   }
 
   function expireSecretJob(job) {
@@ -688,5 +705,5 @@ export function createJobService(store, helper, {
     return dropped;
   }
 
-  return { pruneStagedSecrets, holdsStagedSecrets, createOperationJob, retryWithMoreTime, approveAndRun, approveAndStart, describeApproval, approvalPolicy, cancelJob, prepareParameters, effectiveRisk, sweepStaleApprovals, dismissFailure, supersededReason, takeOneTime, oneTimeHeld: () => oneTimeResults.size };
+  return { pruneStagedSecrets, holdsStagedSecrets, createOperationJob, retryWithMoreTime, approveAndRun, approveAndStart, describeApproval, describeApprovalNow, approvalPolicy, cancelJob, prepareParameters, effectiveRisk, sweepStaleApprovals, dismissFailure, supersededReason, takeOneTime, oneTimeHeld: () => oneTimeResults.size };
 }

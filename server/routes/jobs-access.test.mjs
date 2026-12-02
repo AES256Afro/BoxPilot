@@ -31,6 +31,7 @@ async function serve({ approveError = null, oneTime = null } = {}) {
     approveAndStart: async (id, ownerId, approval) => { if (approveError) fail(approveError); calls.approved.push({ id, ownerId, password: approval.password, passwordVerified: approval.passwordVerified, confirmText: approval.confirmText }); return { id, state: "running" }; },
     takeOneTime: (id, ownerId) => { calls.oneTime.push([id, ownerId]); return oneTime; },
     describeApproval: (id) => (storedJobs[id] ? { tier: "medium" } : null),
+    describeApprovalNow: async (id) => (storedJobs[id] ? { tier: "medium", stagedTier: "medium" } : null),
     retryWithMoreTime: async (id, ownerId, { role }) => { calls.moreTime.push([id, ownerId, role]); if (!storedJobs[id]) fail("Job not found"); if (role !== "owner" && storedJobs[id].createdBy !== ownerId) fail("Only the owner can retry another account's job"); return { id: "job-2" }; },
     dismissFailure: (id, ownerId, { role }) => { calls.dismissed.push([id, ownerId, role]); return { id }; },
     cancelJob: (id, ownerId, { role }) => { calls.cancelled.push([id, ownerId, role]); if (!storedJobs[id]) fail("Job not found"); return { id, state: "cancelled" }; },

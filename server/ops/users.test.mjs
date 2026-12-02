@@ -57,7 +57,7 @@ describe("user operations", () => {
       "/home/pat/.ssh/authorized_keys": "ssh-ed25519 AAAApat pat\n",
       "/home/sam/.ssh/authorized_keys": "ssh-ed25519 AAAAsam sam\n",
     };
-    const read = async (file) => { if (file in files) return files[file]; throw new Error("ENOENT"); };
+    const read = async (file) => { if (file in files) return files[file]; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
     const run = vi.fn(async (binary) => (binary.endsWith("sshd") ? { ok: true, stdout: "passwordauthentication no\nkbdinteractiveauthentication yes\npermitrootlogin no\n", stderr: "" } : { ok: true, stdout: "ActiveState=active\n", stderr: "" }));
     const report = await operations["users.inspect"].run({}, { run, read, now: 20400 * 86_400_000 });
     expect(report.users.map((user) => [user.name, user.keyCount, user.locked])).toEqual([["root", 1, false], ["alex", 0, false], ["pat", 1, false], ["sam", 1, true]]);
@@ -81,7 +81,7 @@ describe("user operations", () => {
       "/etc/ssh/keys/alex": "ssh-ed25519 AAAAalex alex\n",
       "/home/alex/.ssh/authorized_keys": "ssh-ed25519 AAAAignored alex\n",
     };
-    const read = async (file) => { if (file in files) return files[file]; throw new Error("ENOENT"); };
+    const read = async (file) => { if (file in files) return files[file]; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
     const list = async () => ["alex"];
     const sshdSays = (extra) => vi.fn(async (binary) => (binary.endsWith("sshd") ? { ok: true, stdout: `passwordauthentication yes\nusepam yes\nauthorizedkeysfile /etc/ssh/keys/%u\n${extra}`, stderr: "" } : { ok: true, stdout: "ActiveState=active\n", stderr: "" }));
     const report = await operations["users.inspect"].run({}, { run: sshdSays(""), read, list, now: 20400 * 86_400_000 });

@@ -1,6 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
 import { defineOperation } from "./registry.mjs";
-import { accessFacts, githubUserPattern, keyAdmins, keyOnlyRefusal, parseEffectiveSshd, usernamePattern } from "../tasks/users.mjs";
+import { accessFacts, githubUserPattern, keyAdmins, keyOnlyRefusal, matchedByAddress, parseEffectiveSshd, sshdForEach, usernamePattern } from "../tasks/users.mjs";
 
 const systemctl = process.env.BOXPILOT_SYSTEMCTL_BINARY ?? "/usr/bin/systemctl";
 const minutes = (value) => value * 60_000;
@@ -51,6 +51,10 @@ export function userOperations() {
         const effectiveSshd = effective.ok ? parseEffectiveSshd(effective.stdout) : null;
         // The same facts ssh.password-auth.set and the lock/remove guards read (tasks/users.mjs).
         const facts = await accessFacts({ read, list, today: Math.floor(now / 86_400_000), sshd: effectiveSshd });
+        // As the key-only switch reads it (M94): each account through its Match blocks, and blocks on the address refused.
+        const sshdFor = effectiveSshd ? await sshdForEach(run, facts.accounts.map((account) => account.name)) : null;
+        const byAddress = await matchedByAddress({ read, list });
+        if (byAddress.unreadable.length > 0) facts.unreadable.push(...byAddress.unreadable);
         const byName = new Map(facts.accounts.map((account) => [account.name, account]));
         const users = parseUsers(passwd, group);
         for (const user of users) {
@@ -67,9 +71,11 @@ export function userOperations() {
           sshd,
           sshActive: /ActiveState=active/.test(service.stdout ?? ""),
           // Who could still sign in with a key and use sudo, were passwords off (the guard ssh.password-auth.set applies).
-          keyAdmins: effectiveSshd ? keyAdmins({ accounts: facts.accounts, sshd: effectiveSshd }) : [],
+          keyAdmins: effectiveSshd && sshdFor ? keyAdmins({ accounts: facts.accounts, sshd: effectiveSshd, sshdFor }) : [],
           // Why turning passwords off would be refused, in the owner's words; null when it would go ahead.
-          keyOnlyProblem: effectiveSshd ? keyOnlyRefusal({ ...facts, sshd: effectiveSshd }) : "The effective SSH configuration could not be read.",
+          keyOnlyProblem: !effectiveSshd ? "The effective SSH configuration could not be read."
+            : sshdFor || facts.unreadable.length > 0 || byAddress.blocks.length > 0 ? keyOnlyRefusal({ ...facts, sshd: effectiveSshd, sshdFor, byAddress })
+            : "The SSH configuration could not be read as sshd applies it to each account.",
         };
       },
     }),
