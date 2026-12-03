@@ -38,7 +38,7 @@ describe("pausing or turning Agents off stops a run already going (B1-4)", () =>
     const claim = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
     h.service.pauseAgent(h.caller("owner"), agent.id);
     expect(h.service.runnerHeartbeat(claim.run.id, claim.lease)).toEqual({ continue: false, reason: "paused", stopModel: false });
-    expect(h.store.getRun(claim.run.id)).toMatchObject({ state: "cancelled", reason: "IT Support helper was paused while it ran" });
+    expect(h.store.getRun(claim.run.id)).toMatchObject({ state: "cancelled", reason: "Tech Support was paused while it ran" });
   });
 
   it("and when Agents are turned off", async () => {

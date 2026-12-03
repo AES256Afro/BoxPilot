@@ -389,6 +389,8 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   };
 
   function enqueueRun({ agentId, version, kind, trigger = {}, question = null, requestedBy = null, readRole, readAs = null, state = "queued", reason = null, evalInfo = null, parentRunId = null, rootRunId = null, depth = 0, threadId = null }) {
+    // An agent whose notes are for everyone reads, for anyone, only what a viewer may (spec.mjs).
+    if (getAgent(agentId, { includeDeleted: true })?.spec?.memory?.forEveryone) readRole = "viewer";
     const id = randomUUID();
     const at = iso();
     prepare(`INSERT INTO agent_runs (id, agent_id, version, kind, trigger_json, question, requested_by, read_role, read_as, state, reason, queued_at, finished_at, eval_json, parent_run_id, root_run_id, depth, thread_id)
@@ -530,7 +532,9 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   }
 
   const listSteps = (runId) => prepare("SELECT * FROM agent_run_steps WHERE run_id = ? ORDER BY seq").all(runId).map(stepOf);
-  const countSteps = (runId, kind) => Number(prepare("SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND kind = ?").get(runId, kind).count);
+  const countSteps = (runId, kind, state = null) => Number((state === null
+    ? prepare("SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND kind = ?").get(runId, kind)
+    : prepare("SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND kind = ? AND state = ?").get(runId, kind, state)).count);
 
   // ---- plans (M45.6) ----
 
@@ -670,6 +674,9 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
       }
       const lowersWord = newTitle && Boolean(source.wordsBy?.role) && !roleAtLeast(person?.role ?? "viewer", source.wordsBy.role);
       if (person && (newWords || (trusted && outranks(source.wordsBy)) || lowersWord)) next = { ...next, wordsBy: person };
+      // A run's own `wordsBy` says whom it learned for; `editedBy` says a person rewrote it, and
+      // the agent's next run leaves it as they wrote it (M115).
+      if (person && newWords) next = { ...next, editedBy: { ...person, at: iso() } };
       const cleared = next === source ? current.source_json : json(next);
       prepare("UPDATE agent_notes SET title = ?, body = ?, fresh_until = ?, pinned = ?, shared = ?, source_json = ?, updated_at = ? WHERE id = ?")
         .run(title ?? current.title, body ?? current.body, freshUntil === undefined ? current.fresh_until : freshUntil, pinned === undefined ? current.pinned : pinned ? 1 : 0, shared === undefined ? current.shared : shared ? 1 : 0, cleared, iso(), noteId);

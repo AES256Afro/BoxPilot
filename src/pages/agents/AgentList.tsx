@@ -1,18 +1,20 @@
 import { useState } from "react";
 import { relativeTime } from "../../home/format";
 import type { PendingOperation } from "../../shell/ApproveDialog";
-import { Button, EmptyState, Notice, Panel, Sheet, StatusChip, Table, Tag, type TableColumn } from "../../ui";
-import type { AgentSummary, Glance, Overview, Proposal } from "./api";
+import { Button, EmptyState, Field, Notice, Panel, Sheet, StatusChip, Table, Tag, Textarea, type TableColumn } from "../../ui";
+import { agentsApi, type AgentSummary, type Glance, type Overview, type Proposal } from "./api";
 import type { RunnerWait } from "./setup";
-import { agentState, duration, runState, triggerWords } from "./format";
+import { agentState, duration, errorText, runState, triggerWords } from "./format";
 import { CardGroup, groupCards } from "./CardGroup";
 import { ProposalCard } from "./ProposalCard";
 import { AnswerText } from "./Trace";
+import { PausedNotice, isHeld } from "./Paused";
 
 /*
  * The Agents tab (M37): every agent with what it is doing, how it starts, how its last run went and
  * how much of today's budget it has used; two actions a row, Ask and Pause (which asks for how long;
- * Resume once it is paused), its name opening Build; and the cards agents left,
+ * Resume once it is paused), its name opening Build. Ask opens a question box for that agent on this
+ * tab (2026-12-03): the question starts the run and the Ask tab opens on it, following it live; and the cards agents left,
  * each step staged at its own tier by a person. The latest digest leads when there is one, and the
  * cards lead the table while any wait (M48.7): they are what a person comes here to act on.
  */
@@ -24,7 +26,7 @@ export interface AgentListProps {
   csrfToken: string;
   role: string;
   now: number;
-  onOpen: (agentId: string, tab: "build" | "test" | "evaluation", runId?: string) => void;
+  onOpen: (agentId: string, tab: "build" | "test" | "evaluation", runId?: string, question?: string) => void;
   onNew: () => void;
   onPause: (agent: AgentSummary, until: string | null) => void;
   onResume: (agent: AgentSummary) => void;
@@ -47,6 +49,8 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
   // The agent whose Pause was pressed: its sheet asks for how long.
   const [pausing, setPausing] = useState<AgentSummary | null>(null);
   const pause = (until: string | null) => { if (pausing) onPause(pausing, until); setPausing(null); };
+  // The agent whose Ask was pressed: its sheet takes the question.
+  const [asking, setAsking] = useState<AgentSummary | null>(null);
 
   const columns: Array<TableColumn<AgentSummary>> = [
     {
@@ -88,7 +92,7 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
     {
       id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "Actions", className: "agents-actions-cell", cell: (agent) => (
         <span className="agents-actions">
-          {(agent.canAsk || agent.canEdit) && <Button variant="ghost" onClick={() => onOpen(agent.id, "test")} aria-label={`Ask ${agent.name}`}>Ask</Button>}
+          {(agent.canAsk || agent.canEdit) && <Button variant="ghost" onClick={() => setAsking(agent)} aria-haspopup="dialog" aria-label={`Ask ${agent.name}`}>Ask</Button>}
           {can.pause && (agent.paused
             ? <Button onClick={() => onResume(agent)} aria-label={`Resume ${agent.name}`}>Resume</Button>
             : <Button onClick={() => setPausing(agent)} aria-haspopup="dialog" aria-label={`Pause ${agent.name}`}>Pause</Button>)}
@@ -164,12 +168,17 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
           rowKey={(agent) => agent.id}
           rowStatus={(agent) => (agent.lastRun && ["failed", "timeout", "killed"].includes(agent.lastRun.state) ? "danger" : undefined)}
           empty={<EmptyState title="No agents yet" action={can.create ? <Button variant="primary" onClick={onNew}>Start from a template</Button> : undefined}>
-            {can.create ? "Start from the Server Keeper, the Pi-hole Watcher, the Backup Auditor or the IT Support helper, or from a blank page." : "None take your questions yet."}
+            {can.create ? "Start from the Server Keeper, Tech Support, the Documentation Writer or one of the watchers, or from a blank page." : "None take your questions yet."}
           </EmptyState>}
         />
       </Panel>
 
       {open.length === 0 && cardsPanel}
+
+      {asking && <AskSheet agent={agents.find((agent) => agent.id === asking.id) ?? asking} module={module} staff={staff} owner={role === "owner"} canPause={can.pause} csrfToken={csrfToken} onClose={() => setAsking(null)}
+        onResume={() => onResume(agents.find((agent) => agent.id === asking.id) ?? asking)}
+        onConsole={(question) => { const id = asking.id; setAsking(null); onOpen(id, "test", undefined, question); }}
+        onStarted={(runId) => { const id = asking.id; setAsking(null); onOpen(id, "test", runId); }} />}
 
       {pausing && (
         <Sheet side="center" size="sm" kicker="Agents" title={`Pause ${pausing.name}`} onClose={() => setPausing(null)}
@@ -178,5 +187,47 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
         </Sheet>
       )}
     </div>
+  );
+}
+
+// The send key named as this keyboard has it, and not at all on a touch screen, which has neither.
+const onMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const coarsePointer = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && Boolean(window.matchMedia("(pointer: coarse)")?.matches);
+
+/**
+ * One question to one agent, from its row. An agent that takes questions is asked; one that does
+ * not (its owner or an operator may still try it) runs its routine with the question as the request,
+ * as the console's Run once does. Ctrl+Enter or Cmd+Enter sends, as Enter makes a new line.
+ */
+function AskSheet({ agent, module, staff, owner, canPause, csrfToken, onClose, onResume, onConsole, onStarted }: { agent: AgentSummary; module: Overview["module"]; staff: boolean; owner: boolean; canPause: boolean; csrfToken: string; onClose: () => void; onResume: () => void; onConsole: (question: string) => void; onStarted: (runId: string) => void }) {
+  // A paused agent, or all of them, is said here with the resume, as the console says it (M48.7).
+  const disabled = isHeld(module, agent);
+  const tabName = staff ? "Test" : "Ask";
+  const [question, setQuestion] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const text = question.trim();
+  const send = async () => {
+    if (!text || busy || disabled) return;
+    setBusy(true);
+    try {
+      const started = agent.canAsk ? await agentsApi.ask(csrfToken, agent.id, text) : await agentsApi.test(csrfToken, agent.id, text);
+      onStarted(started.id);
+    } catch (requestError) {
+      setError(errorText(requestError, "The question could not be sent"));
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet side="center" size="sm" kicker="Ask" title={agent.name} onClose={onClose} onSubmit={() => void send()}
+      footer={<><Button variant="ghost" onClick={() => onConsole(question)}>Open the {tabName} tab</Button><Button type="submit" variant="primary" disabled={!text || busy || disabled}>{busy ? "Sending…" : "Ask"}</Button></>}>
+      {agent.purpose && <p className="agents-quiet">{agent.purpose}</p>}
+      {disabled && <PausedNotice module={module} agent={agent} what="a question" canPause={canPause} owner={owner} onResumeAgent={onResume} />}
+      {error && <Notice tone="danger" live>{error}</Notice>}
+      <Field label="Question" hint={`${coarsePointer() ? "" : `${onMac() ? "Cmd" : "Ctrl"}+Enter sends. `}The answer opens on the ${tabName} tab as it is written.`}>
+        <Textarea rows={4} maxLength={2000} value={question} onValueChange={(next) => { setQuestion(next); setError(null); }}
+          onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); } }} />
+      </Field>
+    </Sheet>
   );
 }

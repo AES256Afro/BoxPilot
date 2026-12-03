@@ -53,6 +53,18 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     return { ...tool, brief: `${tool.brief} Yours: ${named}.`, params: { ...tool.params, operationId: { ...tool.params.operationId, enum: list.map((entry) => entry.operationId) } } };
   }
 
+  /**
+   * plan.propose as this agent's runs see it (2026-12-03): each operation on its list with the
+   * parameters it takes, so a small model need not guess them. It was told only "as docs.search
+   * shows", which four templates do not have, and two wrong guesses ended its proposing.
+   */
+  function proposeTool(tool, spec) {
+    const allowed = spec?.allow?.operations;
+    if (!Array.isArray(allowed) || !allowed.length) return tool;
+    const signatures = allowed.map((operationId) => registry.get(operationId)).filter(Boolean).map(operationSignature);
+    return signatures.length ? { ...tool, brief: `${tool.brief} Yours, with their parameters: ${signatures.join("; ")}.` } : tool;
+  }
+
   const approvalModeNow = () => normalizeApprovalMode(state.getSetting?.("approvalMode", null) ?? process.env.BOXPILOT_APPROVAL_MODE ?? "tiered");
 
   /**
@@ -361,5 +373,14 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     };
   }
 
-  return { mayAct, actable, actTool, holdFromActing, actFor, jobOutcome, actsSettled, dropUnapprovedActs, planFor, finishPlan, advancePlan, planRunEnded, planOutputs, cancelPlan, presentPlan };
+  return { mayAct, actable, actTool, proposeTool, holdFromActing, actFor, jobOutcome, actsSettled, dropUnapprovedActs, planFor, finishPlan, advancePlan, planRunEnded, planOutputs, cancelPlan, presentPlan };
+}
+
+/** An operation as a line a model can copy: `app.action(id: string, action: start|stop|restart)`, `?` for optional. */
+function operationSignature(operation) {
+  const fields = Object.entries(operation?.parameters?.fields ?? {}).map(([name, field]) => {
+    const type = Array.isArray(field.enum) && field.enum.length ? field.enum.join("|") : field.type ?? "string";
+    return `${name}${field.optional ? "?" : ""}: ${type}${field.nullable ? " or null" : ""}`;
+  });
+  return `${operation.id}(${fields.join(", ")})`;
 }

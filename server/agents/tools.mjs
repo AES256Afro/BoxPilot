@@ -19,7 +19,7 @@ import { exactTools } from "./deterministic.mjs";
 import { describePihole } from "./pihole.mjs";
 import { describeTheyspy } from "./theyspy.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
-import { describeApps, describeCoverage, describeFirewall, describePlaces, describeProtection, describeReclaimable, describeRepair, describeServer, describeStorage, describeTunnel, describeUpdates, describeUsage, describeUsers, locate } from "./tool-text.mjs";
+import { describeApps, describeCoverage, describeFirewall, describeForecast, describePlaces, describeProtection, describeReclaimable, describeRepair, describeServer, describeStorage, describeTunnel, describeUpdates, describeUsage, describeUsers, locate } from "./tool-text.mjs";
 
 /** Whether an agent's allowlist lets it look at this app (spec.allow.apps: "*" or ids). */
 export const appAllowed = (spec, appId) => !spec?.allow || spec.allow.apps === "*" || spec.allow.apps.includes(String(appId ?? "").replace(/^bp-/, ""));
@@ -63,7 +63,7 @@ export function sinceWithinWeek(since) {
   return minutes >= 1 && minutes <= 7 * 1440;
 }
 
-export function createToolRunner({ state, store, registry, helper = null, inventory = null, knowledge = null, secretEnvNamesFor = null, now = () => new Date(), helperTimeoutMs = 30_000, webSearch = () => ({ enabled: false, endpoint: null }), fetcher = fetch, repairScan = null, appGlances = null }) {
+export function createToolRunner({ state, store, registry, helper = null, inventory = null, knowledge = null, catalog = null, secretEnvNamesFor = null, now = () => new Date(), helperTimeoutMs = 30_000, webSearch = () => ({ enabled: false, endpoint: null }), fetcher = fetch, repairScan = null, appGlances = null, runbookSection = null }) {
   let appsRead = null;
   /** app.inspect, shared for fifteen seconds: a run asks several tools that all start from it. */
   function readApps() {
@@ -96,14 +96,29 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       return describeServer(snapshot);
     },
 
-    async "apps.list"(_input, context) {
-      const [apps, snapshot] = await Promise.all([readApps().catch(() => null), inventory?.inspect().catch(() => null)]);
+    async "apps.list"({ about = false } = {}, context) {
+      // Each app's one line from its catalog manifest (audit 2026-12-03 B2.3): "what is it for" was a
+      // docs.search per app, 430 to 850 tokens each, with operations ahead of the app's own line.
+      const [apps, snapshot, manifests] = await Promise.all([readApps().catch(() => null), inventory?.inspect().catch(() => null), about && catalog ? catalog.all().then((read) => read.manifests).catch(() => []) : []]);
       const applications = Array.isArray(apps?.applications) ? apps.applications.filter((app) => appAllowed(context?.spec, app?.id)) : null;
       const others = (snapshot?.docker?.containers ?? []).filter((container) => !container.app && !String(container.name ?? "").startsWith("bp-"));
       // The apps the owner stopped from BoxPilot (M44): stopped on purpose, not a fault to report.
       let stops = {};
       try { stops = state.getSetting?.("appStops", {}) ?? {}; } catch { stops = {}; }
-      return describeApps(applications, others, { stops });
+      const descriptions = Object.fromEntries((manifests ?? []).filter((manifest) => typeof manifest?.description === "string").map((manifest) => [manifest.id, manifest.description]));
+      return describeApps(applications, others, { stops, descriptions });
+    },
+
+    async "runbook.section"({ section }) {
+      if (!runbookSection) throw new ToolError("The runbook is not available");
+      const text = await runbookSection(section);
+      if (text === null) throw new ToolError(`There is no runbook section "${section}"`);
+      return text;
+    },
+
+    "storage.forecast"(_input, context) {
+      const setting = (name) => { try { return state.getSetting?.(name, {}) ?? {}; } catch { return {}; } };
+      return describeForecast({ disks: setting("diskUsageHistory"), apps: setting("appDataUsageHistory"), now: now(), appSizes: roleAtLeast(context?.readRole, "operator") });
     },
 
     async "services.status"({ unit = null }, context) {
@@ -197,6 +212,20 @@ export function createToolRunner({ state, store, registry, helper = null, invent
           const chunks = documents.map((document) => ({ title: `Owner's document: ${document.title}`, text: document.text.slice(0, 4_000), weight: 1.2 }));
           for (const [index, score] of createBm25(chunks).search(tokenize(query))) hits.push({ score, title: chunks[index].title, text: chunks[index].text });
         }
+      }
+      // The pages for-everyone agents keep (M115, audit A3.2): the House Guide keeps no memory, and the
+      // Documentation Writer's network page was the answer it could not see. Every page here is one
+      // a viewer's run wrote, so any run may read it; one kept after something that looked like an
+      // instruction waits for the owner, as on the Server docs tab. The asking agent's own pages
+      // already come with its request.
+      if (sources.notes) {
+        const pages = (store.listAgents?.() ?? []).filter((agent) => agent.spec?.memory?.forEveryone && agent.id !== context.run?.agentId).flatMap((agent) => store.listNotes(agent.id, { limit: 200 })
+          .filter((note) => note.readRole === "viewer" && !note.source?.injection)
+          .map((note) => {
+            const stale = note.freshUntil && Date.parse(note.freshUntil) < now().getTime();
+            return { title: `${agent.name}'s page: ${note.title} (written ${note.updatedAt.slice(0, 10)}${stale ? ", may be out of date" : ""})`, text: `${note.title}\n${note.body}` };
+          }));
+        if (pages.length) for (const [index, score] of createBm25(pages).search(tokenize(query))) hits.push({ score, title: pages[index].title, text: pages[index].text });
       }
       if (!hits.length) return `Nothing in the documents matched "${clip(query, 80)}".`;
       return hits.sort((a, b) => b.score - a.score).slice(0, limit).map((hit) => `## ${hit.title}\n${clip(hit.text, 900)}`).join("\n\n");

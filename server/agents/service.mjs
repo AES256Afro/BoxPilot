@@ -22,11 +22,12 @@ import { validatePlan } from "../assistant/plan.mjs";
 import { finalRedaction } from "../assistant/prompt.mjs";
 import { boxAttribute, boxLine, checkCitations, detectInjection, isLocalAddress, isLoopbackAddress, normalizeEndpoint, readStructuredAnswer, sanitizeUntrusted, stripWrapperBlocks, verifyAnswer, wrapNote, wrapToolOutput } from "../../packages/harness/src/index.mjs";
 import { createRedactor, loadRedactionPolicy } from "../redaction.mjs";
+import { layoutOperations } from "../runbook.mjs";
 import { budgetState, createRateLimit, defaultQuietHours, inQuietHours, nextQuietStart, nextScheduledRun, normalizeQuietHours, startOfLocalDay, tomorrowMorning } from "./budget.mjs";
 import { coreLimits, defaultCores, effectiveCores, physicalCores, runnerCaps, runnerUnit, threadsFor } from "./caps.mjs";
 import { createAgentChat } from "./chat.mjs";
 import { connectors, readFolderSetting, scanFolder } from "./connectors.mjs";
-import { findingReaderKinds, sharingOf } from "./findings.mjs";
+import { findingReaderKinds, sharingOf, withoutToolCitations } from "./findings.mjs";
 import { readUnderstanding, understandingSummary } from "./intent.mjs";
 import { decodeVector, episodeOf, foldThread, hybridSearch, memoryTiers, readVector } from "./memory.mjs";
 import { defaultModelId, downloadPreview, findNewerQwen, modelById, modelLibrary, testedUnslothVersion, unslothModelSpec } from "./models.mjs";
@@ -254,12 +255,12 @@ export function normalizeRuntimeSettings(input, current = defaultRuntimeSettings
 
 /**
  * @param {{
- *   state?: any, store?: any, registry?: any, helper?: any, inventory?: any, knowledge?: any,
+ *   state?: any, store?: any, registry?: any, helper?: any, inventory?: any, knowledge?: any, appCatalog?: any,
  *   secretEnvNamesFor?: ((appId: string) => Promise<string[]> | string[]) | null, healthAlerts?: any, redactor?: any, loadRedaction?: typeof loadRedactionPolicy,
  *   tokenPath?: string | null, fetchJson?: any, now?: () => Date, limits?: Partial<typeof serviceLimits>, hostLoad?: () => number,
  *   fetcher?: typeof fetch | null, productVersion?: string | null, chatOptions?: object | null, processors?: number,
  *   physicalCoreCount?: number | null, folderScan?: typeof scanFolder, cloud?: any, houseNamesFor?: typeof houseNames,
- *   jobs?: any, repairScan?: any, appGlances?: any,
+ *   jobs?: any, repairScan?: any, appGlances?: any, runbookSection?: ((sectionId: string) => Promise<string | null>) | null,
  * }} [options]
  */
 export function createAgentService({
@@ -269,6 +270,10 @@ export function createAgentService({
   helper = null,
   inventory = null,
   knowledge = null,
+  // The app catalog's manifests, for apps.list's one line an app; `catalog()` below is the agents' own.
+  appCatalog = null,
+  // The runbook, a section at a time as a viewer may read it (runbook-service.mjs viewerSection).
+  runbookSection = null,
   secretEnvNamesFor = null,
   healthAlerts = null,
   redactor = null,
@@ -300,7 +305,7 @@ export function createAgentService({
   appGlances = null,
 } = {}) {
   const limits = { ...serviceLimits, ...overrides };
-  const tools = createToolRunner({ state, store, registry, helper, inventory, knowledge, secretEnvNamesFor, now, webSearch: () => moduleSettings().webSearch, ...(fetcher ? { fetcher } : {}), repairScan, appGlances });
+  const tools = createToolRunner({ state, store, registry, helper, inventory, knowledge, catalog: appCatalog, secretEnvNamesFor, now, webSearch: () => moduleSettings().webSearch, ...(fetcher ? { fetcher } : {}), repairScan, appGlances, runbookSection });
   const audit = (type, entry) => { try { state.recordAudit?.(type, entry); } catch { /* the audit never stops a run */ } };
   const askLimit = createRateLimit({ capacity: limits.asksPerHour, refillPerSecond: limits.asksPerHour / 3600, now: () => now().getTime() });
   let redactorReady = redactor ? Promise.resolve(redactor) : null;
@@ -350,6 +355,12 @@ export function createAgentService({
 
   // ---- who may do what ----
 
+  // What a past run was about, from its own first words, where every one was "A run on <date>"
+  // beside the same date again (Stage 3 R2.1).
+  const episodeTitle = (text) => {
+    const first = String(text ?? "").replace(/\s+/g, " ").trim().match(/^(Asked "[^"]{0,90}"?|[^.?!]{0,90})/)?.[0] ?? "";
+    return first.length > 3 ? (first.length >= 90 ? `${first.trimEnd()}…` : first) : "A past run";
+  };
   const personOf = (caller) => {
     if (!caller?.id) refuse(401, "Sign in first", "unauthorized");
     return { id: caller.id, role: ["owner", "operator", "viewer"].includes(caller.role) ? caller.role : "viewer" };
@@ -569,7 +580,9 @@ export function createAgentService({
     if (budget.refusal) refuse(429, `${agent.name} cannot run again today: ${budget.refusal.toLowerCase()}.`, "agent_budget");
     if (queued >= limits.queueMax) refuse(503, "Agents have too much waiting right now. Try again in a few minutes.", "agents_backlog");
     if (!askLimit.take(person.id)) refuse(429, `You have asked ${limits.asksPerHour} times in the last hour. Wait a little.`, "agent_rate_limited");
-    const run = store.enqueueRun({ agentId: agent.id, version: agent.version, kind, question, trigger, requestedBy: person.id, readRole: person.role, readAs: person.id });
+    // The asker's role, kept apart from readRole, which "notes for everyone" lowers to a viewer's:
+    // Tech Support says who can make a change, and could not tell a viewer from the owner (Stage 3 U2.1).
+    const run = store.enqueueRun({ agentId: agent.id, version: agent.version, kind, question, trigger: { ...trigger, askerRole: person.role }, requestedBy: person.id, readRole: person.role, readAs: person.id });
     wake();
     return presentRun(person, run, { steps: [] });
   }
@@ -826,6 +839,12 @@ export function createAgentService({
    * The facts are notes, read only while the notes switch, the agent's and the owner's, is on
    * (2026-10 sweep 2: memory search and recall read them regardless).
    */
+  /** Whether an episode's run was asked by a person other than the one `run` answers. */
+  function askedBySomeoneElse(episode, run) {
+    const asker = episode.runId ? store.getRun(episode.runId)?.requestedBy ?? null : null;
+    return asker !== null && asker !== (run.requestedBy ?? null);
+  }
+
   function memoryItems(agent, spec, readRole, run = null) {
     const items = [];
     const agents = new Map(store.listAgents().map((entry) => [entry.id, entry]));
@@ -846,7 +865,11 @@ export function createAgentService({
       // An episode a run reading less kept is its person's words to this one (sweep 5: an operator's
       // question to the owner's Server Keeper reached the owner's runs unflagged).
       for (const episode of store.listEpisodes(agent.id, { limit: 100 })) {
-        if (roleAtLeast(readRole, episode.readRole)) items.push({ key: `episode:${episode.id}`, tier: "episode", title: `A run on ${episode.createdAt.slice(0, 10)}`, text: episode.text, from: agent.name, at: episode.createdAt, freshUntil: null, weight: 0.8, runId: episode.runId, own: true, held: learnedBelow(episode, readRole) });
+        // A past run someone asked holds their question and what was found for them: below the owner,
+        // it is that person's alone (2026-12-03: Tech Support, asked by every viewer, recalled one
+        // viewer's question and jobs into another's run, since the role alone matched).
+        if (readRole !== "owner" && run && askedBySomeoneElse(episode, run)) continue;
+        if (roleAtLeast(readRole, episode.readRole)) items.push({ key: `episode:${episode.id}`, tier: "episode", title: episodeTitle(episode.text), text: episode.text, from: agent.name, at: episode.createdAt, freshUntil: null, weight: 0.8, runId: episode.runId, own: true, held: learnedBelow(episode, readRole) });
       }
     }
     if (sources.documents) {
@@ -1108,7 +1131,7 @@ export function createAgentService({
     // first, always; then the ones that bear on the request, ranked as recall ranks; then the
     // latest. A learning run reads every note: it is there to replace the ones no longer true.
     const fits = roomFor(taskRoomChars(runtimeSettings().contextTokens));
-    const noteText = new Map(latestNotes.map((note) => [note.id, wrapNote({ ...note, stale: stale(note) }, { redact })]));
+    const noteText = new Map(latestNotes.map((note) => [note.id, wrapNote({ ...note, stale: stale(note), editedBy: note.source?.editedBy?.role ?? null }, { redact })]));
     // The request is what someone or something asked in its own words: a question, a hand-off's
     // task, an event's title. "Its schedule" and "A webhook" are BoxPilot's names for how the run
     // began, and the agent's job is the same at every run: ranked by those, the same old notes
@@ -1245,7 +1268,7 @@ export function createAgentService({
       findingsByMeaning: usesFindings && findingReaderKinds.includes(run.kind) && findings.length < limits.findingsInPrompt && !leftOut.findings,
       // A follow-up's specialists' answers, T1, T2 ...: tool output already, before any it reads (sweep 3).
       handoffs,
-      tools: offered.map((tool) => ({ id: tool.id, ...toModelTool(["operations.run", "operations.plan"].includes(tool.id) ? actTool(tool, spec) : tool) })),
+      tools: offered.map((tool) => ({ id: tool.id, ...toModelTool(["operations.run", "operations.plan"].includes(tool.id) ? actTool(tool, spec) : tool.id === "plan.propose" ? proposeTool(tool, spec) : tool) })),
       // Intent, then plan, then act: the runner asks for the structured understanding first, shown a
       // few of the agent's examples (M46), which it picks from these where the model is.
       // M48.2: the planner's own request - the question or the trigger, the findings' titles, the conversation in a line - in place of the whole task message.
@@ -1617,7 +1640,7 @@ export function createAgentService({
       // Held to the task's words and the finding's, as offered findings are (sweep 3).
       const flagged = sanitizedTask.flags.injection || findingReadsLikeInstruction(finding, run);
       return answer("handoff", {
-        text: `${target.name} was asked: ${cleanTask}\nIt was not run again: its finding from ${age} answers this.\n${target.name} found (${finding.title}):\n${finding.body}`,
+        text: `${target.name} was asked: ${cleanTask}\nIt was not run again: its finding from ${age} answers this.\n${finding.source?.kind === "routine" ? `${target.name}'s last routine run` : target.name} found:\n${finding.body}`,
         input: { agent: target.name, task: cleanTask, finding: finding.id, findingAt: finding.updatedAt },
         flags: { reused: true, finding: finding.id, from: target.id, age, ...(flagged ? { injection: true } : {}) }, words: false, hop: 0,
       });
@@ -1640,9 +1663,15 @@ export function createAgentService({
 
   function writeNoteFor(run, spec, { title, body, freshDays }, answer) {
     if (!spec.memory?.enabled || !spec.outputs?.notes) return answer("note", { state: "refused", text: "This agent keeps no notes.", flags: { refused: true } });
-    if (store.countSteps(run.id, "note") >= limits.noteWritesPerRun) return answer("note", { state: "refused", text: `A run writes at most ${limits.noteWritesPerRun} notes.`, flags: { refused: true } });
+    // An evaluation question checks what the agent knows; what it writes would replace a real note
+    // (2026-12-03: a nightly question rewrote the Documentation Writer's shared page).
+    if (run.kind === "eval") return answer("note", { state: "refused", text: "Not kept: this run is an evaluation question. Answer it.", flags: { refused: true } });
+    // Only kept notes count: a refused write (a bad title, a page another role owns) used to spend the cap.
+    if (store.countSteps(run.id, "note", "done") >= limits.noteWritesPerRun) return answer("note", { state: "refused", text: `A run writes at most ${limits.noteWritesPerRun} notes.`, flags: { refused: true } });
     const cleanTitle = sanitizeUntrusted(title, { maxChars: 120, redact }).text.replace(/\n/g, " ");
-    const cleanBody = sanitizeUntrusted(body, { maxChars: 2_000, redact });
+    // [T2] names this run's second tool output: to the run or person reading the note later it is
+    // nothing, or worse, their own T2 (Stage 3 A3.1). The note's source keeps which tools it came from.
+    const cleanBody = sanitizeUntrusted(withoutToolCitations(body), { maxChars: 2_000, redact });
     const toolsUsed = [...new Set(store.listSteps(run.id).filter((step) => step.kind === "tool" && step.state === "done").map((step) => step.name))];
     const days = freshDays ?? spec.memory.freshDays;
     // Flagged when this run is - at its hop, or without one at how far what flagged it was (runReach)
@@ -1652,6 +1681,9 @@ export function createAgentService({
     // flagged only by remembered notes says which notes its flag came from (`injectionFrom`), so its
     // new notes are not news to the owner told of those (sweep 5: a new note each run, an alert each run).
     const earlier = store.listNotes(run.agentId, { limit: 200 }).find((note) => note.title.toLowerCase() === cleanTitle.toLowerCase() && note.readRole === run.readRole);
+    // The weekly rewrite used to replace a page the owner had corrected (audit 2026-12-03 U1.3).
+    const editor = earlier?.source?.editedBy?.role;
+    if (editor) return answer("note", { state: "refused", text: `Not kept: the ${editor} edited "${earlier.title}" and it stays as they wrote it. Put anything new under another title.`, flags: { refused: true } });
     const writing = store.getRun(run.id);
     const flagged = Boolean(writing?.flags?.injection);
     const earlierHop = noteHopFor(earlier?.source, run.readRole);
@@ -1673,7 +1705,7 @@ export function createAgentService({
     if (!spec.outputs?.proposals) return answer("proposal", { state: "refused", text: "This agent does not propose plans.", flags: { refused: true } });
     if (!["owner", "operator"].includes(run.readRole)) return answer("proposal", { state: "refused", text: "Plans are proposed only for someone who could approve them.", flags: { refused: true } });
     // Said so a small model stops trying (M44): every step spent proposing is one not spent reading.
-    if (store.countSteps(run.id, "proposal") >= limits.proposalsPerRun) return answer("proposal", { state: "refused", text: `A run proposes at most ${limits.proposalsPerRun} plans, and this one has. Propose nothing more: read what your plan still needs, then answer.`, flags: { refused: true } });
+    if (store.countSteps(run.id, "proposal", "done") >= limits.proposalsPerRun) return answer("proposal", { state: "refused", text: `A run proposes at most ${limits.proposalsPerRun} plans, and this one has. Propose nothing more: read what your plan still needs, then answer.`, flags: { refused: true } });
     // The agent's allowlist first: a step for an operation it may not propose never reaches a card.
     const allowed = spec.allow?.operations ?? "*";
     const outside = allowed === "*" ? [] : (Array.isArray(steps) ? steps : []).map((step, index) => ({ index, operationId: step?.operationId ?? null })).filter((entry) => !allowed.includes(entry.operationId));
@@ -2526,6 +2558,29 @@ export function createAgentService({
   }
 
   /**
+   * The pages for-everyone agents keep (M115): their own notes that a viewer's run could have
+   * written, for any signed-in person. A page learned by a run that read something like an
+   * instruction waits for the owner's Trust on the Memory tab before anyone else reads it here.
+   */
+  function docsOf(caller) {
+    personOf(caller);
+    const pages = [];
+    let held = 0;
+    for (const agent of store.listAgents()) {
+      if (!agent.spec?.memory?.forEveryone) continue;
+      for (const note of store.listNotes(agent.id, { limit: 200 })) {
+        if (note.readRole !== "viewer") continue;
+        if (noteHopFor(note.source, "viewer") !== null) { held += 1; continue; }
+        pages.push({
+          id: note.id, agentId: agent.id, agentName: agent.name, title: note.title, body: note.body, updatedAt: note.updatedAt,
+          freshUntil: note.freshUntil, stale: stale(note), tools: Array.isArray(note.source?.tools) ? note.source.tools : [], editedBy: note.source?.editedBy?.role ?? null,
+        });
+      }
+    }
+    return { pages, held };
+  }
+
+  /**
    * The owner's change to a remembered fact: its words, how long it stays fresh, pinned, shared.
    * New words, or `trusted: true`, clear the flag a note carries from a run that read something
    * that looked like an instruction (sweep 3): that is the person who may change the agent saying
@@ -2655,7 +2710,7 @@ export function createAgentService({
   });
 
   // ---- acting under grants (M45.5, ADR-013) and plans (M45.6), acting.mjs ----
-  const { mayAct, actable, actTool, holdFromActing, actFor, jobOutcome, actsSettled, dropUnapprovedActs, planFor, finishPlan, advancePlan, planRunEnded, planOutputs, cancelPlan, presentPlan } = createAgentActing({
+  const { mayAct, actable, actTool, proposeTool, holdFromActing, actFor, jobOutcome, actsSettled, dropUnapprovedActs, planFor, finishPlan, advancePlan, planRunEnded, planOutputs, cancelPlan, presentPlan } = createAgentActing({
     store, state, registry, jobs, now, audit, redact, clip, refuse, wake, personOf, canSeeRun, moduleSettings, modulePaused, agentPaused,
   });
 
@@ -2695,7 +2750,7 @@ export function createAgentService({
     pauseAgent, resumeAgent, pauseModule, resumeModule, killSwitch, saveModule,
     startRun, cancelRun, listRuns, getRun, subscribeRun,
     listNotes, deleteNote, listProposals, decideProposal, getProposal, stageProposalStep, glance, usage,
-    memoryOf, editMemory, forgetMemory, giveFeedback, exportAgent, importAgent,
+    memoryOf, docsOf, editMemory, forgetMemory, giveFeedback, exportAgent, importAgent,
     examplesOf, forgetExample, exportExamples,
     mintAgentWebhook, clearAgentWebhook, fireAgentWebhook,
     knowledgeState, addDocument, uploadDocument, removeDocument, toggleDocument, pinDocument, relearn, reindexMemory, syncFolderNow,
@@ -2877,6 +2932,19 @@ export function createAgentService({
     }
   }
 
+  /**
+   * The part of the server a finished job changed, in the Documentation Writer's page words, for an
+   * operation the runbook says makes it wrong (layoutOperations); null for any other. The Writer
+   * rewrote all five pages every Saturday whether anything had changed or not (audit 2026-12-03 A1.2).
+   */
+  function changedPart(operationId) {
+    if (!layoutOperations.includes(operationId)) return null;
+    if (operationId === "system.hostname.set" || operationId === "host.snapshot.restore") return "Overview";
+    if (operationId.startsWith("app.")) return "Apps";
+    if (/^(firewall|tailscale|system\.web)\./.test(operationId)) return "Network";
+    return "Storage and backups";
+  }
+
   function onJob(job) {
     // A card's step approved anywhere (its dialog, a push, Activity, Today) may finish the card (sweep 3).
     if (job?.id && job.state !== "awaiting_approval") {
@@ -2891,6 +2959,9 @@ export function createAgentService({
         else if (staged?.runId) continueSupervisor(staged.runId);
       } catch { /* followed up when the next job of the run ends, or at the next tick */ }
     }
+    const operationId = typeof job?.type === "string" && job.type.startsWith("op:") ? job.type.slice(3) : null;
+    const part = job?.state === "completed" && operationId ? changedPart(operationId) : null;
+    if (part) onEvent("server.changed", { title: `${job.title ?? operationId} finished: it changes ${part}.` });
     if (job?.state !== "failed") return;
     onEvent("job.failed", { title: `A job failed: ${job.title ?? job.type ?? "a job"}` });
   }

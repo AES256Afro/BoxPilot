@@ -45,7 +45,7 @@ export interface AgentSpec {
   budget: { runsPerDay: number; modelSecondsPerDay: number; stepsPerRun: number; tokensPerRun: number; runSeconds: number };
   /** chat (M38): each kind of output to its Zulip channel, on by default; saved before M38, absent. */
   outputs: { notes: boolean; digest: boolean; notify: "important" | "never"; proposals: boolean; chat?: ChatOutputs };
-  memory: { enabled: boolean; freshDays: number; maxNotes: number; share: boolean; threads: boolean; turns: number };
+  memory: { enabled: boolean; freshDays: number; maxNotes: number; share: boolean; threads: boolean; turns: number; forEveryone?: boolean };
   /** M44: whether it shares its findings with the other agents, and uses theirs. Saved before M44, absent. */
   sharing?: { shareFindings: boolean; useFindings: boolean };
   escalation: { lowConfidence: boolean; limits: boolean; actions: boolean; risk: boolean };
@@ -94,7 +94,7 @@ export interface Overview {
   can: { create: boolean; configure: boolean; pause: boolean };
 }
 
-export interface ToolInfo { id: string; fn: string; title: string; description: string; category: string; categoryTitle: string; role: "viewer" | "operator"; cost: "cheap" | "moderate" | "heavy"; writes: string | null; defaultOff: boolean; params: Array<{ name: string; type: string; required: boolean; description: string }> }
+export interface ToolInfo { id: string; fn: string; title: string; description: string; category: string; categoryTitle: string; role: "viewer" | "operator" | "owner"; cost: "cheap" | "moderate" | "heavy"; writes: string | null; defaultOff: boolean; params: Array<{ name: string; type: string; required: boolean; description: string }> }
 export interface Question { id: string; question: string; expect: { fact?: string; includes?: string[] }; tool?: string; builtIn?: boolean }
 export interface Template { id: string; title: string; summary: string; spec: AgentSpec; questions: Question[] }
 /** What an agent may do with one operation itself (M45.5): ask a person first, or run it at once (low risk only). */
@@ -311,6 +311,10 @@ function checkedOverview(body: Overview): Overview {
   return body;
 }
 
+/** A page a for-everyone agent keeps (M115); `editedBy` is the role of the person who rewrote it, which the agent then leaves alone. */
+export type DocPage = { id: string; agentId: string; agentName: string; title: string; body: string; updatedAt: string; freshUntil: string | null; stale: boolean; tools: string[]; editedBy: string | null };
+export type ServerDocs = { pages: DocPage[]; held: number };
+
 export const agentsApi = {
   overview: () => get<Overview>("").then(checkedOverview),
   catalog: () => get<Catalog>("/catalog"),
@@ -350,6 +354,8 @@ export const agentsApi = {
   /** Which job a card's step was staged as; the server decides the card once every step's job is approved. */
   stageStep: (csrf: string, proposalId: string, step: number, jobId: string) => send<Proposal>("POST", `/proposals/${encodeURIComponent(proposalId)}/steps/${step}/job`, csrf, { jobId }),
   memory: (id: string) => get<Memory>(`/${encodeURIComponent(id)}/memory`),
+  /** M115: the pages for-everyone agents keep, for every signed-in role. */
+  docs: () => get<ServerDocs>("/docs"),
   editMemory: (csrf: string, id: string, noteId: string, patch: { title?: string; body?: string; freshDays?: number | null; pinned?: boolean; shared?: boolean; trusted?: boolean }) => send<MemoryNote>("PUT", `/${encodeURIComponent(id)}/memory/notes/${encodeURIComponent(noteId)}`, csrf, patch),
   forget: (csrf: string, id: string, kind: "notes" | "episodes", itemId: string) => send<{ forgotten: boolean }>("DELETE", `/${encodeURIComponent(id)}/memory/${kind}/${encodeURIComponent(itemId)}`, csrf),
   forgetThread: (csrf: string, id: string) => send<{ forgotten: boolean }>("DELETE", `/${encodeURIComponent(id)}/memory/thread`, csrf),
