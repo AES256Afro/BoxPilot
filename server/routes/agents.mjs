@@ -49,6 +49,7 @@ export function createAgentsRouter({ agents, state, auth, cloud = noCloud, strea
   router.get("/agents/runtime", handle((request) => agents.runtimeState(callerOf(request))));
   router.get("/agents/glance", handle((request) => agents.glance(callerOf(request))));
   router.get("/agents/proposals", handle((request) => ({ proposals: agents.listProposals(callerOf(request)) })));
+  router.get("/agents/docs", handle((request) => agents.docsOf(callerOf(request))));
   router.get("/agents/knowledge", handle((request) => agents.knowledgeState(callerOf(request))));
   // M38: the team chat's panel, and "Check #agent-files now".
   router.get("/agents/zulip", handle((request) => agents.zulipState(callerOf(request))));

@@ -1206,7 +1206,7 @@ describe("a viewer", () => {
     vi.stubGlobal("EventSource", undefined);
     render(<AgentsPage csrfToken="csrf" role="viewer" now={() => now} />);
     const tabs = await screen.findByRole("tablist", { name: "Agents" });
-    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, "").trim())).toEqual(["Agents", "Ask", "Usage"]);
+    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, "").trim())).toEqual(["Agents", "Ask", "Server docs", "Usage"]);
     expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
     fireEvent.change(await screen.findByLabelText("Question"), { target: { value: "How do I restore a backup?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
@@ -1361,6 +1361,23 @@ describe("memory", () => {
     await waitFor(() => expect(calls.some((call) => call.path.endsWith("/reindex"))).toBe(true));
     // Only a fact kept after suspicious tool output can be trusted as it is (sweep 3).
     expect(within(facts).queryByRole("button", { name: "Trust the fact The server" })).toBeNull();
+  });
+
+  it("offers the Documentation Writer's first pages now when it has none, and opens the run (audit Q3.2)", async () => {
+    window.history.replaceState(null, "", `/?view=agents&tab=memory&agent=${keeperId}`);
+    const runId = "77777777-7777-4777-8777-777777777778";
+    const calls = serve(base({
+      "GET /api/v1/agents": overview({ agents: [summary(keeperId, "Documentation Writer", { template: "doc-writer" })] as Overview["agents"] }),
+      [`GET /api/v1/agents/${keeperId}/memory`]: { facts: [], shared: [], episodes: [], thread: null, findings: { shared: [], usable: [] }, settings: { enabled: true, share: true, threads: true, turns: 6, freshDays: 30, maxNotes: 20 }, search: { byMeaning: false, model: "none", pending: 0, vectors: 0 } },
+      [`POST /api/v1/agents/${keeperId}/runs`]: () => json({ ...finishedRun, id: runId, state: "queued", steps: [], proposals: [], answer: null }, 202),
+      [`GET /api/v1/agents/runs/${runId}`]: { ...finishedRun, id: runId, state: "queued", steps: [], proposals: [], answer: null },
+    }));
+    vi.stubGlobal("EventSource", undefined);
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    expect(await screen.findByText("No pages yet")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Write the pages now" }));
+    await waitFor(() => expect(calls.find((call) => call.method === "POST" && call.path.endsWith("/runs"))?.body).toEqual({ question: "Write all your pages now, from what your tools show today." }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Test", selected: true })).toBeTruthy());
   });
 
   it("lists the examples the planner is shown, says why each was kept, forgets one, and offers the owner the export (M46)", async () => {

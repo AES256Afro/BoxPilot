@@ -674,6 +674,9 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
       }
       const lowersWord = newTitle && Boolean(source.wordsBy?.role) && !roleAtLeast(person?.role ?? "viewer", source.wordsBy.role);
       if (person && (newWords || (trusted && outranks(source.wordsBy)) || lowersWord)) next = { ...next, wordsBy: person };
+      // A run's own `wordsBy` says whom it learned for; `editedBy` says a person rewrote it, and
+      // the agent's next run leaves it as they wrote it (M115).
+      if (person && newWords) next = { ...next, editedBy: { ...person, at: iso() } };
       const cleared = next === source ? current.source_json : json(next);
       prepare("UPDATE agent_notes SET title = ?, body = ?, fresh_until = ?, pinned = ?, shared = ?, source_json = ?, updated_at = ? WHERE id = ?")
         .run(title ?? current.title, body ?? current.body, freshUntil === undefined ? current.fresh_until : freshUntil, pinned === undefined ? current.pinned : pinned ? 1 : 0, shared === undefined ? current.shared : shared ? 1 : 0, cleared, iso(), noteId);

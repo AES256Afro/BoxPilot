@@ -311,3 +311,12 @@
   .agents-answer__cite--link { position: relative; }
   .agents-answer__cite--link::after { content: ""; position: absolute; inset: -15px -4px; min-height: 44px; }
 }
+
+/* Server docs (M115): pages to read, so a measure and room between them rather than table rows. */
+.agents-docs { display: grid; gap: 16px; }
+.agents-docs__contents { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 16px 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.agents-docs__page { display: grid; gap: 6px; max-width: 72ch; padding: 14px 16px; scroll-margin-top: 72px; }
+.agents-docs__page + .agents-docs__page { border-top: 1px solid var(--border); }
+.agents-docs__title { margin: 0; color: var(--text-strong); font-size: 15px; font-weight: 600; }
+.agents-docs__meta { margin: 0; color: var(--text-muted); font-size: 12.5px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.agents-prose.agents-docs__body { font-size: 14px; line-height: 1.5; }

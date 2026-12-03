@@ -311,6 +311,10 @@ function checkedOverview(body: Overview): Overview {
   return body;
 }
 
+/** A page a for-everyone agent keeps (M115); `editedBy` is the role of the person who rewrote it, which the agent then leaves alone. */
+export type DocPage = { id: string; agentId: string; agentName: string; title: string; body: string; updatedAt: string; freshUntil: string | null; stale: boolean; tools: string[]; editedBy: string | null };
+export type ServerDocs = { pages: DocPage[]; held: number };
+
 export const agentsApi = {
   overview: () => get<Overview>("").then(checkedOverview),
   catalog: () => get<Catalog>("/catalog"),
@@ -350,6 +354,8 @@ export const agentsApi = {
   /** Which job a card's step was staged as; the server decides the card once every step's job is approved. */
   stageStep: (csrf: string, proposalId: string, step: number, jobId: string) => send<Proposal>("POST", `/proposals/${encodeURIComponent(proposalId)}/steps/${step}/job`, csrf, { jobId }),
   memory: (id: string) => get<Memory>(`/${encodeURIComponent(id)}/memory`),
+  /** M115: the pages for-everyone agents keep, for every signed-in role. */
+  docs: () => get<ServerDocs>("/docs"),
   editMemory: (csrf: string, id: string, noteId: string, patch: { title?: string; body?: string; freshDays?: number | null; pinned?: boolean; shared?: boolean; trusted?: boolean }) => send<MemoryNote>("PUT", `/${encodeURIComponent(id)}/memory/notes/${encodeURIComponent(noteId)}`, csrf, patch),
   forget: (csrf: string, id: string, kind: "notes" | "episodes", itemId: string) => send<{ forgotten: boolean }>("DELETE", `/${encodeURIComponent(id)}/memory/${kind}/${encodeURIComponent(itemId)}`, csrf),
   forgetThread: (csrf: string, id: string) => send<{ forgotten: boolean }>("DELETE", `/${encodeURIComponent(id)}/memory/thread`, csrf),

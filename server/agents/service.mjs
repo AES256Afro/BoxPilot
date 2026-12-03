@@ -1126,7 +1126,7 @@ export function createAgentService({
     // first, always; then the ones that bear on the request, ranked as recall ranks; then the
     // latest. A learning run reads every note: it is there to replace the ones no longer true.
     const fits = roomFor(taskRoomChars(runtimeSettings().contextTokens));
-    const noteText = new Map(latestNotes.map((note) => [note.id, wrapNote({ ...note, stale: stale(note) }, { redact })]));
+    const noteText = new Map(latestNotes.map((note) => [note.id, wrapNote({ ...note, stale: stale(note), editedBy: note.source?.editedBy?.role ?? null }, { redact })]));
     // The request is what someone or something asked in its own words: a question, a hand-off's
     // task, an event's title. "Its schedule" and "A webhook" are BoxPilot's names for how the run
     // began, and the agent's job is the same at every run: ranked by those, the same old notes
@@ -1676,6 +1676,9 @@ export function createAgentService({
     // flagged only by remembered notes says which notes its flag came from (`injectionFrom`), so its
     // new notes are not news to the owner told of those (sweep 5: a new note each run, an alert each run).
     const earlier = store.listNotes(run.agentId, { limit: 200 }).find((note) => note.title.toLowerCase() === cleanTitle.toLowerCase() && note.readRole === run.readRole);
+    // The weekly rewrite used to replace a page the owner had corrected (audit 2026-12-03 U1.3).
+    const editor = earlier?.source?.editedBy?.role;
+    if (editor) return answer("note", { state: "refused", text: `Not kept: the ${editor} edited "${earlier.title}" and it stays as they wrote it. Put anything new under another title.`, flags: { refused: true } });
     const writing = store.getRun(run.id);
     const flagged = Boolean(writing?.flags?.injection);
     const earlierHop = noteHopFor(earlier?.source, run.readRole);
@@ -2550,6 +2553,29 @@ export function createAgentService({
   }
 
   /**
+   * The pages for-everyone agents keep (M115): their own notes that a viewer's run could have
+   * written, for any signed-in person. A page learned by a run that read something like an
+   * instruction waits for the owner's Trust on the Memory tab before anyone else reads it here.
+   */
+  function docsOf(caller) {
+    personOf(caller);
+    const pages = [];
+    let held = 0;
+    for (const agent of store.listAgents()) {
+      if (!agent.spec?.memory?.forEveryone) continue;
+      for (const note of store.listNotes(agent.id, { limit: 200 })) {
+        if (note.readRole !== "viewer") continue;
+        if (noteHopFor(note.source, "viewer") !== null) { held += 1; continue; }
+        pages.push({
+          id: note.id, agentId: agent.id, agentName: agent.name, title: note.title, body: note.body, updatedAt: note.updatedAt,
+          freshUntil: note.freshUntil, stale: stale(note), tools: Array.isArray(note.source?.tools) ? note.source.tools : [], editedBy: note.source?.editedBy?.role ?? null,
+        });
+      }
+    }
+    return { pages, held };
+  }
+
+  /**
    * The owner's change to a remembered fact: its words, how long it stays fresh, pinned, shared.
    * New words, or `trusted: true`, clear the flag a note carries from a run that read something
    * that looked like an instruction (sweep 3): that is the person who may change the agent saying
@@ -2719,7 +2745,7 @@ export function createAgentService({
     pauseAgent, resumeAgent, pauseModule, resumeModule, killSwitch, saveModule,
     startRun, cancelRun, listRuns, getRun, subscribeRun,
     listNotes, deleteNote, listProposals, decideProposal, getProposal, stageProposalStep, glance, usage,
-    memoryOf, editMemory, forgetMemory, giveFeedback, exportAgent, importAgent,
+    memoryOf, docsOf, editMemory, forgetMemory, giveFeedback, exportAgent, importAgent,
     examplesOf, forgetExample, exportExamples,
     mintAgentWebhook, clearAgentWebhook, fireAgentWebhook,
     knowledgeState, addDocument, uploadDocument, removeDocument, toggleDocument, pinDocument, relearn, reindexMemory, syncFolderNow,

@@ -32,7 +32,8 @@ export interface BuilderProps {
   canGrant?: boolean;
   csrfToken: string;
   now: number;
-  onCreated: (agentId: string) => void;
+  /** `template` is what it was made from: the Documentation Writer is offered its first pages at once. */
+  onCreated: (agentId: string, template?: string | null) => void;
   onChanged: () => void;
   onDeleted: () => void;
   onTest: (agentId: string) => void;
@@ -89,7 +90,7 @@ const article = (word: string) => (/^[aeiou]/i.test(word) || /^IT\b/.test(word) 
  * left agents nobody had named. "Make it" makes it under this name; Cancel, Escape and Close make
  * nothing.
  */
-function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Template; csrfToken: string; onCreated: (agentId: string) => void; onClose: () => void }) {
+function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Template; csrfToken: string; onCreated: BuilderProps["onCreated"]; onClose: () => void }) {
   const blank = template.id === "blank";
   const [name, setName] = useState(blank ? "" : template.title);
   const [busy, setBusy] = useState(false);
@@ -103,7 +104,7 @@ function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Temp
       const { route: _route, ...model } = template.spec.model;
       const agent = await agentsApi.create(csrfToken, { template: template.id, spec: { ...template.spec, name: name.trim(), model } });
       onClose();
-      onCreated(agent.id);
+      onCreated(agent.id, agent.template);
     } catch (requestError) {
       setError(errorText(requestError, "The agent could not be made"));
       setBusy(false);
@@ -135,7 +136,7 @@ function TemplatePicker({ catalog, canCreate, csrfToken, onCreated }: Pick<Build
     try {
       const agent = await agentsApi.importAgent(csrfToken, await chosen.text());
       setError(null);
-      onCreated(agent.id);
+      onCreated(agent.id, agent.template);
     } catch (requestError) {
       setError(errorText(requestError, "That file could not be imported"));
     } finally {
