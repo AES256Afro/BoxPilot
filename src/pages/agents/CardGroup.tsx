@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { PendingOperation } from "../../shell/ApproveDialog";
-import { Button, RelativeTime, Tag } from "../../ui";
+import { Button, RelativeTime } from "../../ui";
 import { agentsApi, type Proposal } from "./api";
-import { ProposalCard } from "./ProposalCard";
+import { CardKindTag, ProposalCard } from "./ProposalCard";
 
 /*
  * Cards that say the same thing, under one head (sweep 2026-11-10). An agent on a schedule leaves
@@ -36,8 +36,6 @@ export function groupCards(open: Proposal[]): CardGroupOf[] {
   }
   return groups;
 }
-
-const kindWords = { plan: "plan", question: "question", escalation: "needs you" } as const;
 
 export interface CardGroupProps {
   cards: Proposal[];
@@ -81,7 +79,7 @@ export function CardGroup({ cards, csrfToken, role, now, onStage, onDecided, onO
   return (
     <section className="agents-cardgroup" aria-label={`${count} cards: ${first.title}`}>
       <header className="agents-cardgroup__head">
-        <Tag tone={kind === "question" ? "info" : "warning"}>{kindWords[kind]}</Tag>
+        <CardKindTag kind={kind} />
         <h3 className="agents-card__title">{first.title}</h3>
         <span className="agents-card__from">{first.source === "runtime" ? "from BoxPilot" : `from ${first.agentName}`}</span>
         <span className="agents-cardgroup__count"><b>{count}</b> cards, newest <RelativeTime at={newest} now={now} fallback="just now" /></span>

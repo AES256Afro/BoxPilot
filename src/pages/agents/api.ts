@@ -4,6 +4,7 @@
  * card's steps go through the ordinary approval dialog (useOperation), like any other.
  */
 import { readJson } from "../../http";
+import { finishedRunStates } from "./format";
 import type { RiskTier } from "../../ui";
 
 export type ToolPermission = "auto" | "ask" | "off";
@@ -45,7 +46,7 @@ export interface AgentSpec {
   budget: { runsPerDay: number; modelSecondsPerDay: number; stepsPerRun: number; tokensPerRun: number; runSeconds: number };
   /** chat (M38): each kind of output to its Zulip channel, on by default; saved before M38, absent. */
   outputs: { notes: boolean; digest: boolean; notify: "important" | "never"; proposals: boolean; chat?: ChatOutputs };
-  memory: { enabled: boolean; freshDays: number; maxNotes: number; share: boolean; threads: boolean; turns: number };
+  memory: { enabled: boolean; freshDays: number; maxNotes: number; share: boolean; threads: boolean; turns: number; forEveryone?: boolean };
   /** M44: whether it shares its findings with the other agents, and uses theirs. Saved before M44, absent. */
   sharing?: { shareFindings: boolean; useFindings: boolean };
   escalation: { lowConfidence: boolean; limits: boolean; actions: boolean; risk: boolean };
@@ -73,6 +74,8 @@ export interface AgentSummary {
   nextRunAt: string | null;
   waitsForQuietHours: boolean;
   budgetToday: { runsUsed: number; runsPerDay: number; modelSecondsUsed: number; modelSecondsPerDay: number; tokensUsed: number };
+  /** How its runs ended over the last seven days, evaluations left out; the owner's and operators' (audit Q3.1). */
+  week?: { answered: number; factsOnly: number; failed: number };
   toolsOn: number;
   triggers: AgentSpec["triggers"];
   audience: AgentSpec["audience"];
@@ -94,7 +97,7 @@ export interface Overview {
   can: { create: boolean; configure: boolean; pause: boolean };
 }
 
-export interface ToolInfo { id: string; fn: string; title: string; description: string; category: string; categoryTitle: string; role: "viewer" | "operator"; cost: "cheap" | "moderate" | "heavy"; writes: string | null; defaultOff: boolean; params: Array<{ name: string; type: string; required: boolean; description: string }> }
+export interface ToolInfo { id: string; fn: string; title: string; description: string; category: string; categoryTitle: string; role: "viewer" | "operator" | "owner"; cost: "cheap" | "moderate" | "heavy"; writes: string | null; defaultOff: boolean; params: Array<{ name: string; type: string; required: boolean; description: string }> }
 export interface Question { id: string; question: string; expect: { fact?: string; includes?: string[] }; tool?: string; builtIn?: boolean }
 export interface Template { id: string; title: string; summary: string; spec: AgentSpec; questions: Question[] }
 /** What an agent may do with one operation itself (M45.5): ask a person first, or run it at once (low risk only). */
@@ -295,7 +298,7 @@ export interface Evaluation {
   /** M45.7: the routes side by side, and whether this person may start a comparison now. */
   comparisons?: Comparison[]; canCompare?: boolean;
 }
-export interface Glance { enabled: boolean; paused: boolean; runnerOnline: boolean; queued?: number; digest: { agentId: string; agentName: string; runId: string; at: string; excerpt: string; state: RunState } | null; cardsWaiting: number }
+export interface Glance { enabled: boolean; paused: boolean; killedAt?: string | null; digestWriters?: string[]; runnerOnline: boolean; queued?: number; digest: { agentId: string; agentName: string; runId: string; at: string; excerpt: string; state: RunState } | null; cardsWaiting: number }
 
 const base = "/api/v1/agents";
 const get = <T>(path: string) => fetch(`${base}${path}`).then((response) => readJson<T>(response));
@@ -311,9 +314,17 @@ function checkedOverview(body: Overview): Overview {
   return body;
 }
 
+/** A page a for-everyone agent keeps (M115); `editedBy` is the role of the person who rewrote it, which the agent then leaves alone. */
+export type DocPage = { id: string; agentId: string; agentName: string; title: string; body: string; updatedAt: string; freshUntil: string | null; stale: boolean; tools: string[]; editedBy: string | null };
+export type ServerDocs = { pages: DocPage[]; held: number };
+
+// The catalog changes only with BoxPilot's version, and a new version's UI comes with a page load:
+// read once a page load, not at every open of Agents (about 96 KB, audit B3.1). A failed read is not kept.
+let catalogRead: Promise<Catalog> | null = null;
+
 export const agentsApi = {
   overview: () => get<Overview>("").then(checkedOverview),
-  catalog: () => get<Catalog>("/catalog"),
+  catalog: () => (catalogRead ??= get<Catalog>("/catalog").catch((error: unknown) => { catalogRead = null; throw error; })),
   usage: () => get<Usage>("/usage"),
   runtime: () => get<RuntimeState>("/runtime"),
   glance: () => get<Glance>("/glance"),
@@ -350,6 +361,8 @@ export const agentsApi = {
   /** Which job a card's step was staged as; the server decides the card once every step's job is approved. */
   stageStep: (csrf: string, proposalId: string, step: number, jobId: string) => send<Proposal>("POST", `/proposals/${encodeURIComponent(proposalId)}/steps/${step}/job`, csrf, { jobId }),
   memory: (id: string) => get<Memory>(`/${encodeURIComponent(id)}/memory`),
+  /** M115: the pages for-everyone agents keep, for every signed-in role. */
+  docs: () => get<ServerDocs>("/docs"),
   editMemory: (csrf: string, id: string, noteId: string, patch: { title?: string; body?: string; freshDays?: number | null; pinned?: boolean; shared?: boolean; trusted?: boolean }) => send<MemoryNote>("PUT", `/${encodeURIComponent(id)}/memory/notes/${encodeURIComponent(noteId)}`, csrf, patch),
   forget: (csrf: string, id: string, kind: "notes" | "episodes", itemId: string) => send<{ forgotten: boolean }>("DELETE", `/${encodeURIComponent(id)}/memory/${kind}/${encodeURIComponent(itemId)}`, csrf),
   forgetThread: (csrf: string, id: string) => send<{ forgotten: boolean }>("DELETE", `/${encodeURIComponent(id)}/memory/thread`, csrf),
@@ -399,7 +412,7 @@ export function followRun(runId: string, onEvent: (event: RunEvent) => void): ()
   let streamed = false;
   // The stream said the run is over. The server then closes it, which reaches here as an error.
   let ended = false;
-  const finished = new Set<RunState>(["completed", "degraded", "failed", "cancelled", "killed", "interrupted", "refused", "timeout"]);
+  const finished = finishedRunStates;
   // One chain of reads at a time: the stream failing while a read was in flight started a second
   // chain beside it, each scheduling its own next read, so every snapshot arrived twice.
   let chain = 0;

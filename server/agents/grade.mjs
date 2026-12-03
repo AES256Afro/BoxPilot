@@ -35,16 +35,36 @@ export function gradeDrives(value, answer) {
   return { passed: true, found: `Names ${drives.map((drive) => drive.device).join(" and ")}` };
 }
 
+/**
+ * Words that say the agent does not know (2026-12-03): "I could not read the firewall; open the
+ * Firewall page to see whether it is enabled" named "enabled" and passed. A statement holding these
+ * is not an answer, whatever else it names.
+ */
+const unknowing = /\b(could ?n[o']t|can ?n[o']t|cannot|unable to|do ?n[o']t know|don't know|not sure|no way to (tell|know)|did ?n[o']t (say|show)|not (able|possible) to|whether|to (see|check) if)\b/;
+/** The answer's statements, without citations, dates or times, each as its own lower-case string. */
+const statementsOf = (answer) => String(answer ?? "").toLowerCase()
+  .replace(/\[t\d+\]/g, " ").replace(/\b\d{4}-\d{2}-\d{2}(t[\d:.]+z?)?\b/g, " ").replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, " ")
+  .split(/(?<=[.!?;])\s+|\n+/).map((part) => part.trim()).filter(Boolean);
+/** The statements about a subject that claim to know something. */
+const knowing = (statements, subject) => statements.filter((part) => subject.test(part) && !unknowing.test(part));
+
 /** Whether an answer states a fact's value, allowing the ways a model writes it. */
 export function gradeFact(fact, value, answer) {
   const text = String(answer ?? "").toLowerCase();
   if (value === null || value === undefined) return { passed: false, found: "The fact could not be read on this server, so the answer cannot be checked" };
+  const statements = statementsOf(answer);
   if (fact === "installedApps" || fact === "rootDiskPercent") {
-    const numbers = [...text.matchAll(/\b(\d{1,4})(?:\.\d+)?\b/g)].map((match) => Number(match[1]));
+    // A number counts only beside what it counts: "18 apps", "apps: 18", "43%", "43 percent". A time,
+    // a date or a size elsewhere in the answer is not it (2026-12-03: "on 2026-12-03" passed for 3).
     const words = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-    words.forEach((word, index) => { if (new RegExp(`\\b${word}\\b`).test(text)) numbers.push(index); });
+    const number = (word) => (words.includes(word) ? words.indexOf(word) : Number(word));
+    const said = fact === "rootDiskPercent"
+      ? /(\d{1,3})(?:\.\d+)?\s*(?:%|percent\b)/g
+      : new RegExp(`\\b(\\d{1,4}|${words.join("|")})\\s+(?:[a-z-]+\\s+){0,2}(?:boxpilot\\s+)?apps?\\b|\\bapps?(?:\\s+installed)?\\s*(?::|is|are|=)\\s*(\\d{1,4})\\b`, "g");
+    const subject = fact === "rootDiskPercent" ? /%|percent/ : /\bapps?\b/;
+    const numbers = knowing(statements, subject).flatMap((part) => [...part.matchAll(said)].map((match) => number(match[1] ?? match[2])));
     const tolerance = fact === "rootDiskPercent" ? 2 : 0;
-    const passed = numbers.some((number) => Math.abs(number - value) <= tolerance);
+    const passed = numbers.some((found) => Math.abs(found - value) <= tolerance);
     return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
   }
   if (fact === "operatingSystem") {
@@ -61,10 +81,15 @@ export function gradeFact(fact, value, answer) {
     return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
   }
   if (fact === "piholeBlocking") {
+    const about = knowing(statements, /pi-?hole|block|filter/).join(" ");
+    if (!about) return { passed: false, found: `Expected ${value}` };
+    const text = about;
     const passed = value === "on" ? /\b(on|enabled|active|is blocking)\b/.test(text) && !/\b(off|disabled|not blocking)\b/.test(text) : /\b(off|disabled|not blocking)\b/.test(text);
     return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
   }
   if (fact === "firewallEnabled") {
+    const text = knowing(statements, /firewall|ufw/).join(" ");
+    if (!text) return { passed: false, found: `Expected ${value}` };
     // M47: on, off, or not installed at all; "not enabled" says off, so the words of off are read first.
     const off = /\b(off|disabled|inactive|not (enabled|on|active|turned on))\b/.test(text);
     const passed = value === "on" ? /\b(on|enabled|active|turned on)\b/.test(text) && !off
@@ -85,6 +110,14 @@ export function gradeFact(fact, value, answer) {
     return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
   }
   if (fact === "drives") return gradeDrives(value, answer);
+  // The busiest app is the one said to use the most, not one named anywhere (2026-12-03: "jellyfin
+  // is idle; immich uses the most" passed for jellyfin).
+  if (fact === "busiestApp") {
+    const name = String(value).toLowerCase();
+    const passed = knowing(statements, /\b(most|busiest|highest|top|heaviest|largest share)\b/).some((part) => part.includes(name) && !new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+(is|was)\\s+(idle|quiet|not)`).test(part))
+      || (statements[0]?.includes(name) && !unknowing.test(statements[0]) && !/\b(idle|quiet)\b/.test(statements[0]));
+    return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
+  }
   if (Object.hasOwn(namedFacts, fact)) return gradeNames(namedFacts[fact], value, text);
   const passed = text.includes(String(value).toLowerCase());
   return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };

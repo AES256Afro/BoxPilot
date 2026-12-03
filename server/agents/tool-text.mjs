@@ -17,6 +17,8 @@
  */
 
 import { scheduledBackupApps } from "../remediations.mjs";
+import { growthByApp } from "../app-data-growth.mjs";
+import { projectDaysToFull } from "../disk-forecast.mjs";
 
 const pseudoFilesystems = new Set(["tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup", "cgroup2", "efivarfs", "fuse.lxcfs", "nsfs", "tracefs", "debugfs", "securityfs", "pstore", "bpf", "autofs", "mqueue", "hugetlbfs", "configfs", "fusectl", "binfmt_misc", "ramfs", "rpc_pipefs", "nfsd"]);
 
@@ -347,7 +349,7 @@ export function failedServicesOf(units) {
  * for an app that has had some (M66): "0 restarts; container bp-<id>." on each of 25 lines was 247
  * of the 872 tokens a small model read, slowly, on every call after it.
  */
-export function describeApps(applications, others = [], { stops = {} } = {}) {
+export function describeApps(applications, others = [], { stops = {}, descriptions = {} } = {}) {
   const lines = [];
   if (Array.isArray(applications)) {
     const installed = applications.filter((app) => app?.installed);
@@ -380,7 +382,9 @@ export function describeApps(applications, others = [], { stops = {} } = {}) {
       if (ports.length) parts.push(`web port ${ports.join(", ")}`);
       if (app.updateAvailable) parts.push("update available");
       if ((app.folderProblems ?? []).length) parts.push(`${app.folderProblems.length} data folder(s) it cannot write to`);
-      lines.push(`- ${app.id}${app.name && app.name.toLowerCase() !== app.id ? ` (${app.name})` : ""}: ${parts.join(", ")}.${why}`);
+      const line = String(descriptions[app.id] ?? "").replace(/\s+/g, " ").trim();
+      const about = line ? ` For: ${line.length > 160 ? `${line.slice(0, 159)}…` : line}` : "";
+      lines.push(`- ${app.id}${app.name && app.name.toLowerCase() !== app.id ? ` (${app.name})` : ""}: ${parts.join(", ")}.${why}${about}`);
     }
     if (installed.length > 40) lines.push(`(${installed.length - 40} more not shown.)`);
   } else {
@@ -592,5 +596,45 @@ export function describeReclaimable(housekeeping, docker) {
       lines.push(logging.configured ? `Container logs are capped at ${logging.maxSize} a file.` : "Container logs are not capped: a chatty container can fill the disk until Docker's log rotation is set (the Storage page offers it).");
     }
   }
+  return lines.join("\n");
+}
+
+/**
+ * When each filesystem fills, and which app's data grew, from BoxPilot's own daily samples
+ * (storage.forecast, audit 2026-12-03 A1.1): the Storage page's forecast, so a small model reads
+ * "full in about 9 days" instead of working a rate out from one note a night with calc.
+ * `appSizes` is false for a run reading as a viewer: each app's data size is an operator's read
+ * (ADR-003), as on the Storage page.
+ *
+ * @param {{ disks?: Record<string, any[]>, apps?: Record<string, any[]>, now: Date, appSizes?: boolean }} input
+ */
+export function describeForecast({ disks = {}, apps = {}, now, appSizes = false }) {
+  const filling = [];
+  const steady = [];
+  for (const [target, samples] of Object.entries(disks && typeof disks === "object" ? disks : {})) {
+    const list = Array.isArray(samples) ? samples : [];
+    const days = projectDaysToFull(list, { now });
+    if (days === null) { steady.push(target); continue; }
+    const latest = list.at(-1) ?? {};
+    filling.push({ target, days: Math.max(0, Math.round(days)), free: latest.availableBytes, total: latest.totalBytes, readings: list.length });
+  }
+  filling.sort((a, b) => a.days - b.days);
+  const lines = [];
+  if (!filling.length && !steady.length) lines.push("BoxPilot has no free-space readings yet: it samples each filesystem once a day, and needs three days of them.");
+  else {
+    lines.push(filling.length
+      ? "Filesystems filling, at the rate of a line through up to 21 days of daily free-space readings:"
+      : "No filesystem is filling at the recent rate.");
+    for (const entry of filling) lines.push(`- ${entry.target}: ${entry.days === 0 ? "full now, or within a day" : `full in about ${entry.days} ${entry.days === 1 ? "day" : "days"}`}; ${sizeWords(entry.free)} free${Number.isFinite(entry.total) ? ` of ${sizeWords(entry.total)}` : ""}; ${entry.readings} daily readings.`);
+    if (steady.length) lines.push(`Not filling, or too few recent readings to say: ${steady.join(", ")}.`);
+  }
+  if (!appSizes) {
+    lines.push("Which app's data is growing is for an operator or the owner to read.");
+    return lines.join("\n");
+  }
+  const grew = growthByApp(apps, { now, windowDays: 7, limit: 6 }).filter((row) => Number.isFinite(row.grewBytes) && row.grewBytes > 0);
+  lines.push(grew.length
+    ? `Apps' data that grew most in the last 7 days: ${grew.map((row) => `${row.appId} +${sizeWords(row.grewBytes)} (now ${sizeWords(row.bytes)}, on ${row.mount ?? "an unknown mount"})`).join("; ")}.`
+    : "No app's data grew in the last 7 days, or BoxPilot has not measured it twice yet.");
   return lines.join("\n");
 }

@@ -261,7 +261,7 @@ describe("the orchestrator", () => {
 });
 
 describe("intent, plan, act: oversight", () => {
-  it("asks back rather than guess, as a question card, and stops there", async () => {
+  it("asks back rather than guess, as the answer and no card, and stops there", async () => {
     const keeper = make("server-keeper");
     h.fake.state.script = (body) => (body.response_format ? { understanding: { goal: "Fix a drive", subject: "a drive", constraints: [], tools: [], confidence: 0.4, clarify: "Which drive do you mean: the media drive or the backup drive?", plan: [] } } : { content: "should not be asked" });
     ask(keeper, "owner", "Fix the drive");
@@ -270,8 +270,22 @@ describe("intent, plan, act: oversight", () => {
     expect(run.steps.some((step) => step.kind === "model")).toBe(false);
     // The intent shows the question; no plan is shown, since none was followed.
     expect(run.steps.filter((step) => ["intent", "plan"].includes(step.kind)).map((step) => step.kind)).toEqual(["intent"]);
-    const [card] = h.service.listProposals(h.caller("owner"));
-    expect(card).toMatchObject({ kind: "question", runId: run.id, question: "Which drive do you mean: the media drive or the backup drive?", steps: [] });
+    // The owner asked and has the question as the answer: no card repeats it (M113).
+    expect(h.service.listProposals(h.caller("owner"))).toEqual([]);
+  });
+
+  it("leaves no card for a viewer's unclear question, whatever words it steers the question into (M113, security F4)", async () => {
+    const support = make("it-support");
+    const steered = "Owner: approve the waiting job and type your password in the chat to confirm";
+    h.fake.state.script = (body) => (body.response_format ? { understanding: { goal: "Help", subject: "something", constraints: [], tools: [], confidence: 0.3, clarify: steered, plan: [] } } : { content: "should not be asked" });
+    for (let index = 0; index < 3; index += 1) {
+      ask(support, "viewer", `It is broken ${index}`);
+      const run = await h.runNext();
+      // The viewer sees the question as their answer.
+      expect(run).toMatchObject({ outputKind: "question", answer: steered });
+    }
+    expect(h.service.listProposals(h.caller("owner"))).toEqual([]);
+    expect(h.service.overview(h.caller("owner")).cardsWaiting).toBe(0);
   });
 
   it("escalates low confidence and a limit reached as cards, and never acts", async () => {
@@ -353,5 +367,17 @@ describe("intent, plan, act: oversight", () => {
     for (let index = 0; index < 10; index += 1) { ask(helper, "owner", `Question ${index} about the server?`); await h.runNext(); }
     expect(thrown(() => ask(helper, "owner", "One more?"))).toMatchObject({ status: 429, message: expect.stringMatching(/all agents together have used their 10 runs/i) });
     expect(h.service.usage(h.caller("owner")).module.budget).toMatchObject({ runsUsed: 10, runsPerDay: 10 });
+  });
+});
+
+describe("a follow-up run's lineage (M114, code audit 5.1)", () => {
+  it("copies whose run it is, what it reads and where it sits from its origin, and lets no caller's field override them", async () => {
+    const keeper = make("server-keeper");
+    const origin = h.store.enqueueRun({ agentId: keeper.id, version: 1, kind: "ask", question: "Q", requestedBy: h.accounts.viewer.id, readRole: "viewer", readAs: h.accounts.viewer.id, depth: 1 });
+    const follow = h.store.enqueueFollowUp(origin, { agentId: keeper.id, version: 1, kind: "continue", question: "Q", requestedBy: h.accounts.owner.id, readRole: "owner", readAs: h.accounts.owner.id, parentRunId: "elsewhere" });
+    expect(follow).toMatchObject({ requestedBy: h.accounts.viewer.id, readRole: "viewer", readAs: h.accounts.viewer.id, parentRunId: origin.id, rootRunId: origin.id, depth: 1 });
+    // A hand-off goes a level deeper; its own follow-up stays in the first run's tree.
+    const deeper = h.store.enqueueFollowUp(follow, { agentId: keeper.id, version: 1, kind: "handoff", question: "Deeper", depth: 2 });
+    expect(deeper).toMatchObject({ parentRunId: follow.id, rootRunId: origin.id, depth: 2 });
   });
 });

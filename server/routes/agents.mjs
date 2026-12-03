@@ -49,6 +49,7 @@ export function createAgentsRouter({ agents, state, auth, cloud = noCloud, strea
   router.get("/agents/runtime", handle((request) => agents.runtimeState(callerOf(request))));
   router.get("/agents/glance", handle((request) => agents.glance(callerOf(request))));
   router.get("/agents/proposals", handle((request) => ({ proposals: agents.listProposals(callerOf(request)) })));
+  router.get("/agents/docs", handle((request) => agents.docsOf(callerOf(request))));
   router.get("/agents/knowledge", handle((request) => agents.knowledgeState(callerOf(request))));
   // M38: the team chat's panel, and "Check #agent-files now".
   router.get("/agents/zulip", handle((request) => agents.zulipState(callerOf(request))));
@@ -146,7 +147,7 @@ export function createAgentsRouter({ agents, state, auth, cloud = noCloud, strea
   // M46.3: the book as training data, JSON Lines with the house's names as stand-ins (the owner's: it leaves the box).
   router.get("/agents/:id/examples/export", (request, response) => {
     try {
-      const exported = agents.exportExamples(callerOf(request), request.params.id, { cover: typeof request.query.cover === "string" ? request.query.cover : null, seeds: request.query.seeds !== "false", pairs: request.query.pairs === "true", acting: request.query.acting === "true" });
+      const exported = agents.exportExamples(callerOf(request), request.params.id, { cover: typeof request.query.cover === "string" ? request.query.cover : null, seeds: request.query.seeds !== "false", pairs: request.query.pairs === "true", acting: request.query.acting === "true", split: typeof request.query.split === "string" ? request.query.split : null });
       response.setHeader("Cache-Control", "no-store");
       response.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
       response.setHeader("Content-Disposition", `attachment; filename="${exported.filename}"`);

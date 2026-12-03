@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { relativeTime } from "../../home/format";
-import { Button, EmptyState, Field, KeyValue, Notice, Panel, Select, Sheet, StatusChip, Table, Tag, TextInput, Textarea, type TableColumn } from "../../ui";
+import { Button, EmptyState, Field, KeyValue, Notice, Panel, Select, Sheet, StatusChip, Table, Tag, TextInput, Textarea, saveFile, type TableColumn } from "../../ui";
 import { agentsApi, type AgentSummary, type Example, type Examples, type Finding, type Memory as MemoryState, type MemoryNote, type ToolInfo } from "./api";
 import { ConfirmSheet, type Confirmation } from "./Confirm";
 import { ExportSheet } from "./ExportSheet";
-import { errorText, toolTitle } from "./format";
+import { errorText, fileStem, notesMarkdown, toolTitle } from "./format";
 import { Prose } from "./Prose";
 
 /*
@@ -35,9 +35,11 @@ export interface MemoryProps {
   onSelectAgent: (agentId: string) => void;
   /** Opens an agent's Build tab, where sharing and using findings are switched; absent when this person has no Build tab. */
   onOpenBuild?: (agentId: string) => void;
+  /** Starts the Documentation Writer's pages now and opens the run. */
+  onWritePages?: (agentId: string) => void;
 }
 
-export function Memory({ agents, agentId, csrfToken, role, now, tools = null, onSelectAgent, onOpenBuild }: MemoryProps) {
+export function Memory({ agents, agentId, csrfToken, role, now, tools = null, onSelectAgent, onOpenBuild, onWritePages }: MemoryProps) {
   const usable = agents.filter((agent) => agent.canEdit);
   const agent = usable.find((entry) => entry.id === agentId) ?? usable[0] ?? null;
   const [state, setState] = useState<MemoryState | null>(null);
@@ -111,7 +113,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
       id: "fact", header: "Fact", cell: (note) => (
         <span className="agents-note">
           <span className="agents-note__title">{note.title}{note.pinned && <Tag tone="accent">pinned</Tag>}{note.shared && <Tag tone="info">shared</Tag>}</span>
-          <span className="agents-note__body">{note.body}</span>
+          <Prose text={note.body} className="agents-note__body" />
           <span className="agents-name__purpose">{note.source?.tools?.length ? `from ${toolNames(note.source.tools)}` : note.source?.by === "agent" ? "written by the agent" : ""}{note.source?.injection ? " · after suspicious tool output" : ""}{note.othersWords ? " · another account's words" : ""}{note.indexed ? " · indexed" : ""}</span>
         </span>
       ),
@@ -205,10 +207,13 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
         {role === "owner" && state.search.byMeaning && state.search.pending > 0 && <Button onClick={() => void act(() => agentsApi.reindex(csrfToken), "Indexing is queued; it runs when the runner is free.")}>Index now</Button>}
       </Panel>
 
-      <Panel className="agents-facts" title="Facts it learned" count={state.facts.length} meta={`at most ${state.settings.maxNotes}; pinned ones are never dropped`}>
+      <Panel className="agents-facts" title="Facts it learned" count={state.facts.length} meta={`at most ${state.settings.maxNotes}`} footer="Pinned facts are never dropped."
+        actions={state.facts.length ? <Button variant="ghost" onClick={() => downloadNotes(agent.name, state.facts, new Date(now))} aria-label={`Download the facts ${agent.name} learned as Markdown`}>Download as Markdown</Button> : undefined}>
         <Table caption={`Facts ${agent.name} learned`} columns={factColumns} rows={state.facts} rowKey={(note) => note.id}
           rowStatus={(note) => (note.source?.injection ? "warning" : undefined)}
-          empty={<EmptyState title="No facts yet">It writes them as it learns: in quiet hours, or when you ask it to.</EmptyState>} />
+          empty={agent.template === "doc-writer" && onWritePages
+            ? <EmptyState title="No pages yet" action={<Button onClick={() => onWritePages(agent.id)}>Write the pages now</Button>}>It writes them once a week, or now if you ask.</EmptyState>
+            : <EmptyState title="No facts yet">It writes them as it learns: in quiet hours, or when you ask it to.</EmptyState>} />
       </Panel>
 
       <Panel className="agents-findings" title="Findings this agent shared" count={findings.shared.length} meta="what its routine runs and checked answers found, for the other agents">
@@ -235,7 +240,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
                 id: "fact", header: "Fact", cell: (note) => (
                   <span className="agents-note">
                     <span className="agents-note__title">{note.title}</span>
-                    <span className="agents-note__body">{note.body}</span>
+                    <Prose text={note.body} className="agents-note__body" />
                     {(note.injection || note.othersWords) && <span className="agents-name__purpose">{[note.injection ? "after suspicious tool output" : null, note.othersWords ? "another account's words" : null].filter(Boolean).join(" · ")}</span>}
                   </span>
                 ),
@@ -261,7 +266,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
 
       {examples && (
         <Panel className="agents-examples" title="Examples it plans from" count={examples.counts.total}
-          meta={`${examples.counts.seeds} from the template, ${examples.counts.total - examples.counts.seeds} approved; the planner is shown the nearest three`}
+          meta={<><b>{examples.counts.seeds}</b> from the template · <b>{examples.counts.total - examples.counts.seeds}</b> approved</>} footer="The planner is shown the three nearest the request."
           actions={role === "owner" && examples.counts.total > 0 ? <Button onClick={() => setExporting(true)}>Export training data</Button> : undefined}>
           <Table caption={`Examples ${agent.name} plans from`} columns={exampleColumns} rows={examples.examples} rowKey={(example) => example.id}
             empty={<EmptyState title="No examples yet">Stage a card, give an answer a thumbs up, or let an evaluation question pass: the request and its plan are kept here for the planner.</EmptyState>} />
@@ -288,7 +293,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
           <div className="agents-password">
             {editError && <Notice tone="danger" live title="The fact was not changed">{editError}</Notice>}
             <Field label="Title"><TextInput value={draft.title} maxLength={120} onValueChange={(value) => setDraft({ ...draft, title: value })} /></Field>
-            <Field label="What it remembers"><Textarea rows={6} value={draft.body} maxLength={2000} onValueChange={(value) => setDraft({ ...draft, body: value })} /></Field>
+            <Field label="What it remembers" hint="New words here are yours: its later runs leave this fact as you wrote it. Forget it to let the agent write it again."><Textarea rows={6} value={draft.body} maxLength={2000} onValueChange={(value) => setDraft({ ...draft, body: value })} /></Field>
             <Field label="Stays fresh" hint="Leave as it is, or set again">
               <Select value={draft.freshDays} onValueChange={(value) => setDraft({ ...draft, freshDays: value })}
                 options={[{ value: "", label: "As it is" }, { value: "7", label: "A week from now" }, { value: "30", label: "A month from now" }, { value: "365", label: "A year from now" }, { value: "always", label: "Always" }]} />
@@ -298,4 +303,9 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
       )}
     </div>
   );
+}
+
+/** Saves an agent's facts as one Markdown file, from the page: the Documentation Writer's pages are its facts. */
+export function downloadNotes(agentName: string, facts: Parameters<typeof notesMarkdown>[1], at: Date) {
+  saveFile(`${fileStem(agentName)}-${at.toLocaleDateString("en-CA")}.md`, notesMarkdown(agentName, facts, at), "text/markdown;charset=utf-8");
 }

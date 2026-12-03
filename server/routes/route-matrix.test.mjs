@@ -536,11 +536,11 @@ const dataRoutes = {
     ...open,
     check: ({ role, body }) => {
       expect(body.module.enabled, role).toBe(true);
-      expect(body.agents.map((agent) => agent.name).sort(), role).toEqual(role === "viewer" ? ["IT Support helper"] : ["IT Support helper", "Server Keeper"]);
+      expect(body.agents.map((agent) => agent.name).sort(), role).toEqual(role === "viewer" ? ["Tech Support"] : ["Server Keeper", "Tech Support"]);
       expect(body.cardsWaiting, role).toBe(role === "owner" ? 1 : 0);
     },
   }],
-  "GET /api/v1/agents/catalog": [{ ...open, check: ({ role, body }) => expect(body.templates.length, role).toBe(13) }],
+  "GET /api/v1/agents/catalog": [{ ...open, check: ({ role, body }) => expect(body.templates.length, role).toBe(14) }],
   "GET /api/v1/agents/usage": [{ ...open, check: ({ role, body }) => expect(body.caps.cpuQuotaPercent, role).toBe(400) }],
   // M45.3: Claude's state is everyone's to read; it never holds the key.
   "GET /api/v1/agents/cloud": [{ ...open, check: ({ role, body }) => { expect(body.connected, role).toBe(false); expect(JSON.stringify(body)).not.toMatch(/sk-ant-/); } }],
@@ -552,6 +552,8 @@ const dataRoutes = {
     },
   }],
   "GET /api/v1/agents/glance": [operatorUp],
+  // M115: the for-everyone agents' pages are every signed-in role's to read.
+  "GET /api/v1/agents/docs": [{ ...open, check: ({ role, body }) => { expect(Array.isArray(body.pages), role).toBe(true); expect(typeof body.held, role).toBe("number"); } }],
   "GET /api/v1/agents/proposals": [{ ...open, check: ({ role, body }) => expect(body.proposals.length, role).toBe(role === "owner" ? 1 : 0) }],
   // One card, read again as its step's dialog closes: the owner's card is the owner's to see.
   "GET /api/v1/agents/proposals/:proposalId": [{ viewer: 404, operator: 404, owner: 200, params: () => ({ proposalId: fixtures.ownerCard }), check: ({ body }) => expect(body.steps.map((step) => step.status)).toEqual(["ready"]) }],

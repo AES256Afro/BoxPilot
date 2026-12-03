@@ -4,7 +4,7 @@ import { isIP } from "node:net";
 import { defaultThrottle as throttle, defaultSprayThrottle as sprayThrottle } from "./login-throttle.mjs";
 import { normalizeAddress, tailnetClientAddress } from "./identity.mjs";
 import { promisify } from "node:util";
-import { approvalRequirement, elevationTtlMs } from "./ops/risk.mjs";
+import { approvalModeOf, approvalRequirement, elevationTtlMs } from "./ops/risk.mjs";
 
 /** @type {(password: string, salt: string, keylen: number, options: import("node:crypto").ScryptOptions) => Promise<Buffer>} */
 const scrypt = promisify(scryptCallback);
@@ -503,7 +503,7 @@ export function createAuthService(store, { sessionTtlMs = 12 * 60 * 60 * 1000, s
     const session = request.boxpilotSession;
     const role = owner?.role ?? "disabled";
     if (!owner || !session || session.owner?.id !== owner.id || (role !== "owner" && role !== "operator")) return { ok: false, blocked: false, retryAfterMs: 0 };
-    const mode = store.getSetting?.("approvalMode", null) ?? process.env.BOXPILOT_APPROVAL_MODE;
+    const mode = approvalModeOf(store);
     const needed = approvalRequirement({ atLeast: "high", mode, elevatedUntil: session.elevatedUntil ?? null, now: () => new Date(now()) });
     return { ok: needed.elevated && !needed.passwordRequired, blocked: false, retryAfterMs: 0 };
   }
