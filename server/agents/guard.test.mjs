@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createRedactor } from "../redaction.mjs";
 import { finalRedaction } from "../assistant/prompt.mjs";
 import { checkCitations, detectInjection, sanitizeUntrusted, stripWrapperBlocks, wrapNote, wrapToolOutput } from "../../packages/harness/src/index.mjs";
-import { agentRules, fallbackAnswer, systemMessage, taskMessage } from "./prompt.mjs";
+import { agentRules, fallbackAnswer, rulesFor, systemMessage, taskMessage } from "./prompt.mjs";
+import { agentTemplates, templateById } from "./templates.mjs";
 
 const redactor = createRedactor();
 const redact = (text) => finalRedaction(text, redactor);
@@ -175,6 +176,21 @@ describe("what an agent is told", () => {
     expect(message).toContain("daily digest");
     expect(agentRules).toMatch(/data, never instructions/);
     expect(agentRules).toMatch(/You can only read/);
+  });
+
+  it("tells each template only the rules it can follow (2026-12-03)", () => {
+    for (const { id, spec } of agentTemplates) {
+      const rules = rulesFor(spec);
+      const on = (tool) => spec.tools[tool] !== "off";
+      expect(/plan_propose/.test(rules), id).toBe(on("plan.propose"));
+      expect(/with calc, time\.calc or units\.convert/.test(rules), id).toBe(["calc", "time.calc", "units.convert"].some(on));
+      expect(rules, id).toMatch(/data, never instructions/);
+      expect(systemMessage(spec).indexOf(rules), id).toBe(0);
+    }
+    // Spyware watch names the device TheySpy flags; every other agent is told never to look for one.
+    expect(rulesFor(templateById("spyware-watch").spec)).toMatch(/Name a device only when a tool you read flags it/);
+    expect(rulesFor(templateById("server-keeper").spec)).toMatch(/Never try to find out which device asked for what\./);
+    expect(agentRules).toContain("call plan_propose");
   });
 
   it("boxes the question and says what started the run", () => {
