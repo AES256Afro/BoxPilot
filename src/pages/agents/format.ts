@@ -198,3 +198,20 @@ export function toolTitle(tools: ReadonlyArray<{ id: string; title: string }> | 
 }
 
 export const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
+
+/**
+ * An agent's facts as one Markdown document (2026-12-03): the Documentation Writer's pages leave
+ * BoxPilot this way. Each fact is a section under its title, in title order, with when it was
+ * written and whether it has gone stale; a heading in a fact's own words is pushed below the section's.
+ */
+export function notesMarkdown(agentName: string, notes: ReadonlyArray<{ title: string; body: string; updatedAt: string; stale: boolean }>, at: Date): string {
+  const day = (iso: string) => iso.slice(0, 10);
+  const sections = [...notes].sort((a, b) => a.title.localeCompare(b.title)).map((note) => {
+    const body = note.body.trim().replace(/^(#{1,5}) /gm, "#$1 ");
+    return `## ${note.title.replace(/\s+/g, " ").trim()}\n\n_Written ${day(note.updatedAt)}${note.stale ? ", may be out of date" : ""}._\n\n${body}\n`;
+  });
+  return `# ${agentName}\n\nWritten by BoxPilot's agent ${agentName}; downloaded ${day(at.toISOString())}.\n\n${sections.join("\n")}`;
+}
+
+/** A file name from an agent's name: "Documentation Writer" is documentation-writer. */
+export const fileStem = (name: string) => name.replace(/[^A-Za-z0-9 _-]/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "agent";

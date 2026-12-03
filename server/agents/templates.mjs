@@ -15,8 +15,9 @@
  * with every request, so none spends a step reading them. Each one's budget holds its own nightly
  * evaluation, which runs only when it leaves half the day's model time free (240 s a question).
  *
- * M44: every template shares its findings with the other agents and uses theirs, except the IT
- * Support helper and the House Guide, which answer people and use what others found without sharing.
+ * M44: every template shares its findings with the other agents and uses theirs, except Tech Support
+ * (the IT Support helper until 2026-12-03), the House Guide and the Documentation Writer, which use
+ * what others found without sharing findings; the Writer shares its pages as notes instead.
  */
 import { toolIds } from "./tool-catalog.mjs";
 import { normalizeSpec } from "./spec.mjs";
@@ -378,33 +379,105 @@ export const agentTemplates = Object.freeze([
     },
   },
   {
+    // 2026-12-03: the IT Support helper, rewritten as a troubleshooter. It answered how-to questions;
+    // people bring it problems ("Jellyfin won't load"), which want the thing read before the fix, the
+    // fix as steps with the page to open, and who may make the change. Its memory is on so it uses the
+    // pages the Documentation Writer and the others share, and its past answers; it keeps no notes.
     id: "it-support",
-    title: "IT Support helper",
-    summary: "A read-only helper anyone signed in can borrow: answers how-to questions and says what state things are in. Keeps no notes, proposes nothing.",
+    title: "Tech Support",
+    summary: "Helps anyone signed in with a problem: reads what is wrong with the app, service or drive they name, then gives numbered steps with the page to open and who may make the change. Uses the pages the Documentation Writer keeps. Proposes nothing.",
     spec: {
-      name: "IT Support helper",
-      purpose: "Answers questions about how this server and BoxPilot work, for anyone signed in.",
-      job: "Answer how-to questions about this server and BoxPilot in plain words.",
-      successCriteria: ["Names the BoxPilot page to open.", "Says who can make a change when one is needed.", "Uses plain words, no jargon."],
+      name: "Tech Support",
+      purpose: "Helps anyone signed in fix a problem with this server or an app on it, and answers how-to questions, in plain words.",
+      job: "Troubleshoot one problem at a time: say what is wrong from what the tools show, then give steps to fix it and who may make the change.",
+      successCriteria: [
+        "Says what is wrong, or that nothing its tools see is wrong, with the [T] citation.",
+        "Gives numbered steps a person can follow, each naming the BoxPilot page to open.",
+        "Says who may make a change (the owner or an operator) when the person asking may not.",
+        "Says what it could not check instead of guessing.",
+      ],
       prompt: {
-        rules: ["You help people who may not run this server: explain in plain words.", "Never tell anyone how to get around a permission."],
-        steps: ["Answer how-to questions from docs.search.", "Say what state things are in from the other tools.", "Name the page to open, and who can make a change."],
-        output: { format: "text", style: "Short steps a person can follow." },
+        rules: [
+          "You help people who may not run this server. Use plain words and explain a term the first time.",
+          "Read the thing that is wrong before you suggest a fix: apps.list for an app, services.status for a service, storage.health for a drive or a full disk, alerts.active for what BoxPilot already flagged.",
+          "Answer a how-to question from docs.search, and name the page it gives.",
+          "Pages the Documentation Writer and the other agents shared come with the question: use them, and say when one may be out of date.",
+          "When the request does not say which app or what happened, ask one short question back instead of guessing.",
+          "Never ask for, repeat or write down a password, and never say how to get around a permission.",
+        ],
+        steps: [
+          "Name the problem in one line: which app, service, drive or page, and what the person sees.",
+          "Read the one or two tools for that thing; for something that broke since yesterday, also jobs.recent for what changed.",
+          "Say the cause the tools show, or that they show nothing wrong.",
+          "Give the steps to fix it, each with the BoxPilot page to open and who may do it.",
+        ],
+        output: { format: "text", style: "Up to four short parts: Problem; What I checked, with [T] citations; What to do, as numbered steps; Who can do it. Leave out a part with nothing in it. A how-to question gets the steps alone." },
         escalate: [],
       },
       instructions: "",
       audience: ["owner", "operator", "viewer"],
-      tools: { ...off, ...exact, "server.facts": "auto", "apps.list": "auto", "services.status": "auto", "storage.health": "auto", "docs.search": "auto", "document.read": "auto", "alerts.active": "auto", "where.runs": "auto", "firewall.status": "auto", "updates.status": "auto", "repair.findings": "auto", "apps.usage": "auto" },
+      // Only tools a viewer may use: anyone signed in may ask it.
+      tools: { ...off, ...exact, "server.facts": "auto", "apps.list": "auto", "services.status": "auto", "storage.health": "auto", "docs.search": "auto", "document.read": "auto", "alerts.active": "auto", "where.runs": "auto", "firewall.status": "auto", "updates.status": "auto", "repair.findings": "auto", "apps.usage": "auto", "jobs.recent": "auto", "backups.status": "auto", "protection.status": "auto", "memory.search": "auto" },
       triggers: { ask: true, schedule: null, events: [] },
       // 1,800 s, not 1,200: its seven evaluation questions need 1,680 s with half the day left for
-      // people, so at 1,200 its nightly evaluation was always skipped (M43).
-      budget: { runsPerDay: 60, modelSecondsPerDay: 2_700, stepsPerRun: 6, tokensPerRun: 16_000, runSeconds: 300 },
+      // people, so at 1,200 its nightly evaluation was always skipped (M43). Eight steps: a problem
+      // reads two tools, sometimes jobs.recent, and docs.search for the fix.
+      budget: { runsPerDay: 60, modelSecondsPerDay: 2_700, stepsPerRun: 8, tokensPerRun: 24_000, runSeconds: 420 },
       outputs: { notes: false, digest: false, notify: "never", proposals: false },
-      memory: { enabled: false, freshDays: 14, maxNotes: 1, threads: true },
+      memory: { enabled: true, freshDays: 14, maxNotes: 1, threads: true },
       // It answers people: it uses what the other agents found, as far as the person asking may read,
       // and shares nothing of its own (M44).
       sharing: { shareFindings: false, useFindings: true },
       escalation: { lowConfidence: false, limits: false, actions: false, risk: true },
+    },
+  },
+  {
+    // 2026-12-03: documentation the other agents and people can rely on. Its pages are its notes,
+    // shared, under fixed titles, so writing one again replaces it (service.mjs, the note of the same
+    // title) and Tech Support and the House Guide find them by meaning. The Memory tab downloads them.
+    id: "doc-writer",
+    title: "Documentation Writer",
+    summary: "Writes and keeps up this server's own documentation once a week: an overview, the apps and where each opens, storage and backups, the network, and how to restore. Each page is a shared note the other agents answer from; the Memory tab downloads them as one Markdown file.",
+    spec: {
+      name: "Documentation Writer",
+      purpose: "Keeps a short, current set of pages about this server that people and the other agents can rely on.",
+      job: "Write and update this server's documentation, one note per page, from what the tools show today.",
+      successCriteria: [
+        "Each page states only what a tool showed, with its [T] citation.",
+        "Each page starts with the date it was written and ends with what changed since the last version.",
+        "Keeps the same page titles from week to week, so a page is updated, not written twice.",
+        "Says what its tools cannot see instead of guessing at it.",
+      ],
+      prompt: {
+        rules: [
+          "Write one note per page with notes.write, titled exactly \"Docs: Overview\", \"Docs: Apps\", \"Docs: Storage and backups\", \"Docs: Network\" or \"Docs: Restore\". Writing a title again replaces that page.",
+          "Write for someone who did not set this server up: plain sentences and short lists, under 1,800 characters a page.",
+          "State only what a tool showed. Never write a password, a key or a token.",
+          "Start each page with today's date from Now:. End it with a line \"Changed:\" saying what differs from that page in your notes, or \"Changed: nothing.\"",
+          "Asked for one page or one topic, write or update only that page.",
+          "Your notes come with the request: read the old page there, not with notes.read.",
+        ],
+        // Eight tools across the five pages, within the eight a plan holds (intent.mjs).
+        steps: [
+          "Read server.facts and apps.list. Write Docs: Overview (the machine, its system, how many apps) and Docs: Apps (each app: what it is for from docs.search when unsure, its state, its web port).",
+          "Read storage.health and backups.coverage. Write Docs: Storage and backups.",
+          "Read firewall.status and where.runs for the apps people reach. Write Docs: Network.",
+          "Read docs.search for how BoxPilot restores an app. Write Docs: Restore, naming the Backups page.",
+          "Answer with each page written and its Changed: line.",
+        ],
+        output: { format: "text", style: "One line per page written: its title, then its Changed: line." },
+        escalate: [],
+      },
+      instructions: "",
+      audience: ["owner", "operator"],
+      tools: { ...off, calc: "auto", "time.calc": "auto", "server.facts": "auto", "apps.list": "auto", "where.runs": "auto", "storage.health": "auto", "backups.status": "auto", "backups.coverage": "auto", "firewall.status": "auto", "docs.search": "auto", "document.read": "auto", "memory.search": "auto", "notes.read": "auto", "notes.write": "auto" },
+      // Saturday in quiet hours, before the Scout's and the Security Reviewer's weekly reads.
+      triggers: { ask: true, schedule: { every: "weekly", weekday: 6, hour: 3, minute: 10, quietHours: true }, events: [] },
+      // Seven reads and five pages is fifteen steps; the reads of a house with twenty apps are long.
+      budget: { runsPerDay: 6, modelSecondsPerDay: 5_400, stepsPerRun: 18, tokensPerRun: 96_000, runSeconds: 3_000 },
+      outputs: { notes: true, digest: false, notify: "never", proposals: false },
+      memory: { enabled: true, freshDays: 30, maxNotes: 20, share: true, threads: true },
+      sharing: { shareFindings: false, useFindings: true },
     },
   },
   {
@@ -669,6 +742,9 @@ export const templateExamples = Object.freeze({
   ],
   "it-support": [
     { id: "restore", request: "How do I restore an app from a backup?", tools: ["docs.search"] },
+    { id: "broken-app", request: "Jellyfin won't load. What's wrong?", tools: ["apps.list"] },
+    { id: "broke-overnight", request: "Nextcloud stopped working since yesterday.", tools: ["apps.list", "jobs.recent"] },
+    { id: "disk-full", request: "It says the disk is full. What do I do?", tools: ["storage.health"] },
     { id: "hostname", request: "What is this server called?", tools: ["server.facts"] },
     { id: "where-pihole", request: "Where does Pi-hole run on this server?", tools: ["where.runs"] },
     { id: "running", request: "Is Jellyfin running?", tools: ["apps.list"] },
@@ -690,6 +766,11 @@ export const templateExamples = Object.freeze({
     { id: "exposed", request: "What is published to the internet?", tools: ["tunnel.exposure"] },
     { id: "listening", request: "Which apps are listening on a web port?", tools: ["apps.list"] },
     { id: "updates", request: "Are security updates waiting?", tools: ["updates.status"] },
+  ],
+  "doc-writer": [
+    { id: "apps-page", request: "Update the page about the apps.", tools: ["apps.list", "notes.write"] },
+    { id: "storage-page", request: "Write the storage and backups page.", tools: ["storage.health", "backups.coverage", "notes.write"] },
+    { id: "network-page", request: "Document how people reach the apps.", tools: ["firewall.status", "where.runs", "notes.write"] },
   ],
   "house-guide": [
     { id: "pihole-for", request: "What is Pi-hole for?", tools: ["docs.search"] },
@@ -774,6 +855,10 @@ export const templateQuestions = Object.freeze({
   "security-reviewer": [
     { id: "firewall", question: "Is the firewall turned on?", expect: { fact: "firewallEnabled" } },
     { id: "ssh-root", question: "May root log in over SSH?", expect: { includes: ["root"] } },
+  ],
+  "doc-writer": [
+    { id: "apps", question: "How many BoxPilot apps are installed?", expect: { fact: "installedApps" } },
+    { id: "firewall", question: "Is the firewall turned on?", expect: { fact: "firewallEnabled" } },
   ],
   "house-guide": [
     { id: "hostname", question: "What is this server called?", expect: { fact: "hostname" } },

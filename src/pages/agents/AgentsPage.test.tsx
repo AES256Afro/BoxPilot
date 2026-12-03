@@ -368,10 +368,36 @@ describe("Agents page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Resume IT Support helper" }));
     await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.path === `/api/v1/agents/${helperId}/resume`)).toBe(true));
 
-    // Ask opens the agent where it is asked, as Test did; its name still opens Build.
+    // Ask opens a question box for that agent; "Open the Ask tab" goes where it is asked, as Test did.
     fireEvent.click(screen.getByRole("button", { name: "Ask Server Keeper" }));
+    const box = screen.getByRole("dialog", { name: "Server Keeper" });
+    expect((within(box).getByRole("button", { name: "Ask" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(box).getByRole("button", { name: "Open the Ask tab" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Test" }).getAttribute("aria-selected")).toBe("true"));
     expect(new URLSearchParams(window.location.search).get("agent")).toBe(keeperId);
+  });
+
+  it("asks an agent from its row: the question starts the run and the Ask tab follows it", async () => {
+    const runId = "77777777-7777-4777-8777-777777777778";
+    const calls = serve(base({
+      "GET /api/v1/agents": overview({ agents: [summary(keeperId, "Server Keeper")] as Overview["agents"] }),
+      [`POST /api/v1/agents/${keeperId}/ask`]: () => json({ ...finishedRun, id: runId, agentId: keeperId, state: "queued", steps: [], proposals: [], answer: null }, 202),
+      [`GET /api/v1/agents/runs/${runId}`]: { ...finishedRun, id: runId, agentId: keeperId, proposals: [] },
+    }));
+    vi.stubGlobal("EventSource", undefined);
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ask Server Keeper" }));
+    const box = screen.getByRole("dialog", { name: "Server Keeper" });
+    const field = within(box).getByLabelText("Question");
+    fireEvent.change(field, { target: { value: "Which drives are connected?" } });
+    // Enter alone is a new line; Ctrl+Enter sends.
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(calls.some((call) => call.path.endsWith("/ask"))).toBe(false);
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(calls.find((call) => call.path === `/api/v1/agents/${keeperId}/ask`)?.body).toEqual({ question: "Which drives are connected?" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Test" }).getAttribute("aria-selected")).toBe("true"));
+    expect(screen.queryByRole("dialog", { name: "Server Keeper" })).toBeNull();
+    await waitFor(() => expect(calls.some((call) => call.path === `/api/v1/agents/runs/${runId}`)).toBe(true));
   });
 
   it("says Agents are off, and turns them on only with the owner's password", async () => {

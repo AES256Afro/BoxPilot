@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bytes, duration, minutesOf, pagesWords, secondsOf, toolTitle } from "./format";
+import { bytes, duration, fileStem, minutesOf, notesMarkdown, pagesWords, secondsOf, toolTitle } from "./format";
 
 /*
  * The words the Agents section uses for a budget and a tool (M48.7): "1800 s" and "apps.usage" said
@@ -72,5 +72,28 @@ describe("a tool's title", () => {
     expect(toolTitle(tools, "drives_list")).toBe("drives.list");
     expect(toolTitle(null, "server_facts")).toBe("server.facts");
     expect(toolTitle(tools, null)).toBe("");
+  });
+});
+
+describe("an agent's facts as Markdown", () => {
+  it("is one document, a section a fact in title order, dated, stale ones said, its own headings kept below the section's", () => {
+    const at = new Date("2026-12-03T10:00:00Z");
+    const text = notesMarkdown("Documentation Writer", [
+      { title: "Docs: Restore", body: "Open Backups.\n# Steps\nPick the copy.", updatedAt: "2026-11-30T03:10:00Z", stale: false },
+      { title: "Docs: Apps", body: "Jellyfin on port 8096.", updatedAt: "2026-10-01T03:10:00Z", stale: true },
+    ], at);
+    expect(text.startsWith("# Documentation Writer\n")).toBe(true);
+    expect(text).toContain("downloaded 2026-12-03");
+    expect(text.indexOf("## Docs: Apps")).toBeLessThan(text.indexOf("## Docs: Restore"));
+    expect(text).toContain("_Written 2026-10-01, may be out of date._");
+    expect(text).toContain("_Written 2026-11-30._");
+    expect(text).toContain("\n## Steps\n");
+    expect(text).not.toMatch(/^# Steps$/m);
+  });
+
+  it("names the file from the agent", () => {
+    expect(fileStem("Documentation Writer")).toBe("documentation-writer");
+    expect(fileStem("  Tech/Support!  ")).toBe("techsupport");
+    expect(fileStem("???")).toBe("agent");
   });
 });

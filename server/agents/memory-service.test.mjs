@@ -56,6 +56,21 @@ describe("memory", () => {
     await h.runner.execute(operatorClaim);
   });
 
+  it("keeps the Documentation Writer's pages under one title each, shared, and Tech Support answers from them (2026-12-03)", async () => {
+    const writer = make("doc-writer");
+    const support = make("it-support");
+    await learn(writer, "owner", "Docs: Restore", "2026-12-01. Open Backups, pick the app and the copy, press Restore. Changed: nothing.");
+    await learn(writer, "owner", "Docs: Restore", "2026-12-03. Open Backups, pick the app and the copy, press Restore, then type its name. Changed: the name is typed.");
+    const pages = h.store.listNotes(writer.id).filter((note) => note.title === "Docs: Restore");
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toMatchObject({ shared: true, readRole: "owner" });
+    expect(pages[0].body).toContain("then type its name");
+    ask(support, "owner", "How do I restore Jellyfin?");
+    const claim = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(claim.messages[1].content).toMatch(/<memory kind="fact" from="Documentation Writer"[^>]*>\nDocs: Restore: 2026-12-03/);
+    await h.runner.execute(claim);
+  });
+
   // A note is what a run read, at that run's role: the Server Keeper's owner runs read every
   // account's jobs. An operator asking the same agent gets none of it, in the prompt, from
   // notes_read, or on the memory page, as another agent's shared notes were already kept back.

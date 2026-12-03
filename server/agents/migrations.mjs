@@ -249,6 +249,36 @@ export function createAgentMigrations({ store, state, now, audit, nextRunFor, sh
       next.wording = { at: now().toISOString(), reworded };
       changed += reworded;
     }
+    // 2026-12-03: the IT Support helper became Tech Support, a troubleshooter. A helper whose steps
+    // and rules are still the old template's, word for word, gets the new prompt, the three reads it
+    // adds, memory on (for the Documentation Writer's pages) and its budget if still the old one; its
+    // name, and a prompt its maker rewrote, stay theirs. Its new examples are seeded either way.
+    if (!done.techSupport) {
+      const oldRules = ["You help people who may not run this server: explain in plain words.", "Never tell anyone how to get around a permission."];
+      const oldSteps = ["Answer how-to questions from docs.search.", "Say what state things are in from the other tools.", "Name the page to open, and who can make a change."];
+      const oldBudget = { stepsPerRun: 6, tokensPerRun: 16_000, runSeconds: 300 };
+      let rewritten = 0;
+      let seeded = 0;
+      for (const agent of store.listAgents()) {
+        if (agent.template !== "it-support") continue;
+        const template = templateById("it-support");
+        const prompt = agent.spec.prompt ?? {};
+        if ((prompt.rules ?? []).join("\n") === oldRules.join("\n") && (prompt.steps ?? []).join("\n") === oldSteps.join("\n")) {
+          const tools = { ...agent.spec.tools };
+          const added = ["jobs.recent", "backups.status", "protection.status", "memory.search"].filter((id) => (tools[id] ?? "off") === "off");
+          for (const id of added) tools[id] = "auto";
+          const budget = { ...agent.spec.budget };
+          for (const field of Object.keys(oldBudget)) if (budget[field] === oldBudget[field]) budget[field] = template.spec.budget[field];
+          const { purpose, job, successCriteria } = template.spec;
+          let spec;
+          try { spec = normalizeSpec({ ...agent.spec, purpose, job, successCriteria, prompt: { ...template.spec.prompt }, tools, budget, memory: { ...agent.spec.memory, enabled: true }, sharing: sharingFor(agent) }); } catch { spec = null; }
+          if (spec && save(agent, spec, "BoxPilot made it Tech Support: it reads what is wrong before it answers, gives steps with the page to open, and uses the Documentation Writer's pages", ["purpose", "job", "successCriteria", "prompt", "memory.enabled", ...added.map((id) => `tools.${id}`), "budget"])) rewritten += 1;
+        }
+        seeded += seedAgentExamples(store.getAgent(agent.id) ?? agent);
+      }
+      next.techSupport = { at: now().toISOString(), rewritten, seeded };
+      changed += rewritten + seeded;
+    }
     // M46: agents made before the example book get their template's examples, once.
     if (!done.examples) {
       let seeded = 0;
@@ -256,7 +286,7 @@ export function createAgentMigrations({ store, state, now, audit, nextRunFor, sh
       next.examples = { at: now().toISOString(), seeded };
       changed += seeded;
     }
-    if (next.runSeconds !== done.runSeconds || next.sharing !== done.sharing || next.examples !== done.examples || next.eyes !== done.eyes || next.surveyWide !== done.surveyWide || next.eyesMore !== done.eyesMore || next.headroom !== done.headroom || next.wording !== done.wording) state.setSetting?.(agentsMigrationsKey, next, { updatedBy: null });
+    if (next.runSeconds !== done.runSeconds || next.sharing !== done.sharing || next.examples !== done.examples || next.eyes !== done.eyes || next.surveyWide !== done.surveyWide || next.eyesMore !== done.eyesMore || next.headroom !== done.headroom || next.wording !== done.wording || next.techSupport !== done.techSupport) state.setSetting?.(agentsMigrationsKey, next, { updatedBy: null });
     return changed;
   }
 
