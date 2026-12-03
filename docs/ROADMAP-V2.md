@@ -4229,10 +4229,16 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   so the House Guide finds them (A3.2). The Writer run when the runbook's fingerprint says a section
   changed, one page a run, Saturday the fallback (A1.2); a `storage.forecast` tool reading BoxPilot's
   own disk forecast and per-app growth (A1.1); an app's one-line description on apps.list (B2.3).
-- **M116 Token accounting on the owner's model server** (1 to 2 days after one measurement). The vault
-  says the owner's model server is now Ollama; every cache figure M66 relied on came from
-  llama-server. Read one run's `usage_json` there first; then count growth per call when a server
-  reports no cache figure, and say on Usage which accounting it gets (optimization B1.2).
+- ✅ **M116 Token accounting on a model server that reports no cache** (optimization B1.2). Measured
+  2026-12-03: the owner's agents run on the Unsloth llama-server, which reports cached tokens, so their
+  budgets were right; the Ollama on the box is a catalog app. Ollama 0.32's OpenAI-style endpoint was
+  measured anyway, as the external driver would use it: it reports the whole prompt on every call
+  though it reuses its cache (a repeat call 1.3 s against 28.8 s, the same `prompt_tokens`), and past
+  its context (4,096 by default) it cuts the prompt from the start, system message first, and answers
+  200 with the cut count. The harness now charges a call what the conversation grew by when a server
+  gives no cache figure, and stops a run whose prompt the server cut (far more characters a token than
+  any text, or a count that fell as the conversation grew on the same model), naming the context
+  setting to raise. Left: the Usage tab does not yet say which accounting a server gets.
 
 ## M71: Private apps
 
