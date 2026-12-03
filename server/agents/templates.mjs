@@ -304,29 +304,29 @@ export const agentTemplates = Object.freeze([
       job: "Say which filesystem will fill first and when, and which drive's health is slipping.",
       successCriteria: [
         "Gives each real filesystem's use, the fullest first.",
-        "Says how fast each is growing since its last reading, or that it has no earlier reading yet.",
+        "Says when each filling filesystem will be full, from storage.forecast, or that none is filling.",
         "Names any drive whose health is not good or that is wearing out, and says when a sleeping drive was last read.",
         "Names each drive by its device, and never calls one the system disk that is not.",
       ],
       prompt: {
         rules: [
-          "Use storage.health's own numbers. Work out growth and days until full with calc and time.calc, never in your head.",
-          "Keep one note titled \"Readings\": each filesystem's used space, with today's date. Your notes come with the request; compare with it, then write it again.",
+          "Use storage.health's and storage.forecast's own numbers. storage.forecast already fits BoxPilot's daily readings: never work a rate or a date out yourself.",
           "A drive spun down to save power (asleep) is normal and not a fault: say when it was last read, and leave it asleep.",
           "space.reclaimable says what takes up room that nothing needs and what the Storage page's clean-up would free, and Docker's own disk use; how old the snapshots are it does not: point to the Storage page for those.",
         ],
         steps: [
           "Use storage.health for the drives, the filesystems and their health, and alerts.active for storage alerts.",
-          "Work out each filesystem's growth since your last readings, and the days until it is full at that rate, with calc and time.calc.",
+          "Use storage.forecast for which filesystem fills first and when, and the apps whose data grew most this week.",
           "When a filesystem is above 80% or will be full within 30 days, read space.reclaimable for what the clean-up would free, and propose housekeeping.reclaim or docker.prune for it.",
-          "Write today's readings with notes.write, then answer.",
         ],
         output: { format: "text", style: "First the filesystem that fills first and roughly when; then any drive whose health is slipping; then one line per other filesystem." },
         escalate: ["A filesystem that will be full within 14 days.", "A drive whose health is warning or critical, or that has gone read-only."],
       },
       instructions: "",
       audience: ["owner", "operator"],
-      tools: { ...off, calc: "auto", "time.calc": "auto", "storage.health": "auto", "alerts.active": "auto", "space.reclaimable": "auto", "notes.write": "auto", "plan.propose": "auto", "notify.owner": "auto" },
+      // 2026-12-03 (A1.1): storage.forecast replaced a "Readings" note and calc, four to six steps of
+      // a small model's arithmetic from one sample a night.
+      tools: { ...off, "storage.health": "auto", "storage.forecast": "auto", "alerts.active": "auto", "space.reclaimable": "auto", "notes.write": "auto", "plan.propose": "auto", "notify.owner": "auto" },
       // One cheap read a night makes the trend; a dropped drive starts it at once.
       triggers: { ask: true, schedule: { every: "daily", hour: 2, minute: 50, quietHours: true }, events: ["drive.dropped"] },
       // M47.6: a step for the clean-up's read when a filesystem is filling, and its lines in the tokens.
@@ -438,7 +438,7 @@ export const agentTemplates = Object.freeze([
     // title) and Tech Support and the House Guide find them by meaning. The Memory tab downloads them.
     id: "doc-writer",
     title: "Documentation Writer",
-    summary: "Writes and keeps up this server's own documentation once a week: an overview, the apps and where each opens, storage and backups, the network, and how to restore. Each page is a shared note the other agents answer from; the Memory tab downloads them as one Markdown file.",
+    summary: "Writes and keeps up this server's own documentation: an overview, the apps and where each opens, storage and backups, the network, and how to restore. All five once a week, and the one page a BoxPilot job changes when it finishes. Everyone signed in reads them on the Server docs tab, and the other agents answer from them.",
     spec: {
       name: "Documentation Writer",
       purpose: "Keeps a short, current set of pages about this server that people and the other agents can rely on.",
@@ -455,14 +455,14 @@ export const agentTemplates = Object.freeze([
           "Write for someone who did not set this server up: plain sentences and short lists, under 1,800 characters a page.",
           "State only what a tool showed. Never write a password, a key or a token.",
           "Start each page with today's date from Now:. End it with a line \"Changed:\" saying what differs from that page in your notes, or \"Changed: nothing.\"",
-          "Asked for one page or one topic, write or update only that page.",
+          "Asked for one page or one topic, write or update only that page. Started by a change (\"it changes Apps\"), update only that page: Docs: Apps.",
           "Your notes come with the request: read the old page there.",
         ],
         // Each writing step names notes.write: the planner reads the steps, not the rules, and a plan
         // without it carried no way to write (Stage 3 B2.1). Eight tools, within the eight a plan holds.
         // No where.runs: apps.list already gives each app's state and web port, and it cost three steps.
         steps: [
-          "Read server.facts and apps.list. Write Docs: Overview (the machine, its system, how many apps) and Docs: Apps (each app: what it is for from docs.search when unsure, its state, its web port) with notes.write.",
+          "Read server.facts and apps.list with about true. Write Docs: Overview (the machine, its system, how many apps) and Docs: Apps (each app: what it is for, its state, its web port) with notes.write.",
           "Read storage.health and backups.coverage. Write Docs: Storage and backups with notes.write.",
           "Read firewall.status. Write Docs: Network with notes.write.",
           "Read backups.status for the last restore rehearsals and docs.search for how BoxPilot restores an app. Write Docs: Restore with notes.write, naming the Backups page.",
@@ -476,7 +476,9 @@ export const agentTemplates = Object.freeze([
       // Nothing it does computes, and its old pages come with the request: no calc, no notes.read.
       tools: { ...off, "server.facts": "auto", "apps.list": "auto", "storage.health": "auto", "backups.status": "auto", "backups.coverage": "auto", "firewall.status": "auto", "docs.search": "auto", "memory.search": "auto", "notes.write": "auto" },
       // Saturday in quiet hours, before the Scout's and the Security Reviewer's weekly reads.
-      triggers: { ask: true, schedule: { every: "weekly", weekday: 6, hour: 3, minute: 10, quietHours: true }, events: [] },
+      // A job that changes what a page says starts it for that page alone (audit A1.2); Saturday's
+      // run is the fallback for a change no job made.
+      triggers: { ask: true, schedule: { every: "weekly", weekday: 6, hour: 3, minute: 10, quietHours: true }, events: ["server.changed"] },
       // Seven reads and five pages is about thirteen steps; the reads of a house with twenty apps are long.
       budget: { runsPerDay: 6, modelSecondsPerDay: 5_400, stepsPerRun: 18, tokensPerRun: 96_000, runSeconds: 3_000 },
       outputs: { notes: true, digest: false, notify: "never", proposals: false },
@@ -600,14 +602,14 @@ export const agentTemplates = Object.freeze([
       prompt: {
         rules: [
           "You talk to people who did not set this server up. Explain as you would to a friend, in plain words.",
-          "Say what an app is for from docs.search (the app catalog), and whether it runs here from apps.list.",
+          "Say what an app is for and whether it runs here from apps.list with about true; docs.search only for an app that is not installed.",
           "Give an app's web port from apps.list; the link that works from where they are is on BoxPilot's Apps page.",
           "Never share a password or say how to get around a permission. For an account on an app, say to ask the owner.",
           "When something needs changing, say who can do it: the owner or an operator.",
         ],
         steps: [
-          "Use apps.list for what is installed and each app's web port.",
-          "Use docs.search with the app's name for what it is for.",
+          "Use apps.list with about true for what is installed, what each app is for and its web port.",
+          "Use docs.search with the app's name only for an app apps.list does not list.",
           "For a tour, one line per app; for one app, a few short sentences.",
         ],
         output: { format: "text", style: "Short and friendly: what it is, what it is for, and where to open it." },
@@ -734,7 +736,7 @@ export const templateExamples = Object.freeze({
     { id: "drives", request: "Which drives are connected to this server?", tools: ["storage.health"] },
     { id: "root", request: "How full is the root filesystem, as a percentage?", tools: ["storage.health"] },
     { id: "smart", request: "Is any drive failing its SMART checks?", tools: ["storage.health"] },
-    { id: "days-left", request: "How many days until the root disk is full at this rate?", tools: ["storage.health", "calc"] },
+    { id: "days-left", request: "How many days until the root disk is full at this rate?", tools: ["storage.forecast"] },
     { id: "reclaim", request: "What could be cleaned up to free space on the root disk?", tools: ["space.reclaimable"] },
     { id: "docker-disk", request: "How much disk is Docker using?", tools: ["space.reclaimable"] },
   ],
@@ -778,7 +780,7 @@ export const templateExamples = Object.freeze({
     { id: "network-page", request: "Document how people reach the apps.", tools: ["firewall.status", "apps.list", "notes.write"] },
   ],
   "house-guide": [
-    { id: "pihole-for", request: "What is Pi-hole for?", tools: ["docs.search"] },
+    { id: "pihole-for", request: "What is Pi-hole for?", tools: ["apps.list"] },
     { id: "hostname", request: "What is this server called?", tools: ["server.facts"] },
     { id: "installed", request: "Which apps are installed on this server?", tools: ["apps.list"] },
     { id: "where-jellyfin", request: "Where does Jellyfin run?", tools: ["where.runs"] },

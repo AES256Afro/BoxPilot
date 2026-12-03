@@ -69,3 +69,30 @@ describe("a page a person rewrote", () => {
     expect(h.service.docsOf(h.caller("viewer")).pages[0].editedBy).toBeNull();
   });
 });
+
+describe("the Writer started by a change (audit A1.2)", () => {
+  it("runs for the page a finished layout job changes, as a viewer, and not for other jobs", () => {
+    h.enable();
+    const writer = h.service.createAgent(h.caller("owner"), { template: "doc-writer" });
+    const queued = () => h.store.activeRuns().filter((run) => run.agentId === writer.id);
+    h.service.onJob({ state: "completed", type: "op:app.backup", title: "Back up Jellyfin" });
+    h.service.onJob({ state: "failed", type: "op:app.install", title: "Install Immich" });
+    expect(queued()).toEqual([]);
+    h.service.onJob({ state: "completed", type: "op:app.install", title: "Install Immich" });
+    expect(queued().map((run) => [run.kind, run.readRole, run.trigger])).toEqual([["event", "viewer", { event: "server.changed", title: "Install Immich finished: it changes Apps." }]]);
+  });
+
+  it("names the page by the part of the server the operation changes", () => {
+    h.enable();
+    const parts = [];
+    const writer = h.service.createAgent(h.caller("owner"), { template: "doc-writer" });
+    for (const [type, title] of [["op:firewall.set", "Turn the firewall on"], ["op:share.mount", "Mount the NAS"], ["op:system.hostname.set", "Rename the server"]]) {
+      h.service.onJob({ state: "completed", type, title });
+      const run = h.store.activeRuns().find((entry) => entry.agentId === writer.id);
+      parts.push(run.trigger.title);
+      h.store.finishRun(run.id, { state: "cancelled", reason: "test" });
+      h.store.noteEvent(writer.id, "server.changed", "2000-01-01T00:00:00.000Z");
+    }
+    expect(parts).toEqual(["Turn the firewall on finished: it changes Network.", "Mount the NAS finished: it changes Storage and backups.", "Rename the server finished: it changes Overview."]);
+  });
+});

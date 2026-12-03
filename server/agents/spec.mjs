@@ -37,6 +37,7 @@ export const agentEvents = Object.freeze({
   "health.alert": "A health alert is raised",
   "job.failed": "A BoxPilot job fails",
   "drive.dropped": "A drive drops out or goes read-only",
+  "server.changed": "An app, a drive, a share or the network is changed by a BoxPilot job",
 });
 
 export const scheduleCadences = Object.freeze(["hourly", "every-6-hours", "daily", "weekly"]);

@@ -51,7 +51,7 @@ export const toolCatalog = Object.freeze([
     description: "Every installed BoxPilot app with whether its container is running or stopped, its health, restarts and web ports, and the other Docker containers on the server. For where one thing runs, where.runs says it directly.",
     use: "which apps are installed, stopped, unhealthy or restarting",
     askedFor: [/\b(apps?|applications?|containers?)\b[^.?!]{0,40}\b(stopped|running|down|unhealthy|installed|restart\w*|crash\w*|failing)\b/i, /\b(stopped|unhealthy|restarting|down)\b[^.?!]{0,30}\b(apps?|applications?|containers?)\b/i, /\bwhat('s| is) installed\b/i],
-    params: {},
+    params: { about: { type: "boolean", description: "true adds what each app is for." } },
   },
   {
     id: "services.status", title: "Service status", category: "boxpilot", role: "viewer", cost: "moderate",
@@ -78,6 +78,13 @@ export const toolCatalog = Object.freeze([
     description: "Every drive connected, each with its device (like /dev/nvme0n1 or /dev/sda), how it is attached (NVMe, SATA, USB), its size, its model and whether it is the system disk; every mounted filesystem with its mountpoint, the drive under it, its type, size, used and free space; and each drive's SMART health.",
     use: "which drives are connected, how full a disk or / is, drive health",
     askedFor: [/\b(drives?|disks?|ssds?|nvme|hdds?|hard drives?|storage|filesystems?|mount(ed|s|points?)?|partitions?|space|capacity|smart)\b/i, /\bhow full\b/i],
+    params: {},
+  },
+  {
+    id: "storage.forecast", title: "Disk forecast", category: "boxpilot", role: "viewer", cost: "cheap",
+    description: "When each filesystem will be full at the recent rate, from BoxPilot's daily free-space readings, and for an operator or the owner the apps whose data grew most this week.",
+    use: "when a disk will be full, how fast it fills, which app is filling it",
+    askedFor: [/\b(when|how (soon|long|fast))\b[^.?!]{0,40}\b(full|fill\w*|run out)\b/i, /\b(filling|growing)\b[^.?!]{0,30}\b(disk|drive|space|storage)\b/i],
     params: {},
   },
   {
@@ -443,6 +450,7 @@ export function toModelTool(tool) {
     const property = { description: spec.description ?? name };
     if (spec.type === "integer") Object.assign(property, { type: "integer", ...(spec.min !== undefined ? { minimum: spec.min } : {}), ...(spec.max !== undefined ? { maximum: spec.max } : {}) });
     else if (spec.type === "object") Object.assign(property, { type: "object" });
+    else if (spec.type === "boolean") Object.assign(property, { type: "boolean" });
     else if (spec.type === "array") Object.assign(property, { type: "array", maxItems: spec.maxItems, items: spec.items === "step" ? { type: "object", properties: { operationId: { type: "string" }, parameters: { type: "object" }, why: { type: "string" } }, required: ["operationId"] } : spec.items === "planStep" ? { type: "object", properties: { operationId: { type: "string" }, parameters: { type: "object" }, why: { type: "string" }, check: { type: "string" } } } : {} });
     else Object.assign(property, { type: "string", ...(spec.enum ? { enum: spec.enum } : {}), ...(spec.maxLength ? { maxLength: spec.maxLength } : {}) });
     properties[name] = property;
@@ -481,6 +489,11 @@ export function readToolInput(tool, raw) {
       if (!Number.isInteger(number)) return { problem: `"${name}" must be a whole number` };
       if ((spec.min !== undefined && number < spec.min) || (spec.max !== undefined && number > spec.max)) return { problem: `"${name}" must be ${spec.min} to ${spec.max}` };
       value[name] = number;
+    } else if (spec.type === "boolean") {
+      // A small model writes the word as often as the value.
+      const flag = typeof given === "string" ? { true: true, false: false }[given.trim().toLowerCase()] : given;
+      if (typeof flag !== "boolean") return { problem: `"${name}" must be true or false` };
+      value[name] = flag;
     } else if (spec.type === "object") {
       if (typeof given !== "object" || Array.isArray(given)) return { problem: `"${name}" must be a set of named values` };
       value[name] = given;

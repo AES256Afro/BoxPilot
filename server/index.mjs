@@ -461,7 +461,7 @@ const agentsCloud = createAgentsCloud({ state });
 // this process (the helper has no network), and the same reader behind the agents' tool.
 const appGlances = createAppGlances({ helper });
 const agents = createAgentService({
-  state, store: agentStore, registry, helper, inventory, knowledge: assistant.index, secretEnvNamesFor, healthAlerts, productVersion, cloud: agentsCloud, appGlances,
+  state, store: agentStore, registry, helper, inventory, knowledge: assistant.index, appCatalog: catalogService, secretEnvNamesFor, healthAlerts, productVersion, cloud: agentsCloud, appGlances,
   // M45.5: an agent with leave to act stages its jobs here, in its maker's name.
   jobs,
   // M47: repair.findings runs the Repair page's own scan, as the run's person.

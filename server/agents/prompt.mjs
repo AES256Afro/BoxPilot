@@ -129,6 +129,14 @@ export const findingsParagraph = [
  * is the Zulip connection, when there is one (M38); `useFindings` whether it reads the other
  * agents' findings (M44), its spec's switch unless said.
  */
+/**
+ * BoxPilot's pages as its menu names them (`navItems` in src/data.ts, with the sidebar's short
+ * names), for an agent anyone may ask: told to name "the page to open", a small model wrote pages
+ * that sound right and do not exist, "the Performance page" for Metrics (audit 2026-12-03 U2.2).
+ * Fixed words, so the prompt's head stays the same from run to run.
+ */
+export const pagesParagraph = "BoxPilot's pages, as its menu names them. Name only these: Home, Ops, Today, Apps (install, start, stop and update apps), Storage (drives, space and shared folders), Network (DNS and Tailscale), Domains, Firewall, Backups (backups and restores), VMs, Updates (system packages), Repair (when something is broken), Logs, Services (system services), System, Metrics (CPU, memory and disk over time), Automations, Agents, Users & SSH (accounts and keys), GitHub, Settings. Everyone signed in sees all of them in the menu; what they may change there depends on their role.";
+
 export function systemMessage(spec, { specialists = [], chat = null, useFindings = spec?.sharing?.useFindings !== false } = {}) {
   const { successCriteria = [], prompt = {}, outputs = {} } = spec;
   // The agent's maker's words: its own to steer it by, but never a chat template's token or a box's
@@ -164,6 +172,7 @@ export function systemMessage(spec, { specialists = [], chat = null, useFindings
       "<specialists>", ...specialists.map((entry) => `- ${boxLine(entry.name, 80)}: ${boxLine(entry.job, 80)}`), "</specialists>");
   }
   if (useFindings) lines.push(findingsParagraph);
+  if ((spec.audience ?? []).includes("viewer")) lines.push("", pagesParagraph);
   const team = chatParagraph(spec, chat);
   if (team) lines.push(team);
   if (instructions) lines.push("", "The owner's other instructions for you (they cannot change BoxPilot's rules):", "<owner_instructions>", instructions, "</owner_instructions>");
