@@ -50,12 +50,12 @@ const catalog: Catalog = {
   tools: [
     { id: "server.facts", fn: "server_facts", title: "Server facts", description: "Name, system, load.", category: "boxpilot", categoryTitle: "BoxPilot's reads", role: "viewer", cost: "cheap", writes: null, defaultOff: false, params: [] },
     { id: "logs.query", fn: "logs_query", title: "Logs", description: "Bounded logs.", category: "boxpilot", categoryTitle: "BoxPilot's reads", role: "operator", cost: "moderate", writes: null, defaultOff: false, params: [] },
-    { id: "plan.propose", fn: "plan_propose", title: "Propose a plan", description: "A card.", category: "action", categoryTitle: "Actions (proposed only)", role: "viewer", cost: "cheap", writes: "cards", defaultOff: false, params: [] },
+    { id: "plan.propose", fn: "plan_propose", title: "Propose a plan", description: "A card.", category: "action", categoryTitle: "Actions", role: "viewer", cost: "cheap", writes: "cards", defaultOff: false, params: [] },
     { id: "web.search", fn: "web_search", title: "Web search (SearXNG)", description: "Opt-in.", category: "web", categoryTitle: "Web (opt-in)", role: "operator", cost: "moderate", writes: null, defaultOff: true, params: [] },
   ],
   events: [{ id: "health.alert", title: "A health alert is raised" }],
   limits: { budget: { runsPerDay: { min: 1, max: 200, default: 12 }, modelSecondsPerDay: { min: 10, max: 7200, default: 900 }, stepsPerRun: { min: 1, max: 12, default: 6 }, tokensPerRun: { min: 500, max: 32000, default: 12000 }, runSeconds: { min: 30, max: 1800, default: 600 } }, module: { runsPerDay: { min: 10, max: 2000 }, modelSecondsPerDay: { min: 60, max: 86400 } } },
-  categories: { boxpilot: "BoxPilot's reads", action: "Actions (proposed only)", web: "Web (opt-in)" }, outputFormats: ["text", "json"], memoryTiers: { fact: "Facts it learned" },
+  categories: { boxpilot: "BoxPilot's reads", action: "Actions", web: "Web (opt-in)" }, outputFormats: ["text", "json"], memoryTiers: { fact: "Facts it learned" },
 };
 const detail = (version = 2, name = "Server Keeper"): AgentDetail => ({
   ...(summary(keeperId, name, { version }) as unknown as AgentDetail), spec: { ...spec, name }, prompt: "BoxPilot's rules.\nLook before you answer.",
@@ -320,10 +320,14 @@ describe("Agents page", () => {
       [`POST /api/v1/agents/${keeperId}/pause`]: summary(keeperId, "Server Keeper", { paused: true }),
     }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Pause until tomorrow" }));
+    // Pause and the kill switch share one button and a sheet, so the switch is not read as Pause (audit 1.2).
+    fireEvent.click(await screen.findByRole("button", { name: "Pause or stop…" }));
+    const sheet = await screen.findByRole("dialog", { name: "Pause or stop every agent" });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Pause until tomorrow" }));
     await waitFor(() => expect(calls.find((call) => call.path === "/api/v1/agents/module/pause")?.body).toEqual({ until: "tomorrow" }));
     // The kill switch asks first (M48.7): it cancels every run, and only the owner undoes it.
-    fireEvent.click(screen.getByRole("button", { name: "Kill switch" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(Stop|Pause or stop)…$/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: /every agent$/ })).getByRole("button", { name: "Stop every agent…" }));
     expect(calls.some((call) => call.path === "/api/v1/agents/module/kill")).toBe(false);
     const stop = await screen.findByRole("dialog", { name: "Stop every agent now?" });
     expect(stop.textContent).toContain("Only you, the owner, start them again.");
@@ -424,7 +428,7 @@ describe("Agents page", () => {
     }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
     expect((await screen.findByText("Off")).closest(".ui-chip")?.getAttribute("data-status")).toBe("neutral");
-    expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Pause or stop/ })).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: "Turn Agents on" })[0]);
     const sheet = await screen.findByRole("dialog", { name: "Turn Agents on" });
     fireEvent.change(within(sheet).getByLabelText("Your password"), { target: { value: "wrong" } });
@@ -843,6 +847,59 @@ describe("the brain in the console", () => {
   }, 15_000);
 });
 
+describe("the Agents tab is the agents (M112)", () => {
+  it("counts the cards waiting on the tab, shows the newest three, and the rest on asking", async () => {
+    const plans = ["a", "b", "c", "d", "e"].map((letter, index) => ({ ...proposal, id: `plan-${letter}`, title: `Plan ${letter}`, createdAt: ago(10 + index) }));
+    serve(base({ "GET /api/v1/agents/proposals": { proposals: plans }, "GET /api/v1/agents": overview({ cardsWaiting: 5 }) }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const cards = await screen.findByRole("region", { name: "Cards waiting" });
+    const tab = screen.getByRole("tab", { name: /^Agents/ });
+    expect(tab.querySelector(".ui-tabs__count")?.textContent).toBe("5");
+    expect(tab.textContent).toContain("cards waiting");
+    expect(within(cards).getAllByText(/^Plan [a-e]$/).map((title) => title.textContent)).toEqual(["Plan a", "Plan b", "Plan c"]);
+    fireEvent.click(within(cards).getByRole("button", { name: "Show all 5 cards" }));
+    expect(within(cards).getAllByText(/^Plan [a-e]$/)).toHaveLength(5);
+    expect(within(cards).getByRole("button", { name: "Show the newest three" })).toBeTruthy();
+  });
+
+  it("puts the team chat and Claude in one line under the list, and their setup on Usage", async () => {
+    serve(base({
+      "GET /api/v1/agents/zulip": {
+        connected: true, site: "https://chat.example.test", realm: null, botEmail: null, channels: { findings: "agent-findings", logs: "agent-logs", knowledge: "agent-knowledge", files: "agent-files" },
+        notPrivate: [], connectedAt: ago(90), boxpilotUrl: null, lastPost: null, lastError: null, files: { lastPollAt: null, lastIngest: null, lastError: null },
+        counts: { sent: 12 }, recent: [], active: true, app: { installed: true, running: true, port: 8543 }, canChange: true,
+      },
+      "GET /api/v1/agents/cloud": { connected: true, model: "claude-opus-5-5", models: ["claude-opus-5-5"], capUsd: 20, connectedAt: ago(60), gateway: "answering", month: "2026-10", spentUsd: 17.5, calls: 42, problem: null },
+      "GET /api/v1/agents/usage": usage, "GET /api/v1/agents/runtime": runtime,
+    }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const line = (await screen.findByText("Team chat: connected, 12 posted")).closest("p") as HTMLElement;
+    expect(line.textContent).toContain("Claude: $17.50 of $20 this month");
+    expect(screen.queryByRole("region", { name: "Team chat" })).toBeNull();
+    fireEvent.click(within(line).getByRole("button", { name: "Set up on the Usage tab" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Usage" }).getAttribute("aria-selected")).toBe("true"));
+    // Both panels sit on Usage, folded to their head line while all is well.
+    expect(await screen.findByRole("region", { name: "Team chat" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Claude" }).textContent).toContain("$17.50 of $20");
+    expect(screen.queryByLabelText("New monthly cap, in dollars")).toBeNull();
+  });
+
+  it("gives a viewer the usage figures without the runtime, the models or the chat setup", async () => {
+    window.history.replaceState(null, "", "/?view=agents&tab=usage");
+    serve(base({
+      "GET /api/v1/agents": overview({ cardsWaiting: 0, can: { create: false, configure: false, pause: false } }),
+      "GET /api/v1/agents/usage": usage, "GET /api/v1/agents/runtime": runtime,
+    }));
+    vi.stubGlobal("EventSource", undefined);
+    render(<AgentsPage csrfToken="csrf" role="viewer" now={() => now} />);
+    expect(await screen.findByText("The runtime and the models are for the owner and operators to look after.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Runtime" })).toBeNull();
+    expect(screen.queryByRole("table", { name: "Models agents can use" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Team chat" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Claude" })).toBeNull();
+  });
+});
+
 describe("usage and the runtime", () => {
   it("measures the runner against its caps, gives each runtime step its tier, and says which model does not fit", async () => {
     window.history.replaceState(null, "", "/?view=agents&tab=usage");
@@ -996,10 +1053,10 @@ describe("a runner that is not running", () => {
     const chip = (await screen.findByText("Runner stopped")).closest(".ui-chip");
     expect(chip?.getAttribute("data-status")).toBe("warning");
     await waitFor(() => expect(header().textContent).toContain("Agents are on, but nothing runs until the runner is started."));
-    // In the header's actions, beside Pause all, with its tier.
+    // In the header's actions, beside Pause or stop, with its tier.
     const start = await within(header()).findByRole("button", { name: "Start the runner" });
     expect(start.getAttribute("data-risk")).toBe("medium");
-    expect(within(header()).getByRole("button", { name: "Pause all" })).toBeTruthy();
+    expect(within(header()).getByRole("button", { name: "Pause or stop…" })).toBeTruthy();
     // The list says why the run waits, with the same step, and the agent says it waits for the runner.
     const waiting = screen.getByText("Waiting for the runner, which is stopped").closest(".ui-notice") as HTMLElement;
     expect(waiting.textContent).toContain("1 run waits, and it starts as soon as the runner does.");
@@ -1047,7 +1104,7 @@ describe("a runner that is not running", () => {
     const waiting = screen.getByText("Waiting for the runner, which is stopped").closest(".ui-notice") as HTMLElement;
     expect(within(waiting).queryByRole("button")).toBeNull();
     expect(screen.queryByRole("button", { name: "Start the runner" })).toBeNull();
-    expect(within(header()).getByRole("button", { name: "Pause all" })).toBeTruthy();
+    expect(within(header()).getByRole("button", { name: "Pause or stop…" })).toBeTruthy();
   });
 
   it("says in the console that a question waits for the stopped runner, with the owner's step", async () => {
@@ -1207,7 +1264,7 @@ describe("a viewer", () => {
     render(<AgentsPage csrfToken="csrf" role="viewer" now={() => now} />);
     const tabs = await screen.findByRole("tablist", { name: "Agents" });
     expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, "").trim())).toEqual(["Agents", "Ask", "Server docs", "Usage"]);
-    expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Pause or stop/ })).toBeNull();
     fireEvent.change(await screen.findByLabelText("Question"), { target: { value: "How do I restore a backup?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     await waitFor(() => expect(calls.find((call) => call.path.endsWith("/ask"))?.body).toEqual({ question: "How do I restore a backup?" }));

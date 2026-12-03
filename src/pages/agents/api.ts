@@ -73,6 +73,8 @@ export interface AgentSummary {
   nextRunAt: string | null;
   waitsForQuietHours: boolean;
   budgetToday: { runsUsed: number; runsPerDay: number; modelSecondsUsed: number; modelSecondsPerDay: number; tokensUsed: number };
+  /** How its runs ended over the last seven days, evaluations left out; the owner's and operators' (audit Q3.1). */
+  week?: { answered: number; factsOnly: number; failed: number };
   toolsOn: number;
   triggers: AgentSpec["triggers"];
   audience: AgentSpec["audience"];
@@ -295,7 +297,7 @@ export interface Evaluation {
   /** M45.7: the routes side by side, and whether this person may start a comparison now. */
   comparisons?: Comparison[]; canCompare?: boolean;
 }
-export interface Glance { enabled: boolean; paused: boolean; runnerOnline: boolean; queued?: number; digest: { agentId: string; agentName: string; runId: string; at: string; excerpt: string; state: RunState } | null; cardsWaiting: number }
+export interface Glance { enabled: boolean; paused: boolean; killedAt?: string | null; digestWriters?: string[]; runnerOnline: boolean; queued?: number; digest: { agentId: string; agentName: string; runId: string; at: string; excerpt: string; state: RunState } | null; cardsWaiting: number }
 
 const base = "/api/v1/agents";
 const get = <T>(path: string) => fetch(`${base}${path}`).then((response) => readJson<T>(response));

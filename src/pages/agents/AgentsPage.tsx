@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useOperation } from "../../shell/ApproveDialog";
-import { Button, Notice, PageHeader, Tabs, mayStart, useUrlParam, type TabItem } from "../../ui";
+import { Button, Notice, PageHeader, Sheet, Tabs, mayStart, useUrlParam, type TabItem } from "../../ui";
 import { AgentList } from "./AgentList";
 import { agentsApi, type AgentSummary, type Catalog, type Glance, type Overview, type Proposal, type RuntimeState } from "./api";
 import { Builder } from "./Builder";
@@ -79,6 +79,9 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   const [turningOn, setTurningOn] = useState(false);
   // The kill switch asks first (M48.7): it cancels every run, and only the owner undoes it.
   const [confirmKill, setConfirmKill] = useState(false);
+  // Pause all, Pause until tomorrow and the kill switch share one sheet: in the header they were
+  // three look-alike buttons, the kill switch the faintest (audit design 1.2, visual V3.3).
+  const [stopping, setStopping] = useState(false);
   const [busy, setBusy] = useState(false);
   const [jobsFinished, setJobsFinished] = useState(0);
   // The Build tab's form holds changes that are not saved; another tab would drop them, so it asks.
@@ -193,7 +196,8 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   const selected = agents.find((agent) => agent.id === agentId)?.id ?? null;
 
   const tabs: Array<TabItem<Tab>> = [
-    { id: "agents", label: "Agents", count: agents.length, ...(cards ? { status: "warning" as const, statusLabel: `${cards} cards waiting` } : {}) },
+    // While cards wait the count is theirs, beside the mark that means them (audit R1.2); the header says how many agents.
+    { id: "agents", label: "Agents", ...(cards ? { count: cards, status: "warning" as const, statusLabel: `${cards === 1 ? "card" : "cards"} waiting` } : { count: agents.length }) },
     ...(can.create ? [{ id: "build" as const, label: "Build" }] : []),
     { id: "test", label: staff ? "Test" : "Ask" },
     { id: "docs", label: "Server docs" },
@@ -207,12 +211,8 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
     <>
       {owner && !module.enabled && <Button variant="primary" onClick={() => setTurningOn(true)}>Turn Agents on</Button>}
       {fix}
-      {can.pause && module.enabled && !module.paused && <>
-        <Button busy={busy} onClick={() => void moduleAction(() => agentsApi.pauseAll(csrfToken, null), "Every agent is paused. Nothing new starts until you resume them.")}>Pause all</Button>
-        <Button variant="ghost" busy={busy} onClick={() => void moduleAction(() => agentsApi.pauseAll(csrfToken, "tomorrow"), "Every agent is paused until 07:00 tomorrow.")}>Pause until tomorrow</Button>
-      </>}
       {can.pause && module.enabled && !module.killedAt && (
-        <Button variant="ghost" busy={busy} onClick={() => setConfirmKill(true)}>Kill switch</Button>
+        <Button busy={busy} aria-haspopup="dialog" onClick={() => setStopping(true)}>{module.paused ? "Stop…" : "Pause or stop…"}</Button>
       )}
       {can.pause && module.enabled && module.paused && (owner || !module.killedAt) && (
         <Button variant="primary" busy={busy} onClick={resumeAll}>Resume all</Button>
@@ -227,16 +227,19 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
         title="Agents"
         status={{ status: verdict.status, label: verdict.label }}
         summary={verdict.sentence ?? undefined}
+        // Each figure stays with its word, so a narrow header breaks between pairs, never "8 / cards" (audit V3.3).
         meta={<>
-          <b>{agents.length}</b> {agents.length === 1 ? "agent" : "agents"} · <b>{queue.running}</b> running · <b>{queue.queued}</b> waiting
-          {staff ? <> · <b>{cards}</b> {cards === 1 ? "card" : "cards"}</> : null}
-          {runner.online && cpu !== undefined ? <> · CPU <b>{cpu}%</b>{cap ? ` of ${cap}%` : null}</> : null}
-          {module.inQuietHours ? " · quiet hours" : null}
+          <span className="agents-part"><b>{agents.length}</b> {agents.length === 1 ? "agent" : "agents"}</span> · <span className="agents-part"><b>{queue.running}</b> running</span> · <span className="agents-part"><b>{queue.queued}</b> waiting</span>
+          {staff ? <> · <span className="agents-part"><b>{cards}</b> {cards === 1 ? "card" : "cards"}</span></> : null}
+          {runner.online && cpu !== undefined ? <> · <span className="agents-part">CPU <b>{cpu}%</b>{cap ? ` of ${cap}%` : null}</span></> : null}
+          {module.inQuietHours ? <> · <span className="agents-part">quiet hours</span></> : null}
         </>}
         actions={headerActions}
-        about={<>
+        about={!staff ? <>
+          <p>Agents are small assistants that run on this server's own model. You can ask the ones the owner opened to you; they answer from what a viewer may read, and the Server docs tab has the pages they keep for everyone.</p>
+        </> : <>
           <p>Agents are small assistants that run on this server's own model: they learn what is here, answer questions about it, watch Pi-hole or the backups, write a digest each morning and suggest fixes.</p>
-          <p>They only read. A fix they suggest is a card of registered operations, and each step is staged and approved by a person at its own tier, as on any other page. They run in their own capped service ({capsWords(caps)}, this machine only), one run at a time, and everything pauses with one switch.</p>
+          <p>Agents read. They change something only through an operation you gave them leave for; everything else is a card you approve, each step staged at its own tier as on any other page. They run in their own capped service ({capsWords(caps)}, this machine only), one run at a time, and everything pauses with one switch.</p>
         </>}
       />
 
@@ -282,7 +285,14 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
           if (current === "docs") return <Docs now={now()} tools={catalog?.tools ?? null} />;
           if (current === "memory") return <Memory agents={agents} agentId={selected} csrfToken={csrfToken} role={role} now={now()} tools={catalog?.tools ?? null} onSelectAgent={setAgentId} onOpenBuild={can.create ? (id) => open(id, "build") : undefined} onWritePages={(id) => void writePages(id)} />;
           if (current === "knowledge") return <Knowledge csrfToken={csrfToken} role={role} now={now()} onStart={start} refreshKey={jobsFinished} />;
-          if (current === "usage") return <Usage module={module} csrfToken={csrfToken} role={role} now={now()} onStart={start} onModuleChanged={() => void refresh()} refreshKey={jobsFinished} onDirty={(dirty) => { setUsageDirty(dirty); if (!dirty) setLeavingFor(null); }} />;
+          if (current === "usage") {
+            return <>
+              <Usage module={module} csrfToken={csrfToken} role={role} now={now()} onStart={start} onModuleChanged={() => void refresh()} refreshKey={jobsFinished} onDirty={(dirty) => { setUsageDirty(dirty); if (!dirty) setLeavingFor(null); }} />
+              {/* The team chat (M38) and Claude (M45.3): set up once, so here and not under the list of agents (audit design 9.1). */}
+              {staff && <ZulipPanel csrfToken={csrfToken} role={role} now={now()} onStart={start} refreshKey={jobsFinished} agents={overview.agents} />}
+              {staff && <ClaudePanel role={role} now={now()} owner={owner} onStart={start} refreshKey={jobsFinished} />}
+            </>;
+          }
           if (current === "evaluation") {
             return <Evaluation agents={agents} agentId={selected} csrfToken={csrfToken} now={now()} module={module} tools={catalog?.tools ?? null}
               canPause={can.pause} owner={owner} onResumeAll={resumeAll} onResumeAgent={resumeAgent}
@@ -293,15 +303,26 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
               onOpen={open} onNew={() => { setAgentId(null); setTab("build"); }}
               onPause={(agent, until) => void agentAction(() => agentsApi.pause(csrfToken, agent.id, until), until ? `${agent.name} is paused until 07:00 tomorrow.` : `${agent.name} is paused.`)}
               onResume={(agent) => void agentAction(() => agentsApi.resume(csrfToken, agent.id), `${agent.name} is running again.`)}
-              onStage={start} onProposalDecided={() => void refresh()} onTurnOn={owner ? () => setTurningOn(true) : null} />
-            {/* The team chat (M38): Zulip, where agents report and the owner drops files for them. */}
-            {staff && <ZulipPanel csrfToken={csrfToken} role={role} now={now()} onStart={start} refreshKey={jobsFinished} agents={overview.agents} />}
-            {/* Claude beside the local model (M45.3): the key stays with the model gateway. */}
-            {staff && <ClaudePanel role={role} now={now()} owner={owner} onStart={start} refreshKey={jobsFinished} />}
+              onStage={start} onProposalDecided={() => void refresh()} onTurnOn={owner ? () => setTurningOn(true) : null} onUsage={() => setTab("usage")} />
           </>;
         }}
       </Tabs>
 
+      {stopping && (
+        <Sheet side="center" size="sm" kicker="Agents" title={module.paused ? "Stop every agent" : "Pause or stop every agent"} onClose={() => setStopping(false)}
+          footer={<Button variant="ghost" onClick={() => setStopping(false)}>Cancel</Button>}>
+          {!module.paused && <>
+            <p>Pausing holds new work, and a run in progress is stopped. Anyone who may pause can resume.</p>
+            <div className="agents-stop__pause">
+              <Button busy={busy} onClick={() => { setStopping(false); void moduleAction(() => agentsApi.pauseAll(csrfToken, "tomorrow"), "Every agent is paused until 07:00 tomorrow."); }}>Pause until tomorrow</Button>
+              <Button variant="primary" busy={busy} onClick={() => { setStopping(false); void moduleAction(() => agentsApi.pauseAll(csrfToken, null), "Every agent is paused. Nothing new starts until you resume them."); }}>Pause until I resume</Button>
+            </div>
+          </>}
+          <Notice tone="danger" title="Kill switch" action={<Button onClick={() => { setStopping(false); setConfirmKill(true); }}>Stop every agent…</Button>}>
+            Cancels every run, withdraws the steps they staged, and stops every plan. {owner ? "Only you, the owner, start them again." : "Only the owner starts them again."}
+          </Notice>
+        </Sheet>
+      )}
       {confirmKill && (
         <ConfirmSheet onClose={() => setConfirmKill(false)} failed="The agents could not be stopped" confirmation={{
           title: "Stop every agent now?",

@@ -1,9 +1,10 @@
 /**
  * What an agent can reach (M37): the tool registry. Every tool only reads, except that an agent may
  * keep notes of its own, propose a plan (a card of registered operations a person approves at each
- * step's own tier), tell the owner something important, and hand a subtask to another agent. None
- * of them stages, approves or runs an operation, and none talks to the root helper except through a
- * read-only registered operation.
+ * step's own tier), tell the owner something important, and hand a subtask to another agent.
+ * operations.run and operations.plan carry out only operations the owner gave that agent leave for
+ * (M45.5): at once with leave to run, after a person approves with leave to ask. Nothing else talks
+ * to the root helper except through a read-only registered operation.
  *
  * Each tool declares:
  * - `category`: what kind of thing it reaches - BoxPilot's own reads, BoxPilot's records, an app,
@@ -34,7 +35,7 @@ export const toolCategories = Object.freeze({
   memory: "Memory",
   deterministic: "Exact work",
   web: "Web (opt-in)",
-  action: "Actions (proposed only)",
+  action: "Actions",
   orchestration: "Orchestration",
 });
 

@@ -4202,14 +4202,24 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   apps and operations picked, not typed as ids (QoL 2.1); the password honours the unlocked window and
   asks once for several switches (design 6.1, QoL 6.1, 7.1); unsaved changes kept when leaving for
   another page (usability 2.1).
-- **M112 The Agents tab is the agents** (3 to 4 days). The list before chat setup, which moves to
-  Usage (design 1.1, 9.1); the kill switch unlike Pause (1.2); one colour for running (1.3);
-  "checked" only when something was checked (4.1); the copy says agents may act under a grant (5.5);
-  role-specific words for the digest, Usage and setup panels (usability 1.1, 1.3, 6.1, 6.2, 9.1). From
-  Stage 3: the agents table keeps Ask and Pause on screen from 761 to 1,140 px (visual V1.1); the
-  console look's top bar wraps, which is the "first column clipped" bug (V2.1); the tab's count is the
-  cards waiting when any wait (readability R1.2); a row's second status line, "last 7 days: 6 ran, 1
-  failed" (QoL Q3.1); and the smaller layout items in `s3-readability-visual.md` (V1.2 to V3.3).
+- ✅ **M112 The Agents tab is the agents** (done 2026-12-03). The list and the cards lead the tab;
+  the team chat and Claude are one line under it ("Team chat: connected, 12 posted · Claude: $17.50
+  of $20 this month") with a link to Usage, where both panels now live, folded to their head line
+  while healthy and open by themselves on a failed post, a failed read, a public channel or a gateway
+  that does not answer (design 1.1, 9.1). Pause and the kill switch share one "Pause or stop…" button
+  whose sheet holds both pauses and, below them as a danger notice, "Stop every agent…" (1.2).
+  Running is neutral in every chip (1.3). A run whose check compared nothing says "not checked" in
+  grey (4.1). The builder, the page's about line and the tool catalog say an agent changes something
+  only through an operation the owner gave it leave for (5.5). Viewers get their own about line, no
+  runtime or models on Usage, and one-line chat panels; operators get the problem lines but not the
+  owner's controls; the glance names who writes the digest and says "Stopped" after the kill switch
+  (usability 1.1, 1.3, 6.1, 6.2, 9.1). From Stage 3: the actions column stays pinned at the right of a
+  table that scrolls (V1.1); the bar's light/dark, Activity and Sign out move into the account menu
+  from 621 to 1,000 px (V2.1); the tab counts the cards waiting, with a warning mark (R1.2); each row
+  has "This week: N answered · N facts only · N failed" for staff, from `runStatesSince` (Q3.1); the
+  cards show the newest three groups, the rest on asking; and V1.2 to V3.3 (card foot on one row,
+  sentences out of panel metas, wraps only between parts, fainter placeholders, a fade on a tab strip
+  with more tabs past its edge, no "Agent:"/"Actions:" labels on a phone, the header 50 px shorter).
 - **M113 Shared agents, fairly shared** (3 days). A per-person share of an everyone-askable agent's
   day (security F2); a viewer's clarifying question is not an owner's card (F4); a shared note in
   another account's words held to them, by account and not only by role (F1, the notes half).

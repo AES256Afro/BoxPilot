@@ -369,6 +369,26 @@ describe("schedules, events and quiet hours", () => {
     expect(h.service.glance(h.caller("owner"))).toMatchObject({ queued: 0 });
   });
 
+  it("names the agents that write a digest, and says when the kill switch stopped them (audit 2026-12-03)", async () => {
+    h.enable();
+    make("server-keeper");
+    expect(h.service.glance(h.caller("operator"))).toMatchObject({ killedAt: null, digestWriters: ["Server Keeper"] });
+  });
+
+  it("counts each agent's runs this week by how they ended, for staff only (audit Q3.1)", async () => {
+    h.enable();
+    const keeper = make("server-keeper");
+    ask(keeper, "owner", "Is anything failing?");
+    const run = await h.runNext();
+    const row = (role) => h.service.overview(h.caller(role)).agents.find((agent) => agent.id === keeper.id);
+    expect(run.state).toBe("completed");
+    expect(row("operator").week).toEqual({ answered: 1, factsOnly: 0, failed: 0 });
+    expect(row("viewer")?.week).toBeUndefined();
+    // A run from more than seven days ago is not this week's.
+    h.setTime(new Date(h.now().getTime() + 8 * 86_400_000));
+    expect(row("owner").week).toEqual({ answered: 0, factsOnly: 0, failed: 0 });
+  });
+
   it("holds a heavy scheduled run until quiet hours, while a question goes at once", async () => {
     h.enable();
     const keeper = make("server-keeper");

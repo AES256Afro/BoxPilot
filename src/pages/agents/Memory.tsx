@@ -207,7 +207,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
         {role === "owner" && state.search.byMeaning && state.search.pending > 0 && <Button onClick={() => void act(() => agentsApi.reindex(csrfToken), "Indexing is queued; it runs when the runner is free.")}>Index now</Button>}
       </Panel>
 
-      <Panel className="agents-facts" title="Facts it learned" count={state.facts.length} meta={`at most ${state.settings.maxNotes}; pinned ones are never dropped`}
+      <Panel className="agents-facts" title="Facts it learned" count={state.facts.length} meta={`at most ${state.settings.maxNotes}`} footer="Pinned facts are never dropped."
         actions={state.facts.length ? <Button variant="ghost" onClick={() => downloadNotes(agent.name, state.facts, new Date(now))} aria-label={`Download the facts ${agent.name} learned as Markdown`}>Download as Markdown</Button> : undefined}>
         <Table caption={`Facts ${agent.name} learned`} columns={factColumns} rows={state.facts} rowKey={(note) => note.id}
           rowStatus={(note) => (note.source?.injection ? "warning" : undefined)}
@@ -266,7 +266,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
 
       {examples && (
         <Panel className="agents-examples" title="Examples it plans from" count={examples.counts.total}
-          meta={`${examples.counts.seeds} from the template, ${examples.counts.total - examples.counts.seeds} approved; the planner is shown the nearest three`}
+          meta={<><b>{examples.counts.seeds}</b> from the template · <b>{examples.counts.total - examples.counts.seeds}</b> approved</>} footer="The planner is shown the three nearest the request."
           actions={role === "owner" && examples.counts.total > 0 ? <Button onClick={() => setExporting(true)}>Export training data</Button> : undefined}>
           <Table caption={`Examples ${agent.name} plans from`} columns={exampleColumns} rows={examples.examples} rowKey={(example) => example.id}
             empty={<EmptyState title="No examples yet">Stage a card, give an answer a thumbs up, or let an evaluation question pass: the request and its plan are kept here for the planner.</EmptyState>} />

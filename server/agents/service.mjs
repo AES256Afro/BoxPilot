@@ -2350,8 +2350,11 @@ export function createAgentService({
       triggers: { ask: spec.triggers.ask, schedule: spec.triggers.schedule, events: spec.triggers.events },
       audience: spec.audience,
     };
-    // Its latest evaluation score and whether it dropped (M40), for the owner and operators.
+    // Its latest evaluation score and whether it dropped (M40), for the owner and operators; and how
+    // its runs ended this week, so the row says whether it has been doing its job (audit Q3.1).
     if (caller.role !== "viewer") {
+      const ended = store.runStatesSince(agent.id, new Date(now().getTime() - 7 * 86_400_000).toISOString());
+      summary.week = { answered: ended.completed ?? 0, factsOnly: ended.degraded ?? 0, failed: (ended.failed ?? 0) + (ended.timeout ?? 0) + (ended.killed ?? 0) + (ended.interrupted ?? 0) };
       const history = historyOf(store.listEvalRuns(agent.id, 6));
       if (history.length) summary.accuracy = { score: history.at(-1).score, at: history.at(-1).at, dropped: Boolean(accuracyDrop(history)) };
     }
@@ -2494,7 +2497,10 @@ export function createAgentService({
       if (run && (!digest || run.finishedAt > digest.at)) digest = { agentId: agent.id, agentName: agent.name, runId: run.id, at: run.finishedAt, excerpt: clip(run.answer ?? "", 600), state: run.state };
     }
     // queued: runs waiting for the runner, so Home and Ops can say what a stopped runner holds up.
-    return { enabled: settings.enabled, paused: modulePaused(settings), runnerOnline: runnerOnline(), queued: queueCounts().queued, digest, cardsWaiting: store.listProposals().filter((proposal) => canSeeProposal(person, proposal)).length };
+    // killedAt, so they say "Stopped" after the kill switch; digestWriters, so an empty digest line
+    // names who writes one, or that none does (audit 2026-12-03 usability 1.1, 1.2).
+    const digestWriters = store.listAgents().filter((agent) => agent.spec?.outputs?.digest === true).map((agent) => agent.name);
+    return { enabled: settings.enabled, paused: modulePaused(settings), killedAt: settings.killedAt ?? null, runnerOnline: runnerOnline(), queued: queueCounts().queued, digest, digestWriters, cardsWaiting: store.listProposals().filter((proposal) => canSeeProposal(person, proposal)).length };
   }
 
   function usage(caller) {

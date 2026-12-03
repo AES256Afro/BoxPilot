@@ -231,7 +231,8 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
 
   return (
     <div className="agents-console">
-      <Panel className="agents-ask" title={staff ? "Ask or run" : "Ask"} padded meta={agent.purpose}>
+      <Panel className="agents-ask" title={staff ? "Ask or run" : "Ask"} padded>
+        {agent.purpose && <p className="agents-quiet">{agent.purpose}</p>}
         <div className="agents-ask__form">
           <Field label="Agent">
             <Select value={agent.id} onValueChange={onSelectAgent} options={usable.map((entry) => ({ value: entry.id, label: entry.name }))} />
