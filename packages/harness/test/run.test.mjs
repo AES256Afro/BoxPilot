@@ -35,7 +35,7 @@ function sessionOn(script, { clock = { at: 0 }, seconds = 600, maxTokens = 512 }
 }
 
 /** `limits` may be a function of the tokens the conversation starts at, for a context sized to it. */
-async function actWith(script, { tools = [disks], limits = {}, fields = null, approve, clock, seconds, maxTokens, beforeStep } = {}) {
+async function actWith(script, { tools = [disks], limits = {}, fields = null, approve, clock, seconds, maxTokens, beforeStep, host } = {}) {
   const on = sessionOn(script, { clock, seconds, maxTokens });
   const toolbox = createToolbox({ tools, approve });
   const steps = [];
@@ -44,7 +44,7 @@ async function actWith(script, { tools = [disks], limits = {}, fields = null, ap
   const acted = await act({
     session: on.session, run: on.run, conversation, callTool: (call) => toolbox.call(call), sources: () => toolbox.outputs(),
     record: async (step) => { steps.push(step); }, note: async (name, detail, state = "done") => { on.notes.push({ name, detail, state }); },
-    limits: { steps: 6, tokens: 20_000, maxToolCalls: 6, toolCallsPerStep: 3, ...(typeof limits === "function" ? limits(startTokens) : limits) }, tokensUsed: () => on.used.readTokens + on.used.completionTokens, fields, pace: fast, ...(beforeStep ? { beforeStep } : {}),
+    limits: { steps: 6, tokens: 20_000, maxToolCalls: 6, toolCallsPerStep: 3, ...(typeof limits === "function" ? limits(startTokens) : limits) }, tokensUsed: () => on.used.readTokens + on.used.completionTokens, fields, pace: fast, ...(beforeStep ? { beforeStep } : {}), ...(host ? { host } : {}),
   });
   return { ...on, acted, steps, toolbox, conversation, startTokens };
 }
@@ -90,6 +90,16 @@ describe("the loop", () => {
     expect(calls[1].messages.at(-1).content).toMatch(/no tool calls left\. Answer now/);
     expect(acted.answer).toMatch(/nvme0n1/);
     expect(run).toMatchObject({ limitReached: true, limitKind: "steps" });
+  });
+
+  it("names the host it is told in its own notes to the model, so another host is not called BoxPilot", async () => {
+    const { calls } = await actWith([
+      { toolCalls: [{ id: "c1", name: "disks_list", arguments: "{}" }] },
+      { toolCalls: [{ id: "c2", name: "disks_list", arguments: "{}" }] },
+      { content: "The system disk is /dev/nvme0n1 [T1]." },
+    ], { host: "Harness" });
+    expect(calls[2].messages.at(-1).content).toMatch(/^Harness: you already asked for exactly this/);
+    expect(JSON.stringify(calls.map((call) => call.messages))).not.toContain("BoxPilot:");
   });
 
   it("points the model at an output it asks for again, and ends the run the third time (M48.1)", async () => {
@@ -349,6 +359,46 @@ describe("the session", () => {
     const silent = sessionOn([{ content: "ok" }]);
     await silent.session.ask(conversation, { maxTokens: 64 });
     expect(silent.session.tokensOf(conversation)).toBe(Math.ceil(2_440 / 4));
+  });
+});
+
+// Measured on Ollama 0.32 (M116): it reports the whole prompt every call though it reads only what
+// is new, and cuts a prompt past its context without saying so.
+describe("a model server that reports no cache figure", () => {
+  it("is charged what the conversation grew by, not the whole prompt again each step", async () => {
+    const { session, used } = sessionOn([
+      { content: "first", usage: { promptTokens: 3_058, completionTokens: 17 } },
+      { content: "second", usage: { promptTokens: 3_094, completionTokens: 17 } },
+    ]);
+    const conversation = { tools: null, messages: [{ role: "system", content: "x".repeat(9_300) }, { role: "user", content: "Which app?" }], last: null };
+    await session.ask(conversation, { maxTokens: 64 });
+    conversation.messages.push({ role: "assistant", content: "first" }, { role: "user", content: "And the next?" });
+    await session.ask(conversation, { maxTokens: 64 });
+    expect(used.promptTokens).toBe(3_058 + 3_094);
+    expect(used.readTokens).toBe(3_058 + 36);
+  });
+
+  it("stops the run, saying why, when the server read far fewer tokens than the prompt holds", async () => {
+    const { session, run, notes } = sessionOn([{ content: "an answer to half a prompt", usage: { promptTokens: 2_050, completionTokens: 22 } }]);
+    const conversation = { tools: null, messages: [{ role: "system", content: "Backups ran. ".repeat(5_400) }, { role: "user", content: "Which app?" }], last: null };
+    const asked = await session.ask(conversation, { maxTokens: 64 });
+    expect(asked).toBeNull();
+    expect(run.degraded).toBe("model-error");
+    expect(notes.at(-1)).toMatchObject({ name: "model", state: "failed", detail: expect.stringMatching(/cut the prompt.*OLLAMA_CONTEXT_LENGTH/) });
+    // Nothing learned from a count of a prompt it cut.
+    expect(session.charsPerToken).toBe(paceDefaults.charsPerToken);
+  });
+
+  it("stops the run when a conversation grew and the server's count fell, a milder cut", async () => {
+    const { session, run } = sessionOn([
+      { content: "first", usage: { promptTokens: 4_000, completionTokens: 17 } },
+      { content: "second", usage: { promptTokens: 3_900, completionTokens: 17 } },
+    ]);
+    const conversation = { tools: null, messages: [{ role: "system", content: "x".repeat(14_000) }, { role: "user", content: "Which app?" }], last: null };
+    expect(await session.ask(conversation, { maxTokens: 64 })).not.toBeNull();
+    conversation.messages.push({ role: "assistant", content: "first" }, { role: "tool", tool_call_id: "c1", content: "y".repeat(2_000) });
+    expect(await session.ask(conversation, { maxTokens: 64 })).toBeNull();
+    expect(run.degraded).toBe("model-error");
   });
 });
 

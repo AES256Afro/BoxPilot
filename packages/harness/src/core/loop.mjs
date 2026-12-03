@@ -45,7 +45,7 @@ export function answerNowNote(structured = false) {
 const plainAnswerNote = (structured = false) => `Tools are finished for this run. Write your answer now${structured ? ", as the JSON fields" : " in plain sentences"}, from the outputs above.`;
 
 /** What answers a tool call made when the model's context has no room left for its output: the tool is not run. */
-const notRunNote = "BoxPilot: this tool was not run: the model's context is full, so its output could not be read. Answer with what is above.";
+const notRunNote = (host) => `${host}: this tool was not run: the model's context is full, so its output could not be read. Answer with what is above.`;
 
 /** A model's turn as the trace keeps it. */
 export const modelStep = (asked, text, toolCalls = []) => ({ kind: "model", name: asked.model?.model ?? null, text, toolCalls, durationMs: asked.took, tokensIn: asked.result.usage?.promptTokens, tokensOut: asked.result.usage?.completionTokens });
@@ -131,8 +131,10 @@ export async function checkAnswer({ session, draft, sources, structured = false,
  *   answerNow?: (structured: boolean) => string,
  *   beforeStep?: () => Promise<unknown>,
  *   pace?: typeof paceDefaults,
+ *   host?: string,
  * }} options
- *   `fields`: the answer is JSON with these fields. `beforeStep`: called before each step, where a
+ *   `host`: the name the run's own notes to the model go under, so a host other than BoxPilot is
+ *   not named as BoxPilot. `fields`: the answer is JSON with these fields. `beforeStep`: called before each step, where a
  *   host may move the run to another model (`session.use`). `limits.contextTokens`: the context of
  *   the model the run is on, or a function that says it, read again at every step, for a host whose
  *   run may move to a model with another context (null: none to keep to).
@@ -140,7 +142,7 @@ export async function checkAnswer({ session, draft, sources, structured = false,
  */
 export async function act({
   session, run, conversation, callTool, sources, record, note, limits, tokensUsed, signal = null, fields = null,
-  answerNow = answerNowNote, beforeStep = async () => {}, pace = paceDefaults,
+  answerNow = answerNowNote, beforeStep = async () => {}, pace = paceDefaults, host = "BoxPilot",
 }) {
   const structured = Array.isArray(fields) && fields.length > 0;
   const answerExtra = (settings) => (structured ? { ...(settings.extra ?? {}), response_format: answerFormat(fields) } : settings.extra ?? {});
@@ -266,7 +268,7 @@ export async function act({
       // asked": it never was. The next step is the answer.
       const room = contextLeft();
       if (room !== null && room <= 0) {
-        conversation.messages.push({ role: "tool", tool_call_id: call.id, content: notRunNote });
+        conversation.messages.push({ role: "tool", tool_call_id: call.id, content: notRunNote(host) });
         continue;
       }
       const key = `${call.name}|${normalizedArguments(call.arguments)}`;
@@ -274,7 +276,7 @@ export async function act({
       if (before) {
         // Not run again: the model is pointed at the output it already has.
         repeats += 1;
-        conversation.messages.push({ role: "tool", tool_call_id: call.id, content: `BoxPilot: you already asked for exactly this${before.index ? `, and its output is above as T${before.index}` : ""}. Use what it said; do not ask for it again.` });
+        conversation.messages.push({ role: "tool", tool_call_id: call.id, content: `${host}: you already asked for exactly this${before.index ? `, and its output is above as T${before.index}` : ""}. Use what it said; do not ask for it again.` });
         continue;
       }
       toolCalls += 1;

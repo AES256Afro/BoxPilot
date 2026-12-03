@@ -11,19 +11,18 @@ import { preferencePairs, toJsonl, trainingRecords } from "./examples-export.mjs
 import { decodeVector, hybridSearch } from "./memory.mjs";
 import { seedExamples } from "./templates.mjs";
 import { roleAtLeast, toolById } from "./tool-catalog.mjs";
+import { clip, refuse } from "./common.mjs";
 
 /**
  * @param {{
  *   store: any, limits: Record<string, number>, now: () => Date,
  *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
- *   clip: (text: unknown, max: number) => string,
- *   refuse: (status: number, message: string, code?: string) => never,
  *   personOf: (caller: any) => { id: string, role: string },
  *   agentFor: (caller: any, id: string, options?: { edit?: boolean }) => any,
  *   canEdit: (caller: any, agent: any) => boolean, embedModelName: () => string, houseNamesAll: () => any,
  * }} deps
  */
-export function createAgentExamples({ store, limits, now, audit, redact, clip, refuse, personOf, agentFor, canEdit, embedModelName, houseNamesAll }) {
+export function createAgentExamples({ store, limits, now, audit, redact, personOf, agentFor, canEdit, embedModelName, houseNamesAll }) {
   /**
    * Keep a run as an example once a person approved what it did: the request and the plan the
    * model made for it (the tools it read), with the answer. `signal` says what the approval was: a

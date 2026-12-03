@@ -244,7 +244,7 @@ describe("findings", () => {
     expect(run).toMatchObject({ state: "completed", answer: "Vaultwarden and Nextcloud have no backup that restores [T1].", usage: { runsSaved: 1 } });
     const handoff = run.steps.find((step) => step.kind === "handoff");
     expect(handoff).toMatchObject({ state: "done", input: { agent: "Backup Auditor", task: "Say which apps have no backup that restores.", finding: finding.id }, flags: { reused: true, finding: finding.id, age: "just now" } });
-    expect(handoff.output).toMatch(/^Backup Auditor was asked: Say which apps have no backup that restores\.\nIt was not run again: its finding from just now answers this\.\nBackup Auditor found \(Make sure every app worth keeping has a recent backup that restores and a copy off this server\.\):\nVaultwarden and Nextcloud have no backup that restores\./);
+    expect(handoff.output).toMatch(/^Backup Auditor was asked: Say which apps have no backup that restores\.\nIt was not run again: its finding from just now answers this\.\nBackup Auditor's last routine run found:\nVaultwarden and Nextcloud have no backup that restores\./);
     // No specialist run, no follow-up: the one run answered.
     expect(h.store.listChildren(run.id)).toEqual([]);
     expect(await h.runNext()).toBeNull();
@@ -376,6 +376,9 @@ describe("findings", () => {
       const { sharing: _sharing, ...old } = h.store.getAgent(agent.id).spec;
       h.store.addVersion(agent.id, { spec: old, note: "Saved before M44", createdBy: null });
     }
+    // Before the migration, the Builder is sent the switches as the server reads them, never a gap
+    // for it to fill with its own guess of the template's (code audit item 10).
+    expect(h.service.getAgent(h.caller("owner"), helper.id).spec.sharing).toEqual({ shareFindings: false, useFindings: true });
     expect(h.service.migrateDefaults()).toBe(2);
     expect(h.store.getAgent(keeper.id).spec.sharing).toEqual({ shareFindings: true, useFindings: true });
     expect(h.store.getAgent(helper.id).spec.sharing).toEqual({ shareFindings: false, useFindings: true });

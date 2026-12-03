@@ -78,6 +78,16 @@ export function normalizeApprovalMode(value) {
   return approvalModes.includes(value) ? value : defaultApprovalMode;
 }
 
+/**
+ * The approval mode in force: the saved setting, else BOXPILOT_APPROVAL_MODE, else tiered. One
+ * reader, because seven had their own copy and flows skipped the environment variable, so a server
+ * set to always ask by it still ran flows (code audit 2026-12-03 item 9).
+ * @param {{ getSetting?: (key: string, fallback: any) => any } | null | undefined} store
+ */
+export function approvalModeOf(store, env = process.env) {
+  return normalizeApprovalMode(store?.getSetting?.("approvalMode", null) ?? env.BOXPILOT_APPROVAL_MODE ?? defaultApprovalMode);
+}
+
 /** The riskier of two tiers; anything that is not a tier counts for nothing. */
 export function higherTier(left, right) {
   const rank = (tier) => riskTiers.indexOf(tier);
