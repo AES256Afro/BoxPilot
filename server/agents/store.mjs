@@ -532,7 +532,9 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   }
 
   const listSteps = (runId) => prepare("SELECT * FROM agent_run_steps WHERE run_id = ? ORDER BY seq").all(runId).map(stepOf);
-  const countSteps = (runId, kind) => Number(prepare("SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND kind = ?").get(runId, kind).count);
+  const countSteps = (runId, kind, state = null) => Number((state === null
+    ? prepare("SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND kind = ?").get(runId, kind)
+    : prepare("SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND kind = ? AND state = ?").get(runId, kind, state)).count);
 
   // ---- plans (M45.6) ----
 

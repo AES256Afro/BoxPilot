@@ -1255,7 +1255,7 @@ export function createAgentService({
       findingsByMeaning: usesFindings && findingReaderKinds.includes(run.kind) && findings.length < limits.findingsInPrompt && !leftOut.findings,
       // A follow-up's specialists' answers, T1, T2 ...: tool output already, before any it reads (sweep 3).
       handoffs,
-      tools: offered.map((tool) => ({ id: tool.id, ...toModelTool(["operations.run", "operations.plan"].includes(tool.id) ? actTool(tool, spec) : tool) })),
+      tools: offered.map((tool) => ({ id: tool.id, ...toModelTool(["operations.run", "operations.plan"].includes(tool.id) ? actTool(tool, spec) : tool.id === "plan.propose" ? proposeTool(tool, spec) : tool) })),
       // Intent, then plan, then act: the runner asks for the structured understanding first, shown a
       // few of the agent's examples (M46), which it picks from these where the model is.
       // M48.2: the planner's own request - the question or the trigger, the findings' titles, the conversation in a line - in place of the whole task message.
@@ -1653,7 +1653,8 @@ export function createAgentService({
     // An evaluation question checks what the agent knows; what it writes would replace a real note
     // (2026-12-03: a nightly question rewrote the Documentation Writer's shared page).
     if (run.kind === "eval") return answer("note", { state: "refused", text: "Not kept: this run is an evaluation question. Answer it.", flags: { refused: true } });
-    if (store.countSteps(run.id, "note") >= limits.noteWritesPerRun) return answer("note", { state: "refused", text: `A run writes at most ${limits.noteWritesPerRun} notes.`, flags: { refused: true } });
+    // Only kept notes count: a refused write (a bad title, a page another role owns) used to spend the cap.
+    if (store.countSteps(run.id, "note", "done") >= limits.noteWritesPerRun) return answer("note", { state: "refused", text: `A run writes at most ${limits.noteWritesPerRun} notes.`, flags: { refused: true } });
     const cleanTitle = sanitizeUntrusted(title, { maxChars: 120, redact }).text.replace(/\n/g, " ");
     const cleanBody = sanitizeUntrusted(body, { maxChars: 2_000, redact });
     const toolsUsed = [...new Set(store.listSteps(run.id).filter((step) => step.kind === "tool" && step.state === "done").map((step) => step.name))];
@@ -1686,7 +1687,7 @@ export function createAgentService({
     if (!spec.outputs?.proposals) return answer("proposal", { state: "refused", text: "This agent does not propose plans.", flags: { refused: true } });
     if (!["owner", "operator"].includes(run.readRole)) return answer("proposal", { state: "refused", text: "Plans are proposed only for someone who could approve them.", flags: { refused: true } });
     // Said so a small model stops trying (M44): every step spent proposing is one not spent reading.
-    if (store.countSteps(run.id, "proposal") >= limits.proposalsPerRun) return answer("proposal", { state: "refused", text: `A run proposes at most ${limits.proposalsPerRun} plans, and this one has. Propose nothing more: read what your plan still needs, then answer.`, flags: { refused: true } });
+    if (store.countSteps(run.id, "proposal", "done") >= limits.proposalsPerRun) return answer("proposal", { state: "refused", text: `A run proposes at most ${limits.proposalsPerRun} plans, and this one has. Propose nothing more: read what your plan still needs, then answer.`, flags: { refused: true } });
     // The agent's allowlist first: a step for an operation it may not propose never reaches a card.
     const allowed = spec.allow?.operations ?? "*";
     const outside = allowed === "*" ? [] : (Array.isArray(steps) ? steps : []).map((step, index) => ({ index, operationId: step?.operationId ?? null })).filter((entry) => !allowed.includes(entry.operationId));
@@ -2668,7 +2669,7 @@ export function createAgentService({
   });
 
   // ---- acting under grants (M45.5, ADR-013) and plans (M45.6), acting.mjs ----
-  const { mayAct, actable, actTool, holdFromActing, actFor, jobOutcome, actsSettled, dropUnapprovedActs, planFor, finishPlan, advancePlan, planRunEnded, planOutputs, cancelPlan, presentPlan } = createAgentActing({
+  const { mayAct, actable, actTool, proposeTool, holdFromActing, actFor, jobOutcome, actsSettled, dropUnapprovedActs, planFor, finishPlan, advancePlan, planRunEnded, planOutputs, cancelPlan, presentPlan } = createAgentActing({
     store, state, registry, jobs, now, audit, redact, clip, refuse, wake, personOf, canSeeRun, moduleSettings, modulePaused, agentPaused,
   });
 
