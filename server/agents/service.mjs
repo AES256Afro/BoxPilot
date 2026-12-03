@@ -153,11 +153,13 @@ const taskRoomChars = (contextTokens) => Math.max(2_000, Math.round((Number(cont
 /** Takes whole items while they fit in `chars`: one too long for what is left is left out, never cut. */
 function roomFor(chars) {
   let left = chars;
-  return (text, { whatever = false } = {}) => {
+  const fits = (text, { whatever = false } = {}) => {
     if (!whatever && text.length > left) return false;
     left -= text.length;
     return true;
   };
+  fits.left = () => Math.max(0, left);
+  return fits;
 }
 /** "2 notes and 1 finding were left out for room.", or null when nothing was. */
 function leftOutWords({ notes = 0, memories = 0, findings = 0 }) {
@@ -251,7 +253,7 @@ export function createAgentService({
   const outputKinds = ["tool", "memory", "proposal", "note", "notify", "handoff", "action"];
   const outputsSoFar = (runId) => store.countOutputs(runId, outputKinds);
   /** Every call a run has made, refused ones too: what its cap on tool calls counts, and its usage says. */
-  const callsSoFar = (runId) => outputKinds.reduce((sum, kind) => sum + store.countSteps(runId, kind), 0);
+  const callsSoFar = (runId) => outputKinds.reduce((sum, kind) => sum + store.countSteps(runId, kind), 0) - store.countCarried(runId);
 
   // ---- settings ----
 
@@ -570,7 +572,7 @@ export function createAgentService({
    * Why a run may not start now for want of budget, or null. Checked again as it is handed out
    * (2026-10 sweep: two waiting questions both ran on one run a day), since the room a run was queued
    * with may be gone by then. A supervisor's follow-up is spared - the question it finishes was
-   * counted - and so is a person's evaluation, started whole: a question refused here would be
+   * counted, and the follow-up is not counted again (store.usageSince) - and so is a person's evaluation, started whole: a question refused here would be
    * graded wrong for want of budget rather than for its answer.
    */
   function handOutRefusal(run) {
@@ -920,7 +922,34 @@ export function createAgentService({
     // A note left out and then recalled with no room for its line either is one thing left out, not two.
     const notesOut = new Set(latestNotes.filter((note) => !shown.has(note.id)).map((note) => `note:${note.id}`));
     const leftOut = { notes: notesOut.size, memories: remembered.filter((item) => !recalled.includes(item) && !notesOut.has(item.key)).length, findings: findingsLeftOut };
-    return { notes, recalled, findings, leftOut, usesFindings };
+    return { notes, recalled, findings, leftOut, usesFindings, roomLeft: fits.left() };
+  }
+
+  /**
+   * A follow-up begins from what its first run did (audit 2026-12-03 function 3.2): its answer
+   * without that run's T numbers and, each whole while the room its notes left allows, what its
+   * tools read, as tool output it can cite. The follow-up's answer is the one people see and the team
+   * chat posts; without these it dropped the half the supervisor had answered itself, or read it all
+   * again. After jobs it staged ran, what it read before is out of date by design and the follow-up
+   * is told to read again, so only the answer goes. Carried reads are no read of now (acting.mjs,
+   * readLive), and not calls of this run (callsSoFar).
+   */
+  function carryFirstRun(run, room) {
+    const first = store.getRun(run.parentRunId);
+    if (!first) return;
+    const fits = roomFor(room);
+    const answer = first.answer ? sanitizeUntrusted(`What you answered before this follow-up: ${withoutToolCitations(first.answer)}`, { maxChars: limits.toolOutputChars, redact }) : null;
+    // The answer first in line for the room: it is what the follow-up builds on.
+    const keepAnswer = Boolean(answer && fits(answer.text));
+    const reads = run.trigger?.acted ? [] : store.listSteps(first.id).filter((entry) => entry.kind === "tool" && entry.state === "done" && entry.output && !["agents.handoff", "operations.run", "operations.plan"].includes(entry.name));
+    for (const step of reads) {
+      const cleaned = sanitizeUntrusted(`Read in your first run, before this follow-up.\n${step.output}`, { maxChars: limits.toolOutputChars, redact });
+      if (!fits(cleaned.text)) continue;
+      store.addStep(run.id, { kind: "tool", name: step.name, input: step.input, output: cleaned.text, flags: { carried: true, fromRunId: first.id, ...(step.flags?.injection || cleaned.flags.injection ? { injection: true } : {}) } });
+    }
+    if (keepAnswer) store.addStep(run.id, { kind: "tool", name: "agents.first_answer", input: { runId: first.id }, output: answer.text, flags: { carried: true, firstAnswer: true, fromRunId: first.id, ...(answer.flags.injection ? { injection: true } : {}) } });
+    // What it carries came from that run: a flag it had goes with it.
+    if (first.flags?.injection) flagInjection(run.id, { hop: runHop(first), from: flaggedBy(first), detail: "Its first run had read something that looked like an instruction, and it is given what that run read." });
   }
 
   /**
@@ -928,7 +957,7 @@ export function createAgentService({
    * specialist's answer and what became of each job its supervisor staged, kept as steps of this run.
    * Returns them as the prompt has them and as the runner checks against them.
    */
-  function foldHandoffs(run) {
+  function foldHandoffs(run, { room = 0 } = {}) {
     // A supervisor's follow-up: what each specialist answered, as tool output it can cite, in the
     // order it handed them over - a hand-off a specialist's fresh finding answered (M44) as well as
     // one it ran for. A specialist's run that was flagged flags its answer, and so this run.
@@ -973,13 +1002,16 @@ export function createAgentService({
         const job = state.getJob?.(act.flags.jobId) ?? null;
         store.addStep(run.id, { kind: "tool", name: "operations.run", input: { operationId: act.flags.operationId, jobId: act.flags.jobId }, output: sanitizeUntrusted(jobOutcome(act, job), { maxChars: limits.toolOutputChars, redact }).text, flags: { jobId: act.flags.jobId, jobState: job?.state ?? null } });
       }
+      // After the specialists' answers and the jobs, which stay T1, T2 ...: what it is here to put together.
+      carryFirstRun(run, room);
     }
     // The specialists' answers, T1, T2 ...: in the prompt, and to the runner, which numbers its tool
     // outputs after them, checks the answer against them and falls back on them (sweep 3: it had
     // none, so an answer citing T1 was "not sure", and one with no words of its own lost them).
-    const handoffSteps = run.kind === "continue" ? store.listSteps(run.id).filter((step) => step.kind === "tool" && ["agents.handoff", "operations.run", "operations.plan"].includes(step.name)) : [];
+    const handoffSteps = run.kind === "continue" ? store.listSteps(run.id).filter((step) => step.kind === "tool" && (step.flags?.carried || ["agents.handoff", "operations.run", "operations.plan"].includes(step.name))) : [];
     const handoffOutputs = handoffSteps.map((step, index) => wrapToolOutput({ index: index + 1, tool: step.name.replace(".", "_"), text: step.output ?? "", flags: step.flags }));
-    const titleOf = (step) => (step.name === "operations.run" ? `What became of ${clip(String(step.input?.operationId ?? "a job"), 60)}`
+    const titleOf = (step) => (step.flags?.firstAnswer ? "Your first answer" : step.flags?.carried ? `What ${clip(String(step.name), 60)} read in your first run`
+      : step.name === "operations.run" ? `What became of ${clip(String(step.input?.operationId ?? "a job"), 60)}`
       : step.name === "operations.plan" ? `Step ${step.input?.step ?? "?"} of the plan` : `${clip(String(step.input?.agent ?? "A specialist"), 60)}'s answer`);
     const handoffs = handoffSteps.map((step, index) => ({ id: `T${index + 1}`, title: titleOf(step), text: step.output ?? "" }));
     return { handoffSteps, handoffOutputs, handoffs };
@@ -1021,13 +1053,13 @@ export function createAgentService({
     // an instruction by the time it ended taints the task it handed over (2026-10 sweep 2).
     const supervisor = run.kind === "handoff" && run.parentRunId ? store.getRun(run.parentRunId) : null;
     if (supervisor?.flags?.injection) flagInjection(run.id, { hop: runHop(supervisor), from: flaggedBy(supervisor), detail: "The agent that handed it this task had read something that looked like an instruction, so this run is treated as if it had read it too." });
-    const { notes, recalled, findings, leftOut, usesFindings } = selectMemory(run, agent, spec);
+    const { notes, recalled, findings, leftOut, usesFindings, roomLeft } = selectMemory(run, agent, spec);
     // The conversation with this person, when the agent keeps one.
     const thread = spec.memory?.threads && run.requestedBy && ["ask", "manual"].includes(run.kind) ? store.getThread(agent.id, run.requestedBy) : null;
     // Not flagged by its words (sweep 3): an answer in it came from a run that was not flagged (a
     // flagged run's answer is not kept), the person's own words are theirs, and its box holds.
     const context = thread ? foldThread(thread, { keep: spec.memory.turns ?? 6 }) : null;
-    const { handoffSteps, handoffOutputs, handoffs } = foldHandoffs(run);
+    const { handoffSteps, handoffOutputs, handoffs } = foldHandoffs(run, { room: roomLeft });
     const budget = budgetOf({ ...agent, spec });
     const deadlineAt = new Date(Date.parse(run.startedAt) + spec.budget.runSeconds * 1000).toISOString();
     // An evaluation plans too (M40): it measures what a person asking gets, and the plan is where
@@ -1325,13 +1357,20 @@ export function createAgentService({
     }
     const targetBudget = budgetOf(target);
     if (targetBudget.refusal) return answer("handoff", { state: "refused", text: `${target.name} cannot run again today: ${targetBudget.refusal.toLowerCase()}.`, input: { agent: target.name }, flags: { refused: true } });
+    // The person's own question goes with the task, as data (audit 2026-12-03 function 3.2): "since
+    // Tuesday" was in what they asked and not in the task the supervisor wrote, so the specialist
+    // never saw it. Only a person's question: a schedule's or an event's run has none of its own.
+    const root = run.rootRunId ? store.getRun(run.rootRunId) : run;
+    const asked = ["ask", "manual"].includes(root?.kind) && root.question ? sanitizeUntrusted(root.question, { maxChars: 1_000, redact }) : null;
+    const askedText = asked && asked.text.trim() !== cleanTask.trim() ? asked.text : null;
     const child = store.enqueueFollowUp(run, {
-      agentId: target.id, version: target.version, kind: "handoff", question: cleanTask, trigger: { title: `Handed over by ${agent.name}` }, depth: check.depth,
+      agentId: target.id, version: target.version, kind: "handoff", question: cleanTask, trigger: { title: `Handed over by ${agent.name}`, ...(askedText ? { asked: askedText } : {}) }, depth: check.depth,
     });
     // The task carries the flag: its words read like an instruction, or the run that wrote it had read
     // something that did (2026-10 sweep 2). What the supervisor reads after this is checked at claim.
     const handing = store.getRun(run.id);
     if (sanitizedTask.flags.injection) flagInjection(child.id, { hop: 0, detail: "The task it was handed reads like an instruction." });
+    else if (askedText && asked.flags.injection) flagInjection(child.id, { hop: 0, detail: "The question it was handed with its task reads like an instruction." });
     else if (handing?.flags?.injection) flagInjection(child.id, { hop: runHop(handing), from: flaggedBy(handing), detail: "The agent that handed it this task had read something that looked like an instruction, so this run is treated as if it had read it too." });
     audit("agents.handoff",{ actorId: run.requestedBy, subjectId: child.id, details: { from: agent.id, to: target.id, parentRunId: run.id, depth: check.depth } });
     wake();

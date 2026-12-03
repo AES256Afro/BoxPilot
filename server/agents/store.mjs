@@ -496,29 +496,34 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
 
   /**
    * Runs started today (since `since`) and the model time they used: what a budget counts. Of the
-   * runs, `nightlyEvals` are the nightly evaluation's questions (an eval nobody asked for).
+   * runs, `nightlyEvals` are the nightly evaluation's questions (an eval nobody asked for). A
+   * follow-up (`continue`) finishes the question its first run was counted for: its model time
+   * counts, the run does not (audit 2026-12-03 bugs 2.1: a hand-off cost a supervisor two of its
+   * day's runs, and the row could read 5 of 4).
    */
   function usageSince(agentId, since) {
     const rows = agentId === null
       ? prepare("SELECT usage_json, kind, requested_by FROM agent_runs WHERE started_at >= ?").all(since)
       : prepare("SELECT usage_json, kind, requested_by FROM agent_runs WHERE agent_id = ? AND started_at >= ?").all(agentId, since);
-    let modelMs = 0; let tokens = 0; let nightlyEvals = 0;
+    let modelMs = 0; let tokens = 0; let nightlyEvals = 0; let followUps = 0;
     for (const row of rows) {
       const usage = parse(row.usage_json, {});
       modelMs += (Number(usage.modelMs) || 0) + (Number(usage.loadMs) || 0);
       tokens += (Number(usage.promptTokens) || 0) + (Number(usage.completionTokens) || 0);
       if (row.kind === "eval" && !row.requested_by) nightlyEvals += 1;
+      if (row.kind === "continue") followUps += 1;
     }
-    return { runs: rows.length, nightlyEvals, modelMs, tokens };
+    return { runs: rows.length - followUps, nightlyEvals, modelMs, tokens };
   }
 
   /** An agent's runs since `since` that people asked, and their model time, by the person who asked (M113). */
   function usageByAskerSince(agentId, since) {
     const byAsker = new Map();
-    for (const row of prepare("SELECT usage_json, requested_by FROM agent_runs WHERE agent_id = ? AND started_at >= ? AND requested_by IS NOT NULL").all(agentId, since)) {
+    for (const row of prepare("SELECT usage_json, kind, requested_by FROM agent_runs WHERE agent_id = ? AND started_at >= ? AND requested_by IS NOT NULL").all(agentId, since)) {
       const usage = parse(row.usage_json, {});
       const used = byAsker.get(row.requested_by) ?? { runs: 0, modelMs: 0 };
-      used.runs += 1;
+      // A follow-up is the same question, as usageSince counts it.
+      if (row.kind !== "continue") used.runs += 1;
       used.modelMs += (Number(usage.modelMs) || 0) + (Number(usage.loadMs) || 0);
       byAsker.set(row.requested_by, used);
     }
@@ -754,6 +759,8 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     return new Map(rows.map((row) => [`${row.kind}:${row.item_id}`, { model: row.model, textHash: row.text_hash }]));
   }
   /** How many of a run's steps answered a call so far (M48.5): the T number the next output gets, without the trace. */
+  /** A follow-up's steps carried from its first run (audit 2026-12-03 function 3.2): outputs it was given, not calls it made. */
+  const countCarried = (runId) => Number(prepare("SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND json_extract(flags_json, '$.carried') = 1").get(runId).count);
   const countOutputs = (runId, kinds) => Number(prepare(`SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND state = 'done' AND kind IN (${kinds.map(() => "?").join(", ")})`).get(runId, ...kinds).count);
   /** How many runs since `since` ended at this limit (M48.6): what the Usage tab says about the context. */
   const countRunsWithLimit = (limit, since) => Number(prepare("SELECT COUNT(*) AS count FROM agent_runs WHERE started_at >= ? AND json_extract(flags_json, '$.limit') = ?").get(since, limit).count);
@@ -1116,7 +1123,7 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     addExample, listExamples, listAllExamples, countExamples, getExample, deleteExample, deleteExampleOfRun,
     setFeedback, getFeedback, listFeedback,
     createProposal, getProposal, listProposals, decideProposal, findOpenProposal, findOpenEscalation, listProposalsForRun, setProposalStepJob, listOpenProposalsForJob,
-    latestAnsweredPost, vectorKeys, countOutputs, trainingStamp, countRunsWithLimit, runStatesSince,
+    latestAnsweredPost, vectorKeys, countOutputs, countCarried, trainingStamp, countRunsWithLimit, runStatesSince,
     addDocument, upsertDocument, listDocuments, countDocuments, getDocument, findDocument, setDocumentEnabled, setDocumentPinned, deleteDocument,
     getDocumentMedia, listUndescribed, describeDocument, countImageDocuments,
     queueChatPost, listChatPosts, getChatPost, markChatPost, chatPostsSince, countChatPosts, pruneChatPosts, dropQueuedChatPosts,
