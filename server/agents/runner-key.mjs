@@ -12,7 +12,7 @@ import { runnerTokenKey } from "./common.mjs";
 
 /**
  * @param {{
- *   state: any, now: () => Date, audit: (type: string, entry: object) => void, tokenPath: string | null,
+ *   state: any, now: BoxPilot.Agents.Now, audit: BoxPilot.Agents.Audit, tokenPath: string | null,
  * }} deps
  */
 export function createRunnerKey({ state, now, audit, tokenPath }) {

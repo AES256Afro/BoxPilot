@@ -14,10 +14,10 @@ import { finite, inTime, refuse } from "./common.mjs";
 
 /**
  * @param {{
- *   store: any, state: any, limits: Record<string, number>, now: () => Date,
- *   audit: (type: string, entry: object) => void,
+ *   store: any, state: any, limits: Record<string, number>, now: BoxPilot.Agents.Now,
+ *   audit: BoxPilot.Agents.Audit,
  *   wake: () => void, tools: any,
- *   inventory: any, helper: any, cloud: any, personOf: (caller: any) => { id: string, role: string },
+ *   inventory: any, helper: any, cloud: any, personOf: BoxPilot.Agents.PersonOf,
  *   agentFor: (caller: any, id: string, options?: { edit?: boolean }) => any,
  *   ownActor: (caller: any, id: string | null) => string | null,
  *   canEdit: (caller: any, agent: any) => boolean, moduleSettings: () => any,
@@ -440,5 +440,8 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
     }
   }
 
-  return { normalizeQuestions, getEvaluation, setEvaluation, runEvaluation, historyOf, accuracyDrop, nightlyModelMs, queueNightlyEvaluation, gradeEvalRun };
+  /** The words of every question an agent is graded on, built in and its own (M70: never trained on). */
+  const evaluationQuestionsOf = (agent) => evaluationSet(agent).all.map((entry) => entry.question);
+
+  return { normalizeQuestions, getEvaluation, setEvaluation, runEvaluation, historyOf, accuracyDrop, nightlyModelMs, queueNightlyEvaluation, gradeEvalRun, evaluationQuestionsOf };
 }

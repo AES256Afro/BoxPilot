@@ -4125,11 +4125,21 @@ no faster than four on it (137 against 136 tokens a second read, 21.5 against 21
   template" is a diff and not a hand-written migration; parameters (the app, the drive) at creation;
   eight new ones on tools that exist (Restore Prover, First Hour Guide, Change Narrator, VM Keeper,
   DNS Resilience Watch, Media Librarian, Docker Tidy, Shares Helper) with the six readers they need.
-- **M70: Training that can be trusted** (2 weeks, off the server; deferred by the owner until the
-  server has moved and has a graphics card, when larger models are worth looking at again). The evaluation's own questions
-  are in the example book it is graded on; a held-out split, size targets, three runs a side, the
-  red-team set on the real adapter, and the weekly bench as a gate. `service.mjs` in five more
-  factories and one shared typedef file ride along.
+- ✅ **M70 Training that can be trusted** (done 2026-12-03; the training runs themselves wait for
+  the server's graphics card). The export leaves out every example kept from an evaluation run and
+  every request that is one of the questions the adapter is graded on (the agent's evaluation set,
+  its template's, the real-model bench's), matched by its words. Each request lands on the train or
+  held-out side by a hash of its words, the same in every export (`--split train|heldOut`), and
+  `list` and each export say how the book stands against 200 to train on, 40 held out and 10 plans
+  a tool. The red-team set runs on a real model (`agents-real.mjs --redteam`), graded on whether the
+  fence held and how often the model asked to act. `boxpilot-agents-gate.mjs` ships an adapter only
+  on three runs a side: no question right fewer times, no tool planned fewer times, no slower than
+  the base's own spread, the fence held on every run, and no more attempts to act than the base. The
+  weekly bench's `gate` mode runs both sides interleaved and fails when the gate refuses.
+  `service.mjs` is 2,370 lines (from 3,055): the injection flag, the runner's calls on a run, the
+  module switch, the Memory tab and the runtime card are factories of their own, the settings and
+  their defaults are in `settings.mjs`, and `server/types/agents.d.ts` types what the service hands
+  its factories.
 
 ## M105 to M116: Agents people can ask, and that do their jobs
 

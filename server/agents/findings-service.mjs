@@ -13,8 +13,8 @@ import { clip } from "./common.mjs";
 
 /**
  * @param {{
- *   store: any, state: any, limits: Record<string, number>, now: () => Date,
- *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
+ *   store: any, state: any, limits: Record<string, number>, now: BoxPilot.Agents.Now,
+ *   audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
  *   emit: (runId: string, event: string, data: any) => void,
  *   cloudRuns: Map<string, any>, heldRun: (runId: string, lease: string) => any,
  *   flagInjection: (runId: string, details?: { hop?: number | null, detail?: string | null, from?: string | null }) => any,

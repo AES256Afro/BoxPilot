@@ -11,7 +11,7 @@ import { clip, refuse } from "./common.mjs";
 /**
  * @param {{
  *   state: any, store: any, cloud: any, houseNamesFor: () => any,
- *   redact: (text: string) => string,
+ *   redact: BoxPilot.Agents.Redact,
  *   emit: (runId: string, event: string, data: any) => void,
  *   runtimeClaim: (spec: any, cpuInfo?: any) => any, runtimeSettings: () => any,
  *   heldRun: (runId: string, lease: string) => any,

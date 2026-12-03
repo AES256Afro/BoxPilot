@@ -10,19 +10,25 @@ import { actingRecords } from "./acting-export.mjs";
 import { preferencePairs, toJsonl, trainingRecords } from "./examples-export.mjs";
 import { decodeVector, hybridSearch } from "./memory.mjs";
 import { seedExamples } from "./templates.mjs";
+import { benchQuestions } from "./training-split.mjs";
 import { roleAtLeast, toolById } from "./tool-catalog.mjs";
 import { clip, refuse } from "./common.mjs";
 
 /**
  * @param {{
- *   store: any, limits: Record<string, number>, now: () => Date,
- *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
- *   personOf: (caller: any) => { id: string, role: string },
+ *   store: any, limits: Record<string, number>, now: BoxPilot.Agents.Now,
+ *   audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
+ *   personOf: BoxPilot.Agents.PersonOf,
  *   agentFor: (caller: any, id: string, options?: { edit?: boolean }) => any,
  *   canEdit: (caller: any, agent: any) => boolean, embedModelName: () => string, houseNamesAll: () => any,
- * }} deps
+ *   evaluationQuestions?: (agent: any) => string[],
+ * }} deps `evaluationQuestions`: the questions the agent is graded on, kept out of what it is trained on (M70).
  */
-export function createAgentExamples({ store, limits, now, audit, redact, personOf, agentFor, canEdit, embedModelName, houseNamesAll }) {
+export function createAgentExamples({ store, limits, now, audit, redact, personOf, agentFor, canEdit, embedModelName, houseNamesAll, evaluationQuestions = () => [] }) {
+  /** Its own evaluation's questions and the bench's: neither is trained on (M70). */
+  const gradedOn = (agent) => [...evaluationQuestions(agent), ...benchQuestions];
+  /** "train" or "heldOut" from the query string; anything else is both sides. */
+  const sideOf = (split) => (split === "train" || split === "heldOut" ? split : null);
   /**
    * Keep a run as an example once a person approved what it did: the request and the plan the
    * model made for it (the tools it read), with the answer. `signal` says what the approval was: a
@@ -177,7 +183,7 @@ export function createAgentExamples({ store, limits, now, audit, redact, personO
     }
     return runs;
   }
-  const actingFor = (agent) => actingRecords({ agent: { name: agent.name, spec: agent.spec }, runs: approvedRuns(agent.id), names: houseNamesAll() });
+  const actingFor = (agent, split = null) => actingRecords({ agent: { name: agent.name, spec: agent.spec }, runs: approvedRuns(agent.id), names: houseNamesAll(), evaluation: gradedOn(agent), split });
   /**
    * How many preference pairs and acting records an export would carry (M48.5): built in full only
    * when the book or the thumbs changed since last asked, since each build reads every approved run's
@@ -196,9 +202,9 @@ export function createAgentExamples({ store, limits, now, audit, redact, personO
   /**
    * @param {any} caller
    * @param {string} agentId
-   * @param {{ cover?: unknown, seeds?: boolean | string, pairs?: boolean | string, acting?: boolean | string }} [options] booleans, or the query string's text
+   * @param {{ cover?: unknown, seeds?: boolean | string, pairs?: boolean | string, acting?: boolean | string, split?: unknown }} [options] booleans, or the query string's text; `split` is "train" or "heldOut" (M70)
    */
-  function exportExamples(caller, agentId, { cover = null, seeds = true, pairs = false, acting = false } = {}) {
+  function exportExamples(caller, agentId, { cover = null, seeds = true, pairs = false, acting = false, split = null } = {}) {
     const person = personOf(caller);
     const agent = agentFor(person, agentId);
     if (person.role !== "owner") refuse(403, "Only the owner exports examples: they leave this server", "forbidden");
@@ -206,9 +212,9 @@ export function createAgentExamples({ store, limits, now, audit, redact, personO
     const date = now().toISOString().slice(0, 10);
     // M46.7: the acting conversations instead, when asked: each approved run's tool outputs and answer.
     if (acting === true || acting === "true" || acting === "1") {
-      const records = actingFor(agent);
+      const records = actingFor(agent, sideOf(split));
       audit("agents.examples.exported", { actorId: person.id, subjectId: agent.id, details: { acting: records.length } });
-      return { filename: `boxpilot-acting-${slug}-${date}.jsonl`, records: records.length, jsonl: toJsonl(records) };
+      return { filename: `boxpilot-acting-${slug}${sideOf(split) ? `-${sideOf(split)}` : ""}-${date}.jsonl`, records: records.length, jsonl: toJsonl(records) };
     }
     // M46.6: the preference pairs instead, when asked: each thumbs down beside the approved plan it should have had.
     if (pairs === true || pairs === "true" || pairs === "1") {
@@ -218,9 +224,9 @@ export function createAgentExamples({ store, limits, now, audit, redact, personO
     }
     const examples = examplesWithVectors(agent.id);
     const size = Number.isInteger(Number(cover)) && Number(cover) > 0 ? Math.min(Number(cover), 1_000) : null;
-    const records = trainingRecords({ agent: { name: agent.name, spec: agent.spec }, examples, names: houseNamesAll(), cover: size, seeds: seeds !== false && seeds !== "false" && seeds !== "0" });
+    const records = trainingRecords({ agent: { name: agent.name, spec: agent.spec }, examples, names: houseNamesAll(), cover: size, seeds: seeds !== false && seeds !== "false" && seeds !== "0", evaluation: gradedOn(agent), split: sideOf(split) });
     audit("agents.examples.exported", { actorId: person.id, subjectId: agent.id, details: { records: records.length, cover: size, seeds: records.some((record) => record.meta.seed) } });
-    return { filename: `boxpilot-examples-${slug}-${date}.jsonl`, records: records.length, jsonl: toJsonl(records) };
+    return { filename: `boxpilot-examples-${slug}${sideOf(split) ? `-${sideOf(split)}` : ""}-${date}.jsonl`, records: records.length, jsonl: toJsonl(records) };
   }
 
   function forgetExample(caller, agentId, exampleId) {
