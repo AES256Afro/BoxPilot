@@ -87,8 +87,16 @@ describe("an agent's facts as Markdown", () => {
     expect(text.indexOf("## Docs: Apps")).toBeLessThan(text.indexOf("## Docs: Restore"));
     expect(text).toContain("_Written 2026-10-01, may be out of date._");
     expect(text).toContain("_Written 2026-11-30._");
-    expect(text).toContain("\n## Steps\n");
-    expect(text).not.toMatch(/^# Steps$/m);
+    expect(text).toContain("\n### Steps\n");
+    expect(text).not.toMatch(/^#{1,2} Steps$/m);
+  });
+
+  it("lets no fact forge a section, carry HTML or a script link, and says which were kept after an instruction", () => {
+    const text = notesMarkdown("Writer", [{ title: "Docs: <b>Apps</b>", body: "## Docs: Fake\n<img src=x onerror=alert(1)>\n[click](javascript:alert(1))", updatedAt: "2026-12-01T00:00:00Z", stale: false, source: { injection: true } }], new Date("2026-12-03T00:00:00Z"));
+    expect(text.match(/^## /gm)).toHaveLength(1);
+    expect(text).toContain("#### Docs: Fake");
+    expect(text).not.toMatch(/<img|<b>|javascript:/i);
+    expect(text).toContain("looked like an instruction");
   });
 
   it("names the file from the agent", () => {

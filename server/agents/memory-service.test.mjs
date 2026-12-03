@@ -71,6 +71,25 @@ describe("memory", () => {
     await h.runner.execute(claim);
   });
 
+  it("recalls a viewer's past question only into that viewer's own runs, never another viewer's (2026-12-03)", async () => {
+    const support = make("it-support");
+    const rosa = h.state.createOwnerAccount({ username: "rosa", passwordHash: "x", role: "viewer", createdBy: h.accounts.owner.id });
+    const first = h.service.startRun(h.caller("viewer"), support.id, { kind: "ask", question: "My Nextcloud password reset for account viewer fails" });
+    h.fake.state.script = () => ({ content: "Nextcloud's reset mail is not set up [T1]." });
+    await h.runNext();
+    h.fake.state.script = null;
+    expect(h.store.listEpisodes(support.id).some((episode) => episode.runId === first.id)).toBe(true);
+    h.service.startRun({ id: rosa.id, role: "viewer" }, support.id, { kind: "ask", question: "Nextcloud password reset fails" });
+    const other = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(other.messages[1].content).not.toMatch(/reset for account viewer/);
+    await h.runner.execute(other);
+    // The same viewer asking again is reminded of it.
+    h.service.startRun(h.caller("viewer"), support.id, { kind: "ask", question: "Nextcloud password reset still fails" });
+    const again = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(again.messages[1].content).toMatch(/reset for account viewer/);
+    await h.runner.execute(again);
+  });
+
   // A note is what a run read, at that run's role: the Server Keeper's owner runs read every
   // account's jobs. An operator asking the same agent gets none of it, in the prompt, from
   // notes_read, or on the memory page, as another agent's shared notes were already kept back.

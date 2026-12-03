@@ -202,15 +202,19 @@ export const errorText = (error: unknown, fallback: string) => (error instanceof
 /**
  * An agent's facts as one Markdown document (2026-12-03): the Documentation Writer's pages leave
  * BoxPilot this way. Each fact is a section under its title, in title order, with when it was
- * written and whether it has gone stale; a heading in a fact's own words is pushed below the section's.
+ * written, whether it has gone stale and whether it was kept after reading something that looked like
+ * an instruction. A fact's words are an agent's, from tool output: its headings go two levels below
+ * the section's so none can pass for one, and HTML and script links are written out inert.
  */
-export function notesMarkdown(agentName: string, notes: ReadonlyArray<{ title: string; body: string; updatedAt: string; stale: boolean }>, at: Date): string {
+export function notesMarkdown(agentName: string, notes: ReadonlyArray<{ title: string; body: string; updatedAt: string; stale: boolean; source?: { injection?: boolean } | null }>, at: Date): string {
   const day = (iso: string) => iso.slice(0, 10);
+  const inert = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\b(javascript|vbscript|data):/gi, "$1&#58;");
   const sections = [...notes].sort((a, b) => a.title.localeCompare(b.title)).map((note) => {
-    const body = note.body.trim().replace(/^(#{1,5}) /gm, "#$1 ");
-    return `## ${note.title.replace(/\s+/g, " ").trim()}\n\n_Written ${day(note.updatedAt)}${note.stale ? ", may be out of date" : ""}._\n\n${body}\n`;
+    const body = inert(note.body.trim()).replace(/^ {0,3}(#{1,4})(?=\s)/gm, "##$1");
+    const marks = [note.stale ? "may be out of date" : null, note.source?.injection ? "kept after reading something that looked like an instruction: check it" : null].filter(Boolean);
+    return `## ${inert(note.title.replace(/\s+/g, " ").trim())}\n\n_Written ${day(note.updatedAt)}${marks.length ? `, ${marks.join("; ")}` : ""}._\n\n${body}\n`;
   });
-  return `# ${agentName}\n\nWritten by BoxPilot's agent ${agentName}; downloaded ${day(at.toISOString())}.\n\n${sections.join("\n")}`;
+  return `# ${inert(agentName)}\n\nWritten by BoxPilot's agent ${inert(agentName)}; downloaded ${day(at.toISOString())}.\n\n${sections.join("\n")}`;
 }
 
 /** A file name from an agent's name: "Documentation Writer" is documentation-writer. */

@@ -826,6 +826,12 @@ export function createAgentService({
    * The facts are notes, read only while the notes switch, the agent's and the owner's, is on
    * (2026-10 sweep 2: memory search and recall read them regardless).
    */
+  /** Whether an episode's run was asked by a person other than the one `run` answers. */
+  function askedBySomeoneElse(episode, run) {
+    const asker = episode.runId ? store.getRun(episode.runId)?.requestedBy ?? null : null;
+    return asker !== null && asker !== (run.requestedBy ?? null);
+  }
+
   function memoryItems(agent, spec, readRole, run = null) {
     const items = [];
     const agents = new Map(store.listAgents().map((entry) => [entry.id, entry]));
@@ -846,6 +852,10 @@ export function createAgentService({
       // An episode a run reading less kept is its person's words to this one (sweep 5: an operator's
       // question to the owner's Server Keeper reached the owner's runs unflagged).
       for (const episode of store.listEpisodes(agent.id, { limit: 100 })) {
+        // A past run someone asked holds their question and what was found for them: below the owner,
+        // it is that person's alone (2026-12-03: Tech Support, asked by every viewer, recalled one
+        // viewer's question and jobs into another's run, since the role alone matched).
+        if (readRole !== "owner" && run && askedBySomeoneElse(episode, run)) continue;
         if (roleAtLeast(readRole, episode.readRole)) items.push({ key: `episode:${episode.id}`, tier: "episode", title: `A run on ${episode.createdAt.slice(0, 10)}`, text: episode.text, from: agent.name, at: episode.createdAt, freshUntil: null, weight: 0.8, runId: episode.runId, own: true, held: learnedBelow(episode, readRole) });
       }
     }
