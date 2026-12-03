@@ -112,6 +112,8 @@ export function ZulipPanel({ csrfToken, role, now, onStart, refreshKey, agents =
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  // Once connected the panel is its head line until someone asks for the details (audit usability 9.1).
+  const [details, setDetails] = useState<boolean | null>(null);
 
   const read = useCallback(async () => {
     try { setState(await agentsApi.zulip()); setError(null); } catch (requestError) { setError(errorText(requestError, "The team chat could not be read")); }
@@ -165,16 +167,32 @@ export function ZulipPanel({ csrfToken, role, now, onStart, refreshKey, agents =
     { id: "state", header: "State", className: "agents-actions-cell", cell: (post) => <span className="agents-last"><StatusChip status={stateTone[post.state]}>{post.state}</StatusChip><span className="agents-dim">{relativeTime(post.sentAt ?? post.createdAt, now) ?? ""}</span></span> },
   ];
 
+  // A folded panel must not hide trouble: it opens by itself on a failed post, a failed read or a public channel.
+  const trouble = state.connected && (Boolean(state.lastError) || Boolean(state.files.lastError) || state.notPrivate.length > 0);
+  const open = details ?? (!state.connected || trouble);
+  const detailsButton = state.connected ? <Button variant="ghost" aria-expanded={open} onClick={() => setDetails(!open)}>{open ? "Hide details" : "Details"}</Button> : null;
   const actions = owner ? (
     <>
+      {detailsButton}
       {state.connected && <Button busy={checking} onClick={() => void check()}>Check Zulip now</Button>}
       {state.app?.installed && mayStart(role, "agents.zulip.connect") && <Button variant={state.connected ? "secondary" : "primary"} risk={riskOf("agents.zulip.connect")} disabled={!state.app.running} onClick={connect}>{state.connected ? "Connect again" : "Connect the agents"}</Button>}
       {state.connected && mayStart(role, "agents.zulip.disconnect") && <Button variant="ghost" risk={riskOf("agents.zulip.disconnect")} onClick={disconnect}>Disconnect</Button>}
     </>
   ) : undefined;
 
+  const head = { className: "agents-zulip", title: "Team chat", count: { status: shown.status, label: shown.label }, meta: state.connected ? <>Zulip · <b>{state.counts.sent ?? 0}</b> posted</> : "Zulip" };
+  if (!owner) {
+    return (
+      <Panel {...head} padded>
+        <p className="agents-quiet">{state.connected ? "The agents post what they find, their traces and their notes to Zulip." : "The owner connects the agents to Zulip, their team chat, here."}</p>
+        {state.connected && state.lastError && <Notice tone="warning" title="The last post failed">{state.lastError.message}</Notice>}
+      </Panel>
+    );
+  }
+  if (!open) return <Panel {...head} actions={actions} />;
+
   return (
-    <Panel className="agents-zulip" title="Team chat" count={{ status: shown.status, label: shown.label }} meta={state.connected ? <>Zulip · <b>{state.counts.sent ?? 0}</b> posted</> : "Zulip"} actions={actions} padded>
+    <Panel {...head} actions={actions} padded>
       <div className="agents-zulip__body">
         {error && <Notice tone="danger" live onDismiss={() => setError(null)}>{error}</Notice>}
         {notice && <Notice tone="success" live onDismiss={() => setNotice(null)}>{notice}</Notice>}

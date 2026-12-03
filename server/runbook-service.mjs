@@ -26,6 +26,7 @@ import { healthConditions, isNotice, noticeKinds } from "./health-alerts.mjs";
 import { cloudProviders } from "./backup-cloud.mjs";
 import { backupMountpoint } from "./backup-mount.mjs";
 import { changedSections, changesSince, forAudience, layoutOperations, outOfDate, renderRunbook, runbookFingerprint, storeMarkers } from "./runbook.mjs";
+import { viewerRunbookSection, viewerSectionIds } from "./runbook-viewer.mjs";
 
 const posix = path.posix;
 /** What the last download recorded: when, from which version, its fingerprint, and the store markers then. */
@@ -37,6 +38,7 @@ const controllerRepository = `${backupMountpoint}/restic-controller`;
 const controllerPasswordFile = "/etc/boxpilot/secrets/controller-backup-restic-password";
 
 /** Operations a restore step names. Their titles and tiers come from the registry, not from here. */
+const viewerCacheMs = 60_000;
 const restoreOperations = ["storage.mount", "host.snapshot.discover", "host.snapshot.restore", "host.snapshot.restores", "controller.backup.create", "app.install", "app.backup", "app.backup.restore", "app.backup.restore-path"];
 /** Schedules that make or copy a backup, listed again under Backups. */
 const backupOperations = new Set(["app.backup", "app.backup.verify", "controller.backup.create", "controller.backup.protect", "controller.backup.retention.apply", "host.snapshot.create", "backup.sync", "backup.remote.sync", "backup.cloud.sync", "vm.export.create", "vm.export.protect", "vm.backup.restore-drill"]);
@@ -517,5 +519,19 @@ export function createRunbookService({
     };
   }
 
-  return { facts, preview, download, status };
+  // The Writer reads up to five sections in one run, and facts() asks the helper for backup
+  // protection, which can take two minutes: one gathering serves a run.
+  let cached = null;
+  /** One section as a viewer may read it (server/runbook-viewer.mjs), for the agents' runbook.section. */
+  async function viewerSection(sectionId) {
+    if (!viewerSectionIds.includes(sectionId)) return null;
+    if (!cached || now().getTime() - cached.at > viewerCacheMs) {
+      const gathering = facts();
+      cached = { at: now().getTime(), gathering };
+      gathering.catch(() => { if (cached?.gathering === gathering) cached = null; });
+    }
+    return viewerRunbookSection(await cached.gathering, sectionId);
+  }
+
+  return { facts, preview, download, status, viewerSection };
 }

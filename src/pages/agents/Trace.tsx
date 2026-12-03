@@ -199,6 +199,16 @@ export function AnswerText({ text }: { text: string }) {
  */
 function CheckLine({ check }: { check: RunCheck }) {
   const statements = (count: number) => `${count} ${count === 1 ? "statement" : "statements"}`;
+  // A check that found nothing to compare is not a pass: the green chip is the page's strongest
+  // trust signal (audit 2026-12-03 design 4.1).
+  if (!check.unsure && !check.corrected && !check.checked) {
+    return (
+      <p className="agents-run__check">
+        <StatusChip status="neutral">not checked</StatusChip>
+        <span>Nothing in the answer named a value its tools could confirm.</span>
+      </p>
+    );
+  }
   const [status, words] = check.unsure
     ? ["warning", `${statements(check.mismatches)} did not match what its tools said${check.corrected ? " even after a correction" : ""}; the answer says so under it.`] as const
     : check.corrected
