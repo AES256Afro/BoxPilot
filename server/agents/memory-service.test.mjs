@@ -56,6 +56,66 @@ describe("memory", () => {
     await h.runner.execute(operatorClaim);
   });
 
+  it("keeps the Documentation Writer's pages under one title each, shared, and Tech Support answers from them (2026-12-03)", async () => {
+    const writer = make("doc-writer");
+    const support = make("it-support");
+    await learn(writer, "owner", "Docs: Restore", "2026-12-01. Open Backups, pick the app and the copy, press Restore. Changed: nothing.");
+    await learn(writer, "owner", "Docs: Restore", "2026-12-03. Open Backups, pick the app and the copy, press Restore, then type its name. Changed: the name is typed.");
+    const pages = h.store.listNotes(writer.id).filter((note) => note.title === "Docs: Restore");
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toMatchObject({ shared: true, readRole: "viewer" });
+    expect(pages[0].body).toContain("then type its name");
+    ask(support, "owner", "How do I restore Jellyfin?");
+    const claim = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(claim.messages[1].content).toMatch(/<memory kind="fact" from="Documentation Writer"[^>]*>\nDocs: Restore: 2026-12-03/);
+    await h.runner.execute(claim);
+  });
+
+  it("writes the Documentation Writer's pages for everyone: one page a title whoever asked, and Tech Support has it for a viewer (2026-12-03)", async () => {
+    const writer = make("doc-writer");
+    const support = make("it-support");
+    await learn(writer, "owner", "Docs: Network", "2026-12-01. Firewall on. Changed: nothing.");
+    await learn(writer, "operator", "Docs: Network", "2026-12-03. Firewall on, port 443 open. Changed: 443.");
+    const pages = h.store.listNotes(writer.id).filter((note) => note.title === "Docs: Network");
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toMatchObject({ readRole: "viewer", shared: true });
+    expect(pages[0].body).toContain("port 443");
+    ask(support, "viewer", "Is the firewall on for the network?");
+    const claim = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(claim.messages[1].content).toMatch(/from="Documentation Writer"[^>]*>\nDocs: Network: 2026-12-03/);
+    await h.runner.execute(claim);
+  });
+
+  it("refuses a note to an evaluation question, so a nightly evaluation rewrites no page (2026-12-03)", async () => {
+    const writer = make("doc-writer");
+    h.store.writeNote(writer.id, { title: "Docs: Network", body: "The real page.", readRole: "viewer", shared: true });
+    const run = h.store.enqueueRun({ agentId: writer.id, version: 1, kind: "eval", question: "Is the firewall turned on?", readRole: "owner" });
+    expect(run.readRole).toBe("viewer");
+    h.fake.state.script = (request) => (withTools(request) === 0 ? { toolCalls: [{ name: "notes_write", arguments: { title: "Docs: Network", body: "EVAL WROTE THIS" } }] } : { content: "Yes [T1]." });
+    await h.runNext();
+    h.fake.state.script = null;
+    expect(h.store.listNotes(writer.id).find((note) => note.title === "Docs: Network").body).toBe("The real page.");
+  });
+
+  it("recalls a viewer's past question only into that viewer's own runs, never another viewer's (2026-12-03)", async () => {
+    const support = make("it-support");
+    const rosa = h.state.createOwnerAccount({ username: "rosa", passwordHash: "x", role: "viewer", createdBy: h.accounts.owner.id });
+    const first = h.service.startRun(h.caller("viewer"), support.id, { kind: "ask", question: "My Nextcloud password reset for account viewer fails" });
+    h.fake.state.script = () => ({ content: "Nextcloud's reset mail is not set up [T1]." });
+    await h.runNext();
+    h.fake.state.script = null;
+    expect(h.store.listEpisodes(support.id).some((episode) => episode.runId === first.id)).toBe(true);
+    h.service.startRun({ id: rosa.id, role: "viewer" }, support.id, { kind: "ask", question: "Nextcloud password reset fails" });
+    const other = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(other.messages[1].content).not.toMatch(/reset for account viewer/);
+    await h.runner.execute(other);
+    // The same viewer asking again is reminded of it.
+    h.service.startRun(h.caller("viewer"), support.id, { kind: "ask", question: "Nextcloud password reset still fails" });
+    const again = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(again.messages[1].content).toMatch(/reset for account viewer/);
+    await h.runner.execute(again);
+  });
+
   // A note is what a run read, at that run's role: the Server Keeper's owner runs read every
   // account's jobs. An operator asking the same agent gets none of it, in the prompt, from
   // notes_read, or on the memory page, as another agent's shared notes were already kept back.

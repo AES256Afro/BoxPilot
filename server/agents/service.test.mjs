@@ -156,9 +156,9 @@ describe("asking an agent", () => {
     // found more spend the quota and sit throttled), and an hour before the idle model server stops.
     expect(claim.runtime).toMatchObject({ driver: "unsloth", model: "unsloth/Qwen3.5-4B-GGUF:UD-Q4_K_XL", requestModel: "unsloth/Qwen3.5-4B-GGUF", threads: 8, cpu: { processors: 8, threads: 8, waiting: true }, contextTokens: 16384, endpoint: null, idleStopMs: 3_600_000, extra: { enable_thinking: false }, speed: null });
     // What the planner reads about the agent.
-    expect(claim.agent).toMatchObject({ name: "IT Support helper", job: "Answer how-to questions about this server and BoxPilot in plain words.", steps: expect.arrayContaining(["Answer how-to questions from docs.search."]) });
-    expect(claim.limits).toMatchObject({ steps: 6, tokens: 16000, runSeconds: 300, toolCallsPerStep: 3, maxToolCalls: 18 });
-    expect(Date.parse(claim.run.deadlineAt) - Date.parse(claim.run.startedAt)).toBe(300_000);
+    expect(claim.agent).toMatchObject({ name: "Tech Support", job: "Troubleshoot one problem at a time: say what is wrong from what the tools show, then give steps to fix it and who may make the change.", steps: expect.arrayContaining(["Say the cause the tools show, or that they show nothing wrong."]) });
+    expect(claim.limits).toMatchObject({ steps: 8, tokens: 24000, runSeconds: 420, toolCallsPerStep: 3, maxToolCalls: 24 });
+    expect(Date.parse(claim.run.deadlineAt) - Date.parse(claim.run.startedAt)).toBe(420_000);
   });
 
   it("records who asked, how long and how it ended in the audit trail, never the question or the answer", async () => {
@@ -180,7 +180,7 @@ describe("asking an agent", () => {
     ask(helper, "viewer", "What do the logs say?");
     const claim = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
     expect(claim.run.readRole).toBe("viewer");
-    expect(claim.tools.every((tool) => ["server.facts", "apps.list", "services.status", "storage.health", "docs.search", "document.read", "alerts.active", "where.runs", "firewall.status", "updates.status", "repair.findings", "protection.status", "apps.usage", "calc", "time.calc", "units.convert"].includes(tool.id))).toBe(true);
+    expect(claim.tools.every((tool) => ["server.facts", "apps.list", "services.status", "storage.health", "docs.search", "document.read", "alerts.active", "where.runs", "firewall.status", "updates.status", "repair.findings", "protection.status", "apps.usage", "jobs.recent", "backups.status", "memory.search", "calc", "time.calc", "units.convert"].includes(tool.id))).toBe(true);
     await h.runner.execute(claim);
     const run = h.service.getRun(h.caller("viewer"), claim.run.id);
     expect(toolSteps(run)[0]).toMatchObject({ name: "logs.query", state: "refused" });
@@ -367,6 +367,26 @@ describe("schedules, events and quiet hours", () => {
     expect(h.service.glance(h.caller("owner"))).toMatchObject({ queued: 1 });
     await h.runNext();
     expect(h.service.glance(h.caller("owner"))).toMatchObject({ queued: 0 });
+  });
+
+  it("names the agents that write a digest, and says when the kill switch stopped them (audit 2026-12-03)", async () => {
+    h.enable();
+    make("server-keeper");
+    expect(h.service.glance(h.caller("operator"))).toMatchObject({ killedAt: null, digestWriters: ["Server Keeper"] });
+  });
+
+  it("counts each agent's runs this week by how they ended, for staff only (audit Q3.1)", async () => {
+    h.enable();
+    const keeper = make("server-keeper");
+    ask(keeper, "owner", "Is anything failing?");
+    const run = await h.runNext();
+    const row = (role) => h.service.overview(h.caller(role)).agents.find((agent) => agent.id === keeper.id);
+    expect(run.state).toBe("completed");
+    expect(row("operator").week).toEqual({ answered: 1, factsOnly: 0, failed: 0 });
+    expect(row("viewer")?.week).toBeUndefined();
+    // A run from more than seven days ago is not this week's.
+    h.setTime(new Date(h.now().getTime() + 8 * 86_400_000));
+    expect(row("owner").week).toEqual({ answered: 0, factsOnly: 0, failed: 0 });
   });
 
   it("holds a heavy scheduled run until quiet hours, while a question goes at once", async () => {

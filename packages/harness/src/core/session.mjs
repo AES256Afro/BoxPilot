@@ -13,8 +13,11 @@
 import { readChatResult } from "../provider.mjs";
 import { createSpeed, paceDefaults, promptChars } from "./pace.mjs";
 
+/** More characters a token than any text reads at: the server counted a prompt it had cut. */
+const maxCharsPerToken = 12;
+
 /**
- * @typedef {{ tools: import("../messages.mjs").ToolSpec[] | null, messages: import("../messages.mjs").Message[], last: { chars: number, promptTokens: number, completionTokens: number } | null }} Conversation
+ * @typedef {{ tools: import("../messages.mjs").ToolSpec[] | null, messages: import("../messages.mjs").Message[], last: { chars: number, promptTokens: number, completionTokens: number, model?: string } | null }} Conversation
  * @typedef {{ degraded: string | null, limitReached: boolean }} RunState
  */
 
@@ -91,8 +94,25 @@ export function createModelSession({
       used.modelCalls += 1;
       const promptTokens = result.usage?.promptTokens ?? 0;
       const completionTokens = result.usage?.completionTokens ?? 0;
+      // Real text runs 2 to 5 characters a token. A server that reads far fewer tokens than that cut
+      // the prompt to fit a smaller context and kept quiet: measured on Ollama 0.32 (M116), whose 4,096
+      // default turned a 24,112-token prompt into 2,050, the start (the system message) dropped, with a
+      // 200. Its answer is to a prompt nobody wrote, and its count would teach 34 characters a token.
+      // A conversation that grew while the server's count fell was cut too, however mildly.
+      // Same model only: another model's tokenizer counts the same text differently.
+      const before = conversation.last?.promptTokens > 0 && conversation.last.model === calling.model ? conversation.last : null;
+      const shrank = Boolean(before) && promptTokens > 0 && chars > before.chars && promptTokens < before.promptTokens;
+      if ((promptTokens >= 100 && chars / promptTokens > maxCharsPerToken) || shrank) {
+        const error = new Error(`the model server cut the prompt: it read ${promptTokens} tokens of about ${Math.ceil(chars / charsPerToken)}. Give it a larger context (Ollama: OLLAMA_CONTEXT_LENGTH).`);
+        error.name = "PromptCutError";
+        throw error;
+      }
       const cached = result.timings?.cachedTokens ?? result.usage?.cachedTokens ?? null;
-      const read = result.timings?.promptTokens ?? (cached !== null ? Math.max(0, promptTokens - cached) : promptTokens);
+      // With no cache figure, what the conversation grew by since this server last answered it: a
+      // server that keeps its cache (Ollama does, and says nothing of it) reads only that. Counting
+      // the whole prompt each step charged a run several times what it read (M116).
+      const grew = before && promptTokens >= before.promptTokens ? promptTokens - before.promptTokens : null;
+      const read = result.timings?.promptTokens ?? (cached !== null ? Math.max(0, promptTokens - cached) : grew ?? promptTokens);
       used.promptTokens += promptTokens;
       used.completionTokens += completionTokens;
       used.cachedTokens += cached ?? 0;
@@ -104,7 +124,7 @@ export function createModelSession({
       } else if (result.firstTokenMs !== null && result.firstTokenMs !== undefined) {
         speed.learn({ readTokens: cached !== null || !conversation.last ? read : 0, readMs: result.firstTokenMs, writtenTokens: Math.max(0, completionTokens - 1), writeMs: Math.max(0, (result.elapsedMs ?? took) - result.firstTokenMs), from: "runner" });
       }
-      conversation.last = { chars, promptTokens, completionTokens };
+      conversation.last = { chars, promptTokens, completionTokens, model: calling.model };
       called(calling);
       return { result, took, cached, read, maxTokens: tokens, model: calling };
     } catch (error) {

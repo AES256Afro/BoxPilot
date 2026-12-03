@@ -20,6 +20,8 @@ export interface ConsoleProps {
   agents: AgentSummary[];
   agentId: string | null;
   runId: string | null;
+  /** A question typed elsewhere (a row's Ask box) that this console's box starts with. */
+  draft?: string | null;
   csrfToken: string;
   role: string;
   now: number;
@@ -79,11 +81,11 @@ function Feedback({ run, csrfToken, canAddQuestion, onGiven }: { run: Run; csrfT
   );
 }
 
-export function Console({ agents, agentId, runId, csrfToken, role, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, runnerWait = null, onSelectAgent, onStage, onRunFinished }: ConsoleProps) {
+export function Console({ agents, agentId, runId, draft = null, csrfToken, role, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, runnerWait = null, onSelectAgent, onStage, onRunFinished }: ConsoleProps) {
   const staff = role === "owner" || role === "operator";
   const usable = agents.filter((agent) => agent.canAsk || (staff && agent.canEdit) || (staff && role === "owner"));
   const agent = usable.find((entry) => entry.id === agentId) ?? usable[0] ?? null;
-  const [question, setQuestion] = useState("");
+  const [question, setQuestion] = useState(draft ?? "");
   const [run, setRun] = useState<Run | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +93,10 @@ export function Console({ agents, agentId, runId, csrfToken, role, now, module, 
   // The read of the earlier runs failed: said, with Try again, where it used to read "Reading…" for ever.
   const [historyFailed, setHistoryFailed] = useState(false);
   const stopFollowing = useRef<(() => void) | null>(null);
+  // A supervisor's run that handed work on ends with "I asked X"; its answer comes in a follow-up run
+  // once the specialists answer (2026-12-03, function 3.1). The run whose follow-up is awaited, while it is.
+  const [awaiting, setAwaiting] = useState<string | null>(null);
+  const awaitingRef = useRef<string | null>(null);
   // The page hands a new callback on every render; following a run must not restart because of it,
   // or the page's chosen run snaps back over the one opened from Earlier runs.
   const finishedCallback = useRef(onRunFinished);
@@ -110,10 +116,15 @@ export function Console({ agents, agentId, runId, csrfToken, role, now, module, 
 
   const follow = useCallback((id: string) => {
     stopFollowing.current?.();
+    // A run opened by hand ends the wait for another's follow-up.
+    if (awaitingRef.current !== id) { awaitingRef.current = null; setAwaiting(null); }
     stopFollowing.current = followRun(id, (event) => {
       if (event.event === "snapshot") {
         setRun(event.data);
-        if (finishedRunStates.has(event.data.state)) finishedCallback.current();
+        if (finishedRunStates.has(event.data.state)) {
+          finishedCallback.current();
+          if (handsOn(event.data)) { awaitingRef.current = event.data.id; setAwaiting(event.data.id); }
+        }
       } else if (event.event === "step") {
         setRun((current) => (current ? { ...current, steps: [...(current.steps ?? []).filter((step) => step.seq !== event.data.seq), event.data] } : current));
       } else if (event.event === "state") {
@@ -122,6 +133,27 @@ export function Console({ agents, agentId, runId, csrfToken, role, now, module, 
     });
   }, []);
   useEffect(() => () => stopFollowing.current?.(), []);
+  // Reads the request until its follow-up appears, then follows that: at most twenty minutes, the
+  // longest a specialist may take with its own run and a queue ahead of it.
+  useEffect(() => {
+    if (!awaiting) return undefined;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const until = Date.now() + 20 * 60_000;
+    const look = async () => {
+      if (awaitingRef.current !== awaiting) return;
+      try {
+        const read = await agentsApi.run(awaiting);
+        if (awaitingRef.current !== awaiting) return;
+        const next = followUpOf(read);
+        if (next) { awaitingRef.current = null; setAwaiting(null); follow(next); return; }
+        setRun((current) => (current?.id === read.id ? { ...current, tree: read.tree } : current));
+        if (!handsOn(read) || Date.now() > until) { awaitingRef.current = null; setAwaiting(null); return; }
+      } catch { /* read again */ }
+      timer = setTimeout(() => void look(), 3_000);
+    };
+    timer = setTimeout(() => void look(), 1_500);
+    return () => { if (timer) clearTimeout(timer); };
+  }, [awaiting, follow]);
 
   const currentId = agent?.id ?? null;
   useEffect(() => { if (currentId) { setHistory(null); setHistoryFailed(false); void readHistory(currentId); } }, [currentId, readHistory]);
@@ -146,6 +178,8 @@ export function Console({ agents, agentId, runId, csrfToken, role, now, module, 
       const started = kind === "ask" ? await agentsApi.ask(csrfToken, agent.id, text ?? "") : await agentsApi.test(csrfToken, agent.id, text);
       setRun(started);
       setError(null);
+      // Emptied once the run has started, so a follow-up is typed straight in; the Run panel shows what was asked.
+      setQuestion("");
       follow(started.id);
       void readHistory(agent.id);
     } catch (requestError) {
@@ -197,7 +231,8 @@ export function Console({ agents, agentId, runId, csrfToken, role, now, module, 
 
   return (
     <div className="agents-console">
-      <Panel className="agents-ask" title={staff ? "Ask or run" : "Ask"} padded meta={agent.purpose}>
+      <Panel className="agents-ask" title={staff ? "Ask or run" : "Ask"} padded>
+        {agent.purpose && <p className="agents-quiet">{agent.purpose}</p>}
         <div className="agents-ask__form">
           <Field label="Agent">
             <Select value={agent.id} onValueChange={onSelectAgent} options={usable.map((entry) => ({ value: entry.id, label: entry.name }))} />
@@ -237,6 +272,7 @@ export function Console({ agents, agentId, runId, csrfToken, role, now, module, 
                   </ol>
                 </nav>
               )}
+              {awaiting === run.id && <p className="agents-quiet" role="status">It asked the specialists. Their answers come back to {run.agentName}, and its answer opens here when it is written.</p>}
               <RunView run={run} tools={tools} onStopPlan={role === "viewer" ? undefined : (planId) => void stopPlan(planId)} />
               {/* Keyed by run: an open "Wrong" belongs to the run it was opened on. */}
               {finishedRunStates.has(run.state) && run.kind !== "index" && <Feedback key={run.id} run={run} csrfToken={csrfToken}
@@ -260,4 +296,15 @@ export function Console({ agents, agentId, runId, csrfToken, role, now, module, 
       )}
     </div>
   );
+}
+
+/** The follow-up of a run that handed work on: its own `continue` child in the request's tree. */
+function followUpOf(run: Run): string | null {
+  return run.tree?.find((entry) => entry.parentRunId === run.id && entry.kind === "continue")?.id ?? null;
+}
+/** Whether a finished run handed work to specialists whose answers it has not yet put together. */
+function handsOn(run: Run): boolean {
+  if (run.kind === "continue" || !["completed", "degraded"].includes(run.state)) return false;
+  const handed = run.tree?.filter((entry) => entry.parentRunId === run.id && entry.kind === "handoff") ?? [];
+  return handed.length > 0 && !followUpOf(run);
 }

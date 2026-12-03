@@ -3,10 +3,11 @@ import { cancelJob, type Job } from "../../operations";
 import type { PendingOperation } from "../../shell/ApproveDialog";
 import { Button, Notice, RelativeTime, RiskTag, StatusChip, Tag } from "../../ui";
 import { agentsApi, type PlanStep, type Proposal } from "./api";
-import { errorText } from "./format";
+import { errorText, uncited } from "./format";
+import { inline } from "./Prose";
 
 /*
- * An agent's card (M37). Agents propose and never act; a card is how they hand something to a
+ * An agent's card (M37). Agents act only through an operation they were given leave for; a card is how they hand something to a
  * person, in three kinds:
  * - plan: registered operations, each step staged by a person through the ordinary approval dialog
  *   at the step's tier, exactly as if they had chosen it on its page;
@@ -107,7 +108,8 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
     operationId: step.operationId,
     title: step.title,
     parameters: step.parameters,
-    preview: <span>{step.why || proposal.reason}</span>,
+    // Read in a confirmation with no trace beside it: the marks would point at nothing.
+    preview: <span>{uncited(step.why || proposal.reason)}</span>,
     // A card from BoxPilot itself (source "runtime") carries no model's words.
     ...(proposal.source === "runtime" ? {} : { proposedBy: proposal.agentName }),
   });
@@ -141,7 +143,8 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
         <Notice tone="warning" title="Proposed after suspicious tool output">Something the agent read looked like an instruction. Check each step before you stage it.</Notice>
       )}
       {kind === "question" && proposal.question && <p className="agents-card__question">{proposal.question}</p>}
-      <p className="agents-card__reason">{proposal.reason}</p>
+      {/* Drawn as the digest above it is: a citation is a mark, not "[T3]" in the sentence. */}
+      <p className="agents-card__reason">{inline(proposal.reason, "reason")}</p>
       {proposal.steps.length > 0 && (
         <ol className="agents-card__steps">
           {proposal.steps.map((step, index) => (
@@ -149,12 +152,12 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
               <span className="agents-card__step-words">
                 <span className="agents-card__step-title">{step.title}</span>
                 <code className="agents-card__op">{step.operationId}</code>
-                {step.why && <span className="agents-card__why">{step.why}</span>}
+                {step.why && <span className="agents-card__why">{inline(step.why, `why${index}`)}</span>}
                 {/* What it would be given is what runs; the words above are the agent's. */}
                 {Object.keys(step.parameters ?? {}).length > 0 && (
                   <span className="agents-card__params">
                     {Object.entries(step.parameters).map(([name, value]) => (
-                      <span key={name} className="agents-card__param"><code>{name}</code> <span>{typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : JSON.stringify(value)}</span></span>
+                      <span key={name} className="agents-card__param"><code>{name}</code> <span>{parameterText(value)}</span></span>
                     ))}
                   </span>
                 )}
@@ -169,18 +172,31 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
         <p className="agents-card__dropped">Left out: {proposal.dropped.map((entry) => `${entry.operationId ?? "a step"} (${entry.reason})`).join("; ")}</p>
       )}
       {error && <Notice tone="danger" live>{error}</Notice>}
-      {open && now !== undefined && (
-        <p className="agents-card__when">
-          left <RelativeTime at={proposal.createdAt} now={now} fallback="at a time this card does not say" />
-          {Number.isFinite(Date.parse(proposal.expiresAt)) && <> · {Date.parse(proposal.expiresAt) > now ? "lapses" : "lapsed"} <RelativeTime at={proposal.expiresAt} now={now} /></>}
-        </p>
-      )}
+      {/* When it was left and its buttons share a row: on rows of their own a one-sentence card was 128 px (audit V1.2). */}
       {open && (
         <footer className="agents-card__foot">
-          {proposal.runId && proposal.agentId && onOpenRun && <Button variant="ghost" onClick={() => onOpenRun(proposal.agentId!, proposal.runId!)}>Open the run</Button>}
-          <Button variant="ghost" busy={busy} onClick={() => void decide("dismissed")}>{kind === "plan" ? "Dismiss" : "Done"}</Button>
+          {now !== undefined && (
+            <p className="agents-card__when">
+              left <RelativeTime at={proposal.createdAt} now={now} fallback="at a time this card does not say" />
+              {Number.isFinite(Date.parse(proposal.expiresAt)) && <> · {Date.parse(proposal.expiresAt) > now ? "lapses" : "lapsed"} <RelativeTime at={proposal.expiresAt} now={now} /></>}
+            </p>
+          )}
+          <span className="agents-card__buttons">
+            {proposal.runId && proposal.agentId && onOpenRun && <Button variant="ghost" onClick={() => onOpenRun(proposal.agentId!, proposal.runId!)}>Open the run</Button>}
+            <Button variant="ghost" busy={busy} onClick={() => void decide("dismissed")}>{kind === "plan" ? "Dismiss" : "Done"}</Button>
+          </span>
         </footer>
       )}
     </article>
   );
+}
+
+/** A step's value as words: a list of names joined, a flat object as "name value" pairs, JSON only when nested. */
+function parameterText(value: unknown): string {
+  const flat = (entry: unknown) => typeof entry === "string" || typeof entry === "number" || typeof entry === "boolean";
+  if (flat(value)) return String(value);
+  if (value === null || value === undefined) return "none";
+  if (Array.isArray(value) && value.every(flat)) return value.length ? value.map(String).join(", ") : "none";
+  if (typeof value === "object" && !Array.isArray(value) && Object.values(value).every(flat)) return Object.entries(value).map(([name, entry]) => `${name} ${String(entry)}`).join(", ");
+  return JSON.stringify(value);
 }
