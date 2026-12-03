@@ -22,7 +22,7 @@ export const nonSharingTemplates = Object.freeze(["it-support", "house-guide"]);
 
 /**
  * An agent's two switches. A spec saved before M44 has none: it shares and uses findings, except the
- * IT Support helper and the House Guide, which only use them.
+ * IT Support helper (Tech Support since 2026-12-03) and the House Guide, which only use them.
  */
 export function sharingOf(spec, template = null) {
   const saved = spec?.sharing;

@@ -71,6 +71,18 @@ describe("an agent's card", () => {
     expect(screen.getByText("githubUser")).toBeTruthy();
   });
 
+  // Stage 3 R1.1 and R1.3: a list was printed as JSON, and the marks reached a confirmation with no trace.
+  it("writes a list of names as words, draws the reason's marks, and stages a preview without them", () => {
+    const onStage = vi.fn();
+    const many: Proposal = { ...proposal, reason: "Three apps have no backup [T3].", steps: [{ ...proposal.steps[0], operationId: "app.backup.many", title: "Back up several applications", parameters: { ids: ["vaultwarden", "immich"] }, why: "None restores [T3, T4]." }] };
+    const { container } = render(<ProposalCard proposal={many} csrfToken="csrf" role="owner" onStage={onStage} onDecided={() => {}} />);
+    expect(screen.getByText("vaultwarden, immich")).toBeTruthy();
+    expect(container.querySelector(".agents-card__reason")?.textContent).not.toContain("[T3]");
+    fireEvent.click(screen.getByRole("button", { name: "Stage Back up several applications" }));
+    render(<>{(onStage.mock.calls[0][0] as PendingOperation).preview}</>);
+    expect(screen.getByText("None restores.")).toBeTruthy();
+  });
+
   it("stages a step saying which agent suggested it", () => {
     const onStage = vi.fn();
     render(<ProposalCard proposal={proposal} csrfToken="csrf" role="owner" onStage={onStage} onDecided={() => {}} />);

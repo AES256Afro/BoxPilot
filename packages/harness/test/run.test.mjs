@@ -352,6 +352,46 @@ describe("the session", () => {
   });
 });
 
+// Measured on Ollama 0.32 (M116): it reports the whole prompt every call though it reads only what
+// is new, and cuts a prompt past its context without saying so.
+describe("a model server that reports no cache figure", () => {
+  it("is charged what the conversation grew by, not the whole prompt again each step", async () => {
+    const { session, used } = sessionOn([
+      { content: "first", usage: { promptTokens: 3_058, completionTokens: 17 } },
+      { content: "second", usage: { promptTokens: 3_094, completionTokens: 17 } },
+    ]);
+    const conversation = { tools: null, messages: [{ role: "system", content: "x".repeat(9_300) }, { role: "user", content: "Which app?" }], last: null };
+    await session.ask(conversation, { maxTokens: 64 });
+    conversation.messages.push({ role: "assistant", content: "first" }, { role: "user", content: "And the next?" });
+    await session.ask(conversation, { maxTokens: 64 });
+    expect(used.promptTokens).toBe(3_058 + 3_094);
+    expect(used.readTokens).toBe(3_058 + 36);
+  });
+
+  it("stops the run, saying why, when the server read far fewer tokens than the prompt holds", async () => {
+    const { session, run, notes } = sessionOn([{ content: "an answer to half a prompt", usage: { promptTokens: 2_050, completionTokens: 22 } }]);
+    const conversation = { tools: null, messages: [{ role: "system", content: "Backups ran. ".repeat(5_400) }, { role: "user", content: "Which app?" }], last: null };
+    const asked = await session.ask(conversation, { maxTokens: 64 });
+    expect(asked).toBeNull();
+    expect(run.degraded).toBe("model-error");
+    expect(notes.at(-1)).toMatchObject({ name: "model", state: "failed", detail: expect.stringMatching(/cut the prompt.*OLLAMA_CONTEXT_LENGTH/) });
+    // Nothing learned from a count of a prompt it cut.
+    expect(session.charsPerToken).toBe(paceDefaults.charsPerToken);
+  });
+
+  it("stops the run when a conversation grew and the server's count fell, a milder cut", async () => {
+    const { session, run } = sessionOn([
+      { content: "first", usage: { promptTokens: 4_000, completionTokens: 17 } },
+      { content: "second", usage: { promptTokens: 3_900, completionTokens: 17 } },
+    ]);
+    const conversation = { tools: null, messages: [{ role: "system", content: "x".repeat(14_000) }, { role: "user", content: "Which app?" }], last: null };
+    expect(await session.ask(conversation, { maxTokens: 64 })).not.toBeNull();
+    conversation.messages.push({ role: "assistant", content: "first" }, { role: "tool", tool_call_id: "c1", content: "y".repeat(2_000) });
+    expect(await session.ask(conversation, { maxTokens: 64 })).toBeNull();
+    expect(run.degraded).toBe("model-error");
+  });
+});
+
 describe("the toolbox", () => {
   it("checks every input against the tool's schema before it runs", () => {
     expect(checkInput(note.parameters, { text: "hi" })).toBeNull();

@@ -4,7 +4,7 @@ import { Button, EmptyState, Field, KeyValue, Notice, Panel, Select, Sheet, Stat
 import { agentsApi, type AgentSummary, type Example, type Examples, type Finding, type Memory as MemoryState, type MemoryNote, type ToolInfo } from "./api";
 import { ConfirmSheet, type Confirmation } from "./Confirm";
 import { ExportSheet } from "./ExportSheet";
-import { errorText, toolTitle } from "./format";
+import { errorText, fileStem, notesMarkdown, toolTitle } from "./format";
 import { Prose } from "./Prose";
 
 /*
@@ -111,7 +111,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
       id: "fact", header: "Fact", cell: (note) => (
         <span className="agents-note">
           <span className="agents-note__title">{note.title}{note.pinned && <Tag tone="accent">pinned</Tag>}{note.shared && <Tag tone="info">shared</Tag>}</span>
-          <span className="agents-note__body">{note.body}</span>
+          <Prose text={note.body} className="agents-note__body" />
           <span className="agents-name__purpose">{note.source?.tools?.length ? `from ${toolNames(note.source.tools)}` : note.source?.by === "agent" ? "written by the agent" : ""}{note.source?.injection ? " · after suspicious tool output" : ""}{note.othersWords ? " · another account's words" : ""}{note.indexed ? " · indexed" : ""}</span>
         </span>
       ),
@@ -205,7 +205,8 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
         {role === "owner" && state.search.byMeaning && state.search.pending > 0 && <Button onClick={() => void act(() => agentsApi.reindex(csrfToken), "Indexing is queued; it runs when the runner is free.")}>Index now</Button>}
       </Panel>
 
-      <Panel className="agents-facts" title="Facts it learned" count={state.facts.length} meta={`at most ${state.settings.maxNotes}; pinned ones are never dropped`}>
+      <Panel className="agents-facts" title="Facts it learned" count={state.facts.length} meta={`at most ${state.settings.maxNotes}; pinned ones are never dropped`}
+        actions={state.facts.length ? <Button variant="ghost" onClick={() => downloadNotes(agent.name, state.facts, new Date(now))} aria-label={`Download the facts ${agent.name} learned as Markdown`}>Download as Markdown</Button> : undefined}>
         <Table caption={`Facts ${agent.name} learned`} columns={factColumns} rows={state.facts} rowKey={(note) => note.id}
           rowStatus={(note) => (note.source?.injection ? "warning" : undefined)}
           empty={<EmptyState title="No facts yet">It writes them as it learns: in quiet hours, or when you ask it to.</EmptyState>} />
@@ -235,7 +236,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
                 id: "fact", header: "Fact", cell: (note) => (
                   <span className="agents-note">
                     <span className="agents-note__title">{note.title}</span>
-                    <span className="agents-note__body">{note.body}</span>
+                    <Prose text={note.body} className="agents-note__body" />
                     {(note.injection || note.othersWords) && <span className="agents-name__purpose">{[note.injection ? "after suspicious tool output" : null, note.othersWords ? "another account's words" : null].filter(Boolean).join(" · ")}</span>}
                   </span>
                 ),
@@ -298,4 +299,15 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
       )}
     </div>
   );
+}
+
+/** Saves an agent's facts as one Markdown file, from the page: the Documentation Writer's pages are its facts. */
+function downloadNotes(agentName: string, facts: MemoryNote[], at: Date) {
+  const blob = new Blob([notesMarkdown(agentName, facts, at)], { type: "text/markdown;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `${fileStem(agentName)}-${at.toLocaleDateString("en-CA")}.md`;
+  link.click();
+  // Released a moment later: at once, some browsers cancel the download (the Logs page waits too).
+  setTimeout(() => URL.revokeObjectURL(link.href), 1_000);
 }
