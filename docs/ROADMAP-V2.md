@@ -4131,6 +4131,76 @@ no faster than four on it (137 against 136 tokens a second read, 21.5 against 21
   red-team set on the real adapter, and the weekly bench as a gate. `service.mjs` in five more
   factories and one shared typedef file ride along.
 
+## M105 to M114: Agents people can ask, and that do their jobs
+
+Asked for 2026-12-03 (the "Agent Audit" plan): improve the agent portion only, with a template that
+writes documentation, a template that prepares an agent for tech support, and a way to ask each agent
+a question directly. Four discovery categories of ten sweeps each (design, quality of life, function,
+usability: 137 findings) and three audits under the three-clean rule (code 23, bugs 12, security 4).
+The record is `docs/reviews/2026-12-03-agents-audit.local/` (gitignored); the ledger's last section
+counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand as written.
+
+- ✅ **M105.1 Asked for** (branch `audit/agents-2026-12-03`). **Tech Support** replaces the IT
+  Support helper: it reads the app, service or drive named before it answers, gives numbered steps
+  with the page to open and who may make the change, asks back when the request is unclear, and has
+  memory on for the pages other agents share; a helper saved in the old words is moved once, and a
+  line its maker rewrote stays theirs. The **Documentation Writer** keeps five pages (Overview, Apps,
+  Storage and backups, Network, Restore) as shared notes under fixed titles, weekly in quiet hours;
+  a spec may say its notes are **for everyone** (every run reads only what a viewer may, so one title
+  is one page whoever asked, and Tech Support has it for a viewer). The Memory tab downloads an
+  agent's facts as Markdown. **Ask** on an agent's row opens a question box for that agent; the run
+  starts and the Ask tab follows it.
+- ✅ **M105.2 Fixed in the audit.** A person's past question recalled into another person's run of the
+  same agent (security F1); an evaluation question that rewrote a shared note (bugs 3.1); BoxPilot's
+  fixed rules built from each agent's tools, so none is told to use a tool it lacks, and Spyware watch
+  is no longer told never to name the device TheySpy flags (function 10.1, design 10.2); three seeded
+  examples that sent the planner to the wrong backup tool (function 10.2).
+- **M106 Supervisor answers that arrive** (3 to 4 days). Asking a supervisor shows its interim "I
+  asked X" as the answer, and the console never follows the follow-up run (function 3.1); the
+  specialist sees only the model's task, not the person's question, and the follow-up loses the
+  supervisor's own reads (3.2); a hand-off costs the supervisor two runs of its day (bugs 2.1).
+- **M107 Answers people can find again** (1 week). A viewer has no earlier runs and loses an answer on
+  reload; `?run=` in the address; copy the answer, a link to the run, the trace; a live region for a
+  streaming run and focus kept on Ask; Stop allowed and Done hidden for a viewer's own run; anyone sees
+  and forgets their own conversation with an agent; a run that ends elsewhere says so; the run view
+  keyed by run (usability 3.1 to 3.5, 4.4, 7.1; QoL 3.1 to 3.4, 4.1; bugs 2.2).
+- **M108 Proposals an agent can make, and cards that reach someone** (1 week). Proposing agents are
+  given each allowed operation's parameters (function 5.1); a refused proposal does not count against
+  the two a run may make (5.2); a schedule does not leave the same card every run (5.3); a question
+  card is answered where it is shown (QoL 5.1, design 3.3); a scheduled run's card notifies and badges
+  the Agents item, and the link from chat opens the card (QoL 5.4, 9.1); an operator is told why a
+  high step has no Stage (usability 5.1).
+- **M109 An evaluation that measures the job** (1 week). The grader refuses an answer that does not
+  answer (function 8.1: six of seven passed); `includes` questions do not carry the expected word
+  (8.2); the agent's own questions before the built-in ones, rotating when time is short (8.3); a
+  golden set per template that tests its job, not lookups (8.4); questions on screen saved before Run
+  (usability 8.1, QoL 8.1); a right answer kept as a golden question (QoL 8.2).
+- **M110 Templates that hold up on a small model** (1 week). Four templates trip the Builder's own
+  scope warnings (function 2.1) and the warnings miss cross-checks (2.2); the watchers skip their
+  schedule when their app is absent (2.3); the Keeper's hand-off rule (10.3), the planner's fixed
+  confidence (10.4), a weekly finding fresh for a week (7.1), two agents writing "Readings" (7.2), the
+  Scout's paragraph rules (design 10.3), the Keeper's thirty tools (10.4); a local date in the prompt
+  (bugs 3.2); the note cap counting refused writes (bugs 4.5); template examples re-seeded for agents
+  made before a change.
+- **M111 A Builder you can finish** (1 to 2 weeks). The form at full width with Save always in reach
+  (design 2.1: 9,600 px to Save); one word for note, fact and memory (7.1) and one control set for
+  notes (7.3); "Ask" one meaning (2.2); the agent picker in one place (3.2); copy an agent (QoL 2.3);
+  apps and operations picked, not typed as ids (QoL 2.1); the password honours the unlocked window and
+  asks once for several switches (design 6.1, QoL 6.1, 7.1); unsaved changes kept when leaving for
+  another page (usability 2.1).
+- **M112 The Agents tab is the agents** (3 to 4 days). The list before chat setup, which moves to
+  Usage (design 1.1, 9.1); the kill switch unlike Pause (1.2); one colour for running (1.3);
+  "checked" only when something was checked (4.1); the copy says agents may act under a grant (5.5);
+  role-specific words for the digest, Usage and setup panels (usability 1.1, 1.3, 6.1, 6.2, 9.1).
+- **M113 Shared agents, fairly shared** (3 days). A per-person share of an everyone-askable agent's
+  day (security F2); a viewer's clarifying question is not an owner's card (F4); a shared note in
+  another account's words held to them, by account and not only by role (F1, the notes half).
+- **M114 Agent code health** (1 week, alongside M70). The harness CLI and the published fake in the
+  type check (44 errors hidden); failures in the tick, startup and migrations logged, not swallowed;
+  `server/agents/common.mjs` for the helpers every factory is handed; `claimPayload` and
+  `runnerFinish` split; one `saveFile` for the eight downloads; migrations as an ordered list; one
+  `enqueueFollowUp`; the remaining items in `s2-code.md`'s table.
+
 ## M71: Private apps
 
 Asked for 2026-11-17: the owner wants to run apps of their own whose source and images are private
