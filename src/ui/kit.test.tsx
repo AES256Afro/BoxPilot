@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ShellHostProvider, TopBarSlotProvider } from "../shell/TopBarSlot";
 import {
   Button, Checkbox, CodeBlock, EmptyState, Field, JobProgress, KeyValue, Notice, PageHeader, Panel, Progress, SearchField, SecretInput, Segmented, Select, Sheet,
-  Switch, Table, Tabs, Tag, TextInput, Textarea, Toolbar, useUrlParam,
+  Switch, Table, Tabs, Tag, TextInput, Textarea, Toolbar, saveFile, useUrlParam,
 } from ".";
 
 /*
@@ -526,3 +526,25 @@ describe("Table, sorted", () => {
   });
 });
 
+describe("saveFile", () => {
+  it("downloads under the name given, and releases the blob only after the click has returned (code audit 8.1)", () => {
+    vi.useFakeTimers();
+    const created: Blob[] = [];
+    const revoked: string[] = [];
+    vi.stubGlobal("URL", Object.assign(Object.create(URL), { createObjectURL: (blob: Blob) => { created.push(blob); return "blob:one"; }, revokeObjectURL: (url: string) => revoked.push(url) }));
+    const clicked: Array<{ href: string; download: string }> = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { clicked.push({ href: this.getAttribute("href") ?? "", download: this.download }); });
+    try {
+      saveFile("notes.md", "# Notes", "text/markdown");
+      expect(clicked).toEqual([{ href: "blob:one", download: "notes.md" }]);
+      expect(created[0].type).toBe("text/markdown");
+      expect(revoked).toEqual([]);
+      vi.runAllTimers();
+      expect(revoked).toEqual(["blob:one"]);
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});

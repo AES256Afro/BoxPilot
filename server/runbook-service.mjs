@@ -16,7 +16,7 @@ import path from "node:path";
 import { productVersion } from "./version.mjs";
 import { registry as defaultRegistry } from "./ops/index.mjs";
 import { maskSecrets, secretPaths } from "./ops/registry.mjs";
-import { defaultApprovalMode, normalizeApprovalMode } from "./ops/risk.mjs";
+import { approvalModeOf } from "./ops/risk.mjs";
 import { collectStorage } from "./storage-inventory.mjs";
 import { readTlsStatus } from "./tls-status.mjs";
 import { buildReachability } from "./routes/host.mjs";
@@ -251,7 +251,7 @@ export function createRunbookService({
       machineSnapshots: typeof snapshots?.snapshotRoot === "string" ? { path: snapshots.snapshotRoot } : { path: null, reason: "the snapshot store could not be read" },
       appData: catalogRoot ? { path: catalogRoot } : { path: null, reason: "the app inventory could not be read" },
     };
-    const approvalMode = normalizeApprovalMode(store.getSetting("approvalMode", null) ?? process.env.BOXPILOT_APPROVAL_MODE ?? defaultApprovalMode);
+    const approvalMode = approvalModeOf(store);
 
     // ---- storage, first the raw material the apps need ----
     const mounts = Array.isArray(storage?.mounts) ? storage.mounts : [];

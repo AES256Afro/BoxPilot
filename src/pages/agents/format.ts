@@ -23,6 +23,14 @@ const runWords: Record<RunState, { status: Status; label: string }> = {
 };
 export const runState = (state: RunState) => runWords[state] ?? { status: "unknown" as Status, label: state };
 
+/**
+ * Who may start an agent from a question box, one rule for the list and the console (code audit
+ * item 11). Test: run it as its maker would, which the server allows whoever may edit it (the owner
+ * always). Ask: put a question to it, or test it for one who may not ask.
+ */
+export const mayTest = (agent: Pick<AgentSummary, "canEdit">) => Boolean(agent.canEdit);
+export const mayAsk = (agent: Pick<AgentSummary, "canAsk" | "canEdit">) => Boolean(agent.canAsk) || mayTest(agent);
+
 const agentWords: Record<AgentStatus, { status: Status; label: string }> = {
   off: { status: "neutral", label: "Agents off" },
   "module-paused": { status: "warning", label: "all paused" },

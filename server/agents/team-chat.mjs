@@ -9,12 +9,11 @@ import { zulipSettingKey } from "./chat.mjs";
 import { nameKey } from "./orchestrator.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
 import { questionFrom } from "./zulip.mjs";
+import { AgentError, refuse } from "./common.mjs";
 
 /**
  * @param {{
  *   state: any, store: any, helper: any, chat: any, audit: (type: string, entry: object) => void,
- *   refuse: (status: number, message: string, code?: string) => never,
- *   AgentError: typeof import("./service.mjs").AgentError,
  *   personOf: (caller: any) => { id: string, role: string },
  *   canAsk: (caller: any, agent: any) => boolean, agentPaused: (agent: any) => boolean,
  *   makerOf: (agent: any) => any,
@@ -22,7 +21,7 @@ import { questionFrom } from "./zulip.mjs";
  *   giveFeedback: (caller: any, runId: string, body?: { verdict?: string, note?: string | null, expect?: any }) => any,
  * }} deps
  */
-export function createTeamChat({ state, store, helper, chat, audit, refuse, AgentError, personOf, canAsk, agentPaused, makerOf, startRun, giveFeedback }) {
+export function createTeamChat({ state, store, helper, chat, audit, personOf, canAsk, agentPaused, makerOf, startRun, giveFeedback }) {
   /** The Zulip panel: whether Zulip is installed and connected, its channels, and the last post or error. */
   async function zulipState(caller) {
     const person = personOf(caller);

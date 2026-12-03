@@ -10,14 +10,13 @@ import { startOfLocalDay } from "./budget.mjs";
 import { gradeFact } from "./grade.mjs";
 import { builtInQuestions, evaluationFacts, templateQuestions } from "./templates.mjs";
 import { appUpdatesOf, drivesOf, failedServicesOf, placementOf, stoppedAppsOf, unhealthyAppsOf } from "./tool-text.mjs";
+import { finite, inTime, refuse } from "./common.mjs";
 
 /**
  * @param {{
  *   store: any, state: any, limits: Record<string, number>, now: () => Date,
  *   audit: (type: string, entry: object) => void,
- *   refuse: (status: number, message: string, code?: string) => never,
- *   finite: (value: unknown, max: number) => number,
- *   inTime: (read: () => any, ms: number, error: Error) => Promise<any>, wake: () => void, tools: any,
+ *   wake: () => void, tools: any,
  *   inventory: any, helper: any, cloud: any, personOf: (caller: any) => { id: string, role: string },
  *   agentFor: (caller: any, id: string, options?: { edit?: boolean }) => any,
  *   ownActor: (caller: any, id: string | null) => string | null,
@@ -29,7 +28,7 @@ import { appUpdatesOf, drivesOf, failedServicesOf, placementOf, stoppedAppsOf, u
  *   rememberExample: (run: any, signal: string) => any,
  * }} deps
  */
-export function createAgentEvaluation({ store, state, limits, now, audit, refuse, finite, inTime, wake, tools, inventory, helper, cloud, personOf, agentFor, ownActor, canEdit, moduleSettings, modulePaused, agentPaused, claudeAllowed, queueCounts, budgetOf, moduleBudget, embedModelName, rememberExample }) {
+export function createAgentEvaluation({ store, state, limits, now, audit, wake, tools, inventory, helper, cloud, personOf, agentFor, ownActor, canEdit, moduleSettings, modulePaused, agentPaused, claudeAllowed, queueCounts, budgetOf, moduleBudget, embedModelName, rememberExample }) {
   // A nightly evaluation being started (its facts are read first): a tick meanwhile starts none
   // beside it. Only this is held to one at a time; the tick itself is not (2026-10 sweep 2).
   let nightlyStarting = false;

@@ -39,6 +39,11 @@ export interface ProposalCardProps {
 const mayStage = (role: string, step: PlanStep) => role === "owner" || (role === "operator" && step.risk !== "high");
 const kindWords = { plan: "plan", question: "question", escalation: "needs you" } as const;
 
+/** A card's kind as its head shows it, the same on a card and on a group of them (code audit 2.3). */
+export function CardKindTag({ kind }: { kind: keyof typeof kindWords }) {
+  return <Tag tone={kind === "plan" ? "accent" : kind === "question" ? "info" : "warning"}>{kindWords[kind]}</Tag>;
+}
+
 /**
  * What a step offers, from its job as the server has it: Stage while it has none (or that one was
  * cancelled, or never started), Review while it waits for approval, and once approved, or failed
@@ -134,7 +139,7 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
   return (
     <article className="agents-card" data-kind={kind} data-state={proposal.state} aria-label={`Card: ${proposal.title}`}>
       <header className="agents-card__head">
-        <Tag tone={kind === "plan" ? "accent" : kind === "question" ? "info" : "warning"}>{kindWords[kind]}</Tag>
+        <CardKindTag kind={kind} />
         <h3 className="agents-card__title">{proposal.title}</h3>
         <span className="agents-card__from">{proposal.source === "runtime" ? "from BoxPilot" : `from ${proposal.agentName}`}</span>
         {!open && <StatusChip status={proposal.state === "staged" ? "good" : "neutral"}>{proposal.state}</StatusChip>}

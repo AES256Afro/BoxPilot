@@ -369,3 +369,15 @@ describe("intent, plan, act: oversight", () => {
     expect(h.service.usage(h.caller("owner")).module.budget).toMatchObject({ runsUsed: 10, runsPerDay: 10 });
   });
 });
+
+describe("a follow-up run's lineage (M114, code audit 5.1)", () => {
+  it("copies whose run it is, what it reads and where it sits from its origin, and lets no caller's field override them", async () => {
+    const keeper = make("server-keeper");
+    const origin = h.store.enqueueRun({ agentId: keeper.id, version: 1, kind: "ask", question: "Q", requestedBy: h.accounts.viewer.id, readRole: "viewer", readAs: h.accounts.viewer.id, depth: 1 });
+    const follow = h.store.enqueueFollowUp(origin, { agentId: keeper.id, version: 1, kind: "continue", question: "Q", requestedBy: h.accounts.owner.id, readRole: "owner", readAs: h.accounts.owner.id, parentRunId: "elsewhere" });
+    expect(follow).toMatchObject({ requestedBy: h.accounts.viewer.id, readRole: "viewer", readAs: h.accounts.viewer.id, parentRunId: origin.id, rootRunId: origin.id, depth: 1 });
+    // A hand-off goes a level deeper; its own follow-up stays in the first run's tree.
+    const deeper = h.store.enqueueFollowUp(follow, { agentId: keeper.id, version: 1, kind: "handoff", question: "Deeper", depth: 2 });
+    expect(deeper).toMatchObject({ parentRunId: follow.id, rootRunId: origin.id, depth: 2 });
+  });
+});

@@ -376,6 +376,9 @@ describe("findings", () => {
       const { sharing: _sharing, ...old } = h.store.getAgent(agent.id).spec;
       h.store.addVersion(agent.id, { spec: old, note: "Saved before M44", createdBy: null });
     }
+    // Before the migration, the Builder is sent the switches as the server reads them, never a gap
+    // for it to fill with its own guess of the template's (code audit item 10).
+    expect(h.service.getAgent(h.caller("owner"), helper.id).spec.sharing).toEqual({ shareFindings: false, useFindings: true });
     expect(h.service.migrateDefaults()).toBe(2);
     expect(h.store.getAgent(keeper.id).spec.sharing).toEqual({ shareFindings: true, useFindings: true });
     expect(h.store.getAgent(helper.id).spec.sharing).toEqual({ shareFindings: false, useFindings: true });

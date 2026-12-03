@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { relativeTime } from "../../home/format";
-import { Button, EmptyState, Field, KeyValue, Notice, Panel, Select, Sheet, StatusChip, Table, Tag, TextInput, Textarea, type TableColumn } from "../../ui";
+import { Button, EmptyState, Field, KeyValue, Notice, Panel, Select, Sheet, StatusChip, Table, Tag, TextInput, Textarea, saveFile, type TableColumn } from "../../ui";
 import { agentsApi, type AgentSummary, type Example, type Examples, type Finding, type Memory as MemoryState, type MemoryNote, type ToolInfo } from "./api";
 import { ConfirmSheet, type Confirmation } from "./Confirm";
 import { ExportSheet } from "./ExportSheet";
@@ -307,11 +307,5 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
 
 /** Saves an agent's facts as one Markdown file, from the page: the Documentation Writer's pages are its facts. */
 export function downloadNotes(agentName: string, facts: Parameters<typeof notesMarkdown>[1], at: Date) {
-  const blob = new Blob([notesMarkdown(agentName, facts, at)], { type: "text/markdown;charset=utf-8" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `${fileStem(agentName)}-${at.toLocaleDateString("en-CA")}.md`;
-  link.click();
-  // Released a moment later: at once, some browsers cancel the download (the Logs page waits too).
-  setTimeout(() => URL.revokeObjectURL(link.href), 1_000);
+  saveFile(`${fileStem(agentName)}-${at.toLocaleDateString("en-CA")}.md`, notesMarkdown(agentName, facts, at), "text/markdown;charset=utf-8");
 }

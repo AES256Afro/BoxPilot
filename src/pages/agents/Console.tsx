@@ -3,7 +3,7 @@ import type { PendingOperation } from "../../shell/ApproveDialog";
 import { relativeTime } from "../../home/format";
 import { Button, EmptyState, Field, Notice, Panel, Select, StatusChip, Table, TextInput, Textarea, type TableColumn } from "../../ui";
 import { agentsApi, followRun, type AgentSummary, type ModuleState, type Proposal, type Run, type ToolInfo } from "./api";
-import { errorText, finishedRunStates, kindWords, runState, seconds, waitingWords } from "./format";
+import { errorText, finishedRunStates, kindWords, mayAsk, mayTest, runState, seconds, waitingWords } from "./format";
 import type { RunnerWait } from "./setup";
 import { PausedNotice, isHeld } from "./Paused";
 import { ProposalCard } from "./ProposalCard";
@@ -83,7 +83,7 @@ function Feedback({ run, csrfToken, canAddQuestion, onGiven }: { run: Run; csrfT
 
 export function Console({ agents, agentId, runId, draft = null, csrfToken, role, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, runnerWait = null, onSelectAgent, onStage, onRunFinished }: ConsoleProps) {
   const staff = role === "owner" || role === "operator";
-  const usable = agents.filter((agent) => agent.canAsk || (staff && agent.canEdit) || (staff && role === "owner"));
+  const usable = agents.filter(mayAsk);
   const agent = usable.find((entry) => entry.id === agentId) ?? usable[0] ?? null;
   const [question, setQuestion] = useState(draft ?? "");
   const [run, setRun] = useState<Run | null>(null);
@@ -215,7 +215,7 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
     return <Panel title="Test" padded><EmptyState title={staff ? "No agent to test yet" : "No agent takes your questions yet"}>{staff ? "Make one from a template on the Build tab." : "The owner decides which agents viewers may ask."}</EmptyState></Panel>;
   }
   const running = run !== null && !finishedRunStates.has(run.state);
-  const mayTest = staff && (agent.canEdit || role === "owner");
+  const testable = mayTest(agent);
   // Off, paused, or this agent paused: the buttons wait, and the notice says why and offers the resume.
   const held = isHeld(module, agent);
 
@@ -237,12 +237,12 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
           <Field label="Agent">
             <Select value={agent.id} onValueChange={onSelectAgent} options={usable.map((entry) => ({ value: entry.id, label: entry.name }))} />
           </Field>
-          <Field label="Question" hint={mayTest ? "Leave it empty to run its routine once: the digest, the check, whatever it does on its schedule." : undefined}>
+          <Field label="Question" hint={testable ? "Leave it empty to run its routine once: the digest, the check, whatever it does on its schedule." : undefined}>
             <Textarea rows={3} maxLength={2000} value={question} placeholder={agent.template === "pihole-watcher" ? "Is Pi-hole blocking, and are its lists fresh?" : "What runs on this server, and is anything failing?"} onValueChange={setQuestion} />
           </Field>
           <div className="agents-ask__actions">
             {agent.canAsk && <Button variant="primary" busy={busy} disabled={held || !question.trim() || running} onClick={() => void start("ask")}>Ask</Button>}
-            {mayTest && <Button variant={agent.canAsk ? "secondary" : "primary"} busy={busy} disabled={held || running} onClick={() => void start("test")}>{question.trim() ? "Run with this question" : "Run once"}</Button>}
+            {testable && <Button variant={agent.canAsk ? "secondary" : "primary"} busy={busy} disabled={held || running} onClick={() => void start("test")}>{question.trim() ? "Run with this question" : "Run once"}</Button>}
             {running && <Button variant="ghost" onClick={() => void cancel()}>Stop</Button>}
           </div>
           {held && <PausedNotice module={module} agent={agent} what="a question" canPause={canPause} owner={owner} onResumeAll={onResumeAll} onResumeAgent={onResumeAgent ? () => onResumeAgent(agent) : undefined} />}
@@ -290,7 +290,7 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
         <Panel className="agents-history" title="Earlier runs" count={history?.length}>
           {historyFailed && <Notice tone="warning" live title="The earlier runs could not be read" action={<Button onClick={() => void readHistory(agent.id)}>Try again</Button>}>{history ? "The list below is as it was last read." : undefined}</Notice>}
           <Table caption={`Runs of ${agent.name}`} columns={columns} rows={history ?? []} rowKey={(entry) => entry.id}
-            rowStatus={(entry) => (["failed", "timeout", "killed"].includes(entry.state) ? "danger" : undefined)}
+            rowStatus={(entry) => (runState(entry.state).status === "danger" ? "danger" : undefined)}
             empty={history === null ? (historyFailed ? "Not read." : "Reading the runs…") : "No runs yet."} />
         </Panel>
       )}

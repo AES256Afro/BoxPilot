@@ -4,7 +4,7 @@ import type { PendingOperation } from "../../shell/ApproveDialog";
 import { Button, EmptyState, Field, Notice, Panel, Sheet, StatusChip, Table, Tag, Textarea, type TableColumn } from "../../ui";
 import { agentsApi, type AgentSummary, type CloudState, type Glance, type Overview, type Proposal, type ZulipState } from "./api";
 import type { RunnerWait } from "./setup";
-import { agentState, duration, errorText, runState, triggerWords } from "./format";
+import { agentState, duration, errorText, mayAsk, runState, triggerWords } from "./format";
 import { CardGroup, groupCards } from "./CardGroup";
 import { ProposalCard } from "./ProposalCard";
 import { AnswerText } from "./Trace";
@@ -99,7 +99,7 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
       id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "", className: "agents-actions-cell", cell: (agent) => (
         <span className="agents-actions">
           {/* Ask is the row's action; Pause is the quieter one (audit design 1.2). */}
-          {(agent.canAsk || agent.canEdit) && <Button onClick={() => setAsking(agent)} aria-haspopup="dialog" aria-label={`Ask ${agent.name}`}>Ask</Button>}
+          {mayAsk(agent) && <Button onClick={() => setAsking(agent)} aria-haspopup="dialog" aria-label={`Ask ${agent.name}`}>Ask</Button>}
           {can.pause && (agent.paused
             ? <Button onClick={() => onResume(agent)} aria-label={`Resume ${agent.name}`}>Resume</Button>
             : <Button variant="ghost" onClick={() => setPausing(agent)} aria-haspopup="dialog" aria-label={`Pause ${agent.name}`}>Pause</Button>)}
@@ -180,7 +180,7 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
           columns={columns}
           rows={agents}
           rowKey={(agent) => agent.id}
-          rowStatus={(agent) => (agent.lastRun && ["failed", "timeout", "killed"].includes(agent.lastRun.state) ? "danger" : undefined)}
+          rowStatus={(agent) => (agent.lastRun && runState(agent.lastRun.state).status === "danger" ? "danger" : undefined)}
           empty={<EmptyState title="No agents yet" action={can.create ? <Button variant="primary" onClick={onNew}>Start from a template</Button> : undefined}>
             {can.create ? "Start from the Server Keeper, Tech Support, the Documentation Writer or one of the watchers, or from a blank page." : "None take your questions yet."}
           </EmptyState>}

@@ -8,14 +8,14 @@ import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { digestToken } from "./store.mjs";
+import { runnerTokenKey } from "./common.mjs";
 
 /**
  * @param {{
  *   state: any, now: () => Date, audit: (type: string, entry: object) => void, tokenPath: string | null,
- *   runnerTokenKey: string,
  * }} deps
  */
-export function createRunnerKey({ state, now, audit, tokenPath, runnerTokenKey }) {
+export function createRunnerKey({ state, now, audit, tokenPath }) {
   let issuing = null;   // the runner's key being issued, so two callers never make two keys
 
   function tokenFile() {
