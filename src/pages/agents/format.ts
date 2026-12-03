@@ -258,3 +258,8 @@ export function notesMarkdown(agentName: string, notes: ReadonlyArray<{ title: s
 
 /** A file name from an agent's name: "Documentation Writer" is documentation-writer. */
 export const fileStem = (name: string) => name.replace(/[^A-Za-z0-9 _-]/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "agent";
+
+const onMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const coarsePointer = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && Boolean(window.matchMedia("(pointer: coarse)")?.matches);
+/** "Ctrl+Enter sends. ", the send key named as this keyboard has it, and nothing on a touch screen, which has neither. */
+export const sendKeyHint = (verb = "sends") => (coarsePointer() ? "" : `${onMac() ? "Cmd" : "Ctrl"}+Enter ${verb}. `);

@@ -138,6 +138,8 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
     // The app's sheet at one of its tabs, and what that tab starts with (Apps reads both as it opens).
     if (options.app && options.sheet) url.searchParams.set("sheet", options.sheet);
     if (options.app && options.sheet && options.publish) url.searchParams.set("publish", options.publish);
+    if (next === "agents" && options.agent) url.searchParams.set("agent", options.agent);
+    if (next === "agents" && options.run) url.searchParams.set("run", options.run);
     // A tabbed page opens at this tab. Setup keeps its two halves under ?mode=.
     if (options.tab) url.searchParams.set(next === "setup" ? "mode" : "tab", options.tab);
     // A change of page is a step the browser's Back button undoes; a tab, an app or a sheet on the

@@ -45,6 +45,7 @@ import { defaultModuleSettings, defaultRuntimeSettings, moduleBudgetCeilings } f
 import { createAgentRunCalls } from "./run-calls.mjs";
 import { createAgentSwitch } from "./switch.mjs";
 import { createAgentMemoryTab } from "./memory-tab.mjs";
+import { createAgentAnswers } from "./answers.mjs";
 import { createAgentRuntime } from "./runtime-state.mjs";
 import { createAgentTaint } from "./taint.mjs";
 import { createAgentEvaluation } from "./evaluation.mjs";
@@ -131,6 +132,8 @@ export const serviceLimits = Object.freeze({
 });
 
 const personKinds = new Set(["ask", "manual", "eval"]);
+/** Every kind of run, as the run list may be narrowed to. */
+const runKinds = new Set(["ask", "manual", "schedule", "event", "learn", "eval", "webhook", "handoff", "continue", "index", "describe"]);
 // One queue for every agent: a person's live question first, orchestrated follow-ups with it, then
 // evaluations, events and webhooks, schedules, and background work (learning, indexing) last.
 const kindRank = { ask: 0, manual: 0, continue: 0, handoff: 1, eval: 1, event: 2, webhook: 2, schedule: 3, learn: 4, index: 5, describe: 5 };
@@ -518,6 +521,8 @@ export function createAgentService({
     if (question.length > limits.questionChars) refuse(400, `Keep the question under ${limits.questionChars} characters`, "question_too_long");
     // A password pasted into a question is not kept, and never reaches the model.
     question = question ? redact(question) : null;
+    // What the question is about (M107): a run, card or job the person may see, as BoxPilot recorded it.
+    const asked = body.about == null ? null : aboutOf(person, body.about);
     const { active, queued } = queueCounts();
     if (active.some((run) => run.requestedBy === person.id && personKinds.has(run.kind) && run.kind !== "eval")) refuse(429, "One of your questions is already waiting or being answered. Wait for it, then ask again.", "agent_busy");
     const budget = budgetOf(agent);
@@ -528,7 +533,8 @@ export function createAgentService({
     if (!askLimit.take(person.id)) refuse(429, `You have asked ${limits.asksPerHour} times in the last hour. Wait a little.`, "agent_rate_limited");
     // The asker's role, kept apart from readRole, which "notes for everyone" lowers to a viewer's:
     // Tech Support says who can make a change, and could not tell a viewer from the owner (Stage 3 U2.1).
-    const run = store.enqueueRun({ agentId: agent.id, version: agent.version, kind, question, trigger: { ...trigger, askerRole: person.role }, requestedBy: person.id, readRole: person.role, readAs: person.id });
+    const run = store.enqueueRun({ agentId: agent.id, version: agent.version, kind, question, trigger: { ...trigger, ...(asked ? { about: asked.about } : {}), askerRole: person.role }, requestedBy: person.id, readRole: person.role, readAs: person.id });
+    if (asked?.taint) flagInjection(run.id, asked.taint);
     wake();
     return presentRun(person, run, { steps: [] });
   }
@@ -2019,14 +2025,37 @@ export function createAgentService({
    * more are read than asked for; anyone else sees some, so twice as many are read, and the rest
    * only when those do not fill the list (M48.8: it read two hundred for every list of thirty).
    */
-  function listRuns(caller, agentId, { limit = 30 } = {}) {
+  /**
+   * @param {any} caller
+   * @param {string} agentId
+   * @param {{ limit?: number, before?: string | null, kinds?: string[] | null, text?: string | null }} [options]
+   *   `before` pages back from a run the caller may see; `kinds` and `text` narrow the list (M107).
+   */
+  function listRuns(caller, agentId, { limit = 30, before = null, kinds = null, text = null } = {}) {
     const person = personOf(caller);
     const agent = agentFor(person, agentId);
-    const wanted = Math.max(1, Math.min(limit, 100));
-    const first = person.role === "owner" ? wanted : Math.min(wanted * 2, 200);
-    const fetched = store.listRuns({ agentId: agent.id, limit: first });
-    let visible = fetched.filter((run) => canSeeRun(person, run, agent));
-    if (visible.length < wanted && fetched.length === first && first < 200) visible = store.listRuns({ agentId: agent.id, limit: 200 }).filter((run) => canSeeRun(person, run, agent));
+    const wanted = Math.max(1, Math.min(Number(limit) || 30, 200));
+    const picked = (Array.isArray(kinds) ? kinds : []).filter((kind) => runKinds.has(kind));
+    const words = typeof text === "string" ? text.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+    let cursor = null;
+    if (before) {
+      const from = store.getRun(String(before));
+      if (!from || from.agentId !== agent.id || !canSeeRun(person, from, agent)) refuse(404, "There is no run with that id", "run_not_found");
+      cursor = from.id;
+    }
+    // The owner sees every run and a viewer only their own, which the query says exactly; an
+    // operator sees some of the rest, so twice as many are read, then more a batch at a time.
+    const exact = person.role !== "operator";
+    const query = { agentId: agent.id, ...(picked.length ? { kinds: picked } : {}), ...(words ? { text: words } : {}), ...(person.role === "viewer" ? { requestedBy: person.id } : {}) };
+    const visible = [];
+    let size = exact ? wanted : Math.min(wanted * 2, 200);
+    for (let batch = 0; batch < 5 && visible.length < wanted; batch += 1) {
+      const fetched = store.listRuns({ ...query, before: cursor, limit: size });
+      visible.push(...fetched.filter((run) => canSeeRun(person, run, agent)));
+      if (fetched.length < size) break;
+      cursor = fetched.at(-1).id;
+      size = 200;
+    }
     return visible.slice(0, wanted).map((run) => presentRun(person, run));
   }
 
@@ -2213,8 +2242,13 @@ export function createAgentService({
     askModelStop: () => { stopModelRequested = true; },
   });
 
+  // ---- asking about a run, a card or a job, and sending an answer to the owner, answers.mjs ----
+  const { aboutOf, sendToOwner } = createAgentAnswers({
+    store, state, now, audit, redact, limits, personOf, canSeeRun, canSeeProposal, agentNameOf, runHop, flaggedBy, presentProposal,
+  });
+
   // ---- memory, as the owner sees and edits it, memory-tab.mjs ----
-  const { memoryOf, docsOf, editMemory, forgetMemory } = createAgentMemoryTab({
+  const { memoryOf, ownConversation, docsOf, editMemory, forgetMemory } = createAgentMemoryTab({
     store, now, audit, redact, personOf, agentFor, canEdit, moduleSettings, runtimeSettings, embedModelName, ownNotes, stale, readableItem, sharingFor, presentFinding, usableFindings, pendingEmbeddings, itemReach, noteHopFor, noteItem, unwarn, wordsHeld,
   });
 
@@ -2227,7 +2261,7 @@ export function createAgentService({
     // people
     overview, catalog, getAgent, createAgent, updateAgent, rollbackAgent, deleteAgent, versionDetail,
     pauseAgent, resumeAgent, pauseModule, resumeModule, killSwitch, saveModule,
-    startRun, cancelRun, listRuns, getRun, subscribeRun,
+    startRun, cancelRun, listRuns, getRun, subscribeRun, sendToOwner, ownConversation,
     listNotes, deleteNote, listProposals, decideProposal, getProposal, stageProposalStep, glance, usage,
     memoryOf, docsOf, editMemory, forgetMemory, giveFeedback, exportAgent, importAgent,
     examplesOf, forgetExample, exportExamples,

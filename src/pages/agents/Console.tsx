@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PendingOperation } from "../../shell/ApproveDialog";
 import { relativeTime } from "../../home/format";
 import { Button, EmptyState, Field, Notice, Panel, Select, StatusChip, Table, TextInput, Textarea, type TableColumn } from "../../ui";
-import { agentsApi, followRun, type AgentSummary, type ModuleState, type Proposal, type Run, type ToolInfo } from "./api";
-import { errorText, finishedRunStates, kindWords, mayAsk, mayTest, runState, seconds, waitingWords } from "./format";
+import { agentsApi, followRun, type AgentSummary, type Conversation, type ModuleState, type Proposal, type Run, type RunKind, type ToolInfo } from "./api";
+import { errorText, finishedRunStates, kindWords, mayAsk, mayTest, runState, seconds, sendKeyHint, waitingWords } from "./format";
 import type { RunnerWait } from "./setup";
 import { PausedNotice, isHeld } from "./Paused";
 import { ProposalCard } from "./ProposalCard";
@@ -13,8 +13,26 @@ import { RunView } from "./Trace";
  * The test console (M37): ask an agent something, or run its routine once, and watch it work - the
  * trace arrives step by step as it happens - then read its answer and the cards it proposed, whose
  * steps are staged like any other. A viewer asks the agents that take their questions; the owner
- * and operators run any agent they may, as themselves. Earlier runs open here too.
+ * and operators run any agent they may, as themselves. Earlier runs open here too, for everyone:
+ * a viewer's own, the owner's all (M107).
  */
+
+/** The run list's kinds, as a person picks them (M107). */
+const runGroups: Array<{ value: string; label: string; kinds: RunKind[] }> = [
+  { value: "all", label: "Every run", kinds: [] },
+  { value: "questions", label: "Questions", kinds: ["ask", "manual"] },
+  { value: "schedule", label: "On its schedule", kinds: ["schedule"] },
+  { value: "events", label: "Events and webhooks", kinds: ["event", "webhook"] },
+  { value: "team", label: "Hand-offs and follow-ups", kinds: ["handoff", "continue"] },
+  { value: "eval", label: "Evaluation", kinds: ["eval"] },
+  { value: "learn", label: "Learning and indexing", kinds: ["learn", "index", "describe"] },
+];
+const kindsOf = (group: string) => runGroups.find((entry) => entry.value === group)?.kinds ?? [];
+/** What a screen reader hears as a run moves on: one line for each state it reaches. */
+const stateWords = (run: Run) => (run.state === "queued" ? `${run.agentName} has the question and starts soon.`
+  : run.state === "running" ? `${run.agentName} is working on it.`
+    : run.state === "completed" || run.state === "degraded" ? `${run.agentName} answered.`
+      : `${run.agentName}'s run ended: ${runState(run.state).label}.`);
 
 export interface ConsoleProps {
   agents: AgentSummary[];
@@ -36,6 +54,10 @@ export interface ConsoleProps {
   onResumeAgent?: (agent: AgentSummary) => void;
   /** Set while Agents are on and the runner is not answering. */
   runnerWait?: RunnerWait | null;
+  /** The run on show, for the address (?run=), so a reload or a copied address opens it again. */
+  onShowRun?: (runId: string | null) => void;
+  /** The console closed while a run went on: the page says when it ends (M107). */
+  onLeftRunning?: (run: Run) => void;
   onSelectAgent: (agentId: string) => void;
   onStage: (operation: PendingOperation) => void;
   onRunFinished: () => void;
@@ -81,7 +103,37 @@ function Feedback({ run, csrfToken, canAddQuestion, onGiven }: { run: Run; csrfT
   );
 }
 
-export function Console({ agents, agentId, runId, draft = null, csrfToken, role, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, runnerWait = null, onSelectAgent, onStage, onRunFinished }: ConsoleProps) {
+/**
+ * What the agent keeps of this person's conversation with it (M107): anyone who asks sees their own,
+ * and forgets it here. Read again when a run ends, since the run adds to it.
+ */
+function ConversationLine({ agent, csrfToken, readKey }: { agent: AgentSummary; csrfToken: string; readKey: number }) {
+  const [conversation, setConversation] = useState<Conversation | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    agentsApi.conversation(agent.id).then((value) => { if (live) setConversation(value); }, () => { if (live) setConversation(null); });
+    return () => { live = false; };
+  }, [agent.id, readKey]);
+  const turns = conversation?.thread?.turns.filter((turn) => turn.role === "user").length ?? 0;
+  if (!conversation?.kept || (!turns && !conversation.thread?.summary)) return null;
+  const forget = async () => {
+    try {
+      await agentsApi.forgetThread(csrfToken, agent.id);
+      setConversation({ ...conversation, thread: null });
+      setError(null);
+    } catch (requestError) { setError(errorText(requestError, "It could not forget the conversation")); }
+  };
+  return (
+    <div className="agents-ask__conversation">
+      <p className="agents-quiet">{agent.name} remembers {turns === 1 ? "your last question" : turns ? `your last ${turns} questions` : "your earlier questions in short"} and its answers, and reads them with your next one.</p>
+      <Button variant="ghost" onClick={() => void forget()}>Forget the conversation</Button>
+      {error && <Notice tone="danger" live>{error}</Notice>}
+    </div>
+  );
+}
+
+export function Console({ agents, agentId, runId, draft = null, csrfToken, role, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, runnerWait = null, onShowRun, onLeftRunning, onSelectAgent, onStage, onRunFinished }: ConsoleProps) {
   const staff = role === "owner" || role === "operator";
   const usable = agents.filter(mayAsk);
   const agent = usable.find((entry) => entry.id === agentId) ?? usable[0] ?? null;
@@ -92,6 +144,17 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
   const [history, setHistory] = useState<Run[] | null>(null);
   // The read of the earlier runs failed: said, with Try again, where it used to read "Reading…" for ever.
   const [historyFailed, setHistoryFailed] = useState(false);
+  // M107: the list narrowed by kind and by words, and paged back with Show older.
+  const [group, setGroup] = useState("all");
+  const [words, setWords] = useState("");
+  const [searched, setSearched] = useState("");
+  const [more, setMore] = useState(false);
+  const [readingOlder, setReadingOlder] = useState(false);
+  // Read again when a run ends: the conversation line.
+  const [ended, setEnded] = useState(0);
+  // What a screen reader is told as the run on show moves on (M107): kept with the run and state it is for.
+  const [announced, setAnnounced] = useState({ key: "", words: "" });
+  const [sending, setSending] = useState(false);
   const stopFollowing = useRef<(() => void) | null>(null);
   // A supervisor's run that handed work on ends with "I asked X"; its answer comes in a follow-up run
   // once the specialists answer (2026-12-03, function 3.1). The run whose follow-up is awaited, while it is.
@@ -106,16 +169,34 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
   // list that agent's runs under this one's name, and open its latest run here.
   const historyFor = useRef<string | null>(null);
   const readHistory = useCallback(async (id: string) => {
-    historyFor.current = id;
-    if (!staff) { setHistory([]); return; }
+    const key = JSON.stringify([id, group, searched]);
+    historyFor.current = key;
     try {
-      const { runs } = await agentsApi.runs(id);
-      if (historyFor.current === id) { setHistory(runs); setHistoryFailed(false); }
-    } catch { if (historyFor.current === id) setHistoryFailed(true); }
-  }, [staff]);
+      const page = await agentsApi.runs(id, { kinds: kindsOf(group), q: searched });
+      if (historyFor.current === key) { setHistory(page.runs); setMore(Boolean(page.more)); setHistoryFailed(false); }
+    } catch { if (historyFor.current === key) setHistoryFailed(true); }
+  }, [group, searched]);
+  const readOlder = async (id: string) => {
+    const last = history?.at(-1);
+    if (!last) return;
+    const key = historyFor.current;
+    setReadingOlder(true);
+    try {
+      const page = await agentsApi.runs(id, { before: last.id, kinds: kindsOf(group), q: searched });
+      if (historyFor.current === key) { setHistory((current) => [...(current ?? []), ...page.runs.filter((entry) => !(current ?? []).some((known) => known.id === entry.id))]); setMore(Boolean(page.more)); }
+    } catch { setHistoryFailed(true); } finally { setReadingOlder(false); }
+  };
+  // The words narrow the list once typing pauses, not at every key.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearched(words.trim()), 350);
+    return () => clearTimeout(timer);
+  }, [words]);
 
+  const showRun = useRef(onShowRun);
+  useEffect(() => { showRun.current = onShowRun; }, [onShowRun]);
   const follow = useCallback((id: string) => {
     stopFollowing.current?.();
+    showRun.current?.(id);
     // A run opened by hand ends the wait for another's follow-up.
     if (awaitingRef.current !== id) { awaitingRef.current = null; setAwaiting(null); }
     stopFollowing.current = followRun(id, (event) => {
@@ -123,6 +204,7 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
         setRun(event.data);
         if (finishedRunStates.has(event.data.state)) {
           finishedCallback.current();
+          setEnded((count) => count + 1);
           if (handsOn(event.data)) { awaitingRef.current = event.data.id; setAwaiting(event.data.id); }
         }
       } else if (event.event === "step") {
@@ -132,7 +214,18 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
       }
     });
   }, []);
-  useEffect(() => () => stopFollowing.current?.(), []);
+  // Leaving the tab with a run still going: the page follows it from here and says when it ends.
+  const runRef = useRef(run);
+  runRef.current = run;
+  const leftRunning = useRef(onLeftRunning);
+  useEffect(() => { leftRunning.current = onLeftRunning; }, [onLeftRunning]);
+  useEffect(() => () => {
+    stopFollowing.current?.();
+    const current = runRef.current;
+    if (current && !finishedRunStates.has(current.state)) leftRunning.current?.(current);
+  }, []);
+  // One line for each state the run on show reaches, not for each step: a polite region, so it waits its turn.
+  if (run && announced.key !== `${run.id}:${run.state}`) setAnnounced({ key: `${run.id}:${run.state}`, words: stateWords(run) });
   // Reads the request until its follow-up appears, then follows that: at most twenty minutes, the
   // longest a specialist may take with its own run and a queue ahead of it.
   useEffect(() => {
@@ -156,12 +249,12 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
   }, [awaiting, follow]);
 
   const currentId = agent?.id ?? null;
-  useEffect(() => { if (currentId) { setHistory(null); setHistoryFailed(false); void readHistory(currentId); } }, [currentId, readHistory]);
+  useEffect(() => { if (currentId) { setHistory(null); setMore(false); setHistoryFailed(false); void readHistory(currentId); } }, [currentId, readHistory]);
   useEffect(() => { if (runId) follow(runId); }, [runId, follow]);
   // With nothing chosen, the agent's latest run opens, so the console never starts blank: once for
   // each agent chosen. It used to follow the latest again whenever the run on show was another
   // agent's, so opening a delegate's run from "One request, N runs" snapped straight back.
-  const latest = history?.[0] && history[0].agentId === currentId ? history[0].id : null;
+  const latest = group === "all" && !searched && history?.[0] && history[0].agentId === currentId ? history[0].id : null;
   const showing = run?.agentId ?? null;
   const openedLatestFor = useRef<string | null>(null);
   useEffect(() => {
@@ -182,6 +275,9 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
       setQuestion("");
       follow(started.id);
       void readHistory(agent.id);
+      // The Ask button waits while the run goes on, and a button that is turned off loses the focus:
+      // it goes to the question box, where the next question is typed (M107).
+      document.querySelector<HTMLTextAreaElement>(".agents-ask textarea")?.focus();
     } catch (requestError) {
       setError(errorText(requestError, "The run could not start"));
     } finally {
@@ -209,21 +305,36 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
     const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     document.getElementById("agents-run")?.scrollIntoView?.({ behavior: reduced ? "auto" : "smooth", block: "start" });
   };
+  // M107: a person's own finished answer, sent to the owner as one card.
+  const sendToOwner = async () => {
+    if (!run) return;
+    setSending(true);
+    try {
+      const { card } = await agentsApi.sendToOwner(csrfToken, run.id);
+      setRun((current) => (current?.id === run.id ? { ...current, proposals: [...current.proposals, card] } : current));
+      setError(null);
+    } catch (requestError) { setError(errorText(requestError, "The answer could not be sent")); } finally { setSending(false); }
+  };
   const decided = (proposal: Proposal) => setRun((current) => (current ? { ...current, proposals: current.proposals.map((entry) => (entry.id === proposal.id ? proposal : entry)) } : current));
 
   if (!agent) {
-    return <Panel title="Test" padded><EmptyState title={staff ? "No agent to test yet" : "No agent takes your questions yet"}>{staff ? "Make one from a template on the Build tab." : "The owner decides which agents viewers may ask."}</EmptyState></Panel>;
+    return <Panel title={staff ? "Test" : "Ask"} padded><EmptyState title={staff ? "No agent to test yet" : "No agent takes your questions yet"}>{staff ? "Make one from a template on the Build tab." : "The owner decides which agents viewers may ask."}</EmptyState></Panel>;
   }
   const running = run !== null && !finishedRunStates.has(run.state);
   const testable = mayTest(agent);
   // Off, paused, or this agent paused: the buttons wait, and the notice says why and offers the resume.
   const held = isHeld(module, agent);
+  const send = () => { if (!busy && !held && !running && (agent.canAsk ? question.trim() : testable)) void start(agent.canAsk ? "ask" : "test"); };
+  // Someone who asked sees the run as theirs: the server gives `requestedBy` only to the person who asked and to the owner.
+  const mine = Boolean(run?.requestedBy);
+  const sent = run?.proposals.some((proposal) => proposal.flags?.sentBy) ?? false;
+  const sendable = run !== null && !owner && Boolean(run.requestedBy) && (run.kind === "ask" || run.kind === "manual") && (run.state === "completed" || run.state === "degraded") && Boolean(run.answer);
 
   const columns: Array<TableColumn<Run>> = [
     { id: "state", header: "Outcome", cell: (entry) => <StatusChip status={runState(entry.state).status}>{runState(entry.state).label}</StatusChip> },
-    { id: "what", header: "Asked or started by", cell: (entry) => <span className="agents-name"><span>{entry.question ?? entry.trigger?.title ?? kindWords[entry.kind]}</span><span className="agents-name__purpose">{kindWords[entry.kind]} · read as {entry.readRole}</span></span> },
+    { id: "what", header: staff ? "Asked or started by" : "Asked", cell: (entry) => <span className="agents-name"><span>{entry.question ?? entry.trigger?.title ?? kindWords[entry.kind]}</span>{staff && <span className="agents-name__purpose">{kindWords[entry.kind]} · read as {entry.readRole}</span>}</span> },
     { id: "when", header: "When", hideOnPhone: true, cell: (entry) => <span className="agents-dim">{relativeTime(entry.finishedAt ?? entry.queuedAt, now) ?? ""}</span> },
-    { id: "took", header: "Model", hideOnPhone: true, cell: (entry) => <span className="agents-mono">{seconds(entry.usage?.modelMs ?? null)}</span> },
+    ...(staff ? [{ id: "took", header: "Model", hideOnPhone: true, cell: (entry: Run) => <span className="agents-mono">{seconds(entry.usage?.modelMs ?? null)}</span> }] : []),
     { id: "open", header: <span className="ui-visually-hidden">Open</span>, label: "Actions", className: "agents-actions-cell", cell: (entry) => (entry.id === run?.id
       ? <Button variant="secondary" onClick={() => open(entry.id)} aria-current="true" aria-label="Showing this run above">Showing</Button>
       : <Button variant="ghost" onClick={() => open(entry.id)} aria-label="Open this run">Open</Button>) },
@@ -237,23 +348,27 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
           <Field label="Agent">
             <Select value={agent.id} onValueChange={onSelectAgent} options={usable.map((entry) => ({ value: entry.id, label: entry.name }))} />
           </Field>
-          <Field label="Question" hint={testable ? "Leave it empty to run its routine once: the digest, the check, whatever it does on its schedule." : undefined}>
-            <Textarea rows={3} maxLength={2000} value={question} placeholder={agent.template === "pihole-watcher" ? "Is Pi-hole blocking, and are its lists fresh?" : "What runs on this server, and is anything failing?"} onValueChange={setQuestion} />
+          <Field label="Question" hint={`${sendKeyHint(agent.canAsk ? "asks" : "runs it")}${testable ? "Leave it empty to run its routine once: the digest, the check, whatever it does on its schedule." : ""}`.trim() || undefined}>
+            <Textarea rows={3} maxLength={2000} value={question} placeholder={agent.template === "pihole-watcher" ? "Is Pi-hole blocking, and are its lists fresh?" : "What runs on this server, and is anything failing?"} onValueChange={setQuestion}
+              onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); } }} />
           </Field>
           <div className="agents-ask__actions">
             {agent.canAsk && <Button variant="primary" busy={busy} disabled={held || !question.trim() || running} onClick={() => void start("ask")}>Ask</Button>}
             {testable && <Button variant={agent.canAsk ? "secondary" : "primary"} busy={busy} disabled={held || running} onClick={() => void start("test")}>{question.trim() ? "Run with this question" : "Run once"}</Button>}
-            {running && <Button variant="ghost" onClick={() => void cancel()}>Stop</Button>}
+            {/* A viewer stops their own question (M107); staff stop any run they may see. */}
+            {running && (staff || mine) && <Button variant="ghost" onClick={() => void cancel()}>Stop</Button>}
           </div>
+          <ConversationLine agent={agent} csrfToken={csrfToken} readKey={ended} />
           {held && <PausedNotice module={module} agent={agent} what="a question" canPause={canPause} owner={owner} onResumeAll={onResumeAll} onResumeAgent={onResumeAgent ? () => onResumeAgent(agent) : undefined} />}
           {error && <Notice tone="danger" live>{error}</Notice>}
         </div>
       </Panel>
 
-      <Panel id="agents-run" className="agents-live" title="Run" count={run ? { status: runState(run.state).status, label: runState(run.state).label } : undefined}
+      <p className="ui-visually-hidden" role="status" aria-live="polite">{announced.words}</p>
+      <Panel id="agents-run" className="agents-live" title={staff ? "Run" : "Answer"} count={run ? { status: runState(run.state).status, label: runState(run.state).label } : undefined}
         meta={run ? <>{run.agentName} · {relativeTime(run.startedAt ?? run.queuedAt, now) ?? "just now"}{running ? " · live" : ""}</> : undefined} padded>
         {!run
-          ? <p className="agents-quiet">Ask something or run the agent once, and each step shows here as it happens.</p>
+          ? <p className="agents-quiet">{staff ? "Ask something or run the agent once, and each step shows here as it happens." : "Ask something, and the answer shows here as it is written."}</p>
           : <>
               {run.state === "queued" && (runnerWait
                 ? <Notice tone="warning" title={runnerWait.words} action={runnerWait.action ?? undefined}>It starts as soon as the runner does.</Notice>
@@ -273,27 +388,34 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
                 </nav>
               )}
               {awaiting === run.id && <p className="agents-quiet" role="status">It asked the specialists. Their answers come back to {run.agentName}, and its answer opens here when it is written.</p>}
-              <RunView run={run} tools={tools} onStopPlan={role === "viewer" ? undefined : (planId) => void stopPlan(planId)} />
+              {/* Keyed by run: a step opened, a copy made or the trace folded belong to the run they were on. */}
+              <RunView key={`view-${run.id}`} run={run} tools={tools} staff={staff} onStopPlan={role === "viewer" ? undefined : (planId) => void stopPlan(planId)}
+                actions={sendable && (sent
+                  ? <span className="agents-quiet" role="status">Sent to the owner</span>
+                  : <Button variant="ghost" busy={sending} onClick={() => void sendToOwner()}>Send to the owner</Button>)} />
               {/* Keyed by run: an open "Wrong" belongs to the run it was opened on. */}
-              {finishedRunStates.has(run.state) && run.kind !== "index" && <Feedback key={run.id} run={run} csrfToken={csrfToken}
+              {finishedRunStates.has(run.state) && run.kind !== "index" && <Feedback key={`feedback-${run.id}`} run={run} csrfToken={csrfToken}
                 canAddQuestion={Boolean(run.question) && run.kind !== "eval" && Boolean(agents.find((entry) => entry.id === run.agentId)?.canEdit)}
                 onGiven={(feedback) => setRun((current) => (current ? { ...current, feedback } : current))} />}
-              {run.proposals.length > 0 && (
+              {run.proposals.some((proposal) => !proposal.flags?.sentBy) && (
                 <div className="agents-cards__list">
-                  {run.proposals.map((proposal) => <ProposalCard key={proposal.id} proposal={proposal} csrfToken={csrfToken} role={role} onStage={onStage} onDecided={decided} />)}
+                  {run.proposals.filter((proposal) => !proposal.flags?.sentBy).map((proposal) => <ProposalCard key={proposal.id} proposal={proposal} csrfToken={csrfToken} role={role} onStage={onStage} onDecided={decided} />)}
                 </div>
               )}
             </>}
       </Panel>
 
-      {staff && (
-        <Panel className="agents-history" title="Earlier runs" count={history?.length}>
-          {historyFailed && <Notice tone="warning" live title="The earlier runs could not be read" action={<Button onClick={() => void readHistory(agent.id)}>Try again</Button>}>{history ? "The list below is as it was last read." : undefined}</Notice>}
-          <Table caption={`Runs of ${agent.name}`} columns={columns} rows={history ?? []} rowKey={(entry) => entry.id}
-            rowStatus={(entry) => (runState(entry.state).status === "danger" ? "danger" : undefined)}
-            empty={history === null ? (historyFailed ? "Not read." : "Reading the runs…") : "No runs yet."} />
-        </Panel>
-      )}
+      <Panel className="agents-history" title={staff ? "Earlier runs" : "Your earlier questions"} count={history?.length}>
+        <div className="agents-history__filters">
+          {staff && <Field label="Kind"><Select value={group} onValueChange={setGroup} options={runGroups.map((entry) => ({ value: entry.value, label: entry.label }))} /></Field>}
+          <Field label="Words in the question"><TextInput type="search" value={words} maxLength={200} onValueChange={setWords} placeholder="disk, backup, Jellyfin" /></Field>
+        </div>
+        {historyFailed && <Notice tone="warning" live title="The earlier runs could not be read" action={<Button onClick={() => void readHistory(agent.id)}>Try again</Button>}>{history ? "The list below is as it was last read." : undefined}</Notice>}
+        <Table caption={staff ? `Runs of ${agent.name}` : `Your questions to ${agent.name}`} columns={columns} rows={history ?? []} rowKey={(entry) => entry.id}
+          rowStatus={(entry) => (runState(entry.state).status === "danger" ? "danger" : undefined)}
+          empty={history === null ? (historyFailed ? "Not read." : "Reading the runs…") : group !== "all" || searched ? "No run like that." : staff ? "No runs yet." : "You have not asked it anything yet."} />
+        {more && <Button variant="ghost" busy={readingOlder} onClick={() => void readOlder(agent.id)}>Show older</Button>}
+      </Panel>
     </div>
   );
 }

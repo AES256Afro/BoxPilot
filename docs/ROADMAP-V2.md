@@ -4187,15 +4187,23 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   goes, since the reads are out of date. The trace names them "from its first run". A follow-up's
   model time counts against the day and its run does not, for the agent, the module and the person
   who asked (bugs 2.1).
-- **M107 Answers people can find again** (1 week). A viewer has no earlier runs and loses an answer on
-  reload; `?run=` in the address; copy the answer, a link to the run, the trace; a live region for a
-  streaming run and focus kept on Ask; Stop allowed and Done hidden for a viewer's own run; anyone sees
-  and forgets their own conversation with an agent; a run that ends elsewhere says so; the run view
-  keyed by run (usability 3.1 to 3.5, 4.4, 7.1; QoL 3.1 to 3.4, 4.1; bugs 2.2). From Stage 3: "Ask
-  about this" on the digest and on a card, with that run's answer carried as data (QoL Q1.1); "Send to
-  the owner" on a viewer's finished answer, one labelled card per run inside M113's share (Q2.1,
-  features A2.2); a page an answer names becomes a link chosen from `navItems`, never from the
-  model's text (Q2.2); "Ask Tech Support about this" on a failed job or unhealthy app (A2.1).
+- ✅ **M107 Answers people can find again** (done 2026-12-03). Everyone has earlier runs on the Ask
+  (Test) tab: a viewer their own questions, staff every run they may see, 30 at a time with Show older
+  (`before`, a run id), narrowed by kind for staff and by words in the question for anyone (`q`,
+  matched as typed). The run on show is `?run=` in the address and is keyed by run; a polite live line
+  says each state it reaches, and Ctrl/Cmd+Enter asks with the focus kept in the question box. Copy
+  answer, Copy link and Download trace on every run; Show all and Hide all in the trace; for anyone but
+  staff the facts and the trace fold under "How it found this", which a citation opens. A viewer stops
+  their own question and sees no Done on a card; the asked-back notice no longer sends them to a card.
+  `GET /agents/:id/conversation` shows a person their own conversation with an agent, forgotten from
+  the same line. A run that ends while another tab is open says so on the page and in the title, with
+  Open it. "Ask about this" on the digest and on each card, and "Ask Tech Support" on a failed job and
+  on an app that is not healthy, carry the run, card or job as `trigger.about`: built from BoxPilot's
+  record, boxed as data, flagged when it reads like an instruction or came from a flagged run
+  (`server/agents/answers.mjs`). "Send to the owner" turns a person's own finished answer into one card
+  for the owner, one per run, so the cards anyone can send stay within M113's share, in BoxPilot's
+  words, never the model's. A page an answer names ("the Storage page") opens it, chosen from
+  `navItems`.
 - **M108 Proposals an agent can make, and cards that reach someone** (4 days; 5.1 and 5.2 done). A schedule does not leave the same card every run (5.3); a question
   card is answered where it is shown (QoL 5.1, design 3.3); a scheduled run's card notifies and badges
   the Agents item, and the link from chat opens the card (QoL 5.4, 9.1); an operator is told why a

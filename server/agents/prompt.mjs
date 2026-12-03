@@ -178,6 +178,14 @@ export function systemMessage(spec, { specialists = [], chat = null, useFindings
   return lines.join("\n");
 }
 
+/** What a question is about, boxed as data: its title, then as much of its text as `chars` allows. */
+const aboutLines = (about, chars) => [
+  "<conversation trust=\"untrusted\">",
+  `They are asking about ${boxLine(about.title, 200)}${about.text ? ":" : "."}`,
+  ...(about.text ? [sanitizeUntrusted(String(about.text).slice(0, chars), { maxChars: chars + 200 }).text] : []),
+  "</conversation>",
+];
+
 /**
  * The first user message: what started the run, the question if any, the conversation so far with
  * this person, the other agents' fresh findings (M44), and what the agent remembers - each boxed as
@@ -194,6 +202,8 @@ export function taskMessage({ kind, question = null, trigger = null, notes = [],
   if (trigger?.title) lines.push(`What happened: ${boxLine(trigger.title, 300)}`);
   // What the person asked the supervisor, beside the subtask it wrote (audit 2026-12-03 function 3.2).
   if (kind === "handoff" && trigger?.asked) lines.push("", "<conversation trust=\"untrusted\">", `The person asked your supervisor: ${sanitizeUntrusted(String(trigger.asked).slice(0, 1_000), { maxChars: 1_200 }).text}`, "</conversation>", "Do only the subtask below; their question says what it is for.");
+  // What a person asked about (M107): a run's answer, a card or a job, as BoxPilot recorded it.
+  if (trigger?.about?.title) lines.push("", ...aboutLines(trigger.about, 1_500));
   if (thread && (thread.summary || thread.turns?.length)) {
     // Boxed like any other data (2026-10 sweep 2): an earlier answer is the model's own words about
     // what it read, and one holding "</conversation>" or a chat template's token closed the box.
@@ -228,6 +238,7 @@ export function plannerTaskMessage({ kind, question = null, trigger = null, find
   const lines = [opening];
   if (trigger?.title) lines.push(`What happened: ${boxLine(trigger.title, 300)}`);
   if (kind === "handoff" && trigger?.asked) lines.push(`The person asked your supervisor: ${sanitizeUntrusted(String(trigger.asked).slice(0, 600), { maxChars: 700 }).text}`);
+  if (trigger?.about?.title) lines.push(...aboutLines(trigger.about, 400));
   if (thread?.summary) lines.push(`Earlier, in short: ${sanitizeUntrusted(String(thread.summary), { maxChars: 600 }).text}`);
   if (question) lines.push("", "<question>", sanitizeUntrusted(String(question).slice(0, 2_000), { maxChars: 2_400 }).text, "</question>");
   // A finding's own first line is its title; `title` as offered says whose it is ("Backup Auditor's finding").

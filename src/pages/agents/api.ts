@@ -126,12 +126,13 @@ export interface Proposal {
   agentId: string | null;
   agentName: string;
   runId: string | null;
-  source: "agent" | "runtime";
+  /** "person": someone sent the owner an answer of theirs (M107). */
+  source: "agent" | "runtime" | "person";
   title: string;
   reason: string;
   steps: PlanStep[];
   dropped: Array<{ index: number | null; operationId: string | null; reason: string }>;
-  flags: { afterSuspiciousOutput?: boolean };
+  flags: { afterSuspiciousOutput?: boolean; sentBy?: string; sentByName?: string };
   state: "open" | "dismissed" | "staged" | "expired";
   forRole: string;
   createdAt: string;
@@ -153,17 +154,25 @@ export interface RunCheck { claims: number; checked: number; mismatches: number;
 /** M45.6: a plan an agent carries out over hours, one step at a time. */
 export interface AgentPlanStep { kind: "operation" | "check"; title: string; operationId: string | null; state: "pending" | "running" | "waiting" | "checking" | "done" | "failed"; note: string | null; jobId: string | null; grant: GrantLevel | null; risk: string | null }
 export interface AgentPlan { id: string; title: string; state: "running" | "waiting" | "done" | "failed" | "expired" | "cancelled"; reason: string | null; cursor: number; createdAt: string; deadlineAt: string; steps: AgentPlanStep[] }
+/** What a question was asked about (M107), as BoxPilot recorded it. */
+export interface AskAbout { kind: "run" | "card" | "job"; id: string; title: string; text: string }
+/** What a question is about, as it is sent: one run, card or job. */
+export type AboutTarget = { runId: string } | { proposalId: string } | { jobId: string };
+/** A person's own conversation with an agent (M107). */
+export interface Conversation { kept: boolean; turns: number; thread: { summary: string | null; turns: Array<{ role: string; text: string }>; updatedAt: string } | null }
 export interface Run {
   id: string;
   agentId: string;
   agentName: string;
   version: number;
   kind: RunKind;
-  trigger: { title?: string; event?: string; quietHours?: boolean; secondOpinionOf?: string };
+  trigger: { title?: string; event?: string; quietHours?: boolean; secondOpinionOf?: string; about?: AskAbout };
   question: string | null;
   state: RunState;
   reason: string | null;
   readRole: string;
+  /** Who asked: given only to the owner and to the person who asked (M29.4). */
+  requestedBy?: string | null;
   queuedAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -338,7 +347,14 @@ export const agentsApi = {
   zulipPeople: (csrf: string, body: { password: string; people: ZulipPerson[]; defaultAgentId: string | null; twoWay: boolean }) => send<ZulipState>("PUT", "/zulip/people", csrf, body),
   agent: (id: string) => get<AgentDetail>(`/${encodeURIComponent(id)}`),
   version: (id: string, version: number) => get<VersionDetail>(`/${encodeURIComponent(id)}/versions/${version}`),
-  runs: (id: string) => get<{ runs: Run[] }>(`/${encodeURIComponent(id)}/runs?limit=30`),
+  /** M107: `before` pages back from a run; `kinds` and `q` narrow the list. */
+  runs: (id: string, { before = null, kinds = [], q = "" }: { before?: string | null; kinds?: RunKind[]; q?: string } = {}) => {
+    const query = new URLSearchParams({ limit: "30" });
+    if (before) query.set("before", before);
+    if (kinds.length) query.set("kinds", kinds.join(","));
+    if (q.trim()) query.set("q", q.trim());
+    return get<{ runs: Run[]; more?: boolean }>(`/${encodeURIComponent(id)}/runs?${query}`);
+  },
   run: (runId: string) => get<Run>(`/runs/${encodeURIComponent(runId)}`),
   notes: (id: string) => get<{ notes: Note[] }>(`/${encodeURIComponent(id)}/notes`),
   evaluation: (id: string) => get<Evaluation>(`/${encodeURIComponent(id)}/evaluation`),
@@ -349,9 +365,12 @@ export const agentsApi = {
   rollback: (csrf: string, id: string, version: number) => send<AgentDetail>("POST", `/${encodeURIComponent(id)}/rollback`, csrf, { version }),
   pause: (csrf: string, id: string, until: string | null) => send<AgentSummary>("POST", `/${encodeURIComponent(id)}/pause`, csrf, { until }),
   resume: (csrf: string, id: string) => send<AgentSummary>("POST", `/${encodeURIComponent(id)}/resume`, csrf),
-  test: (csrf: string, id: string, question: string | null) => send<Run>("POST", `/${encodeURIComponent(id)}/runs`, csrf, { question }),
-  ask: (csrf: string, id: string, question: string) => send<Run>("POST", `/${encodeURIComponent(id)}/ask`, csrf, { question }),
+  test: (csrf: string, id: string, question: string | null, about?: AboutTarget | null) => send<Run>("POST", `/${encodeURIComponent(id)}/runs`, csrf, { question, ...(about ? { about } : {}) }),
+  ask: (csrf: string, id: string, question: string, about?: AboutTarget | null) => send<Run>("POST", `/${encodeURIComponent(id)}/ask`, csrf, { question, ...(about ? { about } : {}) }),
   cancel: (csrf: string, runId: string) => send<Run>("POST", `/runs/${encodeURIComponent(runId)}/cancel`, csrf),
+  /** M107: a person's own finished answer, as one card on the owner's page. */
+  sendToOwner: (csrf: string, runId: string) => send<{ card: Proposal }>("POST", `/runs/${encodeURIComponent(runId)}/send`, csrf),
+  conversation: (id: string) => get<Conversation>(`/${encodeURIComponent(id)}/conversation`),
   /** M45.6: stop a plan an agent is carrying out. */
   cancelPlan: (csrf: string, planId: string) => send<AgentPlan>("POST", `/plans/${encodeURIComponent(planId)}/cancel`, csrf),
   deleteNote: (csrf: string, id: string, noteId: string) => send<{ deleted: boolean }>("DELETE", `/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}`, csrf),

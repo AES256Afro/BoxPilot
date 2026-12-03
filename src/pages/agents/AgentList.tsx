@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { relativeTime } from "../../home/format";
 import type { PendingOperation } from "../../shell/ApproveDialog";
-import { Button, EmptyState, Field, Notice, Panel, Sheet, StatusChip, Table, Tag, Textarea, type TableColumn } from "../../ui";
-import { agentsApi, type AgentSummary, type CloudState, type Glance, type Overview, type Proposal, type ZulipState } from "./api";
+import { Button, EmptyState, Field, Notice, Panel, Select, Sheet, StatusChip, Table, Tag, Textarea, type TableColumn } from "../../ui";
+import { agentsApi, type AboutTarget, type AgentSummary, type CloudState, type Glance, type Overview, type Proposal, type ZulipState } from "./api";
 import type { RunnerWait } from "./setup";
-import { agentState, duration, errorText, mayAsk, runState, triggerWords } from "./format";
+import { agentState, duration, errorText, mayAsk, runState, sendKeyHint, triggerWords } from "./format";
 import { CardGroup, groupCards } from "./CardGroup";
 import { ProposalCard } from "./ProposalCard";
 import { AnswerText } from "./Trace";
@@ -53,6 +53,17 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
   const pause = (until: string | null) => { if (pausing) onPause(pausing, until); setPausing(null); };
   // The agent whose Ask was pressed: its sheet takes the question.
   const [asking, setAsking] = useState<AgentSummary | null>(null);
+  // M107: what the question is about, when it was opened from the digest or a card.
+  const [about, setAbout] = useState<{ target: AboutTarget; title: string } | null>(null);
+  const askable = agents.filter(mayAsk);
+  /** Asks about something: the agent it came from when it takes questions, else Tech Support, else the first that does. */
+  const askAbout = (target: AboutTarget, title: string, fromAgentId: string | null) => {
+    const pick = askable.find((agent) => agent.id === fromAgentId) ?? askable.find((agent) => agent.template === "it-support") ?? askable[0];
+    if (!pick) return;
+    setAbout({ target, title });
+    setAsking(pick);
+  };
+  const closeAsk = () => { setAsking(null); setAbout(null); };
   // The newest three cards lead the tab; the rest wait behind one button (audit design 1.1).
   const [allCards, setAllCards] = useState(false);
 
@@ -99,7 +110,7 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
       id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "", className: "agents-actions-cell", cell: (agent) => (
         <span className="agents-actions">
           {/* Ask is the row's action; Pause is the quieter one (audit design 1.2). */}
-          {mayAsk(agent) && <Button onClick={() => setAsking(agent)} aria-haspopup="dialog" aria-label={`Ask ${agent.name}`}>Ask</Button>}
+          {mayAsk(agent) && <Button onClick={() => { setAbout(null); setAsking(agent); }} aria-haspopup="dialog" aria-label={`Ask ${agent.name}`}>Ask</Button>}
           {can.pause && (agent.paused
             ? <Button onClick={() => onResume(agent)} aria-label={`Resume ${agent.name}`}>Resume</Button>
             : <Button variant="ghost" onClick={() => setPausing(agent)} aria-haspopup="dialog" aria-label={`Pause ${agent.name}`}>Pause</Button>)}
@@ -112,6 +123,7 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
   const [cardsRefused, setCardsRefused] = useState(0);
   const openRun = (agentId: string, runId: string) => onOpen(agentId, "test", runId);
 
+  const askCard = (proposal: Proposal) => askAbout({ proposalId: proposal.id }, `${proposal.agentName}'s card: ${proposal.title}`, proposal.agentId);
   const groups = groupCards(open);
   const shownGroups = 3;
   const cardsPanel = staff && (
@@ -130,8 +142,8 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
               )}
               {/* Cards that say the same thing share one head; a plan is always its own card. */}
               {groups.slice(0, allCards ? groups.length : shownGroups).map((group) => (group.cards.length > 1
-                ? <CardGroup key={group.key} cards={group.cards} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAllDone={setCardsRefused} />
-                : <ProposalCard key={group.key} proposal={group.cards[0]} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} />))}
+                ? <CardGroup key={group.key} cards={group.cards} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAskAbout={askable.length ? askCard : undefined} onAllDone={setCardsRefused} />
+                : <ProposalCard key={group.key} proposal={group.cards[0]} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAskAbout={askable.length ? askCard : undefined} />))}
               {groups.length > shownGroups && (
                 <Button variant="ghost" aria-expanded={allCards} onClick={() => setAllCards(!allCards)}>
                   {allCards ? "Show the newest three" : `Show all ${open.length} cards`}
@@ -159,7 +171,10 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
       {glance?.digest && (
         <Panel className="agents-digest" title="Latest digest" padded
           meta={<>{glance.digest.agentName} · {relativeTime(glance.digest.at, now) ?? ""}{glance.digest.state === "degraded" && <>{" "}<Tag tone="warning">Facts only</Tag></>}</>}
-          actions={<Button variant="ghost" onClick={() => onOpen(glance.digest!.agentId, "test", glance.digest!.runId)}>Open the run</Button>}>
+          actions={<>
+            {askable.length > 0 && <Button variant="ghost" aria-haspopup="dialog" onClick={() => askAbout({ runId: glance.digest!.runId }, `${glance.digest!.agentName}'s digest`, glance.digest!.agentId)}>Ask about this</Button>}
+            <Button variant="ghost" onClick={() => onOpen(glance.digest!.agentId, "test", glance.digest!.runId)}>Open the run</Button>
+          </>}>
           {/* A run without the model's words is not the digest it looks like: said here, with why on the run. */}
           {glance.digest.state === "degraded" && <p className="agents-quiet">The model's words are missing from this run, so this is what its tools found. Open the run to see why.</p>}
           <AnswerText text={glance.digest.excerpt} />
@@ -191,10 +206,11 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
 
       {staff && <Connections onUsage={onUsage} />}
 
-      {asking && <AskSheet agent={agents.find((agent) => agent.id === asking.id) ?? asking} module={module} staff={staff} owner={role === "owner"} canPause={can.pause} csrfToken={csrfToken} onClose={() => setAsking(null)}
+      {asking && <AskSheet agent={agents.find((agent) => agent.id === asking.id) ?? asking} module={module} staff={staff} owner={role === "owner"} canPause={can.pause} csrfToken={csrfToken} onClose={closeAsk}
+        about={about} choices={about ? askable : undefined} onPick={setAsking}
         onResume={() => onResume(agents.find((agent) => agent.id === asking.id) ?? asking)}
-        onConsole={(question) => { const id = asking.id; setAsking(null); onOpen(id, "test", undefined, question); }}
-        onStarted={(runId) => { const id = asking.id; setAsking(null); onOpen(id, "test", runId); }} />}
+        onConsole={(question) => { const id = asking.id; closeAsk(); onOpen(id, "test", undefined, question); }}
+        onStarted={(runId, agentId) => { closeAsk(); onOpen(agentId, "test", runId); }} />}
 
       {pausing && (
         <Sheet side="center" size="sm" kicker="Agents" title={`Pause ${pausing.name}`} onClose={() => setPausing(null)}
@@ -254,16 +270,19 @@ function Connections({ onUsage }: { onUsage?: () => void }) {
   );
 }
 
-// The send key named as this keyboard has it, and not at all on a touch screen, which has neither.
-const onMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const coarsePointer = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && Boolean(window.matchMedia("(pointer: coarse)")?.matches);
-
 /**
  * One question to one agent, from its row. An agent that takes questions is asked; one that does
  * not (its owner or an operator may still try it) runs its routine with the question as the request,
  * as the console's Run once does. Ctrl+Enter or Cmd+Enter sends, as Enter makes a new line.
  */
-function AskSheet({ agent, module, staff, owner, canPause, csrfToken, onClose, onResume, onConsole, onStarted }: { agent: AgentSummary; module: Overview["module"]; staff: boolean; owner: boolean; canPause: boolean; csrfToken: string; onClose: () => void; onResume: () => void; onConsole: (question: string) => void; onStarted: (runId: string) => void }) {
+/** What a question from the ask sheet is about (M107), and its name as the sheet shows it. */
+interface AskAboutTarget { target: AboutTarget; title: string }
+
+function AskSheet({ agent, module, staff, owner, canPause, csrfToken, about = null, choices, onPick, onClose, onResume, onConsole, onStarted }: {
+  agent: AgentSummary; module: Overview["module"]; staff: boolean; owner: boolean; canPause: boolean; csrfToken: string;
+  about?: AskAboutTarget | null; choices?: AgentSummary[]; onPick?: (agent: AgentSummary) => void;
+  onClose: () => void; onResume: () => void; onConsole: (question: string) => void; onStarted: (runId: string, agentId: string) => void;
+}) {
   // A paused agent, or all of them, is said here with the resume, as the console says it (M48.7).
   const disabled = isHeld(module, agent);
   const tabName = staff ? "Test" : "Ask";
@@ -275,20 +294,23 @@ function AskSheet({ agent, module, staff, owner, canPause, csrfToken, onClose, o
     if (!text || busy || disabled) return;
     setBusy(true);
     try {
-      const started = agent.canAsk ? await agentsApi.ask(csrfToken, agent.id, text) : await agentsApi.test(csrfToken, agent.id, text);
-      onStarted(started.id);
+      const started = agent.canAsk ? await agentsApi.ask(csrfToken, agent.id, text, about?.target) : await agentsApi.test(csrfToken, agent.id, text, about?.target);
+      onStarted(started.id, agent.id);
     } catch (requestError) {
       setError(errorText(requestError, "The question could not be sent"));
       setBusy(false);
     }
   };
   return (
-    <Sheet side="center" size="sm" kicker="Ask" title={agent.name} onClose={onClose} onSubmit={() => void send()}
-      footer={<><Button variant="ghost" onClick={() => onConsole(question)}>Open the {tabName} tab</Button><Button type="submit" variant="primary" disabled={!text || busy || disabled}>{busy ? "Sending…" : "Ask"}</Button></>}>
-      {agent.purpose && <p className="agents-quiet">{agent.purpose}</p>}
+    <Sheet side="center" size="sm" kicker={about ? "Ask about this" : "Ask"} title={about ? about.title : agent.name} onClose={onClose} onSubmit={() => void send()}
+      footer={<>{!about && <Button variant="ghost" onClick={() => onConsole(question)}>Open the {tabName} tab</Button>}<Button type="submit" variant="primary" disabled={!text || busy || disabled}>{busy ? "Sending…" : "Ask"}</Button></>}>
+      {about && (choices?.length ?? 0) > 1 && onPick
+        ? <Field label="Ask"><Select value={agent.id} onValueChange={(id) => { const next = choices?.find((entry) => entry.id === id); if (next) onPick(next); }} options={(choices ?? []).map((entry) => ({ value: entry.id, label: entry.name }))} /></Field>
+        : about && <p className="agents-quiet">Asks {agent.name}, which reads it with your question.</p>}
+      {!about && agent.purpose && <p className="agents-quiet">{agent.purpose}</p>}
       {disabled && <PausedNotice module={module} agent={agent} what="a question" canPause={canPause} owner={owner} onResumeAgent={onResume} />}
       {error && <Notice tone="danger" live>{error}</Notice>}
-      <Field label="Question" hint={`${coarsePointer() ? "" : `${onMac() ? "Cmd" : "Ctrl"}+Enter sends. `}The answer opens on the ${tabName} tab as it is written.`}>
+      <Field label="Question" hint={`${sendKeyHint()}The answer opens on the ${tabName} tab as it is written.`}>
         <Textarea rows={4} maxLength={2000} value={question} onValueChange={(next) => { setQuestion(next); setError(null); }}
           onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); } }} />
       </Field>

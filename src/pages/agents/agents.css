@@ -335,3 +335,16 @@
 .agents-docs__title { margin: 0; color: var(--text-strong); font-size: 15px; font-weight: 600; }
 .agents-docs__meta { margin: 0; color: var(--text-muted); font-size: 12.5px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .agents-prose.agents-docs__body { font-size: 14px; line-height: 1.5; }
+
+/* M107: what a question was about, the run's tools, and "How it found this" for anyone but staff. */
+.agents-run__about { margin: 0; color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
+.agents-run__tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.agents-run__how { display: grid; gap: 10px; }
+.agents-run__how > summary { width: fit-content; color: var(--text-muted); font-size: 13px; cursor: pointer; }
+.agents-trace__all { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.agents-ask__conversation { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.agents-ask__conversation > p { flex: 1 1 18rem; margin: 0; }
+.agents-history__filters { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 10px 14px 0; }
+.agents-history__filters > * { flex: 1 1 14rem; max-width: 22rem; }
+.agents-history > .ui-button { margin: 8px 14px 12px; }
+.agents-prose__page { font: inherit; }
