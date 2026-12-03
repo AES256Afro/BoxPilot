@@ -200,3 +200,19 @@ describe("the run on show", () => {
     expect(screen.getByRole("navigation", { name: "This request's runs" })).toBeTruthy();
   });
 });
+
+describe("the question box", () => {
+  // Stage 3 Q2.3: the first question stayed in the box, so a follow-up began with deleting it.
+  it("starts with a question carried from a row's Ask box, and empties once the run has started", async () => {
+    const started = run("33333333-3333-4333-8333-333333333333", "Is the backup drive filling up?", 0);
+    mocked.runs = [started];
+    const { agentsApi } = await import("./api");
+    const ask = vi.spyOn(agentsApi, "ask").mockResolvedValue(started);
+    render(<Console agents={[agent]} agentId={agentId} runId={null} draft="Is the backup drive filling up?" csrfToken="csrf" role="owner" now={now} module={live} onSelectAgent={() => undefined} onStage={() => undefined} onRunFinished={() => undefined} />);
+    const box = await screen.findByLabelText("Question") as HTMLTextAreaElement;
+    expect(box.value).toBe("Is the backup drive filling up?");
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    await waitFor(() => expect(ask).toHaveBeenCalledWith("csrf", agentId, "Is the backup drive filling up?"));
+    await waitFor(() => expect(box.value).toBe(""));
+  });
+});

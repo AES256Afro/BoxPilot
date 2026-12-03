@@ -39,6 +39,7 @@ import { randomBytes } from "node:crypto";
 import http from "node:http";
 import { Worker } from "node:worker_threads";
 import { setTimeout as sleep } from "node:timers/promises";
+import { untrustedNotice } from "../../packages/harness/src/index.mjs";
 
 /** A tiny deterministic vector: counts of a few letters, so similar words land near each other. */
 export function letterVector(text) {
@@ -202,7 +203,8 @@ export function policyReply(body) {
   if (!toolResults.length) return { content: "I have no tool output to go on, so I cannot say anything about this server yet." };
   const lines = toolResults.slice(0, 4).map((message, index) => {
     const text = textOf(message.content).replace(/<\/?tool_output[^>]*>/g, "").replace(/\s+/g, " ").trim();
-    const first = text.replace(/^Data from [^:]*:\s*/i, "").slice(0, 400);
+    // The guard's own notice, not a pattern for it: the demo's answers opened with it when the wording changed.
+    const first = (text.startsWith(untrustedNotice) ? text.slice(untrustedNotice.length) : text).trim().slice(0, 400);
     return `- ${first}${first.length >= 400 ? "…" : ""} [T${index + 1}]`;
   });
   return { content: `Here is what I found.\n\n${lines.join("\n")}` };

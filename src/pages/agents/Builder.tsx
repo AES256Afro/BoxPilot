@@ -242,6 +242,7 @@ function ToolTable({ draft, setDraft, catalog, disabled }: FormProps) {
         <span className="agents-tool__tags">
           <Tag tone={tool.category === "web" ? "warning" : tool.category === "action" || tool.category === "orchestration" ? "accent" : "neutral"}>{tool.categoryTitle ?? tool.category}</Tag>
           {tool.role === "operator" ? <Tag tone="warning" title="An operator read: only for runs of the owner or an operator">operator</Tag> : null}
+          {tool.role === "owner" ? <Tag tone="warning" title="An owner read: only for runs of the owner">owner</Tag> : null}
           <Tag tone={tool.cost === "heavy" ? "warning" : "neutral"}>{tool.cost}</Tag>
           {tool.writes && <Tag tone="info" title={`Writes ${tool.writes}; never anything on the server`}>writes {tool.writes}</Tag>}
           {tool.defaultOff && <Tag tone="warning" title="Also needs the owner to turn it on for the whole server">opt-in</Tag>}
@@ -368,6 +369,7 @@ export function GrantFields({ draft, setDraft, catalog, disabled, canGrant }: Om
 }
 
 function SpecForm({ draft, setDraft, catalog, disabled, others, template = null, canGrant = false }: FormProps) {
+  const aboveViewer = catalog.tools.filter((tool) => (draft.tools[tool.id] ?? "off") !== "off" && tool.role && tool.role !== "viewer").map((tool) => tool.title);
   const limits = catalog.limits.budget;
   const sharing = sharingOf(draft, template);
   const setSharing = (change: Partial<ReturnType<typeof sharingOf>>) => setDraft((current) => ({ ...current, sharing: { ...sharingOf(current, template), ...change } }));
@@ -542,12 +544,15 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, template = null,
           <div className="agents-form__row">
             <Field label="A note stays fresh for" hint="days"><TextInput mono type="number" min={1} max={90} value={String(draft.memory.freshDays)} onValueChange={(value) => setDraft((current) => ({ ...current, memory: { ...current.memory, freshDays: numberOf(value, current.memory.freshDays) } }))} /></Field>
             <Field label="At most" hint="notes"><TextInput mono type="number" min={1} max={200} value={String(draft.memory.maxNotes)} onValueChange={(value) => setDraft((current) => ({ ...current, memory: { ...current.memory, maxNotes: numberOf(value, current.memory.maxNotes) } }))} /></Field>
-            <Checkbox className="agents-form__check" label="Other agents may read its notes" description="Each as far as its own runs may read." checked={draft.memory.share} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, share: checked } }))} />
-            <Checkbox className="agents-form__check" label="Its notes are for everyone signed in" description="It reads only what a viewer may, whoever asks, so every note it writes is one viewers may read too." checked={draft.memory.forEveryone === true} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, forEveryone: checked } }))} />
+            <Checkbox className="agents-form__check" label="Other agents may read its notes" description={draft.memory.forEveryone ? "On while its notes are for everyone: that is how other agents' answers use them." : "Each as far as its own runs may read."} checked={draft.memory.share || draft.memory.forEveryone === true} disabled={disabled || draft.memory.forEveryone === true} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, share: checked } }))} />
+            {/* Said while ticking, not at Save: the tools a viewer may not use are named here by title. */}
+            <Checkbox className="agents-form__check" label="Its notes are for everyone signed in"
+              description={draft.memory.forEveryone && aboveViewer.length ? `Turn off first, as a viewer may not use them: ${aboveViewer.join(", ")}.` : "It reads only what a viewer may, whoever asks, so every note it writes is one viewers may read too."}
+              checked={draft.memory.forEveryone === true} disabled={disabled} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, forEveryone: checked, share: checked ? true : current.memory.share } }))} />
           </div>
         )}
         <div className="agents-form__row">
-          <Checkbox className="agents-form__check" label="Remembers the conversation with each person" checked={draft.memory.threads} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, threads: checked } }))} />
+          <Checkbox className="agents-form__check" label="Remembers the conversation with each person" checked={draft.memory.threads} disabled={disabled} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, threads: checked } }))} />
           {draft.memory.threads && <Field label="Turns kept word for word" hint="older ones are summarised"><TextInput mono type="number" min={1} max={20} value={String(draft.memory.turns)} onValueChange={(value) => setDraft((current) => ({ ...current, memory: { ...current.memory, turns: numberOf(value, current.memory.turns) } }))} /></Field>}
         </div>
       </FormSection>

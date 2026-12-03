@@ -20,6 +20,8 @@ export interface ConsoleProps {
   agents: AgentSummary[];
   agentId: string | null;
   runId: string | null;
+  /** A question typed elsewhere (a row's Ask box) that this console's box starts with. */
+  draft?: string | null;
   csrfToken: string;
   role: string;
   now: number;
@@ -79,11 +81,11 @@ function Feedback({ run, csrfToken, canAddQuestion, onGiven }: { run: Run; csrfT
   );
 }
 
-export function Console({ agents, agentId, runId, csrfToken, role, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, runnerWait = null, onSelectAgent, onStage, onRunFinished }: ConsoleProps) {
+export function Console({ agents, agentId, runId, draft = null, csrfToken, role, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, runnerWait = null, onSelectAgent, onStage, onRunFinished }: ConsoleProps) {
   const staff = role === "owner" || role === "operator";
   const usable = agents.filter((agent) => agent.canAsk || (staff && agent.canEdit) || (staff && role === "owner"));
   const agent = usable.find((entry) => entry.id === agentId) ?? usable[0] ?? null;
-  const [question, setQuestion] = useState("");
+  const [question, setQuestion] = useState(draft ?? "");
   const [run, setRun] = useState<Run | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -176,6 +178,8 @@ export function Console({ agents, agentId, runId, csrfToken, role, now, module, 
       const started = kind === "ask" ? await agentsApi.ask(csrfToken, agent.id, text ?? "") : await agentsApi.test(csrfToken, agent.id, text);
       setRun(started);
       setError(null);
+      // Emptied once the run has started, so a follow-up is typed straight in; the Run panel shows what was asked.
+      setQuestion("");
       follow(started.id);
       void readHistory(agent.id);
     } catch (requestError) {

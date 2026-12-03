@@ -111,7 +111,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
       id: "fact", header: "Fact", cell: (note) => (
         <span className="agents-note">
           <span className="agents-note__title">{note.title}{note.pinned && <Tag tone="accent">pinned</Tag>}{note.shared && <Tag tone="info">shared</Tag>}</span>
-          <span className="agents-note__body">{note.body}</span>
+          <Prose text={note.body} className="agents-note__body" />
           <span className="agents-name__purpose">{note.source?.tools?.length ? `from ${toolNames(note.source.tools)}` : note.source?.by === "agent" ? "written by the agent" : ""}{note.source?.injection ? " · after suspicious tool output" : ""}{note.othersWords ? " · another account's words" : ""}{note.indexed ? " · indexed" : ""}</span>
         </span>
       ),
@@ -236,7 +236,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
                 id: "fact", header: "Fact", cell: (note) => (
                   <span className="agents-note">
                     <span className="agents-note__title">{note.title}</span>
-                    <span className="agents-note__body">{note.body}</span>
+                    <Prose text={note.body} className="agents-note__body" />
                     {(note.injection || note.othersWords) && <span className="agents-name__purpose">{[note.injection ? "after suspicious tool output" : null, note.othersWords ? "another account's words" : null].filter(Boolean).join(" · ")}</span>}
                   </span>
                 ),

@@ -569,7 +569,9 @@ export function createAgentService({
     if (budget.refusal) refuse(429, `${agent.name} cannot run again today: ${budget.refusal.toLowerCase()}.`, "agent_budget");
     if (queued >= limits.queueMax) refuse(503, "Agents have too much waiting right now. Try again in a few minutes.", "agents_backlog");
     if (!askLimit.take(person.id)) refuse(429, `You have asked ${limits.asksPerHour} times in the last hour. Wait a little.`, "agent_rate_limited");
-    const run = store.enqueueRun({ agentId: agent.id, version: agent.version, kind, question, trigger, requestedBy: person.id, readRole: person.role, readAs: person.id });
+    // The asker's role, kept apart from readRole, which "notes for everyone" lowers to a viewer's:
+    // Tech Support says who can make a change, and could not tell a viewer from the owner (Stage 3 U2.1).
+    const run = store.enqueueRun({ agentId: agent.id, version: agent.version, kind, question, trigger: { ...trigger, askerRole: person.role }, requestedBy: person.id, readRole: person.role, readAs: person.id });
     wake();
     return presentRun(person, run, { steps: [] });
   }

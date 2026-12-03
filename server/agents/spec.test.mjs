@@ -130,7 +130,7 @@ describe("notes for everyone", () => {
     expect(normalizeSpec(agentTemplates.find((template) => template.id === "blank").spec).memory.forEveryone).toBe(false);
     const writer = agentTemplates.find((template) => template.id === "doc-writer").spec;
     expect(writer.memory.forEveryone).toBe(true);
-    expect(() => normalizeSpec({ ...writer, tools: { ...writer.tools, "logs.query": "ask" } })).toThrow(/turn off logs\.query/);
+    expect(() => normalizeSpec({ ...writer, tools: { ...writer.tools, "logs.query": "ask" } })).toThrow(/turn off Logs \(bounded\)/);
   });
 });
 

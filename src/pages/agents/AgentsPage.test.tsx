@@ -372,9 +372,12 @@ describe("Agents page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ask Server Keeper" }));
     const box = screen.getByRole("dialog", { name: "Server Keeper" });
     expect((within(box).getByRole("button", { name: "Ask" }) as HTMLButtonElement).disabled).toBe(true);
+    // What was typed goes with it (Stage 3 U3.3: it was dropped).
+    fireEvent.change(within(box).getByLabelText("Question"), { target: { value: "Is the backup drive filling up?" } });
     fireEvent.click(within(box).getByRole("button", { name: "Open the Test tab" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Test" }).getAttribute("aria-selected")).toBe("true"));
     expect(new URLSearchParams(window.location.search).get("agent")).toBe(keeperId);
+    expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toBe("Is the backup drive filling up?");
   });
 
   it("says on the row's Ask box that a paused agent is paused, and sends nothing", async () => {
@@ -482,6 +485,22 @@ describe("the builder", () => {
     expect(within(sheet).getByText("+ Look first.", { exact: false })).toBeTruthy();
     fireEvent.click(within(sheet).getByRole("button", { name: "Roll back to version 1" }));
     await waitFor(() => expect(calls.find((call) => call.path.endsWith("/rollback"))?.body).toEqual({ version: 1 }));
+  });
+});
+
+describe("notes for everyone", () => {
+  // Stage 3 U3.1 and U3.2: the box said nothing until Save, then named tools by id, and left sharing off.
+  it("names the tools a viewer may not use as it is ticked, and turns sharing on with it", async () => {
+    window.history.replaceState(null, "", `/?view=agents&tab=build&agent=${keeperId}`);
+    serve(base({ [`GET /api/v1/agents/${keeperId}`]: { ...detail(2), spec: { ...spec, memory: { ...spec.memory, share: false } } } }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const forEveryone = await screen.findByRole("checkbox", { name: /Its notes are for everyone signed in/ });
+    const share = screen.getByRole("checkbox", { name: /Other agents may read its notes/ }) as HTMLInputElement;
+    expect(share.checked).toBe(false);
+    fireEvent.click(forEveryone);
+    expect(screen.getByText("Turn off first, as a viewer may not use them: Logs.")).toBeTruthy();
+    expect(share.checked).toBe(true);
+    expect(share.disabled).toBe(true);
   });
 });
 

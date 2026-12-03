@@ -105,6 +105,28 @@ describe("an agent's facts as Markdown", () => {
     expect(text).toContain("```bash\n# stop the app first\n");
   });
 
+  it("puts the overview first, drops citation marks, and writes code as it is", () => {
+    const text = notesMarkdown("Writer", [
+      { title: "Docs: Apps", body: "Jellyfin and Immich run [T1, T2]. See `Updates & packages`.", updatedAt: "2026-12-01T12:00:00Z", stale: false },
+      { title: "Docs: Overview", body: "One box [F1].\n```sh\ndocker compose logs app 2>&1 > app.log && echo ok\n```", updatedAt: "2026-12-01T12:00:00Z", stale: false },
+    ], new Date("2026-12-03T12:00:00Z"));
+    expect(text.indexOf("## Docs: Overview")).toBeLessThan(text.indexOf("## Docs: Apps"));
+    expect(text).not.toMatch(/\[[TF]\d/);
+    expect(text).toContain("Jellyfin and Immich run. See `Updates & packages`.");
+    expect(text).toContain("docker compose logs app 2>&1 > app.log && echo ok");
+  });
+
+  it("escapes HTML that only looks like code, and closes a block a fact left open", () => {
+    const text = notesMarkdown("Writer", [
+      { title: "Docs: A", body: "``<img src=x onerror=alert(1)>`\n```\nleft open", updatedAt: "2026-12-01T12:00:00Z", stale: false },
+      { title: "Docs: B", body: "```\n<img src=y onerror=alert(2)>", updatedAt: "2026-12-01T12:00:00Z", stale: false },
+    ], new Date("2026-12-03T12:00:00Z"));
+    expect(text).not.toContain("<img src=x");
+    // Each fact's block is closed in the fact: B's opening fence opens, so its line stays code.
+    expect(text.split("## Docs: B")[0].trimEnd().endsWith("```")).toBe(true);
+    expect((text.match(/^```$/gm) ?? []).length % 2).toBe(0);
+  });
+
   it("names the file from the agent", () => {
     expect(fileStem("Documentation Writer")).toBe("documentation-writer");
     expect(fileStem("  Tech/Support!  ")).toBe("techsupport");

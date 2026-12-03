@@ -277,7 +277,7 @@ export function normalizeSpec(input) {
   if (!orchestration.supervisor) tools["agents.handoff"] = "off";
   if (memory.forEveryone) {
     const above = Object.entries(tools).filter(([id, use]) => use !== "off" && toolById(id) && toolById(id).role !== "viewer").map(([id]) => id);
-    if (above.length) throw new SpecError(`Notes for everyone need tools a viewer may use; turn off ${above.join(", ")}`);
+    if (above.length) throw new SpecError(`Notes for everyone need tools a viewer may use; turn off ${above.map((id) => toolById(id).title ?? id).join(", ")}`);
   }
   if (!triggers.ask && !triggers.schedule && !triggers.events.length && !triggers.webhook) throw new SpecError("An agent needs at least one way to start: asked, a schedule, an event or a webhook");
   return { name, purpose, job, successCriteria, prompt, instructions, audience: audiences.filter((role) => audience.includes(role)), knowledge, tools, triggers, budget, outputs, memory, sharing, escalation, allow, model, orchestration };

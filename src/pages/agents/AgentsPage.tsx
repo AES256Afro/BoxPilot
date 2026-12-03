@@ -72,6 +72,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   const [tab, setTab] = useUrlParam<Tab>("tab", allTabs, "agents");
   const [agentId, setAgentIdState] = useState<string | null>(readAgentParam);
   const [runId, setRunId] = useState<string | null>(readRunParam);
+  const [draft, setDraft] = useState<string | null>(null);
   const [turningOn, setTurningOn] = useState(false);
   // The kill switch asks first (M48.7): it cancels every run, and only the owner undoes it.
   const [confirmKill, setConfirmKill] = useState(false);
@@ -133,7 +134,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
     try { await work(); setNotice(done); await refresh(); } catch (requestError) { setError(errorText(requestError, "That did not work")); }
   };
 
-  const open = (id: string, next: "build" | "test" | "evaluation", run?: string) => { setAgentId(id); setRunId(run ?? null); setTab(next); };
+  const open = (id: string, next: "build" | "test" | "evaluation", run?: string, question?: string) => { setAgentId(id); setRunId(run ?? null); setDraft(question || null); setTab(next); };
   const resumeAll = () => void moduleAction(() => agentsApi.resumeAll(csrfToken), "Agents are running again.");
   const resumeAgent = (agent: AgentSummary) => void agentAction(() => agentsApi.resume(csrfToken, agent.id), `${agent.name} is running again.`);
 
@@ -254,7 +255,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
               onTest={(id) => open(id, "test")} onPick={setAgentId} onNew={() => setAgentId(null)} onDirty={(dirty) => { setBuildDirty(dirty); if (!dirty) setLeavingFor(null); }} />;
           }
           if (current === "test") {
-            return <Console agents={agents} agentId={selected} runId={runId} csrfToken={csrfToken} role={role} now={now()} module={module} tools={catalog?.tools ?? null} runnerWait={runnerWait}
+            return <Console key={draft ?? ""} agents={agents} agentId={selected} runId={runId} draft={draft} csrfToken={csrfToken} role={role} now={now()} module={module} tools={catalog?.tools ?? null} runnerWait={runnerWait}
               canPause={can.pause} owner={owner} onResumeAll={resumeAll} onResumeAgent={resumeAgent}
               onSelectAgent={(id) => { setAgentId(id); setRunId(null); }} onStage={start} onRunFinished={() => void refresh()} />;
           }

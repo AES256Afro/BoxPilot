@@ -26,7 +26,7 @@ export interface AgentListProps {
   csrfToken: string;
   role: string;
   now: number;
-  onOpen: (agentId: string, tab: "build" | "test" | "evaluation", runId?: string) => void;
+  onOpen: (agentId: string, tab: "build" | "test" | "evaluation", runId?: string, question?: string) => void;
   onNew: () => void;
   onPause: (agent: AgentSummary, until: string | null) => void;
   onResume: (agent: AgentSummary) => void;
@@ -177,7 +177,7 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
 
       {asking && <AskSheet agent={agents.find((agent) => agent.id === asking.id) ?? asking} module={module} staff={staff} owner={role === "owner"} canPause={can.pause} csrfToken={csrfToken} onClose={() => setAsking(null)}
         onResume={() => onResume(agents.find((agent) => agent.id === asking.id) ?? asking)}
-        onConsole={() => { const id = asking.id; setAsking(null); onOpen(id, "test"); }}
+        onConsole={(question) => { const id = asking.id; setAsking(null); onOpen(id, "test", undefined, question); }}
         onStarted={(runId) => { const id = asking.id; setAsking(null); onOpen(id, "test", runId); }} />}
 
       {pausing && (
@@ -190,12 +190,16 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
   );
 }
 
+// The send key named as this keyboard has it, and not at all on a touch screen, which has neither.
+const onMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const coarsePointer = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && Boolean(window.matchMedia("(pointer: coarse)")?.matches);
+
 /**
  * One question to one agent, from its row. An agent that takes questions is asked; one that does
  * not (its owner or an operator may still try it) runs its routine with the question as the request,
  * as the console's Run once does. Ctrl+Enter or Cmd+Enter sends, as Enter makes a new line.
  */
-function AskSheet({ agent, module, staff, owner, canPause, csrfToken, onClose, onResume, onConsole, onStarted }: { agent: AgentSummary; module: Overview["module"]; staff: boolean; owner: boolean; canPause: boolean; csrfToken: string; onClose: () => void; onResume: () => void; onConsole: () => void; onStarted: (runId: string) => void }) {
+function AskSheet({ agent, module, staff, owner, canPause, csrfToken, onClose, onResume, onConsole, onStarted }: { agent: AgentSummary; module: Overview["module"]; staff: boolean; owner: boolean; canPause: boolean; csrfToken: string; onClose: () => void; onResume: () => void; onConsole: (question: string) => void; onStarted: (runId: string) => void }) {
   // A paused agent, or all of them, is said here with the resume, as the console says it (M48.7).
   const disabled = isHeld(module, agent);
   const tabName = staff ? "Test" : "Ask";
@@ -216,11 +220,11 @@ function AskSheet({ agent, module, staff, owner, canPause, csrfToken, onClose, o
   };
   return (
     <Sheet side="center" size="sm" kicker="Ask" title={agent.name} onClose={onClose} onSubmit={() => void send()}
-      footer={<><Button variant="ghost" onClick={onConsole}>Open the {tabName} tab</Button><Button type="submit" variant="primary" disabled={!text || busy || disabled}>{busy ? "Sending…" : "Ask"}</Button></>}>
+      footer={<><Button variant="ghost" onClick={() => onConsole(question)}>Open the {tabName} tab</Button><Button type="submit" variant="primary" disabled={!text || busy || disabled}>{busy ? "Sending…" : "Ask"}</Button></>}>
       {agent.purpose && <p className="agents-quiet">{agent.purpose}</p>}
       {disabled && <PausedNotice module={module} agent={agent} what="a question" canPause={canPause} owner={owner} onResumeAgent={onResume} />}
       {error && <Notice tone="danger" live>{error}</Notice>}
-      <Field label="Question" hint={`Ctrl+Enter sends. The answer opens on the ${tabName} tab as it is written.`}>
+      <Field label="Question" hint={`${coarsePointer() ? "" : `${onMac() ? "Cmd" : "Ctrl"}+Enter sends. `}The answer opens on the ${tabName} tab as it is written.`}>
         <Textarea rows={4} maxLength={2000} value={question} onValueChange={(next) => { setQuestion(next); setError(null); }}
           onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); } }} />
       </Field>
