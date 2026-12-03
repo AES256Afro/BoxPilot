@@ -26,7 +26,7 @@ import { budgetState, createRateLimit, defaultQuietHours, inQuietHours, nextQuie
 import { coreLimits, defaultCores, effectiveCores, physicalCores, runnerCaps, runnerUnit, threadsFor } from "./caps.mjs";
 import { createAgentChat } from "./chat.mjs";
 import { connectors, readFolderSetting, scanFolder } from "./connectors.mjs";
-import { findingReaderKinds, sharingOf } from "./findings.mjs";
+import { findingReaderKinds, sharingOf, withoutToolCitations } from "./findings.mjs";
 import { readUnderstanding, understandingSummary } from "./intent.mjs";
 import { decodeVector, episodeOf, foldThread, hybridSearch, memoryTiers, readVector } from "./memory.mjs";
 import { defaultModelId, downloadPreview, findNewerQwen, modelById, modelLibrary, testedUnslothVersion, unslothModelSpec } from "./models.mjs";
@@ -350,6 +350,12 @@ export function createAgentService({
 
   // ---- who may do what ----
 
+  // What a past run was about, from its own first words, where every one was "A run on <date>"
+  // beside the same date again (Stage 3 R2.1).
+  const episodeTitle = (text) => {
+    const first = String(text ?? "").replace(/\s+/g, " ").trim().match(/^(Asked "[^"]{0,90}"?|[^.?!]{0,90})/)?.[0] ?? "";
+    return first.length > 3 ? (first.length >= 90 ? `${first.trimEnd()}…` : first) : "A past run";
+  };
   const personOf = (caller) => {
     if (!caller?.id) refuse(401, "Sign in first", "unauthorized");
     return { id: caller.id, role: ["owner", "operator", "viewer"].includes(caller.role) ? caller.role : "viewer" };
@@ -858,7 +864,7 @@ export function createAgentService({
         // it is that person's alone (2026-12-03: Tech Support, asked by every viewer, recalled one
         // viewer's question and jobs into another's run, since the role alone matched).
         if (readRole !== "owner" && run && askedBySomeoneElse(episode, run)) continue;
-        if (roleAtLeast(readRole, episode.readRole)) items.push({ key: `episode:${episode.id}`, tier: "episode", title: `A run on ${episode.createdAt.slice(0, 10)}`, text: episode.text, from: agent.name, at: episode.createdAt, freshUntil: null, weight: 0.8, runId: episode.runId, own: true, held: learnedBelow(episode, readRole) });
+        if (roleAtLeast(readRole, episode.readRole)) items.push({ key: `episode:${episode.id}`, tier: "episode", title: episodeTitle(episode.text), text: episode.text, from: agent.name, at: episode.createdAt, freshUntil: null, weight: 0.8, runId: episode.runId, own: true, held: learnedBelow(episode, readRole) });
       }
     }
     if (sources.documents) {
@@ -1629,7 +1635,7 @@ export function createAgentService({
       // Held to the task's words and the finding's, as offered findings are (sweep 3).
       const flagged = sanitizedTask.flags.injection || findingReadsLikeInstruction(finding, run);
       return answer("handoff", {
-        text: `${target.name} was asked: ${cleanTask}\nIt was not run again: its finding from ${age} answers this.\n${target.name} found (${finding.title}):\n${finding.body}`,
+        text: `${target.name} was asked: ${cleanTask}\nIt was not run again: its finding from ${age} answers this.\n${finding.source?.kind === "routine" ? `${target.name}'s last routine run` : target.name} found:\n${finding.body}`,
         input: { agent: target.name, task: cleanTask, finding: finding.id, findingAt: finding.updatedAt },
         flags: { reused: true, finding: finding.id, from: target.id, age, ...(flagged ? { injection: true } : {}) }, words: false, hop: 0,
       });
@@ -1658,7 +1664,9 @@ export function createAgentService({
     // Only kept notes count: a refused write (a bad title, a page another role owns) used to spend the cap.
     if (store.countSteps(run.id, "note", "done") >= limits.noteWritesPerRun) return answer("note", { state: "refused", text: `A run writes at most ${limits.noteWritesPerRun} notes.`, flags: { refused: true } });
     const cleanTitle = sanitizeUntrusted(title, { maxChars: 120, redact }).text.replace(/\n/g, " ");
-    const cleanBody = sanitizeUntrusted(body, { maxChars: 2_000, redact });
+    // [T2] names this run's second tool output: to the run or person reading the note later it is
+    // nothing, or worse, their own T2 (Stage 3 A3.1). The note's source keeps which tools it came from.
+    const cleanBody = sanitizeUntrusted(withoutToolCitations(body), { maxChars: 2_000, redact });
     const toolsUsed = [...new Set(store.listSteps(run.id).filter((step) => step.kind === "tool" && step.state === "done").map((step) => step.name))];
     const days = freshDays ?? spec.memory.freshDays;
     // Flagged when this run is - at its hop, or without one at how far what flagged it was (runReach)

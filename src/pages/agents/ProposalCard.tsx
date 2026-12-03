@@ -3,7 +3,8 @@ import { cancelJob, type Job } from "../../operations";
 import type { PendingOperation } from "../../shell/ApproveDialog";
 import { Button, Notice, RelativeTime, RiskTag, StatusChip, Tag } from "../../ui";
 import { agentsApi, type PlanStep, type Proposal } from "./api";
-import { errorText } from "./format";
+import { errorText, uncited } from "./format";
+import { inline } from "./Prose";
 
 /*
  * An agent's card (M37). Agents propose and never act; a card is how they hand something to a
@@ -107,7 +108,8 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
     operationId: step.operationId,
     title: step.title,
     parameters: step.parameters,
-    preview: <span>{step.why || proposal.reason}</span>,
+    // Read in a confirmation with no trace beside it: the marks would point at nothing.
+    preview: <span>{uncited(step.why || proposal.reason)}</span>,
     // A card from BoxPilot itself (source "runtime") carries no model's words.
     ...(proposal.source === "runtime" ? {} : { proposedBy: proposal.agentName }),
   });
@@ -141,7 +143,8 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
         <Notice tone="warning" title="Proposed after suspicious tool output">Something the agent read looked like an instruction. Check each step before you stage it.</Notice>
       )}
       {kind === "question" && proposal.question && <p className="agents-card__question">{proposal.question}</p>}
-      <p className="agents-card__reason">{proposal.reason}</p>
+      {/* Drawn as the digest above it is: a citation is a mark, not "[T3]" in the sentence. */}
+      <p className="agents-card__reason">{inline(proposal.reason, "reason")}</p>
       {proposal.steps.length > 0 && (
         <ol className="agents-card__steps">
           {proposal.steps.map((step, index) => (
@@ -149,12 +152,12 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
               <span className="agents-card__step-words">
                 <span className="agents-card__step-title">{step.title}</span>
                 <code className="agents-card__op">{step.operationId}</code>
-                {step.why && <span className="agents-card__why">{step.why}</span>}
+                {step.why && <span className="agents-card__why">{inline(step.why, `why${index}`)}</span>}
                 {/* What it would be given is what runs; the words above are the agent's. */}
                 {Object.keys(step.parameters ?? {}).length > 0 && (
                   <span className="agents-card__params">
                     {Object.entries(step.parameters).map(([name, value]) => (
-                      <span key={name} className="agents-card__param"><code>{name}</code> <span>{typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : JSON.stringify(value)}</span></span>
+                      <span key={name} className="agents-card__param"><code>{name}</code> <span>{parameterText(value)}</span></span>
                     ))}
                   </span>
                 )}
@@ -183,4 +186,14 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
       )}
     </article>
   );
+}
+
+/** A step's value as words: a list of names joined, a flat object as "name value" pairs, JSON only when nested. */
+function parameterText(value: unknown): string {
+  const flat = (entry: unknown) => typeof entry === "string" || typeof entry === "number" || typeof entry === "boolean";
+  if (flat(value)) return String(value);
+  if (value === null || value === undefined) return "none";
+  if (Array.isArray(value) && value.every(flat)) return value.length ? value.map(String).join(", ") : "none";
+  if (typeof value === "object" && !Array.isArray(value) && Object.values(value).every(flat)) return Object.entries(value).map(([name, entry]) => `${name} ${String(entry)}`).join(", ");
+  return JSON.stringify(value);
 }

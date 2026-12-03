@@ -96,7 +96,7 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "where.runs", title: "Where does it run?", category: "boxpilot", role: "viewer", cost: "moderate",
-    description: "Where something runs - Pi-hole, a database, any app or service: as a BoxPilot app, as another Docker container, or natively on the host as a systemd service - and whether it is running. Give it the name to look for.",
+    description: "Where something runs (Pi-hole, a database, any app or service): as a BoxPilot app, as another Docker container, or natively on the host as a systemd service, and whether it is running. Give it the name to look for.",
     use: "where does X run; is X a container, a BoxPilot app or on the host; is X installed",
     askedFor: [/\bwhere\b[^.?!]{0,50}\b(run|runs|running|installed|hosted|lives?|live|deployed)\b/i, /\b(container|docker|app)\b[^.?!]{0,30}\bor\b[^.?!]{0,30}\b(host|native\w*|systemd)\b/i, /\b(host|native\w*|systemd)\b[^.?!]{0,30}\bor\b[^.?!]{0,30}\b(container|docker)\b/i, /\bnatively\b/i],
     params: { name: { type: "string", maxLength: 64, pattern: /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/, required: true, description: "What to look for, such as pihole or postgres." } },
@@ -149,7 +149,7 @@ export const toolCatalog = Object.freeze([
   // Performance, Backups and Storage pages make.
   {
     id: "apps.usage", title: "Resource use", category: "boxpilot", role: "viewer", cost: "moderate",
-    description: "How hard the machine is working now - processor, load, memory, swap - and each running app's share of a processor core and its memory, busiest first. server.facts has the whole machine only.",
+    description: "How hard the machine is working now (processor, load, memory, swap) and each running app's share of a processor core and its memory, busiest first. server.facts has the whole machine only.",
     use: "which apps use the most processor or memory, why the server is slow, swap in use",
     askedFor: [/\b(resource (use|usage)|(using|uses|eating|eats|taking|takes) the most|most (cpu|memory|ram|processor)|working the (processor|cpu|machine)|hardest|hog\w*|slow(ness|ly)?|sluggish|load average|swap(ping)?|busiest|heaviest)\b/i],
     params: {},
@@ -163,7 +163,7 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "space.reclaimable", title: "Reclaimable space", category: "boxpilot", role: "operator", cost: "moderate",
-    description: "What takes up room that nothing needs - previous BoxPilot releases, images no app uses, old backup archives, unfinished restores, Docker's leftovers - and what the Storage page's clean-up would free, with Docker's own disk use (images, containers, volumes, build cache) and what it could reclaim. Reads only: the clean-up is a card.",
+    description: "What takes up room that nothing needs (previous BoxPilot releases, images no app uses, old backup archives, unfinished restores, Docker's leftovers) and what the Storage page's clean-up would free, with Docker's own disk use (images, containers, volumes, build cache) and what it could reclaim. Reads only: the clean-up is a card.",
     use: "what could be cleaned up or freed, what takes the space, Docker's disk use",
     askedFor: [/\b(reclaim\w*|free up|freed|clean(ed|ing)?[- ]?up|cleanup|prune|dangling|unused images?|taking up (the )?(space|room)|takes up (the )?(space|room)|docker('s)? disk|build cache)\b/i, /\bdocker\b[^.?!]{0,20}\b(disk|using|space)\b|\bdisk\b[^.?!]{0,12}\bdocker\b/i],
     params: {},

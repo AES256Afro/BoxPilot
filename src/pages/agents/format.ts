@@ -199,6 +199,9 @@ export function toolTitle(tools: ReadonlyArray<{ id: string; title: string }> | 
 
 export const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
+/** Text without a run's citation marks ([T3], [T1, F2]), for a place with no trace to look them up in. */
+export const uncited = (text: string) => text.replace(/ ?\[(?:[TF]\d+(?:\s*[,;]\s*)?)+\]/g, "");
+
 /**
  * An agent's facts as one Markdown document (2026-12-03): the Documentation Writer's pages leave
  * BoxPilot this way. Each fact is a section under its title, an overview first and the rest in title
@@ -212,7 +215,6 @@ export function notesMarkdown(agentName: string, notes: ReadonlyArray<{ title: s
   // The reader's own day, as the page shows times: a page written at 22:30 is that evening's.
   const day = (iso: string | Date) => new Date(iso).toLocaleDateString("en-CA");
   const inert = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\b(javascript|vbscript|data):/gi, "$1&#58;");
-  const uncited = (text: string) => text.replace(/ ?\[(?:[TF]\d+(?:\s*,\s*)?)+\]/g, "");
   // Outside code: marks dropped, then escaped. Inside a backtick span: as written.
   // A span closes only on a run of the same length, as Markdown reads it: "``<img>`" is not code, so it is escaped.
   const prose = (line: string) => {

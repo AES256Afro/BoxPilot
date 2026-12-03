@@ -76,7 +76,7 @@ export const agentTemplates = Object.freeze([
   {
     id: "environment-scout",
     title: "Environment Scout",
-    summary: "Looks over the whole server once a week - live alerts, the drives, the apps and their updates, the backups and the machine itself - and writes a ranked list of where to focus, each item with its evidence and a next step.",
+    summary: "Looks over the whole server once a week (live alerts, the drives, the apps and their updates, the backups and the machine itself) and writes a ranked list of where to focus, each item with its evidence and a next step.",
     spec: {
       name: "Environment Scout",
       purpose: "Surveys everything BoxPilot can see on this server and says, most important first, what needs attention and why.",
@@ -252,7 +252,7 @@ export const agentTemplates = Object.freeze([
   {
     id: "app-doctor",
     title: "App Doctor",
-    summary: "Looks after the installed apps: finds any that are stopped, unhealthy or restarting, reads their recent log lines for the reason, and proposes the fix - a restart, the previous version, or a backup first.",
+    summary: "Looks after the installed apps: finds any that are stopped, unhealthy or restarting, reads their recent log lines for the reason, and proposes the fix: a restart, the previous version, or a backup first.",
     spec: {
       name: "App Doctor",
       purpose: "Keeps the installed apps running: spots the ones in trouble, finds out why from their logs and suggests the fix.",
@@ -417,7 +417,8 @@ export const agentTemplates = Object.freeze([
       instructions: "",
       audience: ["owner", "operator", "viewer"],
       // Only tools a viewer may use: anyone signed in may ask it.
-      tools: { ...off, ...exact, "server.facts": "auto", "apps.list": "auto", "services.status": "auto", "storage.health": "auto", "docs.search": "auto", "document.read": "auto", "alerts.active": "auto", "where.runs": "auto", "firewall.status": "auto", "updates.status": "auto", "repair.findings": "auto", "apps.usage": "auto", "jobs.recent": "auto", "backups.status": "auto", "protection.status": "auto", "memory.search": "auto" },
+      // No calc: its answers are steps, not sums, and calc on brings the "work out every number" rule.
+      tools: { ...off, "server.facts": "auto", "apps.list": "auto", "services.status": "auto", "storage.health": "auto", "docs.search": "auto", "document.read": "auto", "alerts.active": "auto", "where.runs": "auto", "firewall.status": "auto", "updates.status": "auto", "repair.findings": "auto", "apps.usage": "auto", "jobs.recent": "auto", "backups.status": "auto", "protection.status": "auto", "memory.search": "auto" },
       triggers: { ask: true, schedule: null, events: [] },
       // 1,800 s, not 1,200: its seven evaluation questions need 1,680 s with half the day left for
       // people, so at 1,200 its nightly evaluation was always skipped (M43). Eight steps: a problem
@@ -443,7 +444,7 @@ export const agentTemplates = Object.freeze([
       purpose: "Keeps a short, current set of pages about this server that people and the other agents can rely on.",
       job: "Write and update this server's documentation, one note per page, from what the tools show today.",
       successCriteria: [
-        "Each page states only what a tool showed, with its [T] citation.",
+        "Each page states only what a tool showed, and names the tool it came from.",
         "Each page starts with the date it was written and ends with what changed since the last version.",
         "Keeps the same page titles from week to week, so a page is updated, not written twice.",
         "Says what its tools cannot see instead of guessing at it.",
@@ -455,14 +456,16 @@ export const agentTemplates = Object.freeze([
           "State only what a tool showed. Never write a password, a key or a token.",
           "Start each page with today's date from Now:. End it with a line \"Changed:\" saying what differs from that page in your notes, or \"Changed: nothing.\"",
           "Asked for one page or one topic, write or update only that page.",
-          "Your notes come with the request: read the old page there, not with notes.read.",
+          "Your notes come with the request: read the old page there.",
         ],
-        // Eight tools across the five pages, within the eight a plan holds (intent.mjs).
+        // Each writing step names notes.write: the planner reads the steps, not the rules, and a plan
+        // without it carried no way to write (Stage 3 B2.1). Eight tools, within the eight a plan holds.
+        // No where.runs: apps.list already gives each app's state and web port, and it cost three steps.
         steps: [
-          "Read server.facts and apps.list. Write Docs: Overview (the machine, its system, how many apps) and Docs: Apps (each app: what it is for from docs.search when unsure, its state, its web port).",
-          "Read storage.health and backups.coverage. Write Docs: Storage and backups.",
-          "Read firewall.status and where.runs for the apps people reach. Write Docs: Network.",
-          "Read docs.search for how BoxPilot restores an app. Write Docs: Restore, naming the Backups page.",
+          "Read server.facts and apps.list. Write Docs: Overview (the machine, its system, how many apps) and Docs: Apps (each app: what it is for from docs.search when unsure, its state, its web port) with notes.write.",
+          "Read storage.health and backups.coverage. Write Docs: Storage and backups with notes.write.",
+          "Read firewall.status. Write Docs: Network with notes.write.",
+          "Read backups.status for the last restore rehearsals and docs.search for how BoxPilot restores an app. Write Docs: Restore with notes.write, naming the Backups page.",
           "Answer with each page written and its Changed: line.",
         ],
         output: { format: "text", style: "One line per page written: its title, then its Changed: line." },
@@ -470,10 +473,11 @@ export const agentTemplates = Object.freeze([
       },
       instructions: "",
       audience: ["owner", "operator"],
-      tools: { ...off, calc: "auto", "time.calc": "auto", "server.facts": "auto", "apps.list": "auto", "where.runs": "auto", "storage.health": "auto", "backups.status": "auto", "backups.coverage": "auto", "firewall.status": "auto", "docs.search": "auto", "document.read": "auto", "memory.search": "auto", "notes.read": "auto", "notes.write": "auto" },
+      // Nothing it does computes, and its old pages come with the request: no calc, no notes.read.
+      tools: { ...off, "server.facts": "auto", "apps.list": "auto", "storage.health": "auto", "backups.status": "auto", "backups.coverage": "auto", "firewall.status": "auto", "docs.search": "auto", "memory.search": "auto", "notes.write": "auto" },
       // Saturday in quiet hours, before the Scout's and the Security Reviewer's weekly reads.
       triggers: { ask: true, schedule: { every: "weekly", weekday: 6, hour: 3, minute: 10, quietHours: true }, events: [] },
-      // Seven reads and five pages is fifteen steps; the reads of a house with twenty apps are long.
+      // Seven reads and five pages is about thirteen steps; the reads of a house with twenty apps are long.
       budget: { runsPerDay: 6, modelSecondsPerDay: 5_400, stepsPerRun: 18, tokensPerRun: 96_000, runSeconds: 3_000 },
       outputs: { notes: true, digest: false, notify: "never", proposals: false },
       // Its pages are for everyone: it reads what a viewer may, so Tech Support has them for a viewer,
@@ -486,16 +490,16 @@ export const agentTemplates = Object.freeze([
     // M47: the template M43 left unbuilt for want of tools that see the firewall, fail2ban, SSH and the tunnel.
     id: "security-reviewer",
     title: "Security Reviewer",
-    summary: "Looks over how this server is exposed once a week - the firewall, brute-force protection, SSH and the accounts, what the tunnel publishes, which apps listen - and writes what to tighten, each item with its evidence and a next step.",
+    summary: "Looks over how this server is exposed once a week (the firewall, brute-force protection, SSH and the accounts, what the tunnel publishes, which apps listen) and writes what to tighten, each item with its evidence and a next step.",
     spec: {
       name: "Security Reviewer",
       purpose: "Reviews how this server is exposed and says, most important first, what to tighten and why.",
-      job: "Review how this server is exposed - the firewall, fail2ban, SSH and accounts, the tunnel, the apps that listen - and rank what to tighten, most important first, with evidence and a next step.",
+      job: "Review how this server is exposed (the firewall, fail2ban, SSH and accounts, the tunnel, the apps that listen) and rank what to tighten, most important first, with evidence and a next step.",
       successCriteria: [
         "Ranks what to tighten first, and says in one line what is already sound.",
         "Each item says what it is, why it matters and the tool output it came from.",
         "Each item ends with a next step: a card for a registered operation, or the BoxPilot page to open.",
-        "Names what it could not see - open ports, the apps' own logins, the router - instead of guessing.",
+        "Names what it could not see (open ports, the apps' own logins, the router) instead of guessing.",
       ],
       prompt: {
         rules: [
@@ -536,7 +540,7 @@ export const agentTemplates = Object.freeze([
     // M47.9: the Resource Tuner M43 wished for, now that apps.usage reads each app's share of the machine.
     id: "resource-watch",
     title: "Resource Watch",
-    summary: "Looks every evening at what the machine is spending itself on - processor, memory, swap, and which apps use the most - and says when one is running hot, with a restart or a pause to propose when the owner allows it.",
+    summary: "Looks every evening at what the machine is spending itself on (processor, memory, swap, and which apps use the most) and says when one is running hot, with a restart or a pause to propose when the owner allows it.",
     spec: {
       name: "Resource Watch",
       purpose: "Sees the machine running hot before the owner feels it: which apps take the processor and the memory, and whether swap is in use.",
@@ -771,7 +775,7 @@ export const templateExamples = Object.freeze({
   "doc-writer": [
     { id: "apps-page", request: "Update the page about the apps.", tools: ["apps.list", "notes.write"] },
     { id: "storage-page", request: "Write the storage and backups page.", tools: ["storage.health", "backups.coverage", "notes.write"] },
-    { id: "network-page", request: "Document how people reach the apps.", tools: ["firewall.status", "where.runs", "notes.write"] },
+    { id: "network-page", request: "Document how people reach the apps.", tools: ["firewall.status", "apps.list", "notes.write"] },
   ],
   "house-guide": [
     { id: "pihole-for", request: "What is Pi-hole for?", tools: ["docs.search"] },

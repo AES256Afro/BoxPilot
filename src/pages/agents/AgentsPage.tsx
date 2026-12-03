@@ -297,7 +297,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
         <PasswordSheet title="Turn Agents on" confirmLabel="Turn on" onClose={() => setTurningOn(false)} onConfirm={turnOn}>
           <p>Agents read this server's facts and send them to the model on this machine, nowhere else. The runner has hard caps ({capsWords(caps)}); each agent has a budget. You can pause everything at any time.</p>
           {afterTurningOn === null
-            ? <p>Then whatever is missing - Unsloth, the model, the runner - one approval at a time.</p>
+            ? <p>Then whatever is missing (Unsloth, the model, the runner), one approval at a time.</p>
             : afterTurningOn.length > 0 && <>
                 <p>Then {afterTurningOn.length === 1 ? "one step" : `${afterTurningOn.length} steps`}, each approved at its own tier, the next offered as the one before it finishes:</p>
                 <ol className="agents-setup">{afterTurningOn.map((step) => <li key={step.id}>{step.operation.title}</li>)}</ol>
