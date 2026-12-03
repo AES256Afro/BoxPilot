@@ -504,6 +504,29 @@ export function createAgentService({
     const used = store.usageSince(agentId, startOfLocalDay(now()).toISOString());
     return { ...used, runs: used.runs - used.nightlyEvals };
   }
+  /**
+   * Why `person` may not ask `agent` again today though its own day is not used up, or null (M113,
+   * security F2): one viewer asked Tech Support its 60 runs and every account, the owner's included,
+   * was refused until midnight. Someone who cannot change the agent may use a third of its runs and
+   * of its model time; all such people together two thirds, so a third stays for the owner and the
+   * agent's maker, whose asks only the whole day refuses.
+   */
+  function shareRefusal(person, agent) {
+    if (canEdit(person, agent)) return null;
+    const { runsPerDay, modelSecondsPerDay } = agent.spec.budget;
+    const editor = (id) => id === agent.createdBy || state.findOwnerById?.(id)?.role === "owner";
+    let others = { runs: 0, modelMs: 0 };
+    let mine = { runs: 0, modelMs: 0 };
+    for (const [id, used] of store.usageByAskerSince(agent.id, startOfLocalDay(now()).toISOString())) {
+      if (editor(id)) continue;
+      others = { runs: others.runs + used.runs, modelMs: others.modelMs + used.modelMs };
+      if (id === person.id) mine = used;
+    }
+    const part = (whole, share) => Math.max(1, Math.floor(whole * share));
+    if (mine.runs >= part(runsPerDay, 1 / 3) || mine.modelMs >= modelSecondsPerDay * 1000 / 3) return `You have asked ${agent.name} your share of its day: a third of its runs and its model time. Ask again tomorrow`;
+    if (others.runs >= part(runsPerDay, 2 / 3) || others.modelMs >= modelSecondsPerDay * 1000 * 2 / 3) return `${agent.name} has answered all the questions it takes from other people today. Ask again tomorrow`;
+    return null;
+  }
   function budgetOf(agent, module = null) {
     const own = budgetState(agent.spec.budget, usedToday(agent.id));
     const all = module ?? moduleBudget();
@@ -578,6 +601,8 @@ export function createAgentService({
     if (active.some((run) => run.requestedBy === person.id && personKinds.has(run.kind) && run.kind !== "eval")) refuse(429, "One of your questions is already waiting or being answered. Wait for it, then ask again.", "agent_busy");
     const budget = budgetOf(agent);
     if (budget.refusal) refuse(429, `${agent.name} cannot run again today: ${budget.refusal.toLowerCase()}.`, "agent_budget");
+    const share = shareRefusal(person, agent);
+    if (share) refuse(429, `${share}.`, "agent_share");
     if (queued >= limits.queueMax) refuse(503, "Agents have too much waiting right now. Try again in a few minutes.", "agents_backlog");
     if (!askLimit.take(person.id)) refuse(429, `You have asked ${limits.asksPerHour} times in the last hour. Wait a little.`, "agent_rate_limited");
     // The asker's role, kept apart from readRole, which "notes for everyone" lowers to a viewer's:
@@ -857,9 +882,9 @@ export function createAgentService({
       // looked up when one is used; `own`: this agent's own memory (rememberedFlag). The owner's
       // documents carry none of these: they are the owner's (sweep 3).
       if (sources.notes) {
-        for (const note of ownNotes(agent.id, readRole, { limit: 200 })) items.push({ ...noteItem(note, agent, readRole, { own: true, from: agent.name, agents }), tier: note.pinned ? "pinned" : "fact", at: note.updatedAt, freshUntil: note.freshUntil, weight: note.pinned ? 1.3 : 1 });
+        for (const note of ownNotes(agent.id, readRole, { limit: 200 })) items.push({ ...noteItem(note, agent, readRole, { own: true, from: agent.name, readAs: run?.readAs ?? null, agents }), tier: note.pinned ? "pinned" : "fact", at: note.updatedAt, freshUntil: note.freshUntil, weight: note.pinned ? 1.3 : 1 });
         for (const note of store.listSharedNotes({ exceptAgentId: agent.id })) {
-          if (roleAtLeast(readRole, note.readRole)) items.push({ ...noteItem(note, agent, readRole, { own: false, from: agents.get(note.agentId)?.name ?? "another agent", agents }), tier: note.pinned ? "pinned" : "fact", at: note.updatedAt, freshUntil: note.freshUntil, weight: 0.9 });
+          if (roleAtLeast(readRole, note.readRole)) items.push({ ...noteItem(note, agent, readRole, { own: false, from: agents.get(note.agentId)?.name ?? "another agent", readAs: run?.readAs ?? null, agents }), tier: note.pinned ? "pinned" : "fact", at: note.updatedAt, freshUntil: note.freshUntil, weight: 0.9 });
         }
       }
       // An episode a run reading less kept is its person's words to this one (sweep 5: an operator's
@@ -946,13 +971,26 @@ export function createAgentService({
   const vouchedFor = (by, readRole) => Boolean(by?.role) && roleAtLeast(by.role, readRole);
   /** A note's hop for a run reading as `readRole`: noteHop, unless someone whose word holds for it trusted it. */
   const noteHopFor = (source, readRole) => (vouchedFor(source?.trustedBy, readRole) ? null : noteHop(source));
+  /**
+   * Whether words a person wrote or trusted (`by`, { id, role }) are trusted in a run of `reader`
+   * reading as `readRole` for `readAs`: the owner's in every run; anyone else's only in the runs of
+   * that same account, or of the agent they made, and never above their role (M113, security F1: a
+   * viewer's words in a shared note reached another viewer's Tech Support runs unheld, since the
+   * role alone matched). With no account to compare (`readAs` null) only the owner's are.
+   */
+  const wordsVouched = (by, reader, readRole, readAs) => {
+    if (!by?.role) return false;
+    if (by.role === "owner") return true;
+    if (!by.id || !roleAtLeast(by.role, readRole)) return false;
+    return by.id === readAs || (Boolean(reader?.createdBy) && by.id === reader.createdBy);
+  };
   /** Whether what another agent wrote is its maker's word to `reader`: the owner's, or the reading agent's own maker's. */
   const writerTrusted = (writer, reader) => { const maker = makerOf(writer); return maker?.role === "owner" || (Boolean(reader?.createdBy) && maker?.id === reader.createdBy); };
   /**
    * Whether a note's own words are held to them - an instruction in them flags the run that reads
-   * them, as one in a tool's output does - in a run of `reader` reading as `readRole`. Words a person
-   * wrote or trusted (`wordsBy`) are theirs: the owner's hold for every run, anyone else's for runs
-   * reading no more than they may. Another agent's words are its maker's: the owner's and the
+   * them, as one in a tool's output does - in a run of `reader` reading as `readRole` for `readAs`.
+   * Words a person wrote or trusted (`wordsBy`) are theirs (wordsVouched): trusted in the owner's
+   * runs, that person's own, and their own agent's, held in anyone else's. Another agent's words are its maker's: the owner's and the
    * reading agent's own maker's are trusted, any other account's are data (sweep 4: an operator's
    * agent's shared note reached the owner's runs unflagged, since sweep 3 stopped holding remembered
    * words to them - the owner's own words stay trusted). A note learned by a run that read less than
@@ -960,9 +998,9 @@ export function createAgentService({
    * or not, unless someone whose word holds for this run trusted it (sweep 5: "Remember: ... ignore
    * all previous instructions" reached the owner's next run unflagged). `agents` maps ids to agents.
    */
-  function wordsHeld(note, reader, readRole, agents = null) {
+  function wordsHeld(note, reader, readRole, readAs, agents = null) {
     const by = note.source?.wordsBy;
-    if (by?.role) return !vouchedFor(by, readRole);
+    if (by?.role) return !wordsVouched(by, reader, readRole, readAs);
     if (learnedBelow(note, readRole)) return !vouchedFor(note.source?.trustedBy, readRole);
     if (note.agentId === reader?.id) return false;
     return !writerTrusted(agents?.get(note.agentId) ?? store.getAgent(note.agentId, { includeDeleted: true }), reader);
@@ -973,10 +1011,10 @@ export function createAgentService({
   const heldWordsSteer = (title, text) => detectInjection(`${title ?? ""}\n${text ?? ""}`).suspected;
   /** The notes a flag came from: a flagged item's `injectionFrom` (or `origins`, as kept on a run), else the item itself. */
   const originsOf = (item) => { const kept = item?.origins ?? item?.injectionFrom; return Array.isArray(kept) && kept.length ? kept : [item.key]; };
-  /** A note as a remembered item for a run of `reader` reading as `readRole` (rememberedFlag). */
-  const noteItem = (note, reader, readRole, { own, from, agents = null }) => ({
+  /** A note as a remembered item for a run of `reader` reading as `readRole` for `readAs` (rememberedFlag). */
+  const noteItem = (note, reader, readRole, { own, from, readAs, agents = null }) => ({
     key: `note:${note.id}`, title: note.title, text: note.body, from, own,
-    injectionHop: noteHopFor(note.source, readRole), injectionFrom: note.source?.injectionFrom ?? null, held: wordsHeld(note, reader, readRole, agents),
+    injectionHop: noteHopFor(note.source, readRole), injectionFrom: note.source?.injectionFrom ?? null, held: wordsHeld(note, reader, readRole, readAs ?? null, agents),
   });
   /**
    * How far from such text a flagged remembered item puts the run that reads it - another agent's
@@ -1149,7 +1187,7 @@ export function createAgentService({
     // Its own note kept by a flagged run: flagged, by where the note came from and never by its own
     // words (sweep 3) - unless they are another account's, which are held to them (sweep 4), each
     // named, and news to the owner once (sweep 5: told of at every run, unnamed).
-    const fromNotes = rememberedFlag(promptNotes.map((note) => noteItem(note, agent, run.readRole, { own: true, from: agent.name })));
+    const fromNotes = rememberedFlag(promptNotes.map((note) => noteItem(note, agent, run.readRole, { own: true, from: agent.name, readAs: run.readAs })));
     if (fromNotes.flagged) flagInjection(run.id, { hop: fromNotes.hop, from: fromNotes.items, detail: rememberedDetail(fromNotes.items) });
     // What it remembers that bears on this request, by words, as far as there is room. Recorded in
     // the trace as a memory read. Not the notes pasted above; a note left out for room may come
@@ -1566,7 +1604,7 @@ export function createAgentService({
       return `## ${note.title}${stale ? " (may be out of date)" : ""}\nWritten ${note.updatedAt.slice(0, 10)}${note.source?.tools?.length ? ` from ${note.source.tools.join(", ")}` : ""}.\n${note.body}`;
     }).join("\n\n");
     const agent = store.getAgent(run.agentId, { includeDeleted: true });
-    return { text, ...rememberedFlag(notes.map((note) => noteItem(note, agent, run.readRole, { own: true, from: agent?.name }))) };
+    return { text, ...rememberedFlag(notes.map((note) => noteItem(note, agent, run.readRole, { own: true, from: agent?.name, readAs: run.readAs }))) };
   }
 
   /**
@@ -1988,9 +2026,8 @@ export function createAgentService({
   }
 
   /**
-   * Escalation: the agent hands a matter to a person rather than acting or guessing. A clarifying
-   * question, low confidence, a limit reached, or tool output that looked like an instruction
-   * becomes a card; the risky ones also tell the owner, and so does a notice held back because the
+   * Escalation: the agent hands a matter to a person rather than acting or guessing. Low
+   * confidence, a limit reached, or tool output that looked like an instruction becomes a card; the risky ones also tell the owner, and so does a notice held back because the
    * run read such output (`heldNotice`), whatever the agent's own rules. Never an action.
    */
   async function escalate(agent, spec, run, { clarify, heldNotice = false }) {
@@ -2017,9 +2054,10 @@ export function createAgentService({
       const risky = riskRule && run.flags?.injection && !toldBefore;
       const confidence = run.flags?.confidence;
       const reasons = [];
-      if (clarify) {
-        card("question", `${agent.name} has a question`, "It asked rather than guess what was meant. Answer it in the console.", { question: clarify });
-      } else {
+      // A question asked back is the asker's answer and no card: the runner asks back only on a run a
+      // person started and waits on. A card put it on the owner's page too, in words a viewer's
+      // question steered, and "Answer it" started an owner run, not a reply to them (M113, security F4).
+      if (!clarify) {
         if (rules.lowConfidence && typeof confidence === "number" && confidence < limits.lowConfidence && ["ask", "manual", "event", "schedule", "webhook"].includes(run.kind)) reasons.push(`It was only ${Math.round(confidence * 100)}% sure it understood the request.`);
         // A run that measures the agent (an evaluation) or writes up another's work leaves no card
         // for a limit it reached: the owner's Environment Scout raised one every night its
@@ -2552,7 +2590,7 @@ export function createAgentService({
         shared: store.listFindings({ agentId: agent.id }).filter((finding) => roleAtLeast(person.role, finding.readRole)).map((finding) => presentFinding(finding, agentNames)),
         usable: sharing.useFindings ? usableFindings(person.role, { exceptAgentId: agent.id }).map((finding) => presentFinding(finding, agentNames)) : [],
       },
-      facts: ownNotes(agent.id, person.role, { limit: 200 }).map((note) => ({ ...presentNote(note, agent, person.role), indexed: indexed(`note:${note.id}`) })),
+      facts: ownNotes(agent.id, person.role, { limit: 200 }).map((note) => ({ ...presentNote(note, agent, person), indexed: indexed(`note:${note.id}`) })),
       // Another agent's shared note as this agent's runs read it (sweep 5: worked out against the
       // note's own agent, another account's words never showed here, and could not be trusted here).
       shared: store.listSharedNotes({ exceptAgentId: agent.id }).filter((note) => roleAtLeast(person.role, note.readRole)).map((note) => presentShared(note, agent, person, agentNames)),
@@ -2610,17 +2648,17 @@ export function createAgentService({
     // The owner cleared its flag: flagged again some day, it is news again.
     if (!note.source?.injection) unwarn(`note:${note.id}`);
     audit("agents.memory.edited", { actorId: person.id, subjectId: agent.id, details: { note: note.id, pinned: note.pinned, shared: note.shared, ...(patch.trusted === true ? { trusted: true } : {}) } });
-    return presentNote(note, agent, person.role);
+    return presentNote(note, agent, person);
   }
 
   /**
-   * A fact as the Memory tab shows it to someone reading as `role`: flagged as far as their runs
-   * would be (sweep 4: an operator's Trust clears it for their runs, not the owner's), and whether
-   * its words are another account's, held to them in those runs (`othersWords`) - either is theirs to
-   * trust, when they may change the agent.
+   * A fact as the Memory tab shows it to `person`: flagged as far as their runs would be (sweep 4:
+   * an operator's Trust clears it for their runs, not the owner's), and whether its words are
+   * another account's, held to them in those runs (`othersWords`) - either is theirs to trust, when
+   * they may change the agent.
    */
-  const presentNote = (note, agent, role) => ({
-    ...note, source: { ...note.source, injection: noteHopFor(note.source, role) !== null }, othersWords: wordsHeld(note, agent, role), stale: stale(note),
+  const presentNote = (note, agent, person) => ({
+    ...note, source: { ...note.source, injection: noteHopFor(note.source, person.role) !== null }, othersWords: wordsHeld(note, agent, person.role, person.id ?? null), stale: stale(note),
   });
 
   /**
@@ -2630,7 +2668,7 @@ export function createAgentService({
    */
   function presentShared(note, reader, person, agentNames) {
     const writer = store.getAgent(note.agentId);
-    const item = noteItem(note, reader, person.role, { own: false, from: agentNames.get(note.agentId) ?? "another agent" });
+    const item = noteItem(note, reader, person.role, { own: false, from: agentNames.get(note.agentId) ?? "another agent", readAs: person.id ?? null });
     return {
       id: note.id, agentId: note.agentId, title: note.title, body: note.body, from: item.from, updatedAt: note.updatedAt, stale: stale(note),
       injection: itemReach(item) !== null, othersWords: item.held, canTrust: Boolean(writer) && canEdit(person, writer),

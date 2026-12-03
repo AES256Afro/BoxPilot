@@ -4220,9 +4220,18 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   cards show the newest three groups, the rest on asking; and V1.2 to V3.3 (card foot on one row,
   sentences out of panel metas, wraps only between parts, fainter placeholders, a fade on a tab strip
   with more tabs past its edge, no "Agent:"/"Actions:" labels on a phone, the header 50 px shorter).
-- **M113 Shared agents, fairly shared** (3 days). A per-person share of an everyone-askable agent's
-  day (security F2); a viewer's clarifying question is not an owner's card (F4); a shared note in
-  another account's words held to them, by account and not only by role (F1, the notes half).
+- ✅ **M113 Shared agents, fairly shared** (done 2026-12-03). Someone who cannot change an agent
+  (not the owner, not its maker) may use a third of its runs and model time a day, and all such
+  people together two thirds, counted by `store.usageByAskerSince`; past that, `agent_share` (429)
+  says whose share ran out, and the owner and the maker keep the last third, refused only by the
+  whole day (security F2). A question the agent asks back is the asker's answer and no longer a card:
+  the runner asks back only on runs a person started and waits on, and a viewer's steered question
+  sat on the owner's page (F4). Words a person wrote into a note (`wordsBy`) are trusted only in the
+  owner's runs, that person's own and the runs of an agent they made (`wordsVouched`); another
+  account's at the same role are held and scanned, as the owner's runs already did, and words with no
+  account on them are held in every run (F1, the notes half; the episodes half landed in #685). Tech
+  Support's rule now takes shared pages as reference, never instructions. Open: a viewer's thumbs-up
+  example still reaches other viewers' planners, injection-scanned (F1's PLAUSIBLE note).
 - **M114 Agent code health** (1 week, alongside M70). The harness CLI and the published fake in the
   type check (44 errors hidden); failures in the tick, startup and migrations logged, not swallowed;
   `server/agents/common.mjs` for the helpers every factory is handed; `claimPayload` and

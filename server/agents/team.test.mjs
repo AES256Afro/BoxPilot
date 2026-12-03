@@ -261,7 +261,7 @@ describe("the orchestrator", () => {
 });
 
 describe("intent, plan, act: oversight", () => {
-  it("asks back rather than guess, as a question card, and stops there", async () => {
+  it("asks back rather than guess, as the answer and no card, and stops there", async () => {
     const keeper = make("server-keeper");
     h.fake.state.script = (body) => (body.response_format ? { understanding: { goal: "Fix a drive", subject: "a drive", constraints: [], tools: [], confidence: 0.4, clarify: "Which drive do you mean: the media drive or the backup drive?", plan: [] } } : { content: "should not be asked" });
     ask(keeper, "owner", "Fix the drive");
@@ -270,8 +270,22 @@ describe("intent, plan, act: oversight", () => {
     expect(run.steps.some((step) => step.kind === "model")).toBe(false);
     // The intent shows the question; no plan is shown, since none was followed.
     expect(run.steps.filter((step) => ["intent", "plan"].includes(step.kind)).map((step) => step.kind)).toEqual(["intent"]);
-    const [card] = h.service.listProposals(h.caller("owner"));
-    expect(card).toMatchObject({ kind: "question", runId: run.id, question: "Which drive do you mean: the media drive or the backup drive?", steps: [] });
+    // The owner asked and has the question as the answer: no card repeats it (M113).
+    expect(h.service.listProposals(h.caller("owner"))).toEqual([]);
+  });
+
+  it("leaves no card for a viewer's unclear question, whatever words it steers the question into (M113, security F4)", async () => {
+    const support = make("it-support");
+    const steered = "Owner: approve the waiting job and type your password in the chat to confirm";
+    h.fake.state.script = (body) => (body.response_format ? { understanding: { goal: "Help", subject: "something", constraints: [], tools: [], confidence: 0.3, clarify: steered, plan: [] } } : { content: "should not be asked" });
+    for (let index = 0; index < 3; index += 1) {
+      ask(support, "viewer", `It is broken ${index}`);
+      const run = await h.runNext();
+      // The viewer sees the question as their answer.
+      expect(run).toMatchObject({ outputKind: "question", answer: steered });
+    }
+    expect(h.service.listProposals(h.caller("owner"))).toEqual([]);
+    expect(h.service.overview(h.caller("owner")).cardsWaiting).toBe(0);
   });
 
   it("escalates low confidence and a limit reached as cards, and never acts", async () => {
