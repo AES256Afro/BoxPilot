@@ -151,3 +151,25 @@ describe("storage.forecast (M115, audit A1.1)", () => {
     expect(text).toContain("for an operator or the owner to read");
   });
 });
+
+describe("runbook.section (audit 2026-12-03 A1.2)", () => {
+  const asked = [];
+  const runbookTools = createToolRunner({
+    state: {}, store: { listDocuments: () => [] }, registry,
+    runbookSection: async (section) => { asked.push(section); return section === "restore" ? "The whole server:\n1. Install Ubuntu Server." : null; },
+  });
+
+  it("is a viewer's read that takes only a section the viewer's copy has", async () => {
+    const tool = toolById("runbook.section");
+    expect(tool.role).toBe("viewer");
+    expect(readToolInput(tool, { section: "issues" }).problem).toMatch(/"section" must be one of server, apps/);
+    expect(readToolInput(tool, {}).problem).toBeTruthy();
+    expect(await runbookTools.run("runbook.section", { section: "restore" }, { spec: {}, readRole: "viewer", readAs: "v" })).toContain("Install Ubuntu Server");
+    expect(asked).toEqual(["restore"]);
+  });
+
+  it("says so when the runbook is not there", async () => {
+    const bare = createToolRunner({ state: {}, store: { listDocuments: () => [] }, registry });
+    await expect(bare.run("runbook.section", { section: "apps" }, { spec: {}, readRole: "viewer", readAs: "v" })).rejects.toThrow(/runbook is not available/);
+  });
+});

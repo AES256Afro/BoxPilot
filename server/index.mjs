@@ -462,6 +462,8 @@ const agentsCloud = createAgentsCloud({ state });
 const appGlances = createAppGlances({ helper });
 const agents = createAgentService({
   state, store: agentStore, registry, helper, inventory, knowledge: assistant.index, appCatalog: catalogService, secretEnvNamesFor, healthAlerts, productVersion, cloud: agentsCloud, appGlances,
+  // The runbook service is made further down, with the routes; this is only read once a run starts.
+  runbookSection: (sectionId) => runbook.viewerSection(sectionId),
   // M45.5: an agent with leave to act stages its jobs here, in its maker's name.
   jobs,
   // M47: repair.findings runs the Repair page's own scan, as the run's person.

@@ -63,7 +63,7 @@ export function sinceWithinWeek(since) {
   return minutes >= 1 && minutes <= 7 * 1440;
 }
 
-export function createToolRunner({ state, store, registry, helper = null, inventory = null, knowledge = null, catalog = null, secretEnvNamesFor = null, now = () => new Date(), helperTimeoutMs = 30_000, webSearch = () => ({ enabled: false, endpoint: null }), fetcher = fetch, repairScan = null, appGlances = null }) {
+export function createToolRunner({ state, store, registry, helper = null, inventory = null, knowledge = null, catalog = null, secretEnvNamesFor = null, now = () => new Date(), helperTimeoutMs = 30_000, webSearch = () => ({ enabled: false, endpoint: null }), fetcher = fetch, repairScan = null, appGlances = null, runbookSection = null }) {
   let appsRead = null;
   /** app.inspect, shared for fifteen seconds: a run asks several tools that all start from it. */
   function readApps() {
@@ -107,6 +107,13 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       try { stops = state.getSetting?.("appStops", {}) ?? {}; } catch { stops = {}; }
       const descriptions = Object.fromEntries((manifests ?? []).filter((manifest) => typeof manifest?.description === "string").map((manifest) => [manifest.id, manifest.description]));
       return describeApps(applications, others, { stops, descriptions });
+    },
+
+    async "runbook.section"({ section }) {
+      if (!runbookSection) throw new ToolError("The runbook is not available");
+      const text = await runbookSection(section);
+      if (text === null) throw new ToolError(`There is no runbook section "${section}"`);
+      return text;
     },
 
     "storage.forecast"(_input, context) {

@@ -88,6 +88,17 @@ export const toolCatalog = Object.freeze([
     params: {},
   },
   {
+    // Audit 2026-12-03 A1.2: the runbook for the Writer, whose pages everyone reads. A viewer's copy
+    // built field by field (server/runbook-viewer.mjs): no path, address or backup destination.
+    id: "runbook.section", title: "Runbook section", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "One section of this server's runbook in plain words: server, apps (reach, ports, backups), storage, network, backups, automation, or restore (the steps to bring the server and each app back). Leaves out paths, addresses and where the copies are.",
+    use: "how to restore the server or an app, the runbook",
+    askedFor: [/\b(runbook|restore|recover|disaster|bring (it|.{0,20}) back)\b/i],
+    params: {
+      section: { type: "string", enum: ["server", "apps", "storage", "network", "backups", "automation", "restore"], required: true, description: "Which section." },
+    },
+  },
+  {
     id: "alerts.active", title: "Health alerts", category: "boxpilot", role: "viewer", cost: "cheap",
     description: "BoxPilot's live health alerts and the news no one was told about yet.",
     use: "what is wrong right now, live alerts",

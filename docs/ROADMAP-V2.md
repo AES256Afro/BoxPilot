@@ -4238,7 +4238,10 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   forecast and, for an operator or the owner, each app's data growth over seven days; Storage Watch
   uses it in place of its "Readings" note, calc and time.calc (A1.1). `apps.list` takes `about: true`
   for each app's catalog line, which the Writer and the House Guide use in place of a docs.search
-  per app (B2.3). Not done: a `runbook.section` operator read for the Writer (A1.2's second part).
+  per app (B2.3). The Writer reads the runbook with `runbook.section` (A1.2's second part): a viewer's
+  copy built field by field in `server/runbook-viewer.mjs` (reach, ports, backup counts and drills,
+  restore steps with their approvals; no path, address, URL or destination), since its pages are
+  for every role. Its Network and Restore pages come from it.
 - ✅ **M116 Token accounting on a model server that reports no cache** (optimization B1.2). Measured
   2026-12-03: the owner's agents run on the Unsloth llama-server, which reports cached tokens, so their
   budgets were right; the Ollama on the box is a catalog app. Ollama 0.32's OpenAI-style endpoint was

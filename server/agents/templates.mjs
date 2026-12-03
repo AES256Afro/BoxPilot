@@ -459,13 +459,14 @@ export const agentTemplates = Object.freeze([
           "Your notes come with the request: read the old page there.",
         ],
         // Each writing step names notes.write: the planner reads the steps, not the rules, and a plan
-        // without it carried no way to write (Stage 3 B2.1). Eight tools, within the eight a plan holds.
+        // without it carried no way to write (Stage 3 B2.1). Seven tools, within the eight a plan holds.
+        // runbook.section restore replaced backups.status and docs.search: it has the drills and the steps.
         // No where.runs: apps.list already gives each app's state and web port, and it cost three steps.
         steps: [
           "Read server.facts and apps.list with about true. Write Docs: Overview (the machine, its system, how many apps) and Docs: Apps (each app: what it is for, its state, its web port) with notes.write.",
           "Read storage.health and backups.coverage. Write Docs: Storage and backups with notes.write.",
-          "Read firewall.status. Write Docs: Network with notes.write.",
-          "Read backups.status for the last restore rehearsals and docs.search for how BoxPilot restores an app. Write Docs: Restore with notes.write, naming the Backups page.",
+          "Read firewall.status and runbook.section network. Write Docs: Network with notes.write.",
+          "Read runbook.section restore. Write Docs: Restore with notes.write, naming the Backups page.",
           "Answer with each page written and its Changed: line.",
         ],
         output: { format: "text", style: "One line per page written: its title, then its Changed: line." },
@@ -474,7 +475,7 @@ export const agentTemplates = Object.freeze([
       instructions: "",
       audience: ["owner", "operator"],
       // Nothing it does computes, and its old pages come with the request: no calc, no notes.read.
-      tools: { ...off, "server.facts": "auto", "apps.list": "auto", "storage.health": "auto", "backups.status": "auto", "backups.coverage": "auto", "firewall.status": "auto", "docs.search": "auto", "memory.search": "auto", "notes.write": "auto" },
+      tools: { ...off, "server.facts": "auto", "apps.list": "auto", "storage.health": "auto", "backups.coverage": "auto", "firewall.status": "auto", "runbook.section": "auto", "docs.search": "auto", "memory.search": "auto", "notes.write": "auto" },
       // Saturday in quiet hours, before the Scout's and the Security Reviewer's weekly reads.
       // A job that changes what a page says starts it for that page alone (audit A1.2); Saturday's
       // run is the fallback for a change no job made.

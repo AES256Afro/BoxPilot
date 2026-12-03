@@ -260,7 +260,7 @@ export function normalizeRuntimeSettings(input, current = defaultRuntimeSettings
  *   tokenPath?: string | null, fetchJson?: any, now?: () => Date, limits?: Partial<typeof serviceLimits>, hostLoad?: () => number,
  *   fetcher?: typeof fetch | null, productVersion?: string | null, chatOptions?: object | null, processors?: number,
  *   physicalCoreCount?: number | null, folderScan?: typeof scanFolder, cloud?: any, houseNamesFor?: typeof houseNames,
- *   jobs?: any, repairScan?: any, appGlances?: any,
+ *   jobs?: any, repairScan?: any, appGlances?: any, runbookSection?: ((sectionId: string) => Promise<string | null>) | null,
  * }} [options]
  */
 export function createAgentService({
@@ -272,6 +272,8 @@ export function createAgentService({
   knowledge = null,
   // The app catalog's manifests, for apps.list's one line an app; `catalog()` below is the agents' own.
   appCatalog = null,
+  // The runbook, a section at a time as a viewer may read it (runbook-service.mjs viewerSection).
+  runbookSection = null,
   secretEnvNamesFor = null,
   healthAlerts = null,
   redactor = null,
@@ -303,7 +305,7 @@ export function createAgentService({
   appGlances = null,
 } = {}) {
   const limits = { ...serviceLimits, ...overrides };
-  const tools = createToolRunner({ state, store, registry, helper, inventory, knowledge, catalog: appCatalog, secretEnvNamesFor, now, webSearch: () => moduleSettings().webSearch, ...(fetcher ? { fetcher } : {}), repairScan, appGlances });
+  const tools = createToolRunner({ state, store, registry, helper, inventory, knowledge, catalog: appCatalog, secretEnvNamesFor, now, webSearch: () => moduleSettings().webSearch, ...(fetcher ? { fetcher } : {}), repairScan, appGlances, runbookSection });
   const audit = (type, entry) => { try { state.recordAudit?.(type, entry); } catch { /* the audit never stops a run */ } };
   const askLimit = createRateLimit({ capacity: limits.asksPerHour, refillPerSecond: limits.asksPerHour / 3600, now: () => now().getTime() });
   let redactorReady = redactor ? Promise.resolve(redactor) : null;
