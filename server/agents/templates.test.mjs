@@ -12,7 +12,8 @@ import { createAgentsHarness } from "../../test/agents-harness.mjs";
 import { registry } from "../ops/index.mjs";
 import { createAgentsRouter } from "../routes/agents.mjs";
 import { defaultQuietHours, inQuietHours } from "./budget.mjs";
-import { gradeFact, serviceLimits } from "./service.mjs";
+import { gradeFact } from "./grade.mjs";
+import { serviceLimits } from "./service.mjs";
 import { understandingSchema } from "./intent.mjs";
 import { specialistsFor } from "./orchestrator.mjs";
 import { systemMessage } from "./prompt.mjs";
@@ -176,6 +177,19 @@ describe("the templates added in M43", () => {
       const { spec } = templateById(id);
       const named = toolCatalog.filter((tool) => !always.has(tool.id) && spec.prompt.steps.some((step) => mentions(step, tool.id)));
       expect(named.length, `${id}: ${named.map((tool) => tool.id).join(", ")}`).toBeLessThanOrEqual(understandingSchema.properties.plan.maxItems);
+    }
+  });
+
+  // Stage 3 B2.1: the planner reads the steps, not the rules. The Documentation Writer's steps named
+  // seven reads and no notes.write, so a plan of them carried no way to write its pages.
+  it("carry notes.write in a scheduled run planned from their own steps, when their rules or steps say to write with it", () => {
+    for (const template of agentTemplates) {
+      const { spec } = template;
+      const writes = [...spec.prompt.rules, ...spec.prompt.steps].some((line) => mentions(line, "notes.write"));
+      if (!spec.triggers.schedule || !writes) continue;
+      const offered = Object.entries(spec.tools).filter(([, use]) => use !== "off").map(([id]) => id);
+      const planned = toolCatalog.filter((tool) => spec.prompt.steps.some((step) => mentions(step, tool.id))).map((tool) => tool.id);
+      expect(actToolIds(offered, { planned, kind: "schedule" }), template.id).toContain("notes.write");
     }
   });
 

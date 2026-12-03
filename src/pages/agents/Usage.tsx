@@ -58,6 +58,8 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
   const [confirm, setConfirm] = useState<null | "settings" | "off">(null);
   const [saved, setSaved] = useState<string | null>(null);
   const owner = role === "owner";
+  // The runtime is read in the helper for staff only: a viewer's copy would say "not read" throughout (audit usability 6.1).
+  const staff = owner || role === "operator";
 
   const read = useCallback(async () => {
     try {
@@ -249,6 +251,7 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
         </Panel>
       </div>
 
+      {staff ? <>
       <Panel className="agents-runtime" title="Runtime" count={installed?.runtime?.installed ? { status: "good", label: "installed" } : installed ? { status: "neutral", label: "not installed" } : { status: "unknown", label: "not read" }}
         meta={<>{driverWords[runtime.settings.driver]}{unsloth.version ? <> · <b>{unsloth.version}</b></> : null}</>} padded
         actions={
@@ -282,6 +285,9 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
       <Panel className="agents-models" title="Models" count={runtime.library.length} meta="Unsloth's 4-bit Qwen 3.5 builds that read text and images">
         <Table caption="Models agents can use" columns={modelColumns} rows={runtime.library} rowKey={(model) => model.id} rowStatus={(model) => (model.current ? "good" : undefined)} />
       </Panel>
+      </> : <p className="agents-quiet">The runtime and the models are for the owner and operators to look after.</p>}
+
+      {staff && !owner && <p className="agents-quiet">The owner sets quiet hours, the limits for all agents together and the processors they use, here.</p>}
 
       {owner && draft && (
         <Panel className="agents-settings" title="Settings" padded

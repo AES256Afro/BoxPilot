@@ -137,3 +137,19 @@ describe("a finding offered by meaning (M47.3)", () => {
     expect(screen.getByText(/^Offered Environment Scout's finding$/)).toBeTruthy();
   });
 });
+
+describe("the check line under an answer", () => {
+  const check = (extra = {}) => ({ claims: 0, checked: 0, mismatches: 0, corrected: false, found: 0, unsure: false, ...extra });
+
+  it("says checked, in green, only when something was held to the tools (audit 4.1)", () => {
+    render(<RunView run={run({ flags: { check: check({ claims: 2, checked: 2 }) } })} />);
+    expect(screen.getByText("checked").closest("[data-status]")?.getAttribute("data-status")).toBe("good");
+    expect(screen.getByText(/every fact in 2 statements matches/)).toBeTruthy();
+  });
+
+  it("says not checked, in grey, when nothing in the answer named a value to compare", () => {
+    render(<RunView run={run({ flags: { check: check() } })} />);
+    expect(screen.getByText("not checked").closest("[data-status]")?.getAttribute("data-status")).toBe("neutral");
+    expect(screen.queryByText("checked")).toBeNull();
+  });
+});

@@ -60,7 +60,8 @@ export function validateParameters(spec, parameters, title = "Operation") {
   const keys = Object.keys(parameters);
   if (names.length === 0) return keys.length === 0 ? null : `${title} accepts no parameters`;
   if (exact) {
-    for (const key of keys) if (!Object.hasOwn(fields, key)) return `${title} does not accept parameter "${key}"`;
+    // Naming the ones it takes (2026-12-03): an agent told only "does not accept apps" guessed again and ran out of tries.
+    for (const key of keys) if (!Object.hasOwn(fields, key)) return `${title} does not accept parameter "${key}"; it takes ${names.map((name) => `"${name}"`).join(", ")}`;
   }
   for (const name of names) {
     const field = fields[name];

@@ -47,6 +47,9 @@ function stepTitle(step: RunStep, tools: Tools): string {
   if (step.kind === "handoff" && step.flags?.reused) return `Used ${String((step.input as { agent?: string } | null)?.agent ?? "a specialist")}'s finding from ${ago(step.flags.age) ?? "earlier"} instead of running it again`;
   if (step.kind === "handoff") return `Handed to ${String((step.input as { agent?: string } | null)?.agent ?? "a specialist")}`;
   if (step.kind === "tool" && step.name === "agents.handoff") return `${String((step.input as { agent?: string } | null)?.agent ?? "A specialist")}${step.flags?.reused ? "'s finding" : " answered"}`;
+  // Audit 2026-12-03 function 3.2: a follow-up is given its first run's answer and reads.
+  if (step.kind === "tool" && step.flags?.firstAnswer) return "Its first answer";
+  if (step.kind === "tool" && step.flags?.carried && step.name) return `${toolTitle(tools, step.name)}, from its first run`;
   // M48.7: a tool by its title ("App usage"), its id beside it in the head.
   if (step.kind === "tool" && step.name) return toolTitle(tools, step.name);
   return step.name ?? stepKindWords[step.kind];
@@ -199,6 +202,16 @@ export function AnswerText({ text }: { text: string }) {
  */
 function CheckLine({ check }: { check: RunCheck }) {
   const statements = (count: number) => `${count} ${count === 1 ? "statement" : "statements"}`;
+  // A check that found nothing to compare is not a pass: the green chip is the page's strongest
+  // trust signal (audit 2026-12-03 design 4.1).
+  if (!check.unsure && !check.corrected && !check.checked) {
+    return (
+      <p className="agents-run__check">
+        <StatusChip status="neutral">not checked</StatusChip>
+        <span>Nothing in the answer named a value its tools could confirm.</span>
+      </p>
+    );
+  }
   const [status, words] = check.unsure
     ? ["warning", `${statements(check.mismatches)} did not match what its tools said${check.corrected ? " even after a correction" : ""}; the answer says so under it.`] as const
     : check.corrected
