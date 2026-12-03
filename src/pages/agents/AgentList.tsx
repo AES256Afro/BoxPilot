@@ -8,6 +8,7 @@ import { agentState, duration, errorText, runState, triggerWords } from "./forma
 import { CardGroup, groupCards } from "./CardGroup";
 import { ProposalCard } from "./ProposalCard";
 import { AnswerText } from "./Trace";
+import { PausedNotice, isHeld } from "./Paused";
 
 /*
  * The Agents tab (M37): every agent with what it is doing, how it starts, how its last run went and
@@ -174,7 +175,8 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
 
       {open.length === 0 && cardsPanel}
 
-      {asking && <AskSheet agent={asking} csrfToken={csrfToken} disabled={!module.enabled} onClose={() => setAsking(null)}
+      {asking && <AskSheet agent={agents.find((agent) => agent.id === asking.id) ?? asking} module={module} staff={staff} owner={role === "owner"} canPause={can.pause} csrfToken={csrfToken} onClose={() => setAsking(null)}
+        onResume={() => onResume(agents.find((agent) => agent.id === asking.id) ?? asking)}
         onConsole={() => { const id = asking.id; setAsking(null); onOpen(id, "test"); }}
         onStarted={(runId) => { const id = asking.id; setAsking(null); onOpen(id, "test", runId); }} />}
 
@@ -193,7 +195,10 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
  * not (its owner or an operator may still try it) runs its routine with the question as the request,
  * as the console's Run once does. Ctrl+Enter or Cmd+Enter sends, as Enter makes a new line.
  */
-function AskSheet({ agent, csrfToken, disabled, onClose, onConsole, onStarted }: { agent: AgentSummary; csrfToken: string; disabled: boolean; onClose: () => void; onConsole: () => void; onStarted: (runId: string) => void }) {
+function AskSheet({ agent, module, staff, owner, canPause, csrfToken, onClose, onResume, onConsole, onStarted }: { agent: AgentSummary; module: Overview["module"]; staff: boolean; owner: boolean; canPause: boolean; csrfToken: string; onClose: () => void; onResume: () => void; onConsole: () => void; onStarted: (runId: string) => void }) {
+  // A paused agent, or all of them, is said here with the resume, as the console says it (M48.7).
+  const disabled = isHeld(module, agent);
+  const tabName = staff ? "Test" : "Ask";
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -211,11 +216,11 @@ function AskSheet({ agent, csrfToken, disabled, onClose, onConsole, onStarted }:
   };
   return (
     <Sheet side="center" size="sm" kicker="Ask" title={agent.name} onClose={onClose} onSubmit={() => void send()}
-      footer={<><Button variant="ghost" onClick={onConsole}>Open the Ask tab</Button><Button type="submit" variant="primary" disabled={!text || busy || disabled}>{busy ? "Sending…" : "Ask"}</Button></>}>
+      footer={<><Button variant="ghost" onClick={onConsole}>Open the {tabName} tab</Button><Button type="submit" variant="primary" disabled={!text || busy || disabled}>{busy ? "Sending…" : "Ask"}</Button></>}>
       {agent.purpose && <p className="agents-quiet">{agent.purpose}</p>}
-      {disabled && <Notice tone="info">Agents are off, so nothing can be asked until they are on.</Notice>}
+      {disabled && <PausedNotice module={module} agent={agent} what="a question" canPause={canPause} owner={owner} onResumeAgent={onResume} />}
       {error && <Notice tone="danger" live>{error}</Notice>}
-      <Field label="Question" hint="Ctrl+Enter sends. The answer opens on the Ask tab as it is written.">
+      <Field label="Question" hint={`Ctrl+Enter sends. The answer opens on the ${tabName} tab as it is written.`}>
         <Textarea rows={4} maxLength={2000} value={question} onValueChange={(next) => { setQuestion(next); setError(null); }}
           onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); } }} />
       </Field>

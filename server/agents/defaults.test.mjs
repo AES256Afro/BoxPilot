@@ -99,6 +99,7 @@ describe("the longest run's default", () => {
     const owner = h.caller("owner");
     const old = h.service.createAgent(owner, { template: "it-support" });
     const rewritten = h.service.createAgent(owner, { template: "it-support" });
+    const ownPurpose = h.service.createAgent(owner, { template: "it-support" });
     const oldPrompt = {
       rules: ["You help people who may not run this server: explain in plain words.", "Never tell anyone how to get around a permission."],
       steps: ["Answer how-to questions from docs.search.", "Say what state things are in from the other tools.", "Name the page to open, and who can make a change."],
@@ -111,6 +112,8 @@ describe("the longest run's default", () => {
     };
     asSaved(old.id, oldPrompt);
     asSaved(rewritten.id, { ...oldPrompt, rules: [...oldPrompt.rules, "Answer in French."] });
+    asSaved(ownPurpose.id, { ...oldPrompt, output: { format: "text", style: "One sentence." } });
+    h.service.updateAgent(owner, ownPurpose.id, { spec: { ...h.store.getAgent(ownPurpose.id).spec, purpose: "Helps the kids with the TV." } });
     h.state.setSetting(agentsMigrationsKey, { runSeconds: {}, sharing: {}, examples: {}, eyes: {}, surveyWide: {}, eyesMore: {}, headroom: {}, wording: {} }, { updatedBy: null });
     expect(h.service.migrateDefaults()).toBeGreaterThanOrEqual(1);
     const made = h.store.getAgent(old.id).spec;
@@ -123,7 +126,13 @@ describe("the longest run's default", () => {
     expect(h.service.getAgent(owner, old.id).versions[0]).toMatchObject({ note: expect.stringContaining("Tech Support"), createdBy: null });
     // The maker's own rules stay theirs.
     expect(h.store.getAgent(rewritten.id).spec.prompt.rules).toContain("Answer in French.");
-    expect(h.state.getSetting(agentsMigrationsKey)).toMatchObject({ techSupport: { rewritten: 1 } });
+    // Its rules and steps were the template's, so they change; the purpose and answer style its maker wrote stay.
+    const kept = h.store.getAgent(ownPurpose.id).spec;
+    expect(kept.prompt.steps).toEqual(template.prompt.steps);
+    expect(kept.purpose).toBe("Helps the kids with the TV.");
+    expect(kept.prompt.output.style).toBe("One sentence.");
+    expect(kept.job).toBe(template.job);
+    expect(h.state.getSetting(agentsMigrationsKey)).toMatchObject({ techSupport: { rewritten: 2 } });
     expect(h.service.migrateDefaults()).toBe(0);
   });
 

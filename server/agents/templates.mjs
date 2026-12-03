@@ -476,7 +476,9 @@ export const agentTemplates = Object.freeze([
       // Seven reads and five pages is fifteen steps; the reads of a house with twenty apps are long.
       budget: { runsPerDay: 6, modelSecondsPerDay: 5_400, stepsPerRun: 18, tokensPerRun: 96_000, runSeconds: 3_000 },
       outputs: { notes: true, digest: false, notify: "never", proposals: false },
-      memory: { enabled: true, freshDays: 30, maxNotes: 20, share: true, threads: true },
+      // Its pages are for everyone: it reads what a viewer may, so Tech Support has them for a viewer,
+      // and a page asked for by an operator replaces the weekly one rather than standing beside it.
+      memory: { enabled: true, freshDays: 30, maxNotes: 20, share: true, threads: true, forEveryone: true },
       sharing: { shareFindings: false, useFindings: true },
     },
   },

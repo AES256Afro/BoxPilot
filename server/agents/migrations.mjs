@@ -269,10 +269,21 @@ export function createAgentMigrations({ store, state, now, audit, nextRunFor, sh
           for (const id of added) tools[id] = "auto";
           const budget = { ...agent.spec.budget };
           for (const field of Object.keys(oldBudget)) if (budget[field] === oldBudget[field]) budget[field] = template.spec.budget[field];
-          const { purpose, job, successCriteria } = template.spec;
+          // Each line BoxPilot wrote is replaced only while it is still BoxPilot's words; the maker's stay.
+          const old = {
+            purpose: "Answers questions about how this server and BoxPilot work, for anyone signed in.",
+            job: "Answer how-to questions about this server and BoxPilot in plain words.",
+            successCriteria: ["Names the BoxPilot page to open.", "Says who can make a change when one is needed.", "Uses plain words, no jargon."].join("\n"),
+            style: "Short steps a person can follow.",
+          };
+          const purpose = agent.spec.purpose === old.purpose ? template.spec.purpose : agent.spec.purpose;
+          const job = agent.spec.job === old.job ? template.spec.job : agent.spec.job;
+          const successCriteria = (agent.spec.successCriteria ?? []).join("\n") === old.successCriteria ? template.spec.successCriteria : agent.spec.successCriteria;
+          const output = (prompt.output?.style ?? "") === old.style ? template.spec.prompt.output : prompt.output;
           let spec;
-          try { spec = normalizeSpec({ ...agent.spec, purpose, job, successCriteria, prompt: { ...template.spec.prompt }, tools, budget, memory: { ...agent.spec.memory, enabled: true }, sharing: sharingFor(agent) }); } catch { spec = null; }
-          if (spec && save(agent, spec, "BoxPilot made it Tech Support: it reads what is wrong before it answers, gives steps with the page to open, and uses the Documentation Writer's pages", ["purpose", "job", "successCriteria", "prompt", "memory.enabled", ...added.map((id) => `tools.${id}`), "budget"])) rewritten += 1;
+          try { spec = normalizeSpec({ ...agent.spec, purpose, job, successCriteria, prompt: { ...prompt, rules: template.spec.prompt.rules, steps: template.spec.prompt.steps, output }, tools, budget, memory: { ...agent.spec.memory, enabled: true }, sharing: sharingFor(agent) }); } catch { spec = null; }
+          const fields = [purpose !== agent.spec.purpose && "purpose", job !== agent.spec.job && "job", successCriteria !== agent.spec.successCriteria && "successCriteria", "prompt", "memory.enabled", ...added.map((id) => `tools.${id}`), "budget"].filter(Boolean);
+          if (spec && save(agent, spec, "BoxPilot made it Tech Support: it reads what is wrong before it answers, gives steps with the page to open, and uses the Documentation Writer's pages", fields)) rewritten += 1;
         }
         seeded += seedAgentExamples(store.getAgent(agent.id) ?? agent);
       }

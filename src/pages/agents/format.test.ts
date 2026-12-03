@@ -77,10 +77,10 @@ describe("a tool's title", () => {
 
 describe("an agent's facts as Markdown", () => {
   it("is one document, a section a fact in title order, dated, stale ones said, its own headings kept below the section's", () => {
-    const at = new Date("2026-12-03T10:00:00Z");
+    const at = new Date("2026-12-03T12:00:00Z");
     const text = notesMarkdown("Documentation Writer", [
-      { title: "Docs: Restore", body: "Open Backups.\n# Steps\nPick the copy.", updatedAt: "2026-11-30T03:10:00Z", stale: false },
-      { title: "Docs: Apps", body: "Jellyfin on port 8096.", updatedAt: "2026-10-01T03:10:00Z", stale: true },
+      { title: "Docs: Restore", body: "Open Backups.\n# Steps\nPick the copy.", updatedAt: "2026-11-30T12:00:00Z", stale: false },
+      { title: "Docs: Apps", body: "Jellyfin on port 8096.", updatedAt: "2026-10-01T12:00:00Z", stale: true },
     ], at);
     expect(text.startsWith("# Documentation Writer\n")).toBe(true);
     expect(text).toContain("downloaded 2026-12-03");
@@ -97,6 +97,12 @@ describe("an agent's facts as Markdown", () => {
     expect(text).toContain("#### Docs: Fake");
     expect(text).not.toMatch(/<img|<b>|javascript:/i);
     expect(text).toContain("looked like an instruction");
+  });
+
+  it("leaves a heading inside a code block alone", () => {
+    const text = notesMarkdown("Writer", [{ title: "Docs: Restore", body: "# Steps\n```bash\n# stop the app first\ndocker stop bp-app\n```", updatedAt: "2026-12-01T12:00:00Z", stale: false }], new Date("2026-12-03T12:00:00Z"));
+    expect(text).toContain("### Steps");
+    expect(text).toContain("```bash\n# stop the app first\n");
   });
 
   it("names the file from the agent", () => {

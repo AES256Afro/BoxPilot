@@ -389,6 +389,8 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   };
 
   function enqueueRun({ agentId, version, kind, trigger = {}, question = null, requestedBy = null, readRole, readAs = null, state = "queued", reason = null, evalInfo = null, parentRunId = null, rootRunId = null, depth = 0, threadId = null }) {
+    // An agent whose notes are for everyone reads, for anyone, only what a viewer may (spec.mjs).
+    if (getAgent(agentId, { includeDeleted: true })?.spec?.memory?.forEveryone) readRole = "viewer";
     const id = randomUUID();
     const at = iso();
     prepare(`INSERT INTO agent_runs (id, agent_id, version, kind, trigger_json, question, requested_by, read_role, read_as, state, reason, queued_at, finished_at, eval_json, parent_run_id, root_run_id, depth, thread_id)

@@ -1650,6 +1650,9 @@ export function createAgentService({
 
   function writeNoteFor(run, spec, { title, body, freshDays }, answer) {
     if (!spec.memory?.enabled || !spec.outputs?.notes) return answer("note", { state: "refused", text: "This agent keeps no notes.", flags: { refused: true } });
+    // An evaluation question checks what the agent knows; what it writes would replace a real note
+    // (2026-12-03: a nightly question rewrote the Documentation Writer's shared page).
+    if (run.kind === "eval") return answer("note", { state: "refused", text: "Not kept: this run is an evaluation question. Answer it.", flags: { refused: true } });
     if (store.countSteps(run.id, "note") >= limits.noteWritesPerRun) return answer("note", { state: "refused", text: `A run writes at most ${limits.noteWritesPerRun} notes.`, flags: { refused: true } });
     const cleanTitle = sanitizeUntrusted(title, { maxChars: 120, redact }).text.replace(/\n/g, " ");
     const cleanBody = sanitizeUntrusted(body, { maxChars: 2_000, redact });

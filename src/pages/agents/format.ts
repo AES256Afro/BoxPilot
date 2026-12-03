@@ -207,14 +207,17 @@ export const errorText = (error: unknown, fallback: string) => (error instanceof
  * the section's so none can pass for one, and HTML and script links are written out inert.
  */
 export function notesMarkdown(agentName: string, notes: ReadonlyArray<{ title: string; body: string; updatedAt: string; stale: boolean; source?: { injection?: boolean } | null }>, at: Date): string {
-  const day = (iso: string) => iso.slice(0, 10);
+  // The reader's own day, as the page shows times: a page written at 22:30 is that evening's.
+  const day = (iso: string | Date) => new Date(iso).toLocaleDateString("en-CA");
+  // A heading is pushed down only outside a fenced block: "# stop the app first" in a shell block is a command.
+  const demote = (text: string) => { let fenced = false; return text.split("\n").map((line) => { if (/^ {0,3}(```|~~~)/.test(line)) { fenced = !fenced; return line; } return fenced ? line : line.replace(/^ {0,3}(#{1,4})(?=\s)/, "##$1"); }).join("\n"); };
   const inert = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\b(javascript|vbscript|data):/gi, "$1&#58;");
   const sections = [...notes].sort((a, b) => a.title.localeCompare(b.title)).map((note) => {
-    const body = inert(note.body.trim()).replace(/^ {0,3}(#{1,4})(?=\s)/gm, "##$1");
+    const body = demote(inert(note.body.trim()));
     const marks = [note.stale ? "may be out of date" : null, note.source?.injection ? "kept after reading something that looked like an instruction: check it" : null].filter(Boolean);
     return `## ${inert(note.title.replace(/\s+/g, " ").trim())}\n\n_Written ${day(note.updatedAt)}${marks.length ? `, ${marks.join("; ")}` : ""}._\n\n${body}\n`;
   });
-  return `# ${inert(agentName)}\n\nWritten by BoxPilot's agent ${inert(agentName)}; downloaded ${day(at.toISOString())}.\n\n${sections.join("\n")}`;
+  return `# ${inert(agentName)}\n\nWritten by BoxPilot's agent ${inert(agentName)}; downloaded ${day(at)}.\n\n${sections.join("\n")}`;
 }
 
 /** A file name from an agent's name: "Documentation Writer" is documentation-writer. */

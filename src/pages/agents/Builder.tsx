@@ -543,6 +543,7 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, template = null,
             <Field label="A note stays fresh for" hint="days"><TextInput mono type="number" min={1} max={90} value={String(draft.memory.freshDays)} onValueChange={(value) => setDraft((current) => ({ ...current, memory: { ...current.memory, freshDays: numberOf(value, current.memory.freshDays) } }))} /></Field>
             <Field label="At most" hint="notes"><TextInput mono type="number" min={1} max={200} value={String(draft.memory.maxNotes)} onValueChange={(value) => setDraft((current) => ({ ...current, memory: { ...current.memory, maxNotes: numberOf(value, current.memory.maxNotes) } }))} /></Field>
             <Checkbox className="agents-form__check" label="Other agents may read its notes" description="Each as far as its own runs may read." checked={draft.memory.share} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, share: checked } }))} />
+            <Checkbox className="agents-form__check" label="Its notes are for everyone signed in" description="It reads only what a viewer may, whoever asks, so every note it writes is one viewers may read too." checked={draft.memory.forEveryone === true} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, forEveryone: checked } }))} />
           </div>
         )}
         <div className="agents-form__row">

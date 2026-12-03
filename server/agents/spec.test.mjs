@@ -125,6 +125,15 @@ describe("versions", () => {
   });
 });
 
+describe("notes for everyone", () => {
+  it("is off unless asked for, and needs every tool it uses to be a viewer's", () => {
+    expect(normalizeSpec(agentTemplates.find((template) => template.id === "blank").spec).memory.forEveryone).toBe(false);
+    const writer = agentTemplates.find((template) => template.id === "doc-writer").spec;
+    expect(writer.memory.forEveryone).toBe(true);
+    expect(() => normalizeSpec({ ...writer, tools: { ...writer.tools, "logs.query": "ask" } })).toThrow(/turn off logs\.query/);
+  });
+});
+
 describe("templates", () => {
   it("are all valid specs, and the named ones exist", () => {
     expect(agentTemplates.map((template) => template.id)).toEqual(["server-keeper", "environment-scout", "pihole-watcher", "spyware-watch", "backup-auditor", "app-doctor", "storage-watch", "update-planner", "it-support", "doc-writer", "security-reviewer", "resource-watch", "house-guide", "blank"]);

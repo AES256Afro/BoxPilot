@@ -372,9 +372,23 @@ describe("Agents page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ask Server Keeper" }));
     const box = screen.getByRole("dialog", { name: "Server Keeper" });
     expect((within(box).getByRole("button", { name: "Ask" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(within(box).getByRole("button", { name: "Open the Ask tab" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Open the Test tab" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Test" }).getAttribute("aria-selected")).toBe("true"));
     expect(new URLSearchParams(window.location.search).get("agent")).toBe(keeperId);
+  });
+
+  it("says on the row's Ask box that a paused agent is paused, and sends nothing", async () => {
+    const calls = serve(base({
+      "GET /api/v1/agents": overview({ agents: [summary(keeperId, "Server Keeper", { paused: true, status: "paused" })] as Overview["agents"] }),
+    }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ask Server Keeper" }));
+    const box = screen.getByRole("dialog", { name: "Server Keeper" });
+    expect(within(box).getByText(/paused/i)).toBeTruthy();
+    fireEvent.change(within(box).getByLabelText("Question"), { target: { value: "Anything wrong?" } });
+    expect((within(box).getByRole("button", { name: "Ask" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(within(box).getByLabelText("Question"), { key: "Enter", ctrlKey: true });
+    expect(calls.some((call) => call.path.endsWith("/ask"))).toBe(false);
   });
 
   it("asks an agent from its row: the question starts the run and the Ask tab follows it", async () => {

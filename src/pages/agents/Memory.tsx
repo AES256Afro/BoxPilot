@@ -306,7 +306,8 @@ function downloadNotes(agentName: string, facts: MemoryNote[], at: Date) {
   const blob = new Blob([notesMarkdown(agentName, facts, at)], { type: "text/markdown;charset=utf-8" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = `${fileStem(agentName)}-${at.toISOString().slice(0, 10)}.md`;
+  link.download = `${fileStem(agentName)}-${at.toLocaleDateString("en-CA")}.md`;
   link.click();
-  URL.revokeObjectURL(link.href);
+  // Released a moment later: at once, some browsers cancel the download (the Logs page waits too).
+  setTimeout(() => URL.revokeObjectURL(link.href), 1_000);
 }
