@@ -657,6 +657,34 @@ describe("the database copies updates took", () => {
     await waitFor(() => expect((screen.getByRole("button", { name: /Remove 2 copies/ }) as HTMLButtonElement).disabled).toBe(false));
   });
 
+  it("keeps the rule for after every update, and stops it, as the owner's medium-risk job (M62)", async () => {
+    const staged: string[] = [];
+    let automatic: DatabaseCopiesReport["automatic"] = null;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.endsWith("/operations/housekeeping.database-copies.inspect/inspect")) return json({ operation: "housekeeping.database-copies.inspect", result: { ...copies, automatic } });
+      if (url.endsWith("/operations/housekeeping.database-copies.automatic/jobs")) { staged.push(init?.body as string); return stagedJob("housekeeping.database-copies.automatic"); }
+      return json({ error: `unexpected ${url}` }, 500);
+    }));
+    const { unmount } = render(<DatabaseCopies csrfToken="csrf-token" role="owner" />);
+    expect(await screen.findByText(/None is removed on its own unless you keep a rule for it below/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop removing them on their own" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Apply after every update" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Medium risk")).toBeTruthy();
+    expect(within(dialog).getByText(/Now that is 2 copies, 76\.0 MiB/)).toBeTruthy();
+    expect(JSON.parse(staged[0])).toEqual({ parameters: { enabled: true, keep: 3, keepDays: 30 } });
+    unmount();
+    // Kept: the page opens on it, says so, and offers only to stop it.
+    automatic = { keep: 3, keepDays: 30 };
+    render(<DatabaseCopies csrfToken="csrf-token" role="owner" />);
+    expect(await screen.findByText(/After every update, all but the newest 3 and any younger than 30 days go on their own/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Apply after every update|Keep this rule instead/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop removing them on their own" }));
+    await screen.findByRole("dialog");
+    expect(JSON.parse(staged[1])).toEqual({ parameters: { enabled: false } });
+  });
+
   it("shows an operator the list but not the removal, which is the owner's", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ operation: "housekeeping.database-copies.inspect", result: copies })));
     render(<DatabaseCopies csrfToken="csrf-token" role="operator" />);

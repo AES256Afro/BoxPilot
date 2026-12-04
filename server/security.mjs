@@ -1,10 +1,11 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { createRateLimit } from "./rate-limit.mjs";
 import { isIP } from "node:net";
-import { defaultThrottle as throttle, defaultSprayThrottle as sprayThrottle } from "./login-throttle.mjs";
+import { createLoginThrottle, defaultThrottle as throttle, defaultSprayThrottle as sprayThrottle } from "./login-throttle.mjs";
+import { matchTotp } from "./totp.mjs";
 import { normalizeAddress, tailnetClientAddress } from "./identity.mjs";
 import { promisify } from "node:util";
-import { approvalRequirement, elevationTtlMs } from "./ops/risk.mjs";
+import { approvalModeOf, approvalRequirement, elevationTtlMs } from "./ops/risk.mjs";
 
 /** @type {(password: string, salt: string, keylen: number, options: import("node:crypto").ScryptOptions) => Promise<Buffer>} */
 const scrypt = promisify(scryptCallback);
@@ -23,6 +24,13 @@ const hostCookieName = `__Host-${cookieName}`;
 const passwordResetSettingKey = "passwordResetFromConsole";
 
 /** What the browser is told when its session was presented from an address it was not signed in from. */
+/**
+ * How long a BoxPilot password is: at least 12 characters, and no more than 256, the most scrypt is
+ * asked to hash (M50). One rule for every door that sets one or checks one (M62); src/passwordRule.ts
+ * says the same for the pages, and security.test.mjs holds the two equal.
+ */
+export const passwordRule = Object.freeze({ min: 12, max: 256 });
+
 export const addressChangedMessage = "You were signed out because this sign-in came from a different network address. Sign in again.";
 
 /**
@@ -81,13 +89,14 @@ export function parseCookies(header = "") {
 function validateCredentials(username, password) {
   const errors = [];
   if (typeof username !== "string" || !usernamePattern.test(username)) errors.push("Username must be 3 to 32 letters, numbers, dots, dashes, or underscores");
-  if (typeof password !== "string" || password.length < 12 || password.length > 128) errors.push("Password must be 12 to 128 characters");
+  const problem = newPasswordProblem(password, "Password");
+  if (problem) errors.push(problem);
   return errors;
 }
 
 /** What is wrong with a password someone is about to be given, in words for them, or null. One rule for every door that sets one. */
 export function newPasswordProblem(password, subject = "The new password") {
-  return typeof password !== "string" || password.length < 12 || password.length > 256 ? `${subject} must be 12 to 256 characters` : null;
+  return typeof password !== "string" || password.length < passwordRule.min || password.length > passwordRule.max ? `${subject} must be ${passwordRule.min} to ${passwordRule.max} characters` : null;
 }
 
 export async function hashPassword(password) {
@@ -125,6 +134,18 @@ export async function resetPasswordFromConsole({ store, username, password, now 
   const at = now().toISOString();
   store.updateSetting(passwordResetSettingKey, {}, (resets) => ({ value: { ...(resets && typeof resets === "object" && !Array.isArray(resets) ? resets : {}), [account.id]: at }, result: null }));
   return { ok: true, username: account.username, role: account.role, sessionsEnded: set.sessionsEnded };
+}
+
+/**
+ * The server's own console takes an authenticator app off an account (M61), for an owner who lost
+ * the phone and has no recovery code left: root on the box is the proof, as for a password reset.
+ * The password still has to be right to sign in.
+ * @param {{ store: any, username: unknown }} options
+ */
+export function removeAuthenticatorFromConsole({ store, username }) {
+  const account = typeof username === "string" && username.length <= 64 ? store.findOwnerByUsername(username) : null;
+  if (!account) return { ok: false, error: "No such account." };
+  return { ok: true, username: account.username, removed: store.removeAuthenticator(account.id, { actorId: null }) };
 }
 
 /**
@@ -343,6 +364,30 @@ export function createAuthService(store, { sessionTtlMs = 12 * 60 * 60 * 1000, s
     response.json({ changed: true });
   }
 
+  /**
+   * A new password for a session that began with a recovery code, proved by a second code of the
+   * same account (M61). The new password is checked before the code is spent, so a password that is
+   * too short does not cost one. What was counted against the account's password is forgotten, as
+   * after a reset from the console.
+   * @param {any} request
+   * @param {{ recoveryCode: unknown, newPassword: unknown }} body
+   * @param {(ownerId: string, code: unknown) => boolean} spendRecoveryCode
+   * @returns {Promise<{ ok: true } | { ok: false, status: number, error: string, code: string }>}
+   */
+  async function recoverPassword(request, { recoveryCode, newPassword }, spendRecoveryCode) {
+    const session = request.boxpilotSession;
+    const owner = session ? store.findOwnerById(session.owner.id) : null;
+    if (!owner || owner.role === "disabled") return { ok: false, status: 401, error: "Sign in to do that", code: "unauthenticated" };
+    if (session.method !== "recovery-code") return { ok: false, status: 403, error: "A password can be set without the old one only after signing in with a recovery code; otherwise use Change password", code: "recovery_session_required" };
+    const problem = newPasswordProblem(newPassword);
+    if (problem) return { ok: false, status: 400, error: problem, code: "invalid_password" };
+    if (!spendRecoveryCode(owner.id, recoveryCode)) return { ok: false, status: 401, error: "That recovery code is not valid. Use a different one from the code you signed in with", code: "recovery_rejected" };
+    store.setOwnerPassword(owner.id, await hashPassword(/** @type {string} */ (newPassword)), { keepSessionTokenHash: session.tokenHash, auditType: "auth.password.reset-with-recovery-code" });
+    throttle.forget(`user:${owner.id}`);
+    sprayThrottle.forget(`user:${owner.id}`);
+    return { ok: true };
+  }
+
   /** Route guard for a role set; the session must already be attached by requireSession. */
   function requireRole(...roles) {
     return (request, response, next) => {
@@ -464,7 +509,7 @@ export function createAuthService(store, { sessionTtlMs = 12 * 60 * 60 * 1000, s
     // made-up usernames free for an attacker.
     // At most 256 characters (M50), the cap a password change already holds: scrypt over a megabyte
     // of input is work an anonymous caller should not be able to order.
-    const ok = typeof password === "string" && password.length <= 256
+    const ok = typeof password === "string" && password.length <= passwordRule.max
       ? await verifyPassword(password, owner ? owner.passwordHash : await decoyHash())
       : false;
     throttle.record(keys, ok);
@@ -503,18 +548,59 @@ export function createAuthService(store, { sessionTtlMs = 12 * 60 * 60 * 1000, s
     const session = request.boxpilotSession;
     const role = owner?.role ?? "disabled";
     if (!owner || !session || session.owner?.id !== owner.id || (role !== "owner" && role !== "operator")) return { ok: false, blocked: false, retryAfterMs: 0 };
-    const mode = store.getSetting?.("approvalMode", null) ?? process.env.BOXPILOT_APPROVAL_MODE;
+    const mode = approvalModeOf(store);
     const needed = approvalRequirement({ atLeast: "high", mode, elevatedUntil: session.elevatedUntil ?? null, now: () => new Date(now()) });
     return { ok: needed.elevated && !needed.passwordRequired, blocked: false, retryAfterMs: 0 };
   }
 
-  function rejectThrottled(response, verdict) {
+  function rejectThrottled(response, verdict, what = "passwords") {
     response.setHeader("Retry-After", String(Math.ceil(verdict.retryAfterMs / 1000)));
-    response.status(429).json({ error: `Too many wrong passwords; try again in ${Math.ceil(verdict.retryAfterMs / 1000)} s`, code: "too_many_attempts" });
+    response.status(429).json({ error: `Too many wrong ${what}; try again in ${Math.ceil(verdict.retryAfterMs / 1000)} s`, code: "too_many_attempts" });
+  }
+
+  /*
+   * Wrong authenticator codes are counted apart from wrong passwords (M61): the right password that
+   * comes with each one clears the password's count, so on that count alone a person who had the
+   * password could guess codes for ever. The same two keys as passwords: the account from one
+   * caller, and the account from everywhere, far higher and never a lock-out.
+   */
+  const codeThrottle = createLoginThrottle();
+  const codeSprayThrottle = createLoginThrottle({ maxFailures: 50, baseDelayMs: 60_000, maxDelayMs: 60_000, decayOnExpiry: true });
+
+  /**
+   * The second step of a password sign-in for an account with an authenticator app. A code that was
+   * not sent is the first step and counts for nothing; one that was sent and is wrong, or was used
+   * already, is counted, audited, and told to the owner once an hour: whoever sent it had the
+   * password.
+   * @returns {Promise<{ ok: boolean, blocked: boolean, retryAfterMs: number, asked?: boolean }>}
+   */
+  async function checkAuthenticatorCode(request, owner, factor, code) {
+    if (code === undefined || code === null || code === "") return { ok: false, blocked: false, retryAfterMs: 0, asked: true };
+    const caller = await clientKeyFor(request);
+    const keys = [`code:${owner.id}|${caller}`];
+    const account = [`code:${owner.id}`];
+    for (const { gate, gateKeys } of [{ gate: codeThrottle, gateKeys: keys }, { gate: codeSprayThrottle, gateKeys: account }]) {
+      const verdict = gate.check(gateKeys);
+      if (verdict.blocked) return { ok: false, blocked: true, retryAfterMs: verdict.retryAfterMs };
+    }
+    const step = matchTotp(factor.secret, code, { atMs: now(), lastStep: factor.lastStep });
+    const ok = step !== null && store.takeAuthenticatorStep(owner.id, step);
+    codeThrottle.record(keys, ok);
+    codeSprayThrottle.record(account, ok);
+    if (!ok) {
+      store.recordAudit("auth.failed", { actorId: owner.id, subjectId: owner.id, details: { client: caller.slice(3), factor: "authenticator" } });
+      void Promise.resolve(notify?.({
+        key: `signin.code:${owner.id}:${Math.floor(now() / 3_600_000)}`,
+        title: "Right password, wrong authenticator code",
+        message: `Someone signing in as ${owner.username} at ${new Date(now()).toLocaleString()} had the password but not a good authenticator code. If this wasn't you, change your password in Settings, Account & sign-in.`,
+        priority: "high",
+      })).catch(() => {});
+    }
+    return { ok, blocked: false, retryAfterMs: 0 };
   }
 
   async function login(request, response) {
-    const { username, password } = request.body ?? {};
+    const { username, password, authenticatorCode } = request.body ?? {};
     const owner = typeof username === "string" ? store.findOwnerByUsername(username) : null;
     const verdict = await checkPassword(request, owner && owner.role !== "disabled" ? owner : null, password);
     if (verdict.blocked) return rejectThrottled(response, verdict);
@@ -522,10 +608,24 @@ export function createAuthService(store, { sessionTtlMs = 12 * 60 * 60 * 1000, s
       response.status(401).json({ error: "Invalid username or password", code: "invalid_credentials" });
       return;
     }
+    // Only once the password is right, as every two-step sign-in does: asking for the code first
+    // would say which user names have an authenticator app without knowing their passwords.
+    const factor = store.getAuthenticator?.(owner.id) ?? null;
+    if (factor?.confirmedAt) {
+      const second = await checkAuthenticatorCode(request, owner, factor, authenticatorCode);
+      if (second.blocked) return rejectThrottled(response, second, "authenticator codes");
+      if (!second.ok) {
+        response.status(401).json(second.asked
+          ? { error: "Enter the six-digit code from your authenticator app", code: "authenticator_required" }
+          : { error: "That code is not right. Codes change every 30 seconds; enter the one showing now", code: "authenticator_rejected" });
+        return;
+      }
+    }
     const descriptor = await clientDescriptor(request);
-    const session = store.createSession(owner.id, { ttlMs: sessionTtlMs, ...descriptor, method: "password" });
-    store.recordAudit("session.created", { actorId: owner.id, subjectId: owner.id });
-    noteSignIn(owner, descriptor, "password");
+    const method = factor?.confirmedAt ? "password+authenticator" : "password";
+    const session = store.createSession(owner.id, { ttlMs: sessionTtlMs, ...descriptor, method });
+    store.recordAudit("session.created", { actorId: owner.id, subjectId: owner.id, ...(factor?.confirmedAt ? { details: { method } } : {}) });
+    noteSignIn(owner, descriptor, method);
     appendCookie(request, response, cookieHeader(request, session.token, Math.floor(sessionTtlMs / 1000)));
     response.json({ authenticated: true, owner: { id: owner.id, username: owner.username, role: owner.role ?? "owner" }, csrfToken: session.csrfToken, expiresAt: session.expiresAt });
   }
@@ -652,7 +752,7 @@ export function createAuthService(store, { sessionTtlMs = 12 * 60 * 60 * 1000, s
     response.json({ revoked: count });
   }
 
-  return { bootstrap, login, status, logout, elevate, dropElevation, changePassword, issueSession, requestSession, requireSession, requireCsrf, requireRole, trustedDevice, rememberDevice, checkPassword, checkPasswordOrElevation, rejectThrottled, listSessions, revokeSession, revokeOtherSessions };
+  return { bootstrap, login, status, logout, elevate, dropElevation, changePassword, recoverPassword, issueSession, requestSession, requireSession, requireCsrf, requireRole, trustedDevice, rememberDevice, checkPassword, checkPasswordOrElevation, rejectThrottled, listSessions, revokeSession, revokeOtherSessions };
 }
 
 export const securityInternals = { cookieName, parseCookies, safeEqual, validateCredentials };

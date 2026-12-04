@@ -22,6 +22,7 @@ import { coversEveryAddress, findPortConflicts, freePortNear, holderWords, portH
 import { dnsAppIds } from "./dns-resilience.mjs";
 import { nameLookupVerdict, stubAddress, stubLinkTarget, tailscaleBackupPath, tailscaleResolver } from "./name-lookups.mjs";
 import { checkableFilesystems } from "./tasks/storage.mjs";
+import { managedFileDrift } from "./managed-files.mjs";
 
 export const severities = Object.freeze(["critical", "warning", "info"]);
 
@@ -1242,6 +1243,7 @@ export function detectRemediations(facts = {}) {
     ...windowsCannotDiscover(facts),
     ...backupDestinationToMove(facts),
     ...releasesNotChecked(facts),
+    ...managedFileDrift(facts),
   ];
   const rank = (entry) => severities.indexOf(entry.severity);
   return {

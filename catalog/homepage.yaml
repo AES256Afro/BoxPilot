@@ -9,6 +9,7 @@ risk: medium
 image:
   reference: ghcr.io/gethomepage/homepage:v1.13.2@sha256:a0b71c8e757298d02560186bab9fbe3fc2d375c523a62cc1019177b37e48aa28
   version: v1.13.2
+  releaseNotes: https://github.com/gethomepage/homepage/releases/tag/{version}
 ports:
   - id: web
     label: Dashboard
@@ -39,6 +40,8 @@ env:
     default: 0
     fixed: true
 health:
-  kind: running
+  kind: http
+  port: web
+  path: /
   stableSeconds: 10
 notes: Edit the YAML files under the config directory to add services and widgets.

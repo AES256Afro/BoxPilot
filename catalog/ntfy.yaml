@@ -9,6 +9,7 @@ risk: medium
 image:
   reference: binwiederhier/ntfy:v2.27.0@sha256:f2419f405127afa868f10985c1a41449e673477cee1eb19994339a5ae8b592e7
   version: 2.27.0
+  releaseNotes: https://github.com/binwiederhier/ntfy/releases/tag/v{version}
 command: ["serve"]
 ports:
   - id: web
@@ -44,7 +45,9 @@ env:
     type: timezone
     default: Etc/UTC
 health:
-  kind: running
+  kind: http
+  port: web
+  path: /v1/health
   stableSeconds: 10
   timeoutSeconds: 180
 notes: "Send a test from this server: curl -d 'hello' http://127.0.0.1:8093/test. Then subscribe to the topic 'test' in the app."

@@ -1,11 +1,15 @@
 import { Fragment, createContext, useContext, type ReactNode } from "react";
+import { openView } from "../../activityEvents";
+import { navItems } from "../../data";
 
 /*
  * An agent's words as prose (M44). A small model writes markdown whether asked to or not - the
  * owner's Server Keeper began its digest with "**Daily digest complete.**" - and the Agents tab,
  * Home and Today showed the stars. This draws the part of markdown such a model writes: paragraphs
  * and line breaks, bullet and numbered lists, bold, italics and `code`. A heading is drawn as a bold
- * line, and a link as its words alone: nothing in an answer is a place to click. Everything else is
+ * line, and a link as its words alone: no address the model wrote is a place to click. A page it
+ * names ("the Storage page") opens that page, the page chosen from BoxPilot's own navigation by its
+ * name, never from the model's text (M107). Everything else is
  * text: React escapes it, so <script> or any other HTML shows as written and never runs. Citations
  * - [T1] for a tool's output, [F1] for another agent's finding - are drawn as small marks.
  *
@@ -98,12 +102,33 @@ function marks(ids: string, key: string): ReactNode {
   );
 }
 
+// "the Storage page", "Backups page": a page's name as the navigation spells it, then "page".
+const escaped = (label: string) => label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const pageName = new RegExp(`\\b(?:the )?(${[...navItems].sort((a, b) => b.label.length - a.label.length).map((item) => escaped(item.label)).join("|")}) page\\b`, "g");
+const pageOf = new Map(navItems.map((item) => [item.label, item.id]));
+
+/** Plain text with each page it names as a link to that page. */
+function withPageLinks(text: string, key: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+  let index = 0;
+  for (const found of text.matchAll(pageName)) {
+    const view = pageOf.get(found[1]);
+    if (!view || found.index === undefined) continue;
+    if (found.index > last) out.push(text.slice(last, found.index));
+    out.push(<button key={`${key}-p${index++}`} type="button" className="agents-link agents-prose__page" onClick={() => openView(view)}>{found[0]}</button>);
+    last = found.index + found[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
 /** A line's words with their emphasis, code and citations drawn; everything else as text. */
 export function inline(text: string, keyPrefix = "i"): ReactNode[] {
   const out: ReactNode[] = [];
   let buffer = "";
   let key = 0;
-  const flush = () => { if (buffer) { out.push(buffer); buffer = ""; } };
+  const flush = () => { if (buffer) { out.push(...withPageLinks(buffer, `${keyPrefix}-t${key++}`)); buffer = ""; } };
   const push = (node: ReactNode) => { flush(); out.push(node); };
   let at = 0;
   while (at < text.length) {

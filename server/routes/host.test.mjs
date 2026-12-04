@@ -98,7 +98,7 @@ describe("GET /tls/ca.crt", () => {
       state: { getSetting: (_key, fallback) => fallback }, helper: { request: async () => ({}) },
       catalogService: { all: async () => ({ manifests: [], problems: [] }) }, inventory: { inspect: async () => ({}) },
       network: {}, controllerProtection: {}, controllerRetention: {}, githubProvenance: {}, releaseUpdates: {},
-      setup: {}, supportBundle: {}, audit: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
+      setup: {}, supportBundle: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
       tlsDir,
     }));
     const server = app.listen(0);
@@ -149,7 +149,7 @@ describe("the catalog summary view", () => {
       state: { getSetting: (key, fallback) => settings[key] ?? fallback }, helper: { request: async () => ({ applications: live }) },
       catalogService, inventory: { inspect: async () => ({}) },
       network: {}, controllerProtection: {}, controllerRetention: {}, githubProvenance: {}, releaseUpdates: {},
-      setup: {}, supportBundle: {}, audit: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
+      setup: {}, supportBundle: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
     }));
     const server = app.listen(0);
     await new Promise((resolve) => server.once("listening", resolve));
@@ -234,7 +234,7 @@ describe("the install and settings precheck", () => {
       helper: { request: async (operation) => (operation === "app.inspect" ? { applications: live } : { containers: [] }) },
       catalogService: createCatalogService(), inventory: { inspect: async () => ({}) },
       network: {}, controllerProtection: {}, controllerRetention: {}, githubProvenance: {}, releaseUpdates: {},
-      setup: {}, supportBundle: {}, audit: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
+      setup: {}, supportBundle: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
       readListeners: async () => listeners,
     }));
     const server = app.listen(0);
@@ -303,7 +303,7 @@ describe("a port to use instead, with each conflict the precheck reports", () =>
       state: { getSetting: (_key, fallback) => fallback }, helper: { request: async (operation) => (operation === "app.inspect" ? { applications: [] } : { containers: [] }) },
       catalogService: createCatalogService(), inventory: { inspect: async () => ({}) },
       network: {}, controllerProtection: {}, controllerRetention: {}, githubProvenance: {}, releaseUpdates: {},
-      setup: {}, supportBundle: {}, audit: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
+      setup: {}, supportBundle: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
       readListeners: async () => listeners,
     }));
     const server = app.listen(0);

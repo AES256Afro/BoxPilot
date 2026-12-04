@@ -1,5 +1,5 @@
 import { access, mkdir, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
-import { writeFileDurably as writeFile } from "../durable-file.mjs";
+import { writeManagedFile as writeFile } from "../managed-files.mjs";
 import { fixedRun } from "../exec.mjs";
 import { cleanServedPath, homeThroughLink, readLoginHomes } from "./served-folder.mjs";
 import { backupDestinationPaths } from "../backup-mount.mjs";

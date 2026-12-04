@@ -38,6 +38,10 @@ describe("the Claude panel", () => {
     const onStart = vi.fn();
     render(<ClaudePanel role="owner" owner now={now} onStart={onStart} refreshKey={0} />);
     expect(await screen.findByText("Connected")).toBeTruthy();
+    // Folded while healthy (audit usability 9.1): the head line carries the spend, Details the rest.
+    expect(document.querySelector(".agents-cloud")?.textContent).toContain("$17.50 of $20");
+    expect(screen.queryByLabelText("New monthly cap, in dollars")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText("$17.50 of $20")).toBeTruthy();
     expect(screen.getByText(/42 calls/)).toBeTruthy();
     expect(screen.queryByLabelText("Anthropic API key")).toBeNull();

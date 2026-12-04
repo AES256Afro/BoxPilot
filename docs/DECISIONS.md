@@ -371,8 +371,10 @@ untrusted text and decides what to do next.
    process installed from Unsloth's own installer on the owner's server; BoxPilot ships none of its
    code. That reading should be confirmed before M37 ships; it is not legal advice.
 4. **A scoped identity, not a session.** The runner reaches the web service on
-   `/api/v1/agent-runner/*` with one key, handed to it by systemd (`LoadCredential`) from a file
-   only the web service and root can read, accepted only from loopback and never through a proxy.
+   `/api/v1/agent-runner/*` with one key, handed to it at each start from a file only the web
+   service and root can read (by systemd's `LoadCredential` until M62, which read it as root through
+   any link; now by `scripts/boxpilot-agents-token.mjs`, reading it as the web service's account),
+   accepted only from loopback and never through a proxy.
    The key opens nothing else; every other route asks for a session. On its own routes the runner
    can take work, report steps, ask for a read-only tool by name on a run whose lease it holds, and
    finish. It never talks to the root helper.
@@ -1510,3 +1512,50 @@ manifest decides how hard installing it is.
   leaves nothing usable in the file is refused rather than half kept.
 - Viewers see private apps' manifests through `/catalog`, as they see catalog apps'. A manifest
   holds no secrets; an app's secrets are settings entered at install and kept in its `.env`.
+
+## ADR-020: a recovery-code session sets a new password with a second code; an authenticator app guards the password path only
+
+**Date:** 2026-12-04 · **Status:** Accepted · **Settles:** the recovery-code question M57.2 left open
+
+### Context
+
+A recovery code signed the owner in, and then left them stuck: changing the password in Settings
+asks for the old one, which is the thing they had forgotten. The only way on was the server's
+console (`boxpilot-owner.mjs reset-password`). The audit ledger of 2026-11-04 offered two designs:
+(A) a session opened with a recovery code may set a password without the old one for ten minutes,
+or (B) a second recovery code of the same account is the proof. Under A a stolen session cookie
+(or an unlocked browser) is enough to take the account for ten minutes; under B the attacker also
+needs a second code, which is only on the owner's paper or in their password manager.
+
+Separately, M19.2 asked for a second step on the password path. Passkeys already are two factors
+(the device and its unlock), and recovery codes are a deliberate way around a lost factor.
+
+### Decision
+
+- **B.** `POST /auth/password/recover` sets a new password only from a session whose `method` is
+  `recovery-code`, with a second, different, unused recovery code of the same account. The new
+  password is checked against the password rule before the code is spent, so a refused password
+  costs nothing. Another account's code is refused and stays unspent. Afterwards the password
+  throttles for that account are cleared, so the new password works at once, and the change is
+  audited as `auth.password.reset-with-recovery-code`. Failures go through their own throttle (10
+  failures per account and caller).
+- **The console keeps the last word.** `reset-password` stays for when no codes are left, and
+  `remove-authenticator <user name>` removes a lost authenticator app, both as root on the server.
+- **An authenticator app (TOTP, RFC 6238) is asked for after the right password, and only then.**
+  SHA-1, 6 digits, 30-second steps, one step either side; a code is good once (`last_step` is moved
+  forward in one UPDATE, so two requests with the same code cannot both pass). A wrong code is
+  counted on its own throttle (5 per account and caller, 50 per account across callers), since a
+  right password clears the password throttle, and sends a high-priority notice at most once an
+  hour. Passkey, identity-provider and recovery-code sign-ins are not asked for it, and neither is
+  elevation (a password re-entered within a signed-in session).
+- **Adding one needs the password and a code from the app** within 15 minutes of the key being
+  shown; removing one needs the password.
+
+### Consequences
+
+- A forgotten password no longer needs the console while the owner has two recovery codes left.
+- The TOTP key is kept in the database as it is, since checking a code needs the key itself. A
+  database backup holds it, beside the password hashes it already holds; anyone with that file can
+  make codes, and still needs the password.
+- Losing the phone with the authenticator on it is a recovery-code or passkey sign-in, then
+  "Remove the authenticator app" in Settings, or the console command.

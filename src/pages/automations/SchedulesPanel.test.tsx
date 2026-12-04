@@ -48,6 +48,26 @@ describe("Schedules panel", () => {
     expect(JSON.parse(created ?? "{}")).toEqual({ operationId: "app.backup", parameters: { id: "jellyfin" }, frequency: "daily", minute: 30, hour: 2, weekday: null });
   });
 
+  it("offers the reboot night to the owner only (M59)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url.endsWith("/api/v1/schedules")) return json({ schedules: [] });
+      if (url.includes("/api/v1/catalog")) return json({ applications: [], host: {} });
+      return json({ error: `unexpected ${url}` }, 500);
+    }));
+    render(<SchedulesPanel csrfToken="csrf-token" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add a schedule" }));
+    let sheet = await screen.findByRole("dialog", { name: "Run something on its own" });
+    expect(within(sheet).getByRole("option", { name: "Restart the server if an update needs it" })).toBeTruthy();
+    cleanup();
+
+    render(<SchedulesPanel csrfToken="csrf-token" role="operator" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add a schedule" }));
+    sheet = await screen.findByRole("dialog", { name: "Run something on its own" });
+    expect(within(sheet).queryByRole("option", { name: "Restart the server if an update needs it" })).toBeNull();
+    expect(within(sheet).getByRole("option", { name: "Install all package updates" })).toBeTruthy();
+  });
+
   it("asks before deleting a schedule, says what stops, and deletes only on the dialog's Delete (M49)", async () => {
     const deleted: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

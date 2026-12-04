@@ -36,8 +36,8 @@ describe("the model gateway's unit", () => {
   });
 
   it("cannot reach the root helper's socket or the web service's, though it runs in their group", async () => {
-    // Group=boxpilot is what opens /run/boxpilot/helper.sock (0660 root:boxpilot), the job logs
-    // beside it and the Serve socket, so a gateway taken over could have asked the root helper for anything.
+    // Group=boxpilot opened /run/boxpilot/helper.sock until M62 made it the web user's at 0600, and
+    // still opens the job logs beside it and the Serve socket: hidden all the same.
     expect(directives("InaccessiblePaths").flatMap((value) => value.split(" "))).toEqual(expect.arrayContaining(["-/run/boxpilot", "-/run/boxpilot-web"]));
     // Its own socket is in neither.
     expect(defaultGatewaySocket).toBe("/run/boxpilot-model-gateway/gateway.sock");

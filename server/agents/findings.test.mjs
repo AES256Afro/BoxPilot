@@ -244,7 +244,7 @@ describe("findings", () => {
     expect(run).toMatchObject({ state: "completed", answer: "Vaultwarden and Nextcloud have no backup that restores [T1].", usage: { runsSaved: 1 } });
     const handoff = run.steps.find((step) => step.kind === "handoff");
     expect(handoff).toMatchObject({ state: "done", input: { agent: "Backup Auditor", task: "Say which apps have no backup that restores.", finding: finding.id }, flags: { reused: true, finding: finding.id, age: "just now" } });
-    expect(handoff.output).toMatch(/^Backup Auditor was asked: Say which apps have no backup that restores\.\nIt was not run again: its finding from just now answers this\.\nBackup Auditor found \(Make sure every app worth keeping has a recent backup that restores and a copy off this server\.\):\nVaultwarden and Nextcloud have no backup that restores\./);
+    expect(handoff.output).toMatch(/^Backup Auditor was asked: Say which apps have no backup that restores\.\nIt was not run again: its finding from just now answers this\.\nBackup Auditor's last routine run found:\nVaultwarden and Nextcloud have no backup that restores\./);
     // No specialist run, no follow-up: the one run answered.
     expect(h.store.listChildren(run.id)).toEqual([]);
     expect(await h.runNext()).toBeNull();
@@ -376,6 +376,9 @@ describe("findings", () => {
       const { sharing: _sharing, ...old } = h.store.getAgent(agent.id).spec;
       h.store.addVersion(agent.id, { spec: old, note: "Saved before M44", createdBy: null });
     }
+    // Before the migration, the Builder is sent the switches as the server reads them, never a gap
+    // for it to fill with its own guess of the template's (code audit item 10).
+    expect(h.service.getAgent(h.caller("owner"), helper.id).spec.sharing).toEqual({ shareFindings: false, useFindings: true });
     expect(h.service.migrateDefaults()).toBe(2);
     expect(h.store.getAgent(keeper.id).spec.sharing).toEqual({ shareFindings: true, useFindings: true });
     expect(h.store.getAgent(helper.id).spec.sharing).toEqual({ shareFindings: false, useFindings: true });
@@ -406,7 +409,7 @@ describe("the Environment Scout's weekly survey on a busy server (M44)", () => {
     return { content: "Where to focus\n1. The backup drive sdb is failing [T3]; a card rehearses a restore.\n2. Jellyfin is unhealthy [T4]; a card restarts it.\nFine: Plex was stopped on purpose [T4]; the machine is fine [T7].\nNot checked: the firewall, open ports, SSH settings, system package updates and Repair's findings." };
   };
 
-  it("reads all five tools it planned, proposes its two cards and answers, within its steps and tokens", async () => {
+  it("reads all seven tools its steps name, proposes its two cards and answers, within its steps and tokens", async () => {
     const scout = h.service.createAgent(h.caller("owner"), { template: "environment-scout" });
     // An app the owner stopped from BoxPilot, beside the busy server's twelve running ones.
     const inspect = h.helperAnswers["app.inspect"];
@@ -417,7 +420,9 @@ describe("the Environment Scout's weekly survey on a busy server (M44)", () => {
     await h.service.tick();
     const run = await h.runNext();
     expect(run).toMatchObject({ kind: "schedule", state: "completed" });
-    expect(run.steps.find((step) => step.kind === "plan").input.map((entry) => entry.tool)).toEqual(["alerts.active", "repair.findings", "storage.health", "apps.list", "backups.status", "firewall.status", "server.facts"]);
+    // Planned by its steps (M66.2): no planning call.
+    expect(run.steps.filter((step) => ["intent", "plan"].includes(step.kind))).toEqual([]);
+    expect(run.steps.find((step) => step.kind === "system" && step.name === "plan")?.flags?.detail).toMatch(/^Planned by its steps, which name /);
     expect(run.steps.filter((step) => step.kind === "tool" && step.state === "done").map((step) => step.name)).toEqual(["alerts.active", "repair.findings", "storage.health", "apps.list", "backups.status", "firewall.status", "server.facts"]);
     expect(run.steps.filter((step) => step.kind === "proposal" && step.state === "done")).toHaveLength(2);
     expect(run.flags.limitReached).toBeUndefined();

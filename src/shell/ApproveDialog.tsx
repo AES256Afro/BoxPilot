@@ -14,6 +14,7 @@ import { Button, Facts, Field, JobProgress, Notice, Progress, SecretInput, TextI
 import { CloseIcon, LockIcon } from "../ui/icons";
 import "./look.css";
 import "./approve.css";
+import { tooShort } from "../passwordRule";
 
 /**
  * The one approval surface for registered operations (ADR-001 risk tiers), in the console's look
@@ -322,7 +323,7 @@ export function ApproveDialog({ operationId, title, parameters, preview, confirm
   const canTryAgain = Boolean(advice?.retry && !fixElsewhere && !retryFrom && !existingJobId);
   const ended = phase === "done" || phase === "error";
   const actionLabel = phase === "running" ? "Running…" : phase === "approving" ? "Approving…" : passwordRequired ? "Approve and run" : tier === "low" ? "Run" : "Confirm and run";
-  const canApprove = !approvalExpired && !busy && phase === "ready" && !(passwordRequired && password.length < 12) && !(Boolean(confirmRequired) && typedConfirm !== confirmRequired);
+  const canApprove = !approvalExpired && !busy && phase === "ready" && !(passwordRequired && tooShort(password)) && !(Boolean(confirmRequired) && typedConfirm !== confirmRequired);
   const kicker = phase === "done" ? "Finished" : ranOut ? "Ran out of time" : phase === "error" ? "Needs attention" : retryFrom && phase === "ready" ? "Approval · more time" : "Approval";
   const operation = job?.type?.startsWith("op:") ? job.type.slice(3) : operationId;
   // What the job was given, which the approver may not have chosen themselves.
@@ -465,7 +466,7 @@ export function ApproveDialog({ operationId, title, parameters, preview, confirm
               )}
               {phase === "done" && finished && oneTimeFields(finished.result).length > 0 && <OneTimeResult jobId={finished.id} fields={oneTimeFields(finished.result)} csrfToken={csrfToken} />}
               {finished && ownError && <Notice tone="danger" live title={errorTitle}>{ownError}</Notice>}
-              {finished && <JobLogView job={finished} title={title} onMoreTime={(timedOut) => setRetryFrom(timedOut.id)} />}
+              {finished && <JobLogView job={finished} title={title} fixOffered={Boolean(advice?.next)} onMoreTime={(timedOut) => setRetryFrom(timedOut.id)} />}
             </section>
           )}
         </div>

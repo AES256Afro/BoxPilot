@@ -254,6 +254,48 @@ describe("Updates page", () => {
     await act(async () => { for (const land of hold!.splice(0)) land(); });
   });
 
+  it("sets up the reboot night for the owner, and then says when it restarts by itself (M59)", async () => {
+    let created: string | undefined;
+    let schedules: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.endsWith("/operations/apt.upgradable.inspect/inspect")) return json({ result: twoUpdates });
+      if (url === "/api/v1/schedules" && init?.method === "POST") {
+        created = init.body as string;
+        schedules = [{ id: "s1", operationId: "system.reboot.when-needed", cadence: "daily at 04:00", enabled: true }];
+        return json({ schedule: schedules[0] }, 201);
+      }
+      if (url === "/api/v1/schedules") return json({ schedules });
+      return json({ error: "no" }, 500);
+    }));
+    render(<UpdatesPage csrfToken="csrf-token" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Restart at 04:00 when needed" }));
+    expect(await screen.findByText(/Restarts by itself daily at 04:00 when an update needs it/)).toBeTruthy();
+    expect(JSON.parse(created ?? "{}")).toEqual({ operationId: "system.reboot.when-needed", parameters: {}, frequency: "daily", minute: 0, hour: 4, weekday: null });
+    expect(screen.queryByRole("button", { name: "Restart at 04:00 when needed" })).toBeNull();
+  });
+
+  it("says why the reboot night could not be set up, and offers it to no one but the owner", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.endsWith("/operations/apt.upgradable.inspect/inspect")) return json({ result: twoUpdates });
+      if (url === "/api/v1/schedules" && init?.method === "POST") return json({ error: "Schedules are skipped while approvals always ask for the password" }, 400);
+      if (url === "/api/v1/schedules") return json({ schedules: [] });
+      return json({ error: "no" }, 500);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<UpdatesPage csrfToken="csrf-token" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Restart at 04:00 when needed" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Schedules are skipped while approvals always ask for the password");
+    cleanup();
+
+    fetchMock.mockClear();
+    render(<UpdatesPage csrfToken="csrf-token" role="operator" />);
+    expect(await screen.findByText("htop")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart at 04:00 when needed" })).toBeNull();
+    expect(fetchMock.mock.calls.some(([input]) => input.toString() === "/api/v1/schedules")).toBe(false);
+  });
+
   it("says when updates could not be read, and offers to try again", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ error: "The helper is not answering" }, 503)));
     render(<UpdatesPage csrfToken="csrf-token" />);

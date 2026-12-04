@@ -26,6 +26,7 @@ import { judgeResilience } from "../server/dns-resilience.mjs";
 import { applyLedger } from "../server/repair-ledger.mjs";
 import { setupProfiles } from "../server/setup-profiles.mjs";
 import { productVersion } from "../server/version.mjs";
+import { cloudCopyGuide, externalItems, recoveryOrder } from "../server/recovery-kit.mjs";
 import { securityHeaders } from "../server/security-headers.mjs";
 import { databaseCopyReport, databaseCopyRule, describeDatabaseCopy, humanBytes } from "../server/housekeeping.mjs";
 import { cleanupBounds, cleanupCategoryIds, cleanupParameters, journalVacuumArgs, planJournalFolder } from "../server/space-recovery.mjs";
@@ -423,6 +424,19 @@ export const inspections = {
     const totalBytes = categories.filter((category) => category.safe).reduce((sum, category) => sum + category.bytes, 0);
     return { generatedAt: now().toISOString(), categories, totalBytes, totalHumanBytes: humanBytes(totalBytes) };
   })(),
+  // Why is it slow (M60): Immich making thumbnails, read twice a second apart on the demo's box.
+  "system.slowness.inspect": (() => {
+    const MiB = 1_048_576;
+    const busiest = [
+      { pid: 41822, name: "ffmpeg", container: "immich", cpuPercent: 312.4, memoryBytes: 640 * MiB, readBytesPerSecond: 18 * MiB, writeBytesPerSecond: 4 * MiB },
+      { pid: 2210, name: "jellyfin", container: "jellyfin", cpuPercent: 34.2, memoryBytes: 412 * MiB, readBytesPerSecond: 0, writeBytesPerSecond: 0 },
+      { pid: 3302, name: "postgres", container: "immich-database", cpuPercent: 11.5, memoryBytes: 280 * MiB, readBytesPerSecond: 2 * MiB, writeBytesPerSecond: 9 * MiB },
+    ];
+    const reading = { at: now().toISOString(), available: true, seconds: 1, cpu: { busyPercent: 88.4, iowaitPercent: 6.1 }, memory: { totalBytes: 32_000 * MiB, availableBytes: 14_200 * MiB, swapPagesPerSecond: 0 }, pressure: { cpu: { some: { avg10: 46.2 } }, memory: null, io: { full: { avg10: 2.1 } } }, busiest, disk: [busiest[0], busiest[2]] };
+    return { ...reading, explanation: { verdict: "slow", lines: [
+      { resource: "cpu", status: "danger", words: "The processors are the hold-up: 88.4% in use, and work waited for them 46.2% of the last ten seconds. The busiest is ffmpeg (in immich), at 312.4% of one thread." },
+    ] } };
+  })(),
   "system.performance.inspect": (() => {
     const perApp = { jellyfin: [34.2, 412], immich: [11.8, 1430], "pi-hole": [0.9, 96], nextcloud: [4.1, 620], "uptime-kuma": [1.2, 120], homepage: [0.3, 70], vaultwarden: [0.2, 48], scrutiny: [0.4, 110] };
     return {
@@ -673,7 +687,7 @@ api.post("/auth/logout", (_request, response) => json(response, { ok: true }));
 api.get("/auth/passkey", (_request, response) => json(response, { passkeys: [
   { id: "pk-demo-phone", rpId: host.tailnet, label: "iPhone (Face ID)", transports: ["internal", "hybrid"], createdAt: ago(24 * 34), lastUsedAt: ago(7) },
   { id: "pk-demo-key", rpId: "boxpilot.lan", label: "YubiKey 5C", transports: ["usb"], createdAt: ago(24 * 11), lastUsedAt: ago(24 * 3) },
-], recoveryCodesRemaining: 8 }));
+], recoveryCodesRemaining: 8, authenticator: { enabled: false, addedAt: null }, signedInWith: "passkey" }));
 api.get("/oidc/clients", (_request, response) => json(response, {
   issuer: `https://${host.tailnet}`,
   discovery: `https://${host.tailnet}/.well-known/openid-configuration`,
@@ -771,6 +785,20 @@ api.get("/notifications", (_request, response) => json(response, { seenAt: ago(3
   { id: "n5", kind: "approval", key: "approval.waiting:0f8b3c1e-1111-4222-8333-444455556666", family: "approval.waiting", title: "Update an app (Immich): approve?", message: "Medium risk. Tap to review it in BoxPilot; nothing runs until you approve it there.", at: ago(120), delivered: true, reason: null, deliveredAt: ago(120), resolvedAt: null, live: false },
 ] }));
 api.post("/notifications/seen", (_request, response) => json(response, { seenAt: now().toISOString() }));
+// M60: the audit trail in words, for the Changes page and Today's "since you last looked".
+const demoChange = (id, hoursAgo, type, words, extra = {}) => ({ id, at: ago(hoursAgo), cursor: `${ago(hoursAgo)}~${id}`, type, words, who: "alex", failed: type === "job.failed", routine: false, jobId: null, view: null, ...extra });
+const demoChanges = [
+  demoChange("c1", 0.5, "job.completed", "Done: Back up Immich", { jobId: "j1", view: "catalog" }),
+  demoChange("c2", 3, "job.failed", "Failed: Update Immich", { jobId: "j4", view: "catalog" }),
+  demoChange("c3", 6, "job.completed", "Done: Update Homepage", { jobId: "j2", view: "catalog" }),
+  demoChange("c4", 9, "schedule.created", "Schedule created: Restart the server if an update needs it", { view: "automations" }),
+  demoChange("c5", 20, "people.added", "People added: sam", { view: "settings" }),
+  demoChange("c6", 26, "job.completed", "Done: Install all package updates", { jobId: "j3", view: "updates", who: "sam" }),
+  demoChange("c7", 30, "settings.backup-destination.changed", "Settings backup destination changed", { view: "settings" }),
+  demoChange("c8", 50, "job.completed", "Done: Mirror backups to the cloud destination", { view: "backups" }),
+];
+api.get("/changes", (request, response) => json(response, request.query.before ? { entries: [], next: null, everyone: true } : { entries: demoChanges, next: demoChanges.at(-1).cursor, everyone: true }));
+api.post("/changes/look", (_request, response) => json(response, { since: ago(13), first: false, more: false, everyone: true, entries: demoChanges.slice(0, 4) }));
 // Check again runs a health round (M88); the demo has no host to look at, so it says it just did.
 api.post("/settings/watch/check", (_request, response) => json(response, { checkedAt: now().toISOString(), fresh: true }));
 /**
@@ -782,6 +810,15 @@ api.get("/push", (_request, response) => json(response, {
   devices: [{ id: "demo-iphone", label: "iPhone", service: "Apple", createdAt: ago(72), lastSentAt: ago(2), lastError: null }],
   settings: { tiers: { low: false, medium: true, high: true }, quietHours: { enabled: true, start: "22:00", end: "07:00" }, ntfy: "fallback", openAt: `https://${host.tailnet}`, timeZone: "Europe/London" },
 }));
+// The recovery kit's "saved" mark and the sheet printed with it (M61), kept for the demo's life.
+let demoRecoveryKit = null;
+let demoAwaySheet = { contact: "Sam (my brother), 555-0100", notes: "The server is the black box under the TV. The backup drive is the grey one beside it. Passwords are in the family password manager.", updatedAt: ago(24 * 6) };
+api.put("/settings/recovery-kit", (request, response) => { demoRecoveryKit = { savedAt: now().toISOString(), how: request.body?.how === "print" ? "print" : "download" }; json(response, demoRecoveryKit); });
+api.get("/settings/away-sheet", (_request, response) => json(response, demoAwaySheet));
+api.put("/settings/away-sheet", (request, response) => {
+  demoAwaySheet = { contact: String(request.body?.contact ?? "").slice(0, 300), notes: String(request.body?.notes ?? "").slice(0, 4000), updatedAt: now().toISOString() };
+  json(response, demoAwaySheet);
+});
 api.get("/settings/quiet-hours", (_request, response) => json(response, { enabled: true, start: "22:30", end: "07:00", holdHigh: false, held: 0, quietNow: false }));
 api.get("/settings/weekly-report", (_request, response) => json(response, { enabled: true, cadence: "Sundays at 09:00", nextDueAt: new Date(Date.now() + 4 * 24 * 3600_000).toISOString(), lastSentAt: ago(72), lastResult: "sent", targetConfigured: true }));
 api.get("/settings/weekly-report/preview", (_request, response) => json(response, { title: "Weekly report, nothing failed", message: "Sep 20 to Sep 27: 41 jobs ran, none failed.\nBackups: 7 app backups this week; database backed up today." }));
@@ -814,13 +851,17 @@ api.get("/setup", async (request, response) => {
   });
   json(response, { firstRun: Object.keys(present).length === 0, installedApps: Object.keys(present).length, appsKnown: true, profiles });
 });
-api.get("/setup/checklist", (request, response) => {
+api.get("/setup/checklist", (request, response) => json(response, checklistFor(scenarioOf(request.get("referer")))));
+function checklistFor(world) {
   // A brand new server has done none of this; that list is the whole point of the page.
-  const bare = scenarioOf(request.get("referer")) === "fresh";
-  json(response, buildChecklist(bare
-    ? { tailscale: { connected: false }, firewall: { active: false }, firewallProfile: null, unattended: { enabled: false }, notifications: { configured: false }, cloudDestination: null, installedApps: [], samba: { configured: false }, nfs: { configured: false }, ups: { configured: false }, driveChecks: assessDriveChecks({ tools: { smartctl: false, fsckExfat: false }, storage: { devices, fstab, mounts } }) }
-    : { tailscale: { connected: true, dnsName: host.tailnet }, firewall: firewallReport, firewallProfile, unattended: { enabled: true }, notifications: { configured: true, kind: "ntfy" }, cloudDestination: { provider: "b2" }, installedApps: Object.keys(installed), samba: { configured: true }, nfs: { configured: false }, ups: { configured: true }, driveChecks: assessDriveChecks({ tools: { smartctl: true, fsckExfat: true }, storage: { devices, fstab, mounts }, smart: inventory().storage.smart }) }));
-});
+  const bare = world === "fresh";
+  return buildChecklist(bare
+    ? { tailscale: { connected: false }, firewall: { active: false }, firewallProfile: null, unattended: { enabled: false }, notifications: { configured: false }, cloudDestination: null, installedApps: [], samba: { configured: false }, nfs: { configured: false }, ups: { configured: false }, driveChecks: assessDriveChecks({ tools: { smartctl: false, fsckExfat: false }, storage: { devices, fstab, mounts } }),
+      protection: { available: true, apps: [] }, verifications: {}, recoveryKit: null, account: { role: "owner", recoveryCodesRemaining: 0 } }
+    : { tailscale: { connected: true, dnsName: host.tailnet }, firewall: firewallReport, firewallProfile, unattended: { enabled: true }, notifications: { configured: true, kind: "ntfy" }, cloudDestination: { provider: "b2" }, installedApps: Object.keys(installed), samba: { configured: true }, nfs: { configured: false }, ups: { configured: true }, driveChecks: assessDriveChecks({ tools: { smartctl: true, fsckExfat: true }, storage: { devices, fstab, mounts }, smart: inventory().storage.smart }),
+      // Jellyfin's rehearsal is in the job list (v1); the kit was never saved, so it is the step left.
+      protection: protectionFixture(), verifications: { jellyfin: { verified: true, at: ago(10.4) } }, recoveryKit: demoRecoveryKit, account: { role: "owner", recoveryCodesRemaining: 8 } });
+}
 // The whole Virtual Machines page used to answer "not part of the demo", so nobody could look at
 // it before it reached a server. These mirror the real route shapes in server/routes/virtualization.mjs.
 const demoDomain = (name, state, vcpus, memoryGiB, extra = {}) => ({
@@ -832,14 +873,15 @@ const demoDomain = (name, state, vcpus, memoryGiB, extra = {}) => ({
   snapshots: state === "running" ? [{ name: "before-upgrade", manageable: true, current: true, state: "running", location: "internal", parent: null, createdAt: ago(52) }] : [],
   ...extra,
 });
-api.get("/virtualization/domains", (_request, response) => json(response, {
+api.get("/virtualization/domains", (_request, response) => json(response, demoDomains()));
+const demoDomains = () => ({
   connected: true, error: null,
   // libvirt says "shut off"; libvirt.mjs reports it as "stopped", which is what the page acts on.
   domains: [demoDomain("dev-lab", "running", 4, 8), demoDomain("win11-test", "stopped", 2, 4, {
     snapshotCount: 1, snapshots: [{ name: "fresh-install", manageable: true, current: true, state: "stopped", location: "internal", parent: null, createdAt: ago(24 * 9) }],
     guestAgent: null,
   })],
-}));
+});
 api.get("/virtualization/status", (_request, response) => json(response, {
   platform: "linux", architecture: "x86_64", connectionUri: "qemu:///system", ready: true,
   checks: [
@@ -944,7 +986,10 @@ api.get("/flows", (_request, response) => json(response, {
     ] },
   ],
 }));
+// Schedules added in the demo stay for as long as it runs, so a page that sets one up sees it.
+const addedSchedules = [];
 api.get("/schedules", (_request, response) => json(response, { schedules: [
+  ...addedSchedules,
   { id: "s1", operationId: "app.backup", parameters: { subject: "immich" }, frequency: "daily", minute: 0, hour: 3, weekday: null, enabled: true, title: "Back up application data", cadence: "daily at 03:00", createdBy: "owner-demo", createdAt: ago(200), nextDueAt: ago(-8), lastRunAt: ago(16), lastResult: "completed", lastOutcome: "ran", lastReason: null },
   { id: "s2", operationId: "backup.cloud.sync", parameters: {}, frequency: "daily", minute: 30, hour: 4, weekday: null, enabled: true, title: "Mirror local backups to the cloud destination", cadence: "daily at 04:30", createdBy: "owner-demo", createdAt: ago(200), nextDueAt: ago(-7), lastRunAt: ago(26), lastJobId: "d3", lastResult: "completed", lastOutcome: "ran", lastReason: null },
   { id: "s3", operationId: "apt.refresh", parameters: {}, frequency: "weekly", minute: 0, hour: 5, weekday: 0, enabled: true, title: "Refresh package lists", cadence: "Sundays at 05:00", createdBy: "owner-demo", createdAt: ago(400), nextDueAt: ago(-60), lastRunAt: ago(108), lastJobId: "j2", lastResult: "completed", lastOutcome: "ran", lastReason: null },
@@ -1146,7 +1191,32 @@ api.get("/remediations", (request, response) => json(response, demoScan(scenario
 api.post("/remediations/dismissals", (request, response) => response.status(201).json({ dismissed: request.body?.id ?? `job:${request.body?.jobId}` }));
 api.delete("/remediations/dismissals/:id", (request, response) => response.json({ restored: request.params.id }));
 api.post("/remediations/attempts", (request, response) => response.status(201).json({ recorded: request.body?.jobId ?? null }));
-api.post("/schedules", (request, response) => response.status(201).json({ schedule: { id: "demo-schedule", ...request.body, enabled: true, createdBy: "owner-demo", createdAt: now().toISOString() } }));
+api.post("/schedules", (request, response) => {
+  const { operationId, parameters = {}, frequency, minute = 0, hour = null, weekday = null } = request.body ?? {};
+  const clock = `${String(hour ?? 0).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  const schedule = { id: `demo-schedule-${addedSchedules.length + 1}`, operationId, parameters, frequency, minute, hour, weekday, enabled: true, title: operationId, cadence: frequency === "hourly" ? `hourly at :${String(minute).padStart(2, "0")}` : frequency === "daily" ? `daily at ${clock}` : `weekly at ${clock}`, createdBy: "owner-demo", createdAt: now().toISOString(), nextDueAt: ago(-6), lastRunAt: null, lastJobId: null, lastResult: null };
+  addedSchedules.push(schedule);
+  response.status(201).json({ schedule });
+});
+// M59: one app held at its version, one with a version skipped after it failed, one watched after its update.
+const olderImages = { jellyfin: "jellyfin/jellyfin:10.11.10", vaultwarden: "vaultwarden/server:1.36.0-alpine", immich: "ghcr.io/immich-app/immich-server:v2.3.1" };
+function updatePolicyOf(manifest) {
+  const version = manifest.image.version ?? manifest.image.reference;
+  return {
+    newerInCatalog: ["jellyfin", "vaultwarden", "immich"].includes(manifest.id),
+    ...(olderImages[manifest.id] ? { installedImage: olderImages[manifest.id] } : {}),
+    updateHold: manifest.id === "vaultwarden" ? { at: ago(72) } : null,
+    skippedVersion: manifest.id === "immich" ? { reference: manifest.image.reference, version, at: ago(20), why: "it did not become healthy" } : null,
+    trial: manifest.id === "homepage" ? { since: ago(3), until: ago(-21), reference: manifest.image.reference, version, from: "ghcr.io/gethomepage/homepage:v1.12.0", restarts: 0 } : null,
+  };
+}
+api.get("/catalog/:id/release-notes", async (request, response) => {
+  const { manifests } = await loadCatalog();
+  const manifest = manifests.find((entry) => entry.id === request.params.id);
+  if (!manifest) return response.status(404).json({ error: "Not in the catalog" });
+  const url = manifest.image.releaseNotes ?? null;
+  json(response, { url, version: manifest.image.version ?? null, notes: url?.startsWith("https://github.com/") ? `## What's changed\n\n- Faster library scans on large folders\n- Fixes subtitles that were out of step after seeking\n- The web player remembers the audio track per item\n\n**Full changelog**: ${url}` : null, publishedAt: url ? ago(5 * 24) : null });
+});
 api.get("/catalog", async (request, response) => {
   const { manifests, problems } = await loadCatalog();
   const scenario = scenarioOf(request.get("referer"));
@@ -1156,7 +1226,7 @@ api.get("/catalog", async (request, response) => {
       const port = present[manifest.id] ?? (scenario !== "fresh" && installedWithoutPorts.has(manifest.id) ? "no ports" : undefined);
       // As describe() says it (the Dockge port trap, 2026-09-29): each published port and the address it binds.
       const published = port && manifest.network !== "host" ? manifest.ports.map((entry) => ({ id: entry.id, host: entry.host, protocol: entry.protocol, bind: entry.exposure === "loopback" || (tailnetOnly.has(manifest.id) && entry.protocol === "tcp" && (entry.tailnet ?? "serve") === "serve") ? "127.0.0.1" : "0.0.0.0", fixed: Boolean(entry.fixed), web: entry.protocol === "tcp" && (entry.tailnet ?? "serve") === "serve" })) : [];
-      const live = { id: manifest.id, name: manifest.name, published, installed: Boolean(port), dataPresent: Boolean(port), state: port ? { installedAt: ago(19 * 24), updatedAt: ago(50), manifestSha256: manifest.sha256, image: { reference: manifest.image.reference, id: "sha256:demo" }, values: { ports: {}, env: {}, volumes: {}, setup: [], ...(tailnetOnly.has(manifest.id) ? { exposure: "tailnet" } : {}) }, pinnedRollback: false, uninstalledAt: null, secretsSaved: manifest.env.filter((entry) => entry.secret && !entry.generate && !entry.fixed).map((entry) => entry.name) } : null, container: port ? { exists: true, running: true, status: manifest.id === "open-webui" ? "paused" : "running", health: manifest.health.kind === "healthcheck" ? "healthy" : "none", restarts: 0, image: "sha256:demo" } : { exists: false, running: false, status: "absent", health: "none", restarts: 0, image: null }, sidecars: port ? (manifest.sidecars ?? []).map((entry) => ({ id: entry.id, running: true, status: "running", restarts: 0 })) : [], urls: port ? manifest.ports.filter((entry) => entry.protocol === "tcp").map((entry) => ({ id: entry.id, label: entry.label, host: entry.host, exposure: entry.exposure })) : [], updateAvailable: manifest.id === "jellyfin", installedImage: port ? manifest.image.reference : null, updateHistory: port && manifest.id === "pi-hole" ? [{ at: ago(30), from: { "pi-hole": "pihole/pihole:2025.07.1" }, to: { "pi-hole": manifest.image.reference } }, { at: ago(30 * 24), from: { "pi-hole": "pihole/pihole:2025.05.0" }, to: { "pi-hole": "pihole/pihole:2025.07.1" } }] : [], backupVerification: port && manifest.id === "jellyfin" ? { verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11), history: [{ verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11) }, { verified: true, backup: "20260818T031400Z.tar.gz", reason: null, checkedAt: ago(11 + 168) }, { verified: false, backup: "20260811T031400Z.tar.gz", reason: "The archive could not be unpacked: unexpected end of file", checkedAt: ago(11 + 336) }] } : null };
+      const live = { id: manifest.id, name: manifest.name, published, installed: Boolean(port), dataPresent: Boolean(port), state: port ? { installedAt: ago(19 * 24), updatedAt: ago(50), manifestSha256: manifest.sha256, image: { reference: manifest.image.reference, id: "sha256:demo" }, values: { ports: {}, env: {}, volumes: {}, setup: [], ...(tailnetOnly.has(manifest.id) ? { exposure: "tailnet" } : {}) }, pinnedRollback: false, uninstalledAt: null, secretsSaved: manifest.env.filter((entry) => entry.secret && !entry.generate && !entry.fixed).map((entry) => entry.name) } : null, container: port ? { exists: true, running: true, status: manifest.id === "open-webui" ? "paused" : "running", health: manifest.health.kind === "healthcheck" ? "healthy" : "none", restarts: 0, image: "sha256:demo" } : { exists: false, running: false, status: "absent", health: "none", restarts: 0, image: null }, sidecars: port ? (manifest.sidecars ?? []).map((entry) => ({ id: entry.id, running: true, status: "running", restarts: 0 })) : [], urls: port ? manifest.ports.filter((entry) => entry.protocol === "tcp").map((entry) => ({ id: entry.id, label: entry.label, host: entry.host, exposure: entry.exposure })) : [], updateAvailable: manifest.id === "jellyfin", installedImage: port ? manifest.image.reference : null, ...(port ? updatePolicyOf(manifest) : {}), updateHistory: port && manifest.id === "pi-hole" ? [{ at: ago(30), from: { "pi-hole": "pihole/pihole:2025.07.1" }, to: { "pi-hole": manifest.image.reference } }, { at: ago(30 * 24), from: { "pi-hole": "pihole/pihole:2025.05.0" }, to: { "pi-hole": "pihole/pihole:2025.07.1" } }] : [], backupVerification: port && manifest.id === "jellyfin" ? { verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11), history: [{ verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11) }, { verified: true, backup: "20260818T031400Z.tar.gz", reason: null, checkedAt: ago(11 + 168) }, { verified: false, backup: "20260811T031400Z.tar.gz", reason: "The archive could not be unpacked: unexpected end of file", checkedAt: ago(11 + 336) }] } : null };
       // As the product's summary says it (M36): whether an app backup archives anything of it.
       return { manifest: { ...manifest, keepsBackup: keepsBackupData(manifest) }, live };
     }),
@@ -1419,6 +1489,9 @@ api.get("/operations/recovery-kit", (_request, response) => json(response, {
     { id: "host.prerequisites", state: "verified", title: "Check it, then make a new kit", evidence: "7 checks reported; 1 optional tool missing.", action: "Re-run before any recovery work." },
   ],
   evidence: { jobs: [], controllerBackups: [{ id: "b1" }, { id: "b2" }, { id: "b3" }], controllerProtections: [{ id: "p1" }], controllerRetentionRuns: [{ id: "r1" }], applications: [{ id: "jellyfin" }, { id: "plex" }], virtualMachines: [{ name: "buildbox" }], vmBackups: [{ id: "v1" }, { id: "v2" }], prerequisites: demoPrerequisites },
+  // The real kit's order, what to keep elsewhere and the cloud guide, so the printed demo kit reads as one does.
+  recoveryOrder, externalItems,
+  cloudCopy: cloudCopyGuide({ provider: "b2", account: "001a2b3c4d5e", bucket: "homebox-backups", path: "homebox" }),
   runbookMarkdown: "# BoxPilot recovery runbook\n\n1. Get the server back\n2. Get back in privately\n3. Restore BoxPilot's own database\n4. Restore the machine snapshot\n5. Restore each app's data\n6. Restore virtual machines\n7. Check it, then make a new kit\n",
 }));
 
@@ -1575,7 +1648,11 @@ api.post("/assistant/ask", (_request, response) => json(response, {
  * static bundle carries them; everything else under /agents reaches the same world.
  */
 // The agents see every installed app, the Cloudflare Tunnel app with no port of its own among them.
-export const agentsDemo = createAgentsDemo({ inventory, apps: { ...installed, ...Object.fromEntries([...installedWithoutPorts].map((id) => [id, null])) }, services:Object.fromEntries(scenarioNames.map((name) => [name, fixturesFor(name)["service.list"]])), scenarioOf });
+export const agentsDemo = createAgentsDemo({
+  inventory, apps: { ...installed, ...Object.fromEntries([...installedWithoutPorts].map((id) => [id, null])) }, services: Object.fromEntries(scenarioNames.map((name) => [name, fixturesFor(name)["service.list"]])), scenarioOf,
+  // The agents' readers (M69) answer from the same fixtures the pages show.
+  reads: (name) => ({ ...fixturesFor(name), "virtualization.inventory.inspect": demoDomains() }), checklistFor, resilienceFor,
+});
 api.get("/agents", agentsDemo.handle);
 api.get("/agents/catalog", agentsDemo.handle);
 api.get("/agents/usage", agentsDemo.handle);

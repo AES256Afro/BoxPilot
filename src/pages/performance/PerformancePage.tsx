@@ -7,6 +7,7 @@ import { readJson } from "../../http";
 import { loadStatus } from "../../home/format";
 import { inspectOperation } from "../../operations";
 import { AppIcon, Button, EmptyState, KeyValue, MetricStrip, MetricTile, Notice, PageHeader, Panel, StatusChip, Table, Tag, mayStart, riskOf, type Status, type TableColumn } from "../../ui";
+import { SlownessPanel } from "./SlownessPanel";
 import "./performance.css";
 
 /*
@@ -214,6 +215,9 @@ export default function PerformancePage({ csrfToken, role = "owner", pollMs = 30
           <MetricTile label="CPU and memory" value="—" caption={error ? "Could not be read" : "Reading…"} status="unknown" />
         )}
       </MetricStrip>
+
+      {/* It names every process on the server, which a viewer does not read (ADR-003). */}
+      {(role === "owner" || role === "operator") && <SlownessPanel />}
 
       <Panel className="performance-apps" title="What's running" count={perf ? apps.length : undefined} meta={perf ? <><b>{running}</b> running · the order holds until you sort{Object.values(meta).some((entry) => entry.category === "AI") ? " · AI pinned" : ""}</> : undefined}
         actions={perf && apps.length > 1 ? <Button variant="ghost" onClick={hold}>Sort by load now</Button> : undefined}>

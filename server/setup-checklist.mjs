@@ -51,9 +51,27 @@ function driveChecksItem(driveChecks) {
   return { ...item, known: true, done: true, detail: sentences.join(" ") };
 }
 
+/**
+ * "Protect this server in ten minutes" (M61): the steps after which losing the server costs a day,
+ * not the data. Each is an item of the list as well, in the group "protect", so the Setup page can
+ * walk them in order and Home can say them as one row.
+ */
+const protectSteps = Object.freeze(["backups", "first-backup", "restore-drill", "notifications", "recovery-kit"]);
+
+/** Whether a rehearsed restore of any app ever came back verified, from the stored verdicts. */
+function anyVerified(verifications) {
+  return Object.values(verifications && typeof verifications === "object" ? verifications : {})
+    .some((entry) => entry?.verified === true || (Array.isArray(entry?.history) && entry.history.some((past) => past?.verified === true)));
+}
+
 /** @param {Record<string, any>} evidence partial evidence; a source that is `null` makes its item unknown */
 export function buildChecklist(evidence = {}) {
-  const { firewall = null, firewallProfile = null, installedApps = [], notifications = null, unattended = null, backupDestination = null, cloudDestination = null, backupSync = null, samba = null, nfs = null, ups = null, tailscale = null, driveChecks = null } = evidence;
+  const { firewall = null, firewallProfile = null, installedApps = [], notifications = null, unattended = null, backupDestination = null, cloudDestination = null, backupSync = null, samba = null, nfs = null, ups = null, tailscale = null, driveChecks = null, protection = null, verifications = null, recoveryKit = null, account = null } = evidence;
+  const protectable = Array.isArray(protection?.apps) ? protection.apps.filter((app) => app?.protectable !== false) : [];
+  const backedUp = protectable.filter((app) => Number(app.backups) > 0 || app.newestAt);
+  const protectionKnown = protection !== null && protection?.available !== false;
+  const rehearsed = anyVerified(verifications);
+  const newestBackedUp = [...backedUp].sort((a, b) => String(b.newestAt ?? "").localeCompare(String(a.newestAt ?? "")))[0] ?? null;
   const items = [
     {
       id: "tailscale", title: "Reach BoxPilot from anywhere", view: "network", optional: false,
@@ -73,7 +91,7 @@ export function buildChecklist(evidence = {}) {
       detail: unattended?.enabled ? "Security upgrades install nightly." : "One switch on the Updates page keeps the operating system patched without you.",
     },
     {
-      id: "notifications", title: "Get alerts on your phone", view: "settings", optional: false,
+      id: "notifications", group: "protect", title: "Get alerts on your phone", view: "settings", optional: false,
       known: notifications !== null, done: Boolean(notifications?.configured),
       // "Install ntfy" is the wrong instruction for an owner who already has: the missing half is
       // connecting BoxPilot to it, and the old copy sent them back to the catalog to reinstall.
@@ -83,7 +101,7 @@ export function buildChecklist(evidence = {}) {
         : "Install ntfy or Gotify from the catalog (or use any webhook) and BoxPilot tells you about failed jobs, full disks, SMART warnings, and power cuts.",
     },
     {
-      id: "backups", title: "Keep a copy of your backups off this box", view: "backups", optional: false,
+      id: "backups", group: "protect", title: "Keep a copy of your backups off this box", view: "backups", optional: false,
       // A destination that has never mirrored is not a copy: this item is only done once something
       // has actually been written somewhere else. The dashboard said "never mirrored off-box" in
       // its own warnings while this line showed a green tick for the same server.
@@ -95,6 +113,40 @@ export function buildChecklist(evidence = {}) {
         : cloudDestination || backupDestination || backupSync?.mounted ? "A destination is set up but nothing has been mirrored to it yet: run a sync from the Backups page."
         : "A disk failure should not take the backups with it: add a cloud destination, an SSH destination, or a backup drive.",
     },
+    {
+      // With no app installed there is nothing to back up yet, and the step does not count.
+      id: "first-backup", group: "protect", title: "Back up your apps", view: "backups", optional: protectionKnown && protectable.length === 0,
+      known: protectionKnown, done: protectable.length > 0 && backedUp.length === protectable.length,
+      detail: !protectionKnown ? "BoxPilot could not read which apps have a backup."
+        : protectable.length === 0 ? "No app to back up yet."
+        : backedUp.length === protectable.length ? `Every app has a backup (${protectable.length}).`
+        : backedUp.length ? `${backedUp.length} of ${protectable.length} apps have a backup; back up the rest on the Backups page.`
+        : "No app has a backup yet. Back them all up once from the Backups page; a schedule keeps them current.",
+    },
+    {
+      // A backup nobody has opened is a hope. The rehearsal (app.backup.verify) checks an archive
+      // against its checksum and unpacks all of it into scratch space; the app keeps running.
+      id: "restore-drill", group: "protect", title: "Rehearse a restore", view: "catalog", optional: protectionKnown && backedUp.length === 0 && !rehearsed,
+      known: verifications !== null, done: rehearsed,
+      ...(newestBackedUp ? { appId: String(newestBackedUp.id) } : {}),
+      detail: rehearsed ? "A restore was rehearsed: the backup opened and held what it claimed."
+        : backedUp.length ? "Prove a backup opens: BoxPilot checks it against its checksum and unpacks all of it into scratch space while the app keeps running. Open the app's Backups and choose Rehearse."
+        : "Once an app has a backup, rehearse restoring it.",
+    },
+    {
+      id: "recovery-kit", group: "protect", title: "Save the recovery kit", view: "repairs", optional: false,
+      known: true, done: typeof recoveryKit?.savedAt === "string",
+      detail: typeof recoveryKit?.savedAt === "string" ? `Saved ${new Date(recoveryKit.savedAt).toLocaleDateString()}${recoveryKit.how === "print" ? ", printed" : ""}. Save it again after big changes.`
+        : "The steps to rebuild this server on new hardware, what to restore in which order, and who to call: print it or keep it somewhere other than this server.",
+    },
+    // The owner's own account (M61): nobody can reset the owner's password from the browser, so a
+    // recovery code is their way back in. Members are reset by the owner and are not asked.
+    ...(account?.role === "owner" ? [{
+      id: "recovery-codes", title: "Save recovery codes for your account", view: "settings", optional: false,
+      known: Number.isInteger(account.recoveryCodesRemaining), done: Number(account.recoveryCodesRemaining) > 0,
+      detail: Number(account.recoveryCodesRemaining) > 0 ? `${account.recoveryCodesRemaining} unused recovery code${account.recoveryCodesRemaining === 1 ? "" : "s"} saved.`
+        : "If the password and every passkey are lost, a recovery code is the way back in from the browser. Make them in Settings, Account & sign-in, and keep them somewhere other than this server.",
+    }] : []),
     driveChecksItem(driveChecks),
     {
       id: "dns", title: "Block ads and trackers network-wide", view: "catalog", optional: true,
@@ -117,8 +169,10 @@ export function buildChecklist(evidence = {}) {
   ];
   const required = items.filter((item) => !item.optional);
   const answered = required.filter((item) => item.known !== false);
+  const protect = protectSteps.map((id) => items.find((item) => item.id === id)).filter((item) => item && !item.optional);
   return {
     items,
+    protect: { steps: protect.map((item) => item.id), done: protect.filter((item) => item.done).length },
     done: answered.filter((item) => item.done).length,
     total: answered.length,
     unknown: required.length - answered.length,
@@ -132,12 +186,13 @@ const withLastSync = (destination, record) => (destination ? { ...destination, l
  * Gather evidence from the services the web process already has; every call tolerates failure.
  * `storage` is the shared lsblk/findmnt read (storage-inventory.mjs createStorageReader); without it
  * the drive item reads the drives itself.
- * @param {{ state?: any, helper?: any, notifications?: any, inventory?: any, network?: any, driveChecks?: typeof gatherDriveChecks, storage?: ReturnType<typeof import("./storage-inventory.mjs").createStorageReader> | null }} [services]
+ * `account` is the caller's role and unused recovery codes, for the item only the owner is asked.
+ * @param {{ state?: any, helper?: any, notifications?: any, inventory?: any, network?: any, driveChecks?: typeof gatherDriveChecks, storage?: ReturnType<typeof import("./storage-inventory.mjs").createStorageReader> | null, account?: { role: string, recoveryCodesRemaining: number } | null }} [services]
  */
-export async function gatherChecklistEvidence({ state, helper, notifications, inventory, network, driveChecks = gatherDriveChecks, storage = null } = {}) {
+export async function gatherChecklistEvidence({ state, helper, notifications, inventory, network, driveChecks = gatherDriveChecks, storage = null, account = null } = {}) {
   const quiet = (promise) => promise.catch(() => null);
   const inventoryRead = quiet(inventory ? inventory.inspect() : Promise.resolve(null));
-  const [firewall, apps, unattended, samba, nfs, machine, snapshot, topology, drives] = await Promise.all([
+  const [firewall, apps, unattended, samba, nfs, machine, snapshot, topology, drives, protection] = await Promise.all([
     quiet(helper.request("firewall.inspect", {}, { timeoutMs: 15_000 })),
     quiet(helper.request("app.inspect", {}, { timeoutMs: 15_000 })),
     quiet(helper.request("apt.unattended.inspect", {}, { timeoutMs: 15_000 })),
@@ -148,6 +203,7 @@ export async function gatherChecklistEvidence({ state, helper, notifications, in
     quiet(network ? network.inspect() : Promise.resolve(null)),
     // The drive item reads the inventory's SMART evidence; its own reads start alongside it.
     quiet(driveChecks({ smart: inventoryRead.then((value) => value?.storage?.smart ?? null), ...(storage ? { collect: storage } : {}) })),
+    quiet(helper.request("app.backup.protection", {}, { timeoutMs: 15_000 })),
   ]);
   return {
     firewall,
@@ -165,5 +221,9 @@ export async function gatherChecklistEvidence({ state, helper, notifications, in
     ups: snapshot?.power?.ups ?? null,
     tailscale: topology?.tailscale ?? snapshot?.network?.tailscale ?? null,
     driveChecks: drives,
+    protection,
+    verifications: state?.getSetting?.("appBackupVerifications", {}) ?? null,
+    recoveryKit: state?.getSetting?.("recoveryKitSaved", null) ?? null,
+    account,
   };
 }

@@ -4,9 +4,14 @@ import HeartbeatPanel from "./HeartbeatPanel";
 import { openView } from "../../activityEvents";
 import { alertDestination } from "../../home/alertDestination";
 import { passwordAsked, passwordAskedWords, useOwnerPassword } from "../../ownerPassword";
+import { tooShort } from "../../passwordRule";
 
 interface NotificationState { configured: boolean; kind: "ntfy" | "gotify" | "webhook" | null; url: string | null; topic: string | null; hasToken: boolean }
-interface WatchCondition { key: string; label: string; active: boolean; details: Array<{ title: string; since: string | null }> }
+interface WatchCondition { key: string; label: string; active: boolean; details: Array<{ title: string; since: string | null; muted?: boolean }>; enabled?: boolean; snoozedUntil?: string | null }
+
+/** The snoozes the server takes (server/alert-mutes.mjs). */
+const snoozes = [{ hours: 1, label: "an hour" }, { hours: 4, label: "4 hours" }, { hours: 24, label: "a day" }, { hours: 168, label: "a week" }];
+const untilWords = (until: string) => new Date(until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 interface WatchStatus { targetConfigured: boolean; activeCount: number; conditions: WatchCondition[] }
 interface QuietHoursState { enabled: boolean; start: string; end: string; holdHigh: boolean; held: number; quietNow: boolean }
 interface WeeklyReportStatus { enabled: boolean; cadence: string; nextDueAt: string | null; lastSentAt: string | null; lastResult: "sent" | "not-announced" | "missed" | null; targetConfigured: boolean }
@@ -186,7 +191,7 @@ function QuietHours({ csrfToken }: { csrfToken: string }) {
  * and Gotify are both in Apps, so the target can live on this very server), what BoxPilot
  * watches for, and the weekly report. Owner-only (ADR-003): the target and its token are the box's.
  */
-export default function NotificationsPanel({ csrfToken, onChange }: { csrfToken: string; /** The target changed: the page reads its facts again. */ onChange?: () => void }) {
+export default function NotificationsPanel({ csrfToken, decides = true, onChange }: { csrfToken: string; /** The owner: only they decide what anyone is told (M60). */ decides?: boolean; /** The target changed: the page reads its facts again. */ onChange?: () => void }) {
   const [current, setCurrent] = useState<NotificationState | null>(null);
   const [editing, setEditing] = useState(false);
   const [kind, setKind] = useState<"ntfy" | "gotify" | "webhook">("ntfy");
@@ -196,7 +201,7 @@ export default function NotificationsPanel({ csrfToken, onChange }: { csrfToken:
   const [password, setPassword] = useState("");
   // Inside the window a password already opened, none is asked for (ownerPassword.tsx).
   const owner = useOwnerPassword();
-  const passwordReady = owner.free || password.length >= 12;
+  const passwordReady = owner.free || !tooShort(password);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -224,6 +229,24 @@ export default function NotificationsPanel({ csrfToken, onChange }: { csrfToken:
     .then(async (response) => { if (!response.ok) throw new Error(`The server answered ${response.status}`); return response.json() as Promise<WatchStatus>; })
     .then((body) => { setWatch(body && Array.isArray(body.conditions) ? body : null); setWatchError(null); })
     .catch((requestError: unknown) => setWatchError(requestError instanceof Error ? requestError.message : "The watch list could not be read")), []);
+  // A switch and a snooze per condition (M60): only the push changes; the condition is still shown.
+  const [watchBusy, setWatchBusy] = useState<string | null>(null);
+  const [watchChangeError, setWatchChangeError] = useState<string | null>(null);
+  const changeWatch = async (key: string, change: { enabled?: boolean; snoozeHours?: number }) => {
+    if (watchBusy) return;
+    setWatchBusy(key);
+    setWatchChangeError(null);
+    try {
+      const response = await fetch(`/api/v1/settings/watch/${encodeURIComponent(key)}`, { method: "PUT", headers: { "Content-Type": "application/json", "X-BoxPilot-CSRF": csrfToken }, body: JSON.stringify(change) });
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? `The server answered ${response.status}`);
+      await readWatch();
+    } catch (requestError) {
+      setWatchChangeError(requestError instanceof Error ? requestError.message : "The change was not saved");
+    } finally {
+      setWatchBusy(null);
+    }
+  };
   useEffect(() => {
     void refresh();
     void readWatch();
@@ -369,7 +392,7 @@ export default function NotificationsPanel({ csrfToken, onChange }: { csrfToken:
                 </div>
               </div>
               {/* Not greyed buttons with no reason: say what they wait for. */}
-              {owner.free ? <p className="settings-quiet">{owner.note}</p> : !busy && password.length < 12 && <p className="settings-quiet">Type your password to save.</p>}
+              {owner.free ? <p className="settings-quiet">{owner.note}</p> : !busy && tooShort(password) && <p className="settings-quiet">Type your password to save.</p>}
             </form>
           )}
           {message && <Notice tone="success" live>{message}</Notice>}
@@ -393,17 +416,33 @@ export default function NotificationsPanel({ csrfToken, onChange }: { csrfToken:
             count={{ status: watch.activeCount ? "warning" : "good", label: watch.activeCount ? `${watch.activeCount} needs attention` : "All clear" }}
             meta={watch.targetConfigured ? "checked every 15 minutes" : "no target: these cannot reach you"}
             className="settings-panel"
-            footer="A push when one turns bad, and again when it clears. A scheduled task or automation that keeps failing is one push until it works again; anything that could not be sent is listed on Home and Ops."
+            footer={<>A push when one turns bad, and again when it clears. A scheduled task or automation that keeps failing is one push until it works again; anything that could not be sent is listed on Home and Ops.{decides ? " Switched off or snoozed, a condition is still checked and shown on Today, Home and the bell; only the push waits." : ""}</>}
           >
+            {watchChangeError && <Notice tone="danger" live title="The change was not saved" onDismiss={() => setWatchChangeError(null)}>{watchChangeError}</Notice>}
             <ul className="settings-watch" aria-label="Conditions BoxPilot watches for">
-              {watch.conditions.map((condition) => (
-                <li key={condition.key} className="settings-watch__item" title={condition.active ? condition.details.map((detail) => detail.title).join("; ") : "Clear"}>
-                  <span>{condition.label}{condition.active && condition.details.length > 1 ? ` (${condition.details.length})` : ""}</span>
-                  <StatusChip status={condition.active ? "warning" : "good"}>{condition.active ? "needs a look" : "clear"}</StatusChip>
-                  {/* The chip looked like a link and went nowhere (M49): the page the condition belongs to is a button away. */}
-                  {condition.active && <Button variant="ghost" onClick={() => { const to = alertDestination(condition.key); openView(to.view, to.tab ? { tab: to.tab } : {}); }} aria-label={`Open the page for ${condition.label}`}>Open</Button>}
-                </li>
-              ))}
+              {watch.conditions.map((condition) => {
+                const told = condition.enabled !== false;
+                const snoozed = told && condition.snoozedUntil ? condition.snoozedUntil : null;
+                return (
+                  <li key={condition.key} className="settings-watch__item" data-quiet={!told || snoozed ? "true" : undefined} title={condition.active ? condition.details.map((detail) => detail.title).join("; ") : "Clear"}>
+                    <span className="settings-watch__label">{condition.label}{condition.active && condition.details.length > 1 ? ` (${condition.details.length})` : ""}</span>
+                    <span className="settings-watch__state">
+                      <StatusChip status={condition.active ? "warning" : "good"}>{condition.active ? "needs a look" : "clear"}</StatusChip>
+                      {!told ? <span className="settings-watch__quiet">not pushed</span> : snoozed ? <span className="settings-watch__quiet">snoozed until {untilWords(snoozed)}</span> : null}
+                      {/* The chip looked like a link and went nowhere (M49): the page the condition belongs to is a button away. */}
+                      {condition.active && <Button variant="ghost" onClick={() => { const to = alertDestination(condition.key); openView(to.view, to.tab ? { tab: to.tab } : {}); }} aria-label={`Open the page for ${condition.label}`}>Open</Button>}
+                    </span>
+                    {decides && (
+                      <span className="settings-watch__controls">
+                        {told && (snoozed
+                          ? <Button variant="ghost" busy={watchBusy === condition.key} onClick={() => void changeWatch(condition.key, { snoozeHours: 0 })} aria-label={`End the snooze on ${condition.label}`}>End snooze</Button>
+                          : <Select aria-label={`Snooze ${condition.label}`} value="" disabled={watchBusy !== null} placeholder="Snooze…" options={snoozes.map((snooze) => ({ value: String(snooze.hours), label: `for ${snooze.label}` }))} onValueChange={(value) => { const hours = Number(value); if (hours) void changeWatch(condition.key, { snoozeHours: hours }); }} />)}
+                        <Switch checked={told} disabled={watchBusy !== null} busy={watchBusy === condition.key} onChange={(checked) => void changeWatch(condition.key, { enabled: checked })} label={<span className="ui-visually-hidden">Push {condition.label}</span>} />
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </Panel>
         )}

@@ -77,7 +77,7 @@ describe("GET /settings/watch", () => {
     expect(body.activeCount).toBe(4);
     expect(body.unannouncedCount).toBe(3);
     const byKey = Object.fromEntries(body.conditions.map((condition) => [condition.key, condition]));
-    expect(byKey["schedule.failed"].details).toEqual([{ title: "Scheduled task failed: Back up application data (jellyfin)", since: "2026-09-27T03:00:00Z", announced: false }]);
+    expect(byKey["schedule.failed"].details).toEqual([{ title: "Scheduled task failed: Back up application data (jellyfin)", since: "2026-09-27T03:00:00Z", announced: false, muted: false }]);
     expect(byKey["flow.failed"].details[0].announced).toBe(true);
     expect(byKey["record.failed"].active).toBe(true);
     // The words kept for a later send are not handed to every signed-in viewer; the title is enough here.
@@ -242,6 +242,34 @@ describe("the weekly read of a sleeping drive (M36)", () => {
     expect(settings.get("storageWeeklyWake")).toEqual({ enabled: true });
     expect(await read("viewer")).toEqual({ enabled: true });
     settings.delete("storageWeeklyWake");
+  });
+});
+
+describe("the recovery kit and the sheet printed with it (M61)", () => {
+  const put = (url, role, body) => fetch(`${base}/api/v1/settings/${url}`, { method: "PUT", headers: { "Content-Type": "application/json", "x-test-role": role }, body: JSON.stringify(body) });
+  it("records the kit saved or printed, the owner's only", async () => {
+    expect((await put("recovery-kit", "operator", { how: "print" })).status).toBe(403);
+    for (const how of [undefined, "email", ["print"], { how: "print" }]) expect((await put("recovery-kit", "owner", { how })).status).toBe(400);
+    const saved = await (await put("recovery-kit", "owner", { how: "print" })).json();
+    expect(saved).toMatchObject({ how: "print", by: "owner-1", savedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
+    expect(settings.get("recoveryKitSaved")).toEqual(saved);
+    expect(audits.at(-1)).toMatchObject({ type: "settings.recovery-kit.saved", details: { how: "print" } });
+    settings.delete("recoveryKitSaved");
+  });
+
+  it("keeps the away sheet as the owner wrote it, refusing what is not text or too long", async () => {
+    const read = async (role) => fetch(`${base}/api/v1/settings/away-sheet`, { headers: { "x-test-role": role } });
+    expect((await read("operator")).status).toBe(403);
+    expect(await (await read("owner")).json()).toEqual({ contact: "", notes: "", updatedAt: null });
+    expect((await put("away-sheet", "viewer", { contact: "x" })).status).toBe(403);
+    for (const body of [null, [], "text", { contact: 42 }, { notes: ["x"] }, { contact: "x".repeat(301) }, { notes: "x".repeat(4001) }]) {
+      expect((await put("away-sheet", "owner", body)).status, JSON.stringify(body)?.slice(0, 40)).toBe(400);
+    }
+    // Lines are kept; carriage returns, escapes and the controls that reorder text on the page are not.
+    const written = await (await put("away-sheet", "owner", { contact: "  Sam, 555 0100\u001b[2J  ", notes: "Router: in the hall cupboard.\r\nKit: in the desk.\u202eevil" })).json();
+    expect(written).toMatchObject({ contact: "Sam, 555 0100[2J", notes: "Router: in the hall cupboard.\nKit: in the desk.evil" });
+    expect(await (await read("owner")).json()).toEqual(written);
+    settings.delete("awaySheet");
   });
 });
 

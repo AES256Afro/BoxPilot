@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, CodeBlock, Field, KeyValue, Notice, Panel, SecretInput, Textarea, mayStart, riskOf } from "../../ui";
 import { runRead } from "./appState";
 import type { CatalogContext, Entry } from "./types";
+import { tooShort } from "../../passwordRule";
 
 /*
  * An app's effective configuration (M33.11): where it lives, its .env with private values masked,
@@ -100,7 +101,7 @@ export function ConfigTab({ entry, ctx }: { entry: Entry; ctx: CatalogContext })
                   </Field>
                 )}
                 {access.error && <Notice tone="danger" live title="The Compose file was not read">{access.error}</Notice>}
-                <Button disabled={access.busy || (access.needsPassword && access.password.length < 12)} busy={access.busy} onClick={() => void readRawCompose()}>
+                <Button disabled={access.busy || (access.needsPassword && tooShort(access.password))} busy={access.busy} onClick={() => void readRawCompose()}>
                   {access.busy ? "Reading Compose file…" : access.needsPassword ? "Unlock and read Compose file" : "Read Compose file"}
                 </Button>
               </div>

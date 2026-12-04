@@ -16,10 +16,13 @@ import { searxSearch } from "./connectors.mjs";
 // A query the model composed may quote a secret it was shown (M50): redacted before it is sent anywhere.
 const queryRedactor = createRedactor();
 import { exactTools } from "./deterministic.mjs";
+import { decodeVector } from "./memory.mjs";
 import { describePihole } from "./pihole.mjs";
+import { platformItems, platformPlaces, platformVectors, whereAnswer } from "./platform.mjs";
 import { describeTheyspy } from "./theyspy.mjs";
+import { describeAppDisk, describeBackupGrowth, describeChanges, describeDns, describeExposure, describeSetup, describeShares, describeStray, describeVms } from "./house-reads.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
-import { describeApps, describeCoverage, describeFirewall, describePlaces, describeProtection, describeReclaimable, describeRepair, describeServer, describeStorage, describeTunnel, describeUpdates, describeUsage, describeUsers, locate } from "./tool-text.mjs";
+import { describeApps, describeCoverage, describeFirewall, describeForecast, describePlaces, describeProtection, describeReclaimable, describeRepair, describeServer, describeStorage, describeTunnel, describeUpdates, describeUsage, describeUsers, locate } from "./tool-text.mjs";
 
 /** Whether an agent's allowlist lets it look at this app (spec.allow.apps: "*" or ids). */
 export const appAllowed = (spec, appId) => !spec?.allow || spec.allow.apps === "*" || spec.allow.apps.includes(String(appId ?? "").replace(/^bp-/, ""));
@@ -57,13 +60,24 @@ export const aboutBuildingBoxPilot = (query) => /\b(roadmap|milestones?|M\d{2}(?
 
 /** Longest a `since` may reach back: a week. */
 export function sinceWithinWeek(since) {
-  const match = /^(\d{1,3})([mhd])$/.exec(String(since ?? ""));
-  if (!match) return false;
-  const minutes = Number(match[1]) * { m: 1, h: 60, d: 1440 }[match[2]];
+  const minutes = sinceMinutes(since);
   return minutes >= 1 && minutes <= 7 * 1440;
 }
+const sinceMinutes = (since) => {
+  const match = /^(\d{1,3})([mhd])$/.exec(String(since ?? ""));
+  return match ? Number(match[1]) * { m: 1, h: 60, d: 1440 }[match[2]] : 0;
+};
+const sinceWords = (since) => {
+  const match = /^(\d{1,3})([mhd])$/.exec(String(since));
+  const count = Number(match?.[1] ?? 0);
+  const unit = { m: "minute", h: "hour", d: "day" }[match?.[2] ?? "d"];
+  return `${count === 1 ? "" : `${count} `}${unit}${count === 1 ? "" : "s"}`;
+};
+/** A private IPv4 address of this server, for asking its DNS the way a laptop on the LAN would. */
+const lanAddressOf = (snapshot) => (Array.isArray(snapshot?.network?.addresses) ? snapshot.network.addresses : [])
+  .map((entry) => String(entry?.address ?? "")).find((address) => /^(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}$/.test(address)) ?? null;
 
-export function createToolRunner({ state, store, registry, helper = null, inventory = null, knowledge = null, secretEnvNamesFor = null, now = () => new Date(), helperTimeoutMs = 30_000, webSearch = () => ({ enabled: false, endpoint: null }), fetcher = fetch, repairScan = null, appGlances = null }) {
+export function createToolRunner({ state, store, registry, helper = null, inventory = null, knowledge = null, catalog = null, secretEnvNamesFor = null, now = () => new Date(), helperTimeoutMs = 30_000, webSearch = () => ({ enabled: false, endpoint: null }), fetcher = fetch, repairScan = null, appGlances = null, runbookSection = null, setupChecklist = null, dnsResilience = null }) {
   let appsRead = null;
   /** app.inspect, shared for fifteen seconds: a run asks several tools that all start from it. */
   function readApps() {
@@ -96,14 +110,29 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       return describeServer(snapshot);
     },
 
-    async "apps.list"(_input, context) {
-      const [apps, snapshot] = await Promise.all([readApps().catch(() => null), inventory?.inspect().catch(() => null)]);
+    async "apps.list"({ about = false } = {}, context) {
+      // Each app's one line from its catalog manifest (audit 2026-12-03 B2.3): "what is it for" was a
+      // docs.search per app, 430 to 850 tokens each, with operations ahead of the app's own line.
+      const [apps, snapshot, manifests] = await Promise.all([readApps().catch(() => null), inventory?.inspect().catch(() => null), about && catalog ? catalog.all().then((read) => read.manifests).catch(() => []) : []]);
       const applications = Array.isArray(apps?.applications) ? apps.applications.filter((app) => appAllowed(context?.spec, app?.id)) : null;
       const others = (snapshot?.docker?.containers ?? []).filter((container) => !container.app && !String(container.name ?? "").startsWith("bp-"));
       // The apps the owner stopped from BoxPilot (M44): stopped on purpose, not a fault to report.
       let stops = {};
       try { stops = state.getSetting?.("appStops", {}) ?? {}; } catch { stops = {}; }
-      return describeApps(applications, others, { stops });
+      const descriptions = Object.fromEntries((manifests ?? []).filter((manifest) => typeof manifest?.description === "string").map((manifest) => [manifest.id, manifest.description]));
+      return describeApps(applications, others, { stops, descriptions });
+    },
+
+    async "runbook.section"({ section }) {
+      if (!runbookSection) throw new ToolError("The runbook is not available");
+      const text = await runbookSection(section);
+      if (text === null) throw new ToolError(`There is no runbook section "${section}"`);
+      return text;
+    },
+
+    "storage.forecast"(_input, context) {
+      const setting = (name) => { try { return state.getSetting?.(name, {}) ?? {}; } catch { return {}; } };
+      return describeForecast({ disks: setting("diskUsageHistory"), apps: setting("appDataUsageHistory"), now: now(), appSizes: roleAtLeast(context?.readRole, "operator") });
     },
 
     async "services.status"({ unit = null }, context) {
@@ -179,9 +208,79 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       return describeRepair(await repairScan({ operatorReads, visibleJobs }));
     },
 
+    // M69: the reads the eight new templates stand on, each the read its page makes (house-reads.mjs).
+    async "setup.status"() {
+      if (!setupChecklist) throw new ToolError("The setup list is not available here");
+      const [checklist, snapshot] = await Promise.all([setupChecklist(), inventory ? inventory.inspect().catch(() => null) : null]);
+      return describeSetup(checklist, { docker: snapshot?.docker ?? null });
+    },
+    "changes.since"({ since = "1d" }, context) {
+      if (!sinceWithinWeek(since)) throw new ToolError("since reaches back at most 7d");
+      // The Audit page's rule: the owner reads every account's changes, anyone else their own.
+      const everyone = seesEveryAccount(asRequest({ id: context.readAs, role: context.readRole }));
+      const events = state.listAudit?.(200, everyone ? {} : { actorId: context.readAs }) ?? [];
+      const from = new Date(now().getTime() - sinceMinutes(since) * 60_000);
+      return describeChanges(events, { since: from, sinceWords: sinceWords(since), titleOf: (id) => registry.get(id)?.title ?? null, everyone, full: events.length >= 200 && Date.parse(events.at(-1)?.createdAt) >= from.getTime() });
+    },
+    async "vms.status"(_input, context) {
+      const domains = await read("virtualization.inventory.inspect", { scope: "domains" }, context);
+      return describeVms({ inventory: domains, exports: state.listVmExports?.(100) ?? [], backups: state.listVmBackups?.(200) ?? [] });
+    },
+    async "dns.status"(_input, context) {
+      // Pi-hole's counts behind the verdict are an operator's read (ADR-003), as on the Network page.
+      const resilience = dnsResilience ? await dnsResilience.check({ counts: roleAtLeast(context.readRole, "operator") }).catch(() => null) : null;
+      const snapshot = resilience?.lanAddress ? null : await inventory?.inspect().catch(() => null);
+      const address = /^\d{1,3}(\.\d{1,3}){3}$/.test(String(resilience?.lanAddress ?? "")) ? resilience.lanAddress : lanAddressOf(snapshot);
+      const [blocker, names] = await Promise.all([
+        address ? read("dns.blocker.verify", { address }, context).catch(() => null) : null,
+        read("dns.names.inspect", {}, context).catch(() => null),
+      ]);
+      return describeDns({ blocker, names, resilience });
+    },
+    async "apps.disk"({ app, drive = null }, context) {
+      // Its folders' sizes are app.data.usage's, an operator's read (ADR-003), kept in a setting the helper is not asked for.
+      if (!roleAtLeast(context.readRole, "operator")) throw new ToolError("An app's disk needs an operator");
+      if (!appAllowed(context.spec, app)) throw new ToolError(`This agent may not look at ${app}`);
+      if (drive && drive.split("/").includes("..")) throw new ToolError("drive must be a mount point, such as /mnt/media");
+      const setting = (name) => { try { return state.getSetting?.(name, {}) ?? {}; } catch { return {}; } };
+      const performance = await read("system.performance.inspect", {}, context).catch(() => null);
+      const row = Array.isArray(performance?.apps) ? performance.apps.find((entry) => entry?.id === app) : null;
+      const usage = performance ? row ?? { running: false, cpuPercent: 0 } : null;
+      return describeAppDisk({ app, drive: drive ? drive.replace(/\/+$/, "") || "/" : null, history: setting("appDataUsageHistory"), disks: setting("diskUsageHistory"), usage, now: now() });
+    },
+    async "compose.projects"(_input, context) {
+      // Each read below fails soft, so the role is held here rather than by the first one's refusal.
+      if (!roleAtLeast(context.readRole, "operator")) throw new ToolError("What runs outside BoxPilot needs an operator");
+      const [projects, snapshot, docker] = await Promise.all([
+        read("compose.projects.inspect", {}, context).catch(() => null),
+        inventory ? inventory.inspect().catch(() => null) : null,
+        read("docker.disk.inspect", {}, context).catch(() => null),
+      ]);
+      const containers = Array.isArray(snapshot?.docker?.containers) ? snapshot.docker.containers.filter((container) => !container?.app || appAllowed(context.spec, container.app)) : null;
+      return describeStray({ projects, containers, docker });
+    },
+    async "shares.status"(_input, context) { return describeShares(await read("samba.diagnose", {}, context)); },
+    // M58: the backups' own records, as the Backups page lists them for everyone signed in.
+    async "backups.growth"(_input, context) {
+      return describeBackupGrowth(state.listBackups?.(200) ?? [], { now: now().getTime(), allowed: (app) => appAllowed(context.spec, app) });
+    },
+    async "exposure.summary"(_input, context) {
+      // The tunnel's routes are the owner's read (tunnel.exposure); a count is all this gives even them.
+      const owner = context.readRole === "owner";
+      const [apps, snapshot, firewall, tunnel] = await Promise.all([
+        readApps().catch(() => null),
+        inventory ? inventory.inspect().catch(() => null) : null,
+        read("firewall.inspect", {}, context).catch(() => null),
+        owner ? read("cloudflare.tunnel.inspect", {}, context).catch(() => null) : null,
+      ]);
+      const applications = Array.isArray(apps?.applications) ? { applications: apps.applications.filter((app) => appAllowed(context.spec, app?.id)) } : null;
+      return describeExposure({ firewall, apps: applications, containers: snapshot?.docker?.containers ?? null, tunnel, tunnelRead: owner });
+    },
+
     async "docs.search"({ query, limit = 4 }, context) {
       const sources = readableSources(context);
-      const kinds = [sources.docs && "doc", sources.registry && "operation", sources.catalog && "app"].filter(Boolean);
+      // M68: the pages and the release notes are BoxPilot's documents; the areas of operations are its registry.
+      const kinds = [sources.docs && "doc", sources.docs && "page", sources.docs && "release", sources.registry && "operation", sources.registry && "area", sources.catalog && "app"].filter(Boolean);
       const hits = [];
       if (knowledge && kinds.length) {
         await knowledge.ensure().catch(() => null);
@@ -198,8 +297,41 @@ export function createToolRunner({ state, store, registry, helper = null, invent
           for (const [index, score] of createBm25(chunks).search(tokenize(query))) hits.push({ score, title: chunks[index].title, text: chunks[index].text });
         }
       }
+      // The pages for-everyone agents keep (M115, audit A3.2): the House Guide keeps no memory, and the
+      // Documentation Writer's network page was the answer it could not see. Every page here is one
+      // a viewer's run wrote, so any run may read it; one kept after something that looked like an
+      // instruction waits for the owner, as on the Server docs tab. The asking agent's own pages
+      // already come with its request.
+      if (sources.notes) {
+        const pages = (store.listAgents?.() ?? []).filter((agent) => agent.spec?.memory?.forEveryone && agent.id !== context.run?.agentId).flatMap((agent) => store.listNotes(agent.id, { limit: 200 })
+          .filter((note) => note.readRole === "viewer" && !note.source?.injection)
+          .map((note) => {
+            const stale = note.freshUntil && Date.parse(note.freshUntil) < now().getTime();
+            return { title: `${agent.name}'s page: ${note.title} (written ${note.updatedAt.slice(0, 10)}${stale ? ", may be out of date" : ""})`, text: `${note.title}\n${note.body}` };
+          }));
+        if (pages.length) for (const [index, score] of createBm25(pages).search(tokenize(query))) hits.push({ score, title: pages[index].title, text: pages[index].text });
+      }
       if (!hits.length) return `Nothing in the documents matched "${clip(query, 80)}".`;
       return hits.sort((a, b) => b.score - a.score).slice(0, limit).map((hit) => `## ${hit.title}\n${clip(hit.text, 900)}`).join("\n\n");
+    },
+
+    /**
+     * Where in BoxPilot (M68): the page, the feature and the matching operation, from the platform
+     * card. The operation is said only where the owner lets agents read the registry, as
+     * docs.search does; the pages are what everyone signed in sees in the menu.
+     */
+    async "help.where"({ task }, context) {
+      const sources = readableSources(context);
+      if (knowledge) await knowledge.ensure().catch(() => null);
+      const { vector = null, embedModel = null } = context;
+      let vectorOf = null;
+      if (vector && embedModel && store?.vectorsFor) {
+        const stored = platformVectors(store, embedModel, platformItems(), decodeVector);
+        // By meaning only once every place is embedded: on the first night, the places an index run
+        // had reached would rank above the rest for being in both lists.
+        if (stored.size === platformPlaces.length) vectorOf = (id) => stored.get(id) ?? null;
+      }
+      return whereAnswer(task, { registry, knowledge, operations: sources.registry, vector, vectorOf });
     },
 
     async "jobs.recent"({ state: which = "failed", limit = 5 }, context) {

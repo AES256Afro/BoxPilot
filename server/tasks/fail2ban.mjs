@@ -1,5 +1,5 @@
 import { access, copyFile, mkdir, readFile, unlink } from "node:fs/promises";
-import { writeFileDurably as writeFile } from "../durable-file.mjs";
+import { writeManagedFile as writeFile } from "../managed-files.mjs";
 import { fixedRun } from "../exec.mjs";
 
 /**
