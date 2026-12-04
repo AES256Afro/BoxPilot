@@ -78,7 +78,8 @@ describe("settings stick for every catalog app", () => {
     it(`${listed.id}: changing one setting keeps every other one`, async () => {
       const root = await mkdtemp(path.join(os.tmpdir(), "boxpilot-settings-")); directories.push(root);
       let nowMs = Date.parse("2026-10-30T12:00:00Z");
-      const apps = createAppHelper({ catalogRoot: root, runDocker: harness(), catalog, wait: async (ms) => { nowMs += ms; }, clock: () => new Date(nowMs), chownDirectory: async () => {}, lanAddress: "192.168.1.10" });
+      // An app checked over HTTP answers at once: the probe is a root task, not this test's subject.
+      const apps = createAppHelper({ catalogRoot: root, runDocker: harness(), catalog, wait: async (ms) => { nowMs += ms; }, clock: () => new Date(nowMs), chownDirectory: async () => {}, lanAddress: "192.168.1.10", httpWait: async () => ({ answered: true, status: 200, attempts: 1 }) });
       const manifest = await catalog.get(listed.id);
       const editable = manifest.env.filter((entry) => !entry.fixed && !entry.generate && !entry.fromVpnProfile && ownValue(entry, 1) !== null);
 

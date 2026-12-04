@@ -46,5 +46,7 @@ export function alertDestination(family: string): AlertDestination {
   // Repair has no findings for hosted names or agents: their own pages say what is wrong.
   if (name.startsWith("hosted.")) return to("hosted");
   if (name === "agent.important") return to("agents");
+  // M59: an app put back after its update, and which apps came back after the reboot night.
+  if (name === "app.update.reverted" || name === "reboot.night") return to("catalog");
   return to("repairs");
 }

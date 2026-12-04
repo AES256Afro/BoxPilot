@@ -13,6 +13,7 @@ import { findPortConflicts, freePortNear, listListeners } from "../ports.mjs";
 import { keepsBackupData, resolveValues } from "../catalog/schema.mjs";
 import { optionalPortsIn } from "../catalog/compose.mjs";
 import { createAppGlances } from "../app-glances.mjs";
+import { createAppReleaseNotes } from "../app-release-notes.mjs";
 import { hashPassword, renderAutoinstall, validateAutoinstallInput } from "../autoinstall.mjs";
 import { readTlsStatus } from "../tls-status.mjs";
 import { collectStorage } from "../storage-inventory.mjs";
@@ -84,7 +85,7 @@ export function buildReachability({ webHost, webPort, lanIp, dnsName, tls, serve
   return { ways, onLan, tlsProvisioned: Boolean(tls?.provisioned), servePublished: Boolean(servePublished), serveOverLoopback: Boolean(servePublished && serveOverLoopback) };
 }
 
-export function createHostRouter({ state, helper, catalogService, inventory, network, appGlances = createAppGlances({ helper }), dnsResilience = null, notifications = null, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, audit, auth, identity = null, webHost = "127.0.0.1", webPort = 8787, tlsDir = process.env.BOXPILOT_TLS_DIR ?? "/etc/boxpilot/tls", collect = collectStorage, fileExists = (file) => access(file).then(() => true, () => false), readListeners = listListeners, inspectNames = inspectNameLookups, hostname = os.hostname() }) {
+export function createHostRouter({ state, helper, catalogService, inventory, network, appGlances = createAppGlances({ helper }), releaseNotes = createAppReleaseNotes(), dnsResilience = null, notifications = null, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, audit, auth, identity = null, webHost = "127.0.0.1", webPort = 8787, tlsDir = process.env.BOXPILOT_TLS_DIR ?? "/etc/boxpilot/tls", collect = collectStorage, fileExists = (file) => access(file).then(() => true, () => false), readListeners = listListeners, inspectNames = inspectNameLookups, hostname = os.hostname() }) {
   const router = Router();
   router.get("/diagnostics/runtime", async (_request, response) => {
     const [web, worker] = await Promise.allSettled([
@@ -164,6 +165,15 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
   });
 
   // Precheck an install/reconfigure: validates values against the manifest and reports host port conflicts.
+  // M59: the update preview's "what changes": the catalog version's release notes, public text from
+  // the app's own project, so everyone signed in may read them.
+  router.get("/catalog/:id/release-notes", async (request, response) => {
+    const id = String(request.params.id ?? "");
+    const manifest = /^[a-z0-9][a-z0-9-]{0,63}$/.test(id) ? await catalogService.get(id).catch(() => null) : null;
+    if (!manifest) return response.status(404).json({ error: "No such app in the catalog" });
+    response.json(await releaseNotes.read(manifest));
+  });
+
   router.post("/catalog/:id/precheck", auth.requireCsrf, async (request, response) => {
     const manifest = await catalogService.get(request.params.id);
     if (!manifest) return response.status(404).json({ error: "Application not found", code: "application_not_found" });

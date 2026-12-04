@@ -9,6 +9,7 @@ risk: medium
 image:
   reference: freshrss/freshrss:1.29.1@sha256:ab6b363102ccdbc39f6a62db926f567c61a5289bf25ba460f1c34423d8cc1a4d
   version: 1.29.1
+  releaseNotes: https://github.com/FreshRSS/FreshRSS/releases/tag/{version}
 ports:
   - id: web
     label: Web UI
@@ -34,7 +35,9 @@ env:
     default: "13,43"
     description: Minutes of each hour when feeds refresh.
 health:
-  kind: running
+  kind: http
+  port: web
+  path: /
   stableSeconds: 10
   timeoutSeconds: 180
 notes: First run opens the setup wizard; the built-in SQLite database is fine for one household.

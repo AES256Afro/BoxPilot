@@ -321,8 +321,9 @@ export function appOperations() {
       // Pulls the previous images again, so a slow line can be given more time (M30.3): up to 4x.
       id: "app.rollback", title: "Go back to the previous version", risk: "medium", timeoutMs: checkpointMs + minutes(40), maxTimeoutMs: 4 * (checkpointMs + minutes(40)),
       description: "Takes a backup of its data first, then puts the app, and any helper container that moved with it, back on the version it ran before its last update. The version comes from this app's own recorded history, so nothing else can be installed this way. Data and settings are not touched.",
-      parameters: { fields: { id: idField, at: { type: "string", optional: true, maxLength: 32, pattern: /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/ }, checkpoint: { type: "boolean", optional: true }, devices: devicesField } },
-      run: (parameters, { apps, progress, timeScale }) => apps.rollbackApp({ id: parameters.id, at: parameters.at ?? null, devices: parameters.devices ?? null }, { progress, checkpoint: parameters.checkpoint ?? true, timeScale }),
+      // why: the words the skipped version keeps (M59), set by the watch after an update that put it back.
+      parameters: { fields: { id: idField, at: { type: "string", optional: true, maxLength: 32, pattern: /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/ }, checkpoint: { type: "boolean", optional: true }, devices: devicesField, why: { type: "string", optional: true, maxLength: 160, pattern: /^[^\u0000-\u001f\u007f]*$/ } } },
+      run: (parameters, { apps, progress, timeScale }) => apps.rollbackApp({ id: parameters.id, at: parameters.at ?? null, devices: parameters.devices ?? null, why: parameters.why ?? null }, { progress, checkpoint: parameters.checkpoint ?? true, timeScale }),
     }),
     defineOperation({
       id: "app.backup", title: "Back up application data", risk: "medium", timeoutMs: minutes(70),
@@ -490,6 +491,19 @@ export function appOperations() {
       run: (parameters, { apps, progress, timeScale }) => apps.update({ id: parameters.id, devices: parameters.devices ?? null }, { progress, checkpoint: parameters.checkpoint ?? true, timeScale }),
     }),
     defineOperation({
+      // M59: a person's choice about versions, so one click: nothing about the running app changes.
+      id: "app.update.hold", title: "Hold an app at its version", risk: "low", timeoutMs: minutes(1),
+      description: "Held, the app keeps the version it runs: Update, Update all and the nightly updates leave it alone until the hold is released. Released, it is offered the catalog's version again. The app itself is not touched.",
+      parameters: { fields: { id: idField, hold: { type: "boolean" } } },
+      run: (parameters, { apps }) => apps.setUpdatePolicy({ id: parameters.id, hold: parameters.hold }),
+    }),
+    defineOperation({
+      id: "app.update.skip", title: "Skip an app's new version", risk: "low", timeoutMs: minutes(1),
+      description: "Skipped, the catalog's current version of the app is not offered, and Update all and the nightly updates pass it by; the version after it is offered as usual. A version that failed to start, or that you went back from, is skipped already. Not skipped, it is offered again. The app itself is not touched.",
+      parameters: { fields: { id: idField, skip: { type: "boolean" } } },
+      run: (parameters, { apps }) => apps.setUpdatePolicy({ id: parameters.id, skip: parameters.skip }),
+    }),
+    defineOperation({
       // M36: every app with an update ready, in one approval, one job and one log.
       // Twenty apps at app.update's worst case would outlast any budget, so this has the longest one,
       // and the run starts no app it could not finish in what is left (see below).
@@ -518,6 +532,11 @@ export function appOperations() {
         const { applications } = await context.apps.inspect({});
         const skip = new Set(parameters.exclude ?? []);
         const due = applications.filter((app) => app.installed && app.updateAvailable && !skip.has(app.id)).map((app) => app.id);
+        // Said, so a log that updated nothing still shows why an app with a newer version stayed (M59).
+        const held = applications.filter((app) => app.installed && app.newerInCatalog && app.updateHold).map((app) => app.id);
+        const passed = applications.filter((app) => app.installed && app.newerInCatalog && !app.updateHold && app.skippedVersion).map((app) => `${app.id} ${app.skippedVersion.version ?? ""}`.trim());
+        if (held.length) context.progress?.(`Held at their versions: ${held.join(", ")}`, "stdout");
+        if (passed.length) context.progress?.(`Versions skipped: ${passed.join(", ")}`, "stdout");
         // Twenty a run, as Update several takes: the rest are named, not dropped, and the next run finds them still due.
         const ids = due.slice(0, 20); const left = due.slice(20);
         if (!ids.length) {

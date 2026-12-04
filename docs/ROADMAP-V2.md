@@ -4048,10 +4048,26 @@ feature sweeps, in the order they earn their place. Sizes are a person-week unle
   names, never the names); `changes.since` and `apps.disk` came with M69. The Evaluation tab has
   "Its work" beside the questions: the last 30 days of runs by outcome, how many stopped at a limit or
   gave the tools' lines, plans by what people did with them, and people's verdicts.
-- **M59: Updates you can trust** (2 weeks). Hold an app at its version, and "skip this version"
-  after a failed update (today Update all pulls the same failing image every night); release notes
-  in the update preview; `health.kind: http`; a soak after an update with automatic rollback; a
-  reboot night.
+- ✅ **M59 Updates you can trust** (done 2026-12-03). An app can be held at its version
+  (`app.update.hold`, low): Update refuses it, and Update all, the nightly updates and the "update
+  ready" marks pass it by until the hold is released on its sheet. A version is skipped by itself
+  when it started and then failed its health check (not when the pull or the ports failed first),
+  when a rollback leaves the catalog's version, or by hand (`app.update.skip`); a skipped version is
+  not offered again, the one after it is, and a good update clears it. A successful update that
+  moved starts a day's watch (`server/update-trials.mjs`, from the app's own record so a partly
+  failed Update all is watched too): restarting, three restarts, exited without being stopped on
+  purpose, or unhealthy, seen twice four minutes apart while no job runs, rolls it back once as the
+  first owner (`app.rollback` with a `why`), which also skips that version, and a notice says so.
+  `health.kind: http` with a TCP `port` and a `path` waits for any answer under 500 from the app's
+  own address after the container is steady; the probe is a root task (`app.health.http`), since the
+  helper has no network, and only takes an IP literal over plain HTTP. Six built-in apps use it. A
+  manifest's `image.releaseNotes` (https, `{version}` filled in; 17 apps have one) is linked in the
+  update preview, and a GitHub release page's notes are read by the web process (6 hours kept, 60
+  lines and 6000 characters at most) and shown as plain text. The reboot night is
+  `system.reboot.when-needed` (medium, owner only, schedulable): it restarts only when
+  `/run/reboot-required` is there, names the packages that asked, and ten minutes after the server
+  is back one notice says which of the apps that were running came back. Updates sets it up at
+  04:00 with one button; Schedules offers it to the owner.
 - **M60: Know what changed** (2 weeks). A change log page over the audit trail (`GET /audit` has no
   reader); Today's "since you last looked" (mockup one); find in the logs (mockup two); explain a
   failed job; snooze an alert and a switch per condition; "why is it slow right now"; drift findings

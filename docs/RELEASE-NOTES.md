@@ -4,6 +4,15 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+Updates:
+
+- Hold an app at its version from its sheet: Update all and the nightly updates leave it alone until the hold is released.
+- A version that started and then failed its health check is skipped, so Update all stops pulling it every night. A version can also be skipped by hand, and offered again.
+- For a day after an update, an app that keeps restarting or stops is put back on its earlier version by itself, once, with a notice saying so.
+- The update preview links the new version's release notes, and shows them when they are a GitHub release.
+- Apps can be checked over HTTP after a start or an update (`health.kind: http`); Homepage, IT-Tools, FreshRSS, Navidrome, ntfy and Audiobookshelf use it.
+- "Restart the server if an update needs it" can run every night; afterwards a notice says which apps came back. The Updates page sets it up at 04:00.
+
 Agents:
 
 - The morning digest is two sentences from the agent and a line for each thing it checked. A morning it did not finish shows the last one it wrote, and says why.

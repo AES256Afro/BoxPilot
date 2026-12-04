@@ -87,6 +87,44 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
   const { start, dialog } = useOperation(csrfToken, () => { void refresh(); });
   const may = (operationId: KnownOperation) => mayStart(role, operationId);
 
+  // The reboot night (M59): a schedule that restarts the server only when an update asked for it.
+  // undefined: not read (or not the owner's to set); null: there is none.
+  const ownsRebootNight = mayStart(role, "system.reboot.when-needed");
+  const [rebootNight, setRebootNight] = useState<{ cadence: string; enabled: boolean } | null | undefined>(undefined);
+  const [rebootNightError, setRebootNightError] = useState<string | null>(null);
+  const [settingRebootNight, setSettingRebootNight] = useState(false);
+  const readRebootNight = useCallback(async () => {
+    try {
+      const response = await fetch("/api/v1/schedules");
+      const body = (await response.json().catch(() => ({}))) as { schedules?: Array<{ operationId?: string; cadence?: string; enabled?: boolean }> };
+      if (!response.ok) throw new Error("Could not read the schedules");
+      const found = (body.schedules ?? []).find((schedule) => schedule.operationId === "system.reboot.when-needed");
+      setRebootNight(found ? { cadence: found.cadence ?? "on a schedule", enabled: found.enabled !== false } : null);
+    } catch {
+      setRebootNight(undefined);
+    }
+  }, []);
+  useEffect(() => { if (ownsRebootNight) void readRebootNight(); }, [ownsRebootNight, readRebootNight]);
+  const setUpRebootNight = async () => {
+    if (settingRebootNight) return;
+    setSettingRebootNight(true);
+    setRebootNightError(null);
+    try {
+      const response = await fetch("/api/v1/schedules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-BoxPilot-CSRF": csrfToken },
+        body: JSON.stringify({ operationId: "system.reboot.when-needed", parameters: {}, frequency: "daily", minute: 0, hour: 4, weekday: null }),
+      });
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? "Could not set up the restart");
+      await readRebootNight();
+    } catch (requestError) {
+      setRebootNightError(requestError instanceof Error ? requestError.message : "Could not set up the restart");
+    } finally {
+      setSettingRebootNight(false);
+    }
+  };
+
   const packages = useMemo(() => report?.upgradable ?? [], [report]);
   const selectedList = useMemo(() => [...selected].sort(), [selected]);
   const toggle = (name: string) => setSelected((current) => { const next = new Set(current); if (next.has(name)) next.delete(name); else next.add(name); return next; });
@@ -185,6 +223,10 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
           status={!report ? "unknown" : report.rebootRequired ? "warning" : "good"}
         >
           {report?.rebootRequired && may("system.reboot") && <Button risk={riskOf("system.reboot")} onClick={reboot}>Restart now</Button>}
+          {ownsRebootNight && rebootNight !== undefined && (rebootNight
+            ? <p className="updates-restart-note">Restarts by itself {rebootNight.cadence} when an update needs it{rebootNight.enabled ? "" : " (the schedule is paused)"}; change it under Automations, Schedules.</p>
+            : <Button variant="ghost" busy={settingRebootNight} onClick={() => void setUpRebootNight()}>Restart at 04:00 when needed</Button>)}
+          {rebootNightError && <p className="updates-restart-note updates-restart-note--error" role="alert">{rebootNightError}</p>}
         </MetricTile>
         <MetricTile
           label="Automatic updates"
