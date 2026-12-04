@@ -1,9 +1,10 @@
 /**
  * What an agent can reach (M37): the tool registry. Every tool only reads, except that an agent may
  * keep notes of its own, propose a plan (a card of registered operations a person approves at each
- * step's own tier), tell the owner something important, and hand a subtask to another agent. None
- * of them stages, approves or runs an operation, and none talks to the root helper except through a
- * read-only registered operation.
+ * step's own tier), tell the owner something important, and hand a subtask to another agent.
+ * operations.run and operations.plan carry out only operations the owner gave that agent leave for
+ * (M45.5): at once with leave to run, after a person approves with leave to ask. Nothing else talks
+ * to the root helper except through a read-only registered operation.
  *
  * Each tool declares:
  * - `category`: what kind of thing it reaches - BoxPilot's own reads, BoxPilot's records, an app,
@@ -34,7 +35,7 @@ export const toolCategories = Object.freeze({
   memory: "Memory",
   deterministic: "Exact work",
   web: "Web (opt-in)",
-  action: "Actions (proposed only)",
+  action: "Actions",
   orchestration: "Orchestration",
 });
 
@@ -51,7 +52,7 @@ export const toolCatalog = Object.freeze([
     description: "Every installed BoxPilot app with whether its container is running or stopped, its health, restarts and web ports, and the other Docker containers on the server. For where one thing runs, where.runs says it directly.",
     use: "which apps are installed, stopped, unhealthy or restarting",
     askedFor: [/\b(apps?|applications?|containers?)\b[^.?!]{0,40}\b(stopped|running|down|unhealthy|installed|restart\w*|crash\w*|failing)\b/i, /\b(stopped|unhealthy|restarting|down)\b[^.?!]{0,30}\b(apps?|applications?|containers?)\b/i, /\bwhat('s| is) installed\b/i],
-    params: {},
+    params: { about: { type: "boolean", description: "true adds what each app is for." } },
   },
   {
     id: "services.status", title: "Service status", category: "boxpilot", role: "viewer", cost: "moderate",
@@ -75,10 +76,28 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "storage.health", title: "Drives, filesystems and SMART", category: "boxpilot", role: "viewer", cost: "cheap",
-    description: "Every drive connected, each with its device (like /dev/nvme0n1 or /dev/sda), how it is attached (NVMe, SATA, USB), its size, its model and whether it is the system disk; every mounted filesystem with its mountpoint, the drive under it, its type, size, used and free space; and each drive's SMART health.",
+    description: "Every drive connected, each with its device (like /dev/nvme0n1 or /dev/sda), how it is attached (NVMe, SATA, USB), its size, its model and whether it is the system disk; every mounted filesystem with its mountpoint, the drive under it, its type, size, used and free space; and each drive's SMART health. A drive spun down to save power shows its last reading: BoxPilot does not wake it to read it.",
     use: "which drives are connected, how full a disk or / is, drive health",
     askedFor: [/\b(drives?|disks?|ssds?|nvme|hdds?|hard drives?|storage|filesystems?|mount(ed|s|points?)?|partitions?|space|capacity|smart)\b/i, /\bhow full\b/i],
     params: {},
+  },
+  {
+    id: "storage.forecast", title: "Disk forecast", category: "boxpilot", role: "viewer", cost: "cheap",
+    description: "When each filesystem will be full at the recent rate, from BoxPilot's daily free-space readings, and for an operator or the owner the apps whose data grew most this week.",
+    use: "when a disk will be full, how fast it fills, which app is filling it",
+    askedFor: [/\b(when|how (soon|long|fast))\b[^.?!]{0,40}\b(full|fill\w*|run out)\b/i, /\b(filling|growing)\b[^.?!]{0,30}\b(disk|drive|space|storage)\b/i],
+    params: {},
+  },
+  {
+    // Audit 2026-12-03 A1.2: the runbook for the Writer, whose pages everyone reads. A viewer's copy
+    // built field by field (server/runbook-viewer.mjs): no path, address or backup destination.
+    id: "runbook.section", title: "Runbook section", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "One section of this server's runbook in plain words: server, apps (reach, ports, backups), storage, network, backups, automation, or restore (the steps to bring the server and each app back). Leaves out paths, addresses and where the copies are.",
+    use: "how to restore the server or an app, the runbook",
+    askedFor: [/\b(runbook|restore|recover|disaster|bring (it|.{0,20}) back)\b/i],
+    params: {
+      section: { type: "string", enum: ["server", "apps", "storage", "network", "backups", "automation", "restore"], required: true, description: "Which section." },
+    },
   },
   {
     id: "alerts.active", title: "Health alerts", category: "boxpilot", role: "viewer", cost: "cheap",
@@ -89,14 +108,15 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "backups.status", title: "Backups", category: "boxpilot", role: "viewer", cost: "cheap",
-    description: "The most recent app backups, their restore checks, the copies off this server and in the cloud, and restore rehearsals.",
+    // M110: what it does not list was a rule in the Environment Scout's prompt; every agent with the tool reads it here.
+    description: "BoxPilot's own database backups, the most recent app backups and their restore checks, the copies off this server and in the cloud, and which apps' backups were test-restored. Not every app: backups.coverage lists each app's backups.",
     use: "when apps were backed up and whether the backups restore",
     askedFor: [/\b(backups?|backed up|restores?|snapshots?)\b/i],
     params: {},
   },
   {
     id: "where.runs", title: "Where does it run?", category: "boxpilot", role: "viewer", cost: "moderate",
-    description: "Where something runs - Pi-hole, a database, any app or service: as a BoxPilot app, as another Docker container, or natively on the host as a systemd service - and whether it is running. Give it the name to look for.",
+    description: "Where something runs (Pi-hole, a database, any app or service): as a BoxPilot app, as another Docker container, or natively on the host as a systemd service, and whether it is running. Give it the name to look for.",
     use: "where does X run; is X a container, a BoxPilot app or on the host; is X installed",
     askedFor: [/\bwhere\b[^.?!]{0,50}\b(run|runs|running|installed|hosted|lives?|live|deployed)\b/i, /\b(container|docker|app)\b[^.?!]{0,30}\bor\b[^.?!]{0,30}\b(host|native\w*|systemd)\b/i, /\b(host|native\w*|systemd)\b[^.?!]{0,30}\bor\b[^.?!]{0,30}\b(container|docker)\b/i, /\bnatively\b/i],
     params: { name: { type: "string", maxLength: 64, pattern: /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/, required: true, description: "What to look for, such as pihole or postgres." } },
@@ -149,7 +169,7 @@ export const toolCatalog = Object.freeze([
   // Performance, Backups and Storage pages make.
   {
     id: "apps.usage", title: "Resource use", category: "boxpilot", role: "viewer", cost: "moderate",
-    description: "How hard the machine is working now - processor, load, memory, swap - and each running app's share of a processor core and its memory, busiest first. server.facts has the whole machine only.",
+    description: "How hard the machine is working now (processor, load, memory, swap) and each running app's share of a processor core and its memory, busiest first. server.facts has the whole machine only.",
     use: "which apps use the most processor or memory, why the server is slow, swap in use",
     askedFor: [/\b(resource (use|usage)|(using|uses|eating|eats|taking|takes) the most|most (cpu|memory|ram|processor)|working the (processor|cpu|machine)|hardest|hog\w*|slow(ness|ly)?|sluggish|load average|swap(ping)?|busiest|heaviest)\b/i],
     params: {},
@@ -163,7 +183,7 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "space.reclaimable", title: "Reclaimable space", category: "boxpilot", role: "operator", cost: "moderate",
-    description: "What takes up room that nothing needs - previous BoxPilot releases, images no app uses, old backup archives, unfinished restores, Docker's leftovers - and what the Storage page's clean-up would free, with Docker's own disk use (images, containers, volumes, build cache) and what it could reclaim. Reads only: the clean-up is a card.",
+    description: "What takes up room that nothing needs (previous BoxPilot releases, images no app uses, old backup archives, unfinished restores, Docker's leftovers) and what the Storage page's clean-up would free, with Docker's own disk use (images, containers, volumes, build cache) and what it could reclaim. Reads only: the clean-up is a card.",
     use: "what could be cleaned up or freed, what takes the space, Docker's disk use",
     askedFor: [/\b(reclaim\w*|free up|freed|clean(ed|ing)?[- ]?up|cleanup|prune|dangling|unused images?|taking up (the )?(space|room)|takes up (the )?(space|room)|docker('s)? disk|build cache)\b/i, /\bdocker\b[^.?!]{0,20}\b(disk|using|space)\b|\bdisk\b[^.?!]{0,12}\bdocker\b/i],
     params: {},
@@ -230,7 +250,7 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "memory.search", title: "Search memory", category: "memory", role: "viewer", cost: "cheap", always: true,
-    description: "What this agent remembers, searched by meaning and by words together: facts it learned, facts other agents share, what past runs found, and knowledge the owner pinned. Each result says where it came from and how fresh it is.",
+    description: "What this agent remembers, searched by meaning and by words together: notes it keeps, notes other agents share, what past runs found, and knowledge the owner pinned. Each result says where it came from and how fresh it is.",
     brief: "What you and the other agents remember: facts, past runs and the owner's pinned knowledge, each with its source and age.",
     params: {
       query: { type: "string", maxLength: 300, required: true, description: "What to recall." },
@@ -388,31 +408,38 @@ export function toolIdOf(name) {
 }
 export const toolById = (name) => { const id = toolIdOf(name); return id ? toolCatalog.find((tool) => tool.id === id) : null; };
 
+/** Whether a step or rule names a tool by its id, as "apps.list" and not "apps.list's" part of another id. */
+export const namesTool = (text, id) => new RegExp(`(?<![\\w.-])${id.replace(/\./g, "\\.")}(?![\\w-]|\\.[a-z0-9])`).test(String(text ?? ""));
+
+/** The tools some line of `texts` names, as ids in the catalog's order. */
+export const toolsNamedIn = (texts = []) => toolCatalog.filter((tool) => texts.some((text) => namesTool(text, tool.id))).map((tool) => tool.id);
+
 /** The most tools a call that acts carries: every schema is read on every call, on a CPU. */
 export const actToolLimit = 10;
-/** Tools a run acts with when it has no plan to go by: cheap reads first, then the rest. */
+/** The cheap reads a run's fixed set of tools fills with after its steps' tools, then the rest. */
 const defaultActOrder = ["server.facts", "alerts.active", "storage.health", "services.status", "apps.list", "where.runs", "backups.status", "jobs.recent", "docs.search", "pihole.stats"];
-const defaultActCount = 6;
 
 /**
- * The tools a run's calls that act carry, as ids, in the catalog's order so the prompt's prefix is
- * the same byte for byte from one call (and one run) to the next: the always-on ones this run was
- * offered, then the ones its plan named. Without a plan (none was asked for, or it did not parse),
- * the cheap reads come first. At most `limit`, the always-on ones and the plan's first steps kept.
+ * The tools a run's calls that act carry, as ids, in the catalog's order so the prompt's head is the
+ * same bytes from one call (and one run) to the next. Fixed per agent and run kind, not per plan
+ * (M66.2): the tools come first in the prompt, so on the owner's server a question whose plan named
+ * other tools than the last one's read the tools and the rules again, 2,300 tokens and 36 s. The
+ * set is the always-on tools this run was offered, then the tools its steps name, then, unless
+ * `fill` is false (a run its steps planned), the cheap reads and the rest of what it was offered, up
+ * to `limit`. A tool the plan or the request's words want that the set lacks takes the place of its
+ * last ones that nothing wants: the steps' tools stay longest.
  */
-export function actToolIds(offered, { planned = null, hinted = [], kind = null, limit = actToolLimit } = {}) {
+export function actToolIds(offered, { planned = null, hinted = [], named = [], kind = null, fill = true, limit = actToolLimit } = {}) {
   const offeredIds = new Set((offered ?? []).map((entry) => toolIdOf(typeof entry === "string" ? entry : entry?.id ?? entry?.fn)).filter(Boolean));
   const always = toolCatalog.filter((tool) => offeredIds.has(tool.id) && (tool.always || (kind && tool.alwaysFor?.includes(kind)))).map((tool) => tool.id);
-  const fromPlan = Array.isArray(planned);
-  // The tools the request's words point at come first (M40), then the plan's, or the cheap reads.
-  const wanted = [...hinted.map(toolIdOf), ...(fromPlan ? planned.map(toolIdOf) : [...defaultActOrder, ...toolIds])];
   const room = Math.max(0, limit - always.length);
-  const chosen = [];
-  for (const id of wanted) {
-    if (chosen.length >= (fromPlan ? room : Math.min(room, defaultActCount + hinted.length))) break;
-    if (!id || !offeredIds.has(id) || always.includes(id) || chosen.includes(id)) continue;
-    chosen.push(id);
-  }
+  const usable = (ids) => [...new Set(ids.map(toolIdOf))].filter((id) => id && offeredIds.has(id) && !always.includes(id));
+  const fixed = usable([...named, ...(fill ? [...defaultActOrder, ...toolIds] : [])]);
+  // The tools the request's words point at first (M40), then the plan's in its order.
+  const wanted = usable([...hinted, ...(Array.isArray(planned) ? planned : [])]);
+  // What is wanted first, then the fixed set in its order: room is made from the cheap reads
+  // before the steps' tools.
+  const chosen = [...new Set([...wanted, ...fixed])].slice(0, room);
   // The catalog's order within each group: the same set is always the same bytes.
   const inOrder = (ids) => toolCatalog.filter((tool) => ids.includes(tool.id)).map((tool) => tool.id);
   return [...inOrder(always), ...inOrder(chosen)];
@@ -443,6 +470,7 @@ export function toModelTool(tool) {
     const property = { description: spec.description ?? name };
     if (spec.type === "integer") Object.assign(property, { type: "integer", ...(spec.min !== undefined ? { minimum: spec.min } : {}), ...(spec.max !== undefined ? { maximum: spec.max } : {}) });
     else if (spec.type === "object") Object.assign(property, { type: "object" });
+    else if (spec.type === "boolean") Object.assign(property, { type: "boolean" });
     else if (spec.type === "array") Object.assign(property, { type: "array", maxItems: spec.maxItems, items: spec.items === "step" ? { type: "object", properties: { operationId: { type: "string" }, parameters: { type: "object" }, why: { type: "string" } }, required: ["operationId"] } : spec.items === "planStep" ? { type: "object", properties: { operationId: { type: "string" }, parameters: { type: "object" }, why: { type: "string" }, check: { type: "string" } } } : {} });
     else Object.assign(property, { type: "string", ...(spec.enum ? { enum: spec.enum } : {}), ...(spec.maxLength ? { maxLength: spec.maxLength } : {}) });
     properties[name] = property;
@@ -481,6 +509,11 @@ export function readToolInput(tool, raw) {
       if (!Number.isInteger(number)) return { problem: `"${name}" must be a whole number` };
       if ((spec.min !== undefined && number < spec.min) || (spec.max !== undefined && number > spec.max)) return { problem: `"${name}" must be ${spec.min} to ${spec.max}` };
       value[name] = number;
+    } else if (spec.type === "boolean") {
+      // A small model writes the word as often as the value.
+      const flag = typeof given === "string" ? { true: true, false: false }[given.trim().toLowerCase()] : given;
+      if (typeof flag !== "boolean") return { problem: `"${name}" must be true or false` };
+      value[name] = flag;
     } else if (spec.type === "object") {
       if (typeof given !== "object" || Array.isArray(given)) return { problem: `"${name}" must be a set of named values` };
       value[name] = given;

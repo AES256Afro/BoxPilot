@@ -119,7 +119,7 @@ describe("exporting the conversations", () => {
     h.enable();
     const keeper = h.service.createAgent(h.caller("owner"), { template: "server-keeper" });
     expect(h.service.examplesOf(h.caller("owner"), keeper.id).counts.acting).toBe(0);
-    h.service.startRun(h.caller("owner"), keeper.id, { kind: "ask", question: "Which BoxPilot apps are stopped?" });
+    h.service.startRun(h.caller("owner"), keeper.id, { kind: "ask", question: "Is every container up, or has one exited?" });
     const run = await h.runNext();
     expect(run.state).toBe("completed");
     h.service.giveFeedback(h.caller("owner"), run.id, { verdict: "up" });
@@ -140,7 +140,7 @@ describe("exporting the conversations", () => {
     // M46.8: the run kept the task as it was shown it, and the record carries that prompt.
     const prompt = h.service.getRun(h.caller("owner"), run.id).steps.find((step) => step.kind === "prompt");
     expect(prompt).toMatchObject({ name: "task", state: "done", flags: { notes: 0, findings: 0, handoffs: 0, thread: false } });
-    expect(prompt.output).toMatch(/<question>\nWhich BoxPilot apps are stopped\?\n<\/question>/);
+    expect(prompt.output).toMatch(/<question>\nIs every container up, or has one exited\?\n<\/question>/);
     expect(record.meta.context).toMatch(/^kept: /);
     expect(record.messages[1].content.startsWith(prompt.output)).toBe(true);
     expect(() => h.service.exportExamples(h.caller("operator"), keeper.id, { acting: true })).toThrow(/owner/);

@@ -21,6 +21,7 @@ import { createStandIns, wrapToolOutput } from "../../packages/harness/src/index
 import { planMessage } from "./intent.mjs";
 import { systemMessage, taskMessage } from "./prompt.mjs";
 import { toolById } from "./tool-catalog.mjs";
+import { heldOutShare, isEvaluationRequest, splitOf } from "./training-split.mjs";
 
 /** The step kinds that are a tool's answer to a call, as the service counts them (outputsSoFar). */
 export const outputKinds = Object.freeze(["tool", "memory", "proposal", "note", "notify", "handoff", "action"]);
@@ -96,14 +97,18 @@ export function actingConversation({ spec, run, steps, understanding = null }) {
 /**
  * Training records for one agent's approved runs. Each entry is { run, steps, spec?, understanding?,
  * signal? }: the spec is the version the run ran as (the agent's when not given). `names` are the
- * house's names for the stand-ins.
+ * house's names for the stand-ins. `evaluation` and `split` as for trainingRecords (M70).
  */
-export function actingRecords({ agent, runs, names = {} }) {
+export function actingRecords({ agent, runs, names = {}, evaluation = [], split = null, share = heldOutShare }) {
   const standIns = createStandIns(names);
   const hide = (text) => standIns.hide(String(text ?? ""));
   const records = [];
   for (const entry of runs) {
     const spec = entry.spec ?? agent.spec ?? {};
+    // M70: an evaluation run, or one asked an evaluation question, is never trained on.
+    if (entry.run.kind === "eval" || entry.signal === "eval-passed" || isEvaluationRequest(entry.run.question, evaluation)) continue;
+    const side = splitOf(entry.run.question ?? entry.run.id, share);
+    if (split && side !== split) continue;
     if (actingSkipReason(entry.run, spec, entry.steps ?? [])) continue;
     const built = actingConversation({ spec, run: entry.run, steps: entry.steps ?? [], understanding: entry.understanding ?? null });
     if (!built) continue;
@@ -114,7 +119,7 @@ export function actingRecords({ agent, runs, names = {} }) {
         ...(message.tool_calls ? { tool_calls: message.tool_calls.map((call) => ({ ...call, function: { ...call.function, arguments: hide(call.function.arguments) } })) } : {}),
       })),
       meta: {
-        agent: hide(spec.name ?? agent.name), runId: entry.run.id, kind: entry.run.kind, signal: entry.signal ?? null, toolOutputs: built.toolOutputs,
+        agent: hide(spec.name ?? agent.name), runId: entry.run.id, kind: entry.run.kind, signal: entry.signal ?? null, split: side, toolOutputs: built.toolOutputs,
         route: entry.run.usage?.route ? "claude" : "local", model: entry.run.usage?.model ?? entry.run.flags?.model ?? null, checked: entry.run.flags?.check ?? null,
         context: built.kept ? "kept: the task as the run was shown it, with its notes, memories and findings; the specialists named to it are not" : "omitted: the notes, memories, findings and specialists the run was shown are not kept with it",
       },

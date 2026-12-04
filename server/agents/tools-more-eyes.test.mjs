@@ -111,7 +111,8 @@ describe("the templates and the evaluation", () => {
     expect(templateById("update-planner").spec.tools).toMatchObject({ "updates.status": "auto" });
     expect(templateById("it-support").spec.tools).toMatchObject({ "apps.usage": "auto" });
     expect(templateById("backup-auditor").spec.prompt.steps[0]).toMatch(/backups\.coverage/);
-    expect(templateById("storage-watch").spec.prompt.steps).toHaveLength(4);
+    // Three since storage.forecast replaced working the rate out (audit 2026-12-03 A1.1): it reads the forecast, and the clean-up when filling.
+    expect(templateById("storage-watch").spec.prompt.steps).toEqual([expect.stringMatching(/storage\.health/), expect.stringMatching(/storage\.forecast/), expect.stringMatching(/space\.reclaimable/)]);
     expect(templateById("update-planner").spec.prompt.steps[0]).toMatch(/updates\.status/);
     expect(seedExamples("backup-auditor", templateById("backup-auditor").spec).map((seed) => seed.id)).toEqual(expect.arrayContaining(["never", "unscheduled"]));
     expect(seedExamples("update-planner", templateById("update-planner").spec).map((seed) => seed.id)).toEqual(expect.arrayContaining(["packages", "reboot"]));

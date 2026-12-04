@@ -78,4 +78,13 @@ describe("the Agents stylesheet", () => {
     for (const selector of fine.keys()) expect(selector, selector).not.toContain("::after");
     expect(split(css).rest).not.toMatch(/44px|padding-block: 15px/);
   });
+
+  // M111: a bleed on the table as well as on its wrap moved the table 12px left inside a wrap that
+  // clips, and cut off the first letters of every tool's name.
+  it("bleeds a table's wrap to the panel's edge, never the table inside it", () => {
+    for (const [selector, body] of rules(css)) {
+      if (/margin(-inline|-left)?\s*:\s*-/.test(body)) expect(selector, selector).not.toMatch(/\.ui-table(?![-\w])/);
+    }
+    expect(rules(css).get(".agents-form__section--flush .ui-table-wrap")).toContain("margin-inline: -12px");
+  });
 });

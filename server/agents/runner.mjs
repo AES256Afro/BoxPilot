@@ -236,7 +236,7 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
     }, limits.heartbeatMs ?? 10_000);
     heartbeat.unref?.();
 
-    const used = { modelMs: 0, loadMs: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, readTokens: 0, modelCalls: 0 };
+    const used = { modelMs: 0, loadMs: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, readTokens: 0, modelCalls: 0, rounds: 0, contextPeak: 0 };
     // A supervisor's follow-up starts with its specialists' answers as T1, T2 ... (sweep 3): what the
     // check holds a claim citing one to, and what a degraded answer is made of, rather than other reads.
     const outputs = (Array.isArray(claim.handoffs) ? claim.handoffs : []).map((entry) => ({ id: String(entry.id), title: String(entry.title ?? "A specialist's answer"), summary: String(entry.text ?? "") }));
@@ -292,7 +292,12 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
         const cancelId = driver === "unsloth" || driver === "fake" ? `boxpilot-${randomUUID()}` : null;
         return { cancelId, fields: { cache_prompt: true, ...(driver === "llama-server" ? { id_slot: 0 } : {}), ...(cancelId ? { cancel_id: cancelId } : {}) } };
       },
-      called: () => { if (driver !== "claude") runtime.touch(); },
+      called: (_model, sizes) => {
+        if (driver === "claude") return;
+        runtime.touch();
+        // How full the local model's context was (M67.2): the largest prompt and answer of the run.
+        if (sizes) used.contextPeak = Math.max(used.contextPeak, (sizes.promptTokens ?? 0) + (sizes.completionTokens ?? 0));
+      },
       // Claude did not answer and the local model can (M45.4): the same call again, there.
       recover: async (error) => Boolean(await fallBack(error)),
     });
@@ -388,7 +393,10 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
       const hinted = toolsForQuestion(claim.run?.question ?? "", (claim.tools ?? []).map((tool) => tool.id));
       // 1. Intent and plan, as JSON against a schema, before any tool is called: a small conversation of its own.
       // What the router reads of it (M45.4): null when there was no plan to make or the call never answered.
-      let planned = null;
+      // A run its steps planned (M66.2) is read as a plan of the tools they name, for the router's
+      // move to the stronger model when it proposes or carries out a change.
+      /** @type {{ read: boolean, confidence?: number | null, changes?: boolean } | null} */
+      let planned = claim.plannedBySteps ? { read: true, confidence: null, changes: (claim.toolsNamed ?? []).some((id) => changingTools.has(id)) } : null;
       let shown = [];
       let queryVector = null;
       if (session.model && claim.understand) {
@@ -423,10 +431,10 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
       }
 
       // 2. Act, then check, in the harness's loop (M45.8): one conversation that only grows, carrying
-      // the tools the plan named and the always-on ones. A plan that did not fit in the time or the
+      // the agent's fixed set of tools for this kind of run, with any the plan named that it lacks. A plan that did not fit in the time or the
       // budget left leaves nothing for acting either.
       if (session.model && !clarify && !["budget", "timeout"].includes(state.degraded)) {
-        const ids = actToolIds((claim.tools ?? []).map((tool) => tool.id), { planned: understanding?.tools?.length ? understanding.tools : null, hinted, kind: run.kind });
+        const ids = actToolIds((claim.tools ?? []).map((tool) => tool.id), { planned: understanding?.tools?.length ? understanding.tools : null, hinted, named: claim.toolsNamed ?? [], fill: !claim.plannedBySteps, kind: run.kind });
         const byId = new Map((claim.tools ?? []).map(({ id, ...tool }) => [id, tool]));
         const messages = claim.messages.map((message) => ({ ...message }));
         const lastUser = messages.findLastIndex((message) => message.role === "user");
@@ -470,6 +478,7 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
           record, note: system,
         });
         answer = acted.answer;
+        used.rounds = acted.rounds;
         check = acted.check;
         boxes.push(...acted.boxes);
       }
@@ -511,7 +520,7 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
     /** The run's usage for BoxPilot, with this server's speed when a call measured it. */
     function usageOf() {
       const pace = speeds.local.get();
-      return { ...used, ...(check?.claims ? { check: { ...check } } : {}), ...(pace.samples > 0 ? { speed: { promptPerSecond: pace.promptPerSecond, generatePerSecond: pace.generatePerSecond, source: pace.source, samples: pace.samples, threads: localRuntime?.threads ?? null } } : {}) };
+      return { ...used, ...(used.contextPeak > 0 && localRuntime?.contextTokens > 0 ? { contextTokens: localRuntime.contextTokens } : {}), ...(check?.claims ? { check: { ...check } } : {}), ...(pace.samples > 0 ? { speed: { promptPerSecond: pace.promptPerSecond, generatePerSecond: pace.generatePerSecond, source: pace.source, samples: pace.samples, threads: localRuntime?.threads ?? null } } : {}) };
     }
   }
 

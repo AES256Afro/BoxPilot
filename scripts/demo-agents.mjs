@@ -7,14 +7,15 @@
  * Built the first time a world's Agents section is asked for, not when the demo module is imported,
  * so the fixture tests that import it never start anything:
  *
- * - default: Agents on, five agents from the templates, a digest written this morning in quiet
+ * - default: Agents on, six agents from the templates, a digest written this morning in quiet
  *   hours, questions answered (one thumbed up, one down), notes kept and shared, an evaluation
  *   scored, the Environment Scout's survey of where to focus (M43), a request the Server Keeper
  *   handed to two specialists and answered from what they found - one of them from its finding,
- *   without running it again (M44) - and the findings each agent shared, seven cards waiting (three backups
- *   and an update the agents proposed, a newer Qwen, a question the IT helper asked back and a
- *   low-confidence answer for the owner to look at), and a live runner, so the test console
- *   really runs. The catalog offers every template, the five M43 added among them.
+ *   without running it again (M44) - and the findings each agent shared, eight cards waiting (three backups
+ *   and an update the agents proposed, a newer Qwen, a question the IT helper asked back, a
+ *   low-confidence answer for the owner to look at, and a routine that ran out of tool rounds with
+ *   the raise on its card), a Storage Watch made and never set up, and a live runner, so the test
+ *   console really runs. The catalog offers every template, the five M43 added among them.
  * - fresh: Agents never turned on, nothing installed.
  * - trouble: Agents on, Unsloth installed and the model downloaded, but the runner's unit stopped
  *   (inactive and disabled, as on a server where nobody pressed Start the runner), so a question
@@ -181,7 +182,7 @@ async function buildWorld(world, fixtures) {
   }
   const router = createAgentsRouter({
     agents: service, state, cloud,
-    auth: { requireCsrf: (_request, _response, next) => next(), requireRole: () => (_request, _response, next) => next(), checkPassword: async () => ({ ok: true }), rejectThrottled: (response) => response.status(429).end() },
+    auth: { requireCsrf: (_request, _response, next) => next(), requireRole: () => (_request, _response, next) => next(), checkPassword: async () => ({ ok: true }), checkPasswordOrElevation: async () => ({ ok: true }), rejectThrottled: (response) => response.status(429).end() },
   });
   return {
     handle: (request, response, next) => { request.boxpilotSession = { owner: { id: owner.id, role: "owner" } }; router(request, response, next); },
@@ -379,6 +380,17 @@ async function seed({ service, state, store, caller, at, runNext, script, world,
   service.startRun(caller, pihole.id, { kind: "ask", question: "Is it slow?" });
   await runNext();
 
+  // M67.2: the Pi-hole Watcher's routine this morning kept looking until its six tool rounds ran
+  // out, so it answered with what it had; its card offers to raise them to nine.
+  at(new Date(Date.now() - hours(0.85)));
+  script((body) => {
+    if (!from(body, "Pi-hole Watcher")) return null;
+    if (body.tool_choice === "none") return { content: "Pi-hole answers and blocks as it should; the upstream that was slow at 04:10 was not read again before the run's tool rounds ran out [T1]." };
+    return { toolCalls: [call("pihole.stats", { hours: withTools(body) + 1 })] };
+  });
+  store.enqueueRun({ agentId: pihole.id, version: store.getAgent(pihole.id).version, kind: "schedule", trigger: { title: "Its schedule" }, requestedBy: null, readRole: "owner", readAs: caller.id });
+  await runNext();
+
   // What the Server Keeper keeps between runs.
   at(new Date(Date.now() - hours(0.8)));
   script((body) => {
@@ -428,6 +440,8 @@ async function seed({ service, state, store, caller, at, runNext, script, world,
   // The daily look for a newer small Qwen.
   at(new Date());
   await service.checkForNewerModel();
+  // M67.2: made from a template a minute ago and left as it was: its row offers Delete.
+  service.createAgent(caller, { template: "storage-watch" });
   // What the runs left went to Zulip (in trouble, Zulip refused the key), and the note in
   // #agent-files came into Knowledge and was answered in its topic.
   if (world === "default") await service.chat.poll({ force: true });

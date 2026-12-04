@@ -10,6 +10,7 @@ import express from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createAgentsHarness } from "../../test/agents-harness.mjs";
 import { createRunner, createRunnerApi } from "../agents/runner.mjs";
+import { registry } from "../ops/index.mjs";
 import { createAgentRunnerRouter } from "./agent-runner.mjs";
 import { createAgentsRouter } from "./agents.mjs";
 
@@ -22,6 +23,8 @@ const auth = {
   requireCsrf: (_request, _response, next) => next(),
   requireRole: (role) => (request, response, next) => (request.boxpilotSession.owner.role === role ? next() : response.status(403).json({ error: "forbidden" })),
   checkPassword: async (_request, _owner, password) => ({ ok: password === "right", blocked: false }),
+  // A window a password opened on this session, as security.mjs reads it: here, a header says so.
+  checkPasswordOrElevation: async (request, _owner, password) => (password ? { ok: password === "right", blocked: false } : { ok: request.headers["x-test-elevated"] === "yes", blocked: false }),
   rejectThrottled: (response) => response.status(429).json({ error: "throttled" }),
 };
 
@@ -47,8 +50,8 @@ afterAll(async () => {
   await h.close();
 });
 
-const request = async (method, pathname, { role = "owner", body } = {}) => {
-  const response = await fetch(`${base}${pathname}`, { method, headers: { "Content-Type": "application/json", "x-test-role": role }, body: body === undefined ? undefined : JSON.stringify(body) });
+const request = async (method, pathname, { role = "owner", body, headers = {} } = {}) => {
+  const response = await fetch(`${base}${pathname}`, { method, headers: { "Content-Type": "application/json", "x-test-role": role, ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, body: await response.json().catch(() => null) };
 };
 
@@ -116,5 +119,57 @@ describe("the module's switches, over HTTP", () => {
     expect((await request("POST", "/api/v1/agents/module/kill", { role: "operator" })).body).toMatchObject({ module: { paused: true } });
     expect((await request("POST", "/api/v1/agents/module/resume", { role: "operator" })).status).toBe(403);
     expect((await request("POST", "/api/v1/agents/module/resume")).status).toBe(200);
+  });
+});
+
+describe("the window a password opened, on the agents' settings (M111, audit QoL 6.1)", () => {
+  const elevated = { "x-test-elevated": "yes" };
+  it("stands in for the password, a password sent still decides, and turning Agents off needs neither", async () => {
+    expect(await request("PUT", "/api/v1/settings/agents", { body: { notify: false } })).toMatchObject({ status: 401, body: { code: "reauthentication_required" } });
+    expect(await request("PUT", "/api/v1/settings/agents", { body: { notify: false }, headers: elevated })).toMatchObject({ status: 200, body: { module: { notify: false } } });
+    expect((await request("PUT", "/api/v1/settings/agents", { body: { notify: true, password: "wrong" }, headers: elevated })).status).toBe(401);
+    expect((await request("PUT", "/api/v1/settings/agents", { body: { notify: true, password: "right" } })).status).toBe(200);
+    // Who in Zulip asks as whom: the same rule. Past the check it is the service's to answer.
+    expect((await request("PUT", "/api/v1/agents/zulip/people", { body: { people: [] } })).status).toBe(401);
+    expect((await request("PUT", "/api/v1/agents/zulip/people", { body: { people: [] }, headers: elevated })).status).not.toBe(401);
+
+    // Off, and nothing else: no password, no window. Off with anything else is a change like any other.
+    expect((await request("PUT", "/api/v1/settings/agents", { body: { enabled: false, quietHours: { start: "00:00", end: "06:00" } } })).status).toBe(401);
+    expect(await request("PUT", "/api/v1/settings/agents", { body: { enabled: false } })).toMatchObject({ status: 200, body: { module: { enabled: false } } });
+    expect((await request("PUT", "/api/v1/settings/agents", { role: "operator", body: { enabled: false } })).status).toBe(403);
+    // On again is not the safe direction.
+    expect((await request("PUT", "/api/v1/settings/agents", { body: { enabled: true } })).status).toBe(401);
+  });
+});
+
+describe("the operations the Builder offers by name (M111, audit QoL 2.1)", () => {
+  it("are what a plan may propose: every registered operation that changes something and is not BoxPilot's own plumbing", async () => {
+    const { status, body } = await request("GET", "/api/v1/agents/catalog", { role: "viewer" });
+    expect(status).toBe(200);
+    const offered = new Map(body.operations.map((operation) => [operation.id, operation]));
+    const all = registry.list();
+    const wanted = all.filter((operation) => !operation.internal && !operation.readOnly);
+    expect(wanted.length).toBeGreaterThan(10);
+    expect([...offered.keys()].sort()).toEqual(wanted.map((operation) => operation.id).sort());
+    for (const operation of wanted) expect(offered.get(operation.id)).toEqual({ id: operation.id, title: operation.title, risk: operation.risk });
+    // A read and an internal step are both registered, and neither is offered.
+    expect(all.some((operation) => operation.readOnly && !offered.has(operation.id))).toBe(true);
+    expect(all.some((operation) => operation.internal && !offered.has(operation.id))).toBe(true);
+    // The apps are read from the app catalog when the Builder opens, not kept with this one.
+    expect(body).not.toHaveProperty("apps");
+  });
+});
+
+describe("the raise on a limit card, over HTTP (M67.2)", () => {
+  it("raises the limit for whoever may edit the agent, and refuses a viewer", async () => {
+    h.enable();
+    const scout = h.service.createAgent(h.caller("owner"), { template: "environment-scout" });
+    const card = h.store.createProposal({ agentId: scout.id, kind: "escalation", title: "Environment Scout needs you to look", reason: "It reached its limit.", flags: { raise: { field: "stepsPerRun", from: scout.spec.budget.stepsPerRun, to: 20 } }, forRole: "owner", expiresAt: new Date(h.now().getTime() + 86_400_000).toISOString() });
+    expect((await request("POST", `/api/v1/agents/proposals/${card.id}/raise`, { role: "viewer" })).status).toBe(404);
+    const { status, body } = await request("POST", `/api/v1/agents/proposals/${card.id}/raise`);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ raised: true, field: "stepsPerRun", to: 20, card: { state: "dismissed" } });
+    expect(h.store.getAgent(scout.id).spec.budget.stepsPerRun).toBe(20);
+    expect((await request("POST", `/api/v1/agents/proposals/${card.id}/raise`)).status).toBe(409);
   });
 });

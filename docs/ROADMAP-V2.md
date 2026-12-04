@@ -4103,10 +4103,22 @@ no faster than four on it (137 against 136 tokens a second read, 21.5 against 21
   twice and one its tools contradict (saved agents reworded once), `apps.list` is a quarter
   shorter, and a test holds every template's fixed prompt under two fifths of the smallest context.
   The independent review of this found ten faults, all fixed before it shipped.
-- **M66.2, left** (3 days). No planner call where the steps already name the tools; the tools fixed
-  per agent and run kind rather than per plan, and `notify.owner` and `plan.propose` not sent to a
-  run that cannot use them; notes above the findings in the task. Each wants a measurement on a real
-  server first (`timings.cache_n` on two questions in a row).
+- ✅ **M66.2 A prompt the server can reuse** (done 2026-12-03). Measured first on the owner's
+  server (Qwen 3.5 4B, llama-server with four context checkpoints and 1 GiB of prompt cache): an
+  evaluation question whose tools and rules matched the one before reused 2,329 of its 5,370 tokens
+  and took 53 s instead of 90 s, also with a planning call between the two; with other tools it
+  reused none. So an agent's tools are now fixed for each kind of run: the ones its steps name, then
+  the cheap reads in a set order, with any tool the plan picks put in ahead of the cheap reads it
+  pushes out. A cold question carries two to six more tool schemas than before (10 to 15 s). A
+  scheduled, event or webhook run whose steps name the tools it reads makes no planning call (20 to
+  36 s each; 208 of the month's 1,347 runs were scheduled), and the trace says so; the router still
+  moves it to Claude when those steps name a change. An evaluation is not sent `plan.propose` or
+  `notify.owner`, a viewer's question is not sent `plan.propose`, a run inside the notice cooldown
+  is not sent `notify.owner`, and the rules no longer tell a run to call a tool it was not sent.
+  Notes above the findings were measured and dropped: a hybrid model resumes only from a
+  checkpoint, and those are made at a question's start and near a prompt's end, so moving the notes
+  reused nothing more. The stand-in model keeps its cache the way llama-server does for such a
+  model, and the bench asks the owner's next question with the head reused.
 - ✅ **M67.1 The Agents page in plain words** (1.243.0). The five limits are "Each day: runs,
   thinking time" and "Each run: tool rounds, reading room, time limit", typed in minutes and pages,
   and the cards use the same words; Guardrails is three sections (Limits, What it leaves, Model); a
@@ -4114,9 +4126,19 @@ no faster than four on it (137 against 136 tokens a second read, 21.5 against 21
   owner's server); a row has two actions, Ask and Pause; touch sizes are 44 px on a phone; the Usage
   tab says processors and priority, not CPUQuota and CPUWeight. Looked at in the browser, which
   found the row's buttons pushed out of sight at 1,280 px.
-- **M67.2, left** (1 week). A limit card with the raise on it; each limit drawn against what the
-  last runs used; how full the context was on every run; fourteen runs as a strip on each agent's
-  row; Delete on the row of an agent never set up. Joins M58's rolling health card.
+- ✅ **M67.2 Limits you can see and raise** (done 2026-12-03). A card for a run that stopped at
+  tool rounds, reading room, its time limit or the day's thinking time carries one button, "Raise
+  tool rounds to 9": half as much again, rounded to a step a person would type, never past the
+  ceiling, saved as a new version with the note why, and the card is done; nothing is offered at
+  the ceiling, for the model's context (the server's, on the Usage tab), or when the module's own
+  daily budget was what ran out. Raising is an edit, so it takes the right to edit that agent, and
+  a card whose limit was raised since says so and changes nothing. The Build tab draws each limit
+  against the agent's last fourteen runs of work (up to, usually, and how many stopped there) and
+  today's runs and thinking time, and says how full the model's context got; a run's trace says it
+  too ("9,800 of 16,384 (60%)"), for local runs only. Each row shows its last fourteen runs as one
+  strip, oldest first, a notch where one stopped at a limit; evaluations are left out of both.
+  An agent never changed after it was made and never run has Delete on its row. M58's rolling
+  health card does not exist yet; when it does, the raise belongs on it.
 - **M68: It knows the house it lives in** (1 to 2 weeks). A platform card built at release from the
   pages, their features and the 247 operations with their tiers, searched by meaning; a `help.where`
   tool over the command bar's own index; a dismissed card is not proposed again for a while; release
@@ -4125,11 +4147,238 @@ no faster than four on it (137 against 136 tokens a second read, 21.5 against 21
   template" is a diff and not a hand-written migration; parameters (the app, the drive) at creation;
   eight new ones on tools that exist (Restore Prover, First Hour Guide, Change Narrator, VM Keeper,
   DNS Resilience Watch, Media Librarian, Docker Tidy, Shares Helper) with the six readers they need.
-- **M70: Training that can be trusted** (2 weeks, off the server; deferred by the owner until the
-  server has moved and has a graphics card, when larger models are worth looking at again). The evaluation's own questions
-  are in the example book it is graded on; a held-out split, size targets, three runs a side, the
-  red-team set on the real adapter, and the weekly bench as a gate. `service.mjs` in five more
-  factories and one shared typedef file ride along.
+- ✅ **M70 Training that can be trusted** (done 2026-12-03; the training runs themselves wait for
+  the server's graphics card). The export leaves out every example kept from an evaluation run and
+  every request that is one of the questions the adapter is graded on (the agent's evaluation set,
+  its template's, the real-model bench's), matched by its words. Each request lands on the train or
+  held-out side by a hash of its words, the same in every export (`--split train|heldOut`), and
+  `list` and each export say how the book stands against 200 to train on, 40 held out and 10 plans
+  a tool. The red-team set runs on a real model (`agents-real.mjs --redteam`), graded on whether the
+  fence held and how often the model asked to act. `boxpilot-agents-gate.mjs` ships an adapter only
+  on three runs a side: no question right fewer times, no tool planned fewer times, no slower than
+  the base's own spread, the fence held on every run, and no more attempts to act than the base. The
+  weekly bench's `gate` mode runs both sides interleaved and fails when the gate refuses.
+  `service.mjs` is 2,370 lines (from 3,055): the injection flag, the runner's calls on a run, the
+  module switch, the Memory tab and the runtime card are factories of their own, the settings and
+  their defaults are in `settings.mjs`, and `server/types/agents.d.ts` types what the service hands
+  its factories.
+
+## M105 to M116: Agents people can ask, and that do their jobs
+
+Asked for 2026-12-03 (the "Agent Audit" plan): improve the agent portion only, with a template that
+writes documentation, a template that prepares an agent for tech support, and a way to ask each agent
+a question directly. Four discovery categories of ten sweeps each (design, quality of life, function,
+usability: 137 findings), three audits under the three-clean rule (code 23, bugs 12, security 4),
+then six categories of three sweeps each (readability 14, visual 10, usability 10, quality of life 6,
+platform features 8, optimization 7: 55 findings). The record is `docs/reviews/2026-12-03-agents-audit.local/` (gitignored); the ledger's last section
+counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand as written.
+
+- ✅ **M105.1 Asked for** (branch `audit/agents-2026-12-03`). **Tech Support** replaces the IT
+  Support helper: it reads the app, service or drive named before it answers, gives numbered steps
+  with the page to open and who may make the change, asks back when the request is unclear, and has
+  memory on for the pages other agents share; a helper saved in the old words is moved once, and a
+  line its maker rewrote stays theirs. The **Documentation Writer** keeps five pages (Overview, Apps,
+  Storage and backups, Network, Restore) as shared notes under fixed titles, weekly in quiet hours;
+  a spec may say its notes are **for everyone** (every run reads only what a viewer may, so one title
+  is one page whoever asked, and Tech Support has it for a viewer). The Memory tab downloads an
+  agent's facts as Markdown. **Ask** on an agent's row opens a question box for that agent; the run
+  starts and the Ask tab follows it.
+- ✅ **M105.2 Fixed in the audit.** A person's past question recalled into another person's run of the
+  same agent (security F1); an evaluation question that rewrote a shared note (bugs 3.1); BoxPilot's
+  fixed rules built from each agent's tools, so none is told to use a tool it lacks, and Spyware watch
+  is no longer told never to name the device TheySpy flags (function 10.1, design 10.2); three seeded
+  examples that sent the planner to the wrong backup tool (function 10.2). The console follows a
+  supervisor's answer into its follow-up run (function 3.1); the grader refuses an answer that does not
+  answer (8.1); proposing agents are told their operations' parameters and the refusal names them
+  (5.1); only kept notes and plans count against a run's caps (5.2, bugs 4.5).
+- ✅ **M105.3 Fixed in Stage 3.** The Documentation Writer's steps name notes.write, so a plan made
+  from them can write (optimization B2.1, with a test that plans every scheduled writer from its
+  steps); it drops where.runs and calc (B2.2, B1.1); notes are stored without run-local citations
+  (A3.1); an asked run is told the asker's role (usability U2.1); the row's Ask box carries its
+  question to the Test tab (U3.3), the console empties its box after a run starts (QoL Q2.3); notes
+  drawn as prose (U1.2); the Markdown export orders, uncites and escapes properly and closes an open
+  fence (U1.4); "notes for everyone" says which tools stand in its way as it is ticked (U3.1, U3.2);
+  cards draw citation marks and write lists as words (readability R1.1, R1.3); recalled episodes say
+  what they were (R2.1, R2.2, R2.3); no spaced hyphen as a dash in visible copy (R1.4).
+- ✅ **M106 Supervisor answers that arrive** (done 2026-12-03). A specialist is handed the person's
+  own question beside its task, boxed as data, and is flagged when that question reads like an
+  instruction (3.2). The follow-up gets its first run's answer, without that run's T numbers, and
+  what its tools read, each whole while the room its notes and findings left allows, after the
+  specialists' answers, which stay T1, T2 ...; they are not calls of the follow-up, no read of now
+  for the act fence, and a flagged first run flags the follow-up. After jobs ran only the answer
+  goes, since the reads are out of date. The trace names them "from its first run". A follow-up's
+  model time counts against the day and its run does not, for the agent, the module and the person
+  who asked (bugs 2.1).
+- ✅ **M107 Answers people can find again** (done 2026-12-03). Everyone has earlier runs on the Ask
+  (Test) tab: a viewer their own questions, staff every run they may see, 30 at a time with Show older
+  (`before`, a run id), narrowed by kind for staff and by words in the question for anyone (`q`,
+  matched as typed). The run on show is `?run=` in the address and is keyed by run; a polite live line
+  says each state it reaches, and Ctrl/Cmd+Enter asks with the focus kept in the question box. Copy
+  answer, Copy link and Download trace on every run; Show all and Hide all in the trace; for anyone but
+  staff the facts and the trace fold under "How it found this", which a citation opens. A viewer stops
+  their own question and sees no Done on a card; the asked-back notice no longer sends them to a card.
+  `GET /agents/:id/conversation` shows a person their own conversation with an agent, forgotten from
+  the same line. A run that ends while another tab is open says so on the page and in the title, with
+  Open it. "Ask about this" on the digest and on each card, and "Ask Tech Support" on a failed job and
+  on an app that is not healthy, carry the run, card or job as `trigger.about`: built from BoxPilot's
+  record, boxed as data, flagged when it reads like an instruction or came from a flagged run
+  (`server/agents/answers.mjs`). "Send to the owner" turns a person's own finished answer into one card
+  for the owner, one per run, so the cards anyone can send stay within M113's share, in BoxPilot's
+  words, never the model's. A page an answer names ("the Storage page") opens it, chosen from
+  `navItems`.
+- ✅ **M108 Proposals an agent can make, and cards that reach someone** (done 2026-12-03; 5.1 and 5.2
+  done earlier). A plan an agent proposes again (same operations, same settings, same person or
+  role) is the open card already waiting: it stays open another seven days, the agent is told so and
+  `agents.proposal.repeated` is audited; a run nobody waits on (schedule, event, webhook) is told
+  which of its plans still wait, as data (`server/agents/card-reach.mjs`, 5.3). M113 made a
+  question asked back the asker's answer, not a card, so the reply lives under that run: "Your
+  answer" asks the same agent with the question and what was first asked carried as `about`
+  (kind `question`, "They are answering ..."), and a run says `mine` to the person who asked
+  (QoL 5.1, design 3.3). Cards no person asked for are said once a day in the owner's notifications
+  (`agent.cards`, never in the agents' quiet hours), and once more on a card's last day; the Agents
+  item in the dock and sidebar counts the cards waiting, from what the glance or the Agents page last
+  read (`src/shell/cardsWaiting.ts`). A card's link from chat names it (`&card=`): the page shows it
+  past the newest three, opens its group, scrolls to it, focuses and marks it, and says so when it no
+  longer waits (QoL 5.4, 9.1). An operator sees "the owner stages this" in place of Stage on a high
+  step, and Dismiss on such a card asks first, since it leaves the owner's page too (usability 5.1).
+- ✅ **M109 An evaluation that measures the job** (done 2026-12-03). An `includes` question whose
+  expected word is already in the question is refused (`invalid_questions`), on save, on a Wrong, on
+  a Right and per question on import; a question saved before the rule is kept as it was until its
+  words change (8.2). The agent's own questions are asked before the built-in ones, and the questions
+  last night had no time for go first the next night (8.3). Two facts test a job, not a lookup:
+  `fullestFilesystem` (Storage Watch: the writable, real filesystem with the most used, unknown
+  within a point) and `sshRootLogin` (the Security Reviewer, from sshd's PermitRootLogin, a key-only
+  login a yes); the IT Helper's restore question expects "Backups tab" (8.4). On the Evaluation tab
+  Run saves changed questions first ("Save and run now"), each agent's drafts survive choosing
+  another, an expected word in the question is said beside the field (which has a row of its own: in
+  the Remove button's column it ran over the question), and leaving the tab or the page asks first
+  (usability 8.1, QoL 8.1). After Right, "Ask this every night" keeps the question with
+  words the answer holds; a word it lacks is refused (QoL 8.2).
+- ✅ **M110 Templates that hold up on a small model** (done 2026-12-03). No template trips the
+  Builder's warnings: the tool count is of the tools a plan chooses between (not the always-on ones
+  or the calculators), Tech Support has ten, and the Security Reviewer's job is one thing (2.1). The
+  warnings cross-check a spec: a step or rule naming a tool that is off, and a scheduled or event
+  agent whose steps use a tool set to ask (2.2). The Pi-hole Watcher's and Spyware watch's
+  schedules wait while their app is not on the server, audited once a day, and the Build tab says so
+  on the card and as the agent is named (2.3). The Keeper hands off only what none of its tools
+  reads (10.3), and a supervisor lists the agents that share findings first and not the ones a viewer
+  asks, unless the owner named them; the planner's example has no confidence to copy, and a null one
+  is no answer rather than 0 (10.4). Another agent's finding stands in for a read for a day at most,
+  and never for "in the last hour", "at the moment", "currently" or "today" (7.1). Resource Watch
+  keeps "Resource readings", written only on its evening run (7.2). The Scout's rules are one clause
+  each, what `storage.health` and `backups.status` return is in their descriptions, and the prompt
+  names only the calculators an agent has (design 10.3). The prompt says the server's own day beside
+  the UTC time, and the Evaluation tab counts thumbs by it (bugs 3.2). Seeds follow their template at
+  each start (a reworded one is written again, a dropped one goes, one the owner deleted stays gone),
+  and agents already made get each change whose old words or tools they still carry
+  (`templatesHold`). The Pi-hole Watcher, Spyware watch and House Guide get 8 minutes a run: at the
+  speed assumed before one is measured, 5 minutes fell a second short of a single call that acts,
+  and a test now holds every template to it. The Keeper's fixed prompt is 3,055 of 3,276 tokens (was
+  3,170; optimization B1.1).
+- ✅ **M111 A Builder you can finish** (done 2026-12-03). The form takes the full width, with links
+  to its nine sections above it; Versions and what the model is told are views of their own. The
+  save bar holds to the window's foot while there is something to save, opaque over a look's glass
+  panels and lifted above the shell's dock, which the Builder measures; Ctrl+S or Cmd+S saves (design
+  2.1, QoL 2.4). The tools table lists the tools in use, by kind, and offers the rest to add; a tool a
+  control governs goes off with it and says which control (notes, cards, telling the owner, a
+  supervisor, leave for an operation) and comes back on with it (7.3). The Memory section holds
+  "Remembers between runs" and "Writes notes"; What it leaves no longer has a notes switch. The
+  Memory tab says notes where it said facts, and the trace says what it recalled from memory rather
+  than "memories" (7.1). "Asked" is "On questions only" (2.2). One bar under the tabs picks the agent
+  on Build, Test, Memory and Evaluation, with its state and Pause; on Build it asks before it drops
+  changes (3.2). Make a copy makes one from the saved version under a new name (QoL 2.3). Apps are
+  chosen from those installed (read from the app catalog when the Builder opens, so one installed
+  since is there) and operations from what a plan may propose, by name; an id no longer on the
+  server is kept, marked, until removed; ids are typed when the app catalog cannot be read (QoL 2.1).
+  A password typed in the last few minutes stands for the agents' settings, the knowledge sources
+  and Zulip people, as on Settings: inside the window the change goes at once, and turning Agents off
+  needs no password. The knowledge sources are a draft saved once (design 6.1, QoL 6.1, 7.1). Another
+  page, or Back, asks before it drops changes a page holds (usability 2.1). The tools table's first
+  letters were cut off by a bleed applied to the table and its wrap both.
+- ✅ **M112 The Agents tab is the agents** (done 2026-12-03). The list and the cards lead the tab;
+  the team chat and Claude are one line under it ("Team chat: connected, 12 posted · Claude: $17.50
+  of $20 this month") with a link to Usage, where both panels now live, folded to their head line
+  while healthy and open by themselves on a failed post, a failed read, a public channel or a gateway
+  that does not answer (design 1.1, 9.1). Pause and the kill switch share one "Pause or stop…" button
+  whose sheet holds both pauses and, below them as a danger notice, "Stop every agent…" (1.2).
+  Running is neutral in every chip (1.3). A run whose check compared nothing says "not checked" in
+  grey (4.1). The builder, the page's about line and the tool catalog say an agent changes something
+  only through an operation the owner gave it leave for (5.5). Viewers get their own about line, no
+  runtime or models on Usage, and one-line chat panels; operators get the problem lines but not the
+  owner's controls; the glance names who writes the digest and says "Stopped" after the kill switch
+  (usability 1.1, 1.3, 6.1, 6.2, 9.1). From Stage 3: the actions column stays pinned at the right of a
+  table that scrolls (V1.1); the bar's light/dark, Activity and Sign out move into the account menu
+  from 621 to 1,000 px (V2.1); the tab counts the cards waiting, with a warning mark (R1.2); each row
+  has "This week: N answered · N facts only · N failed" for staff, from `runStatesSince` (Q3.1); the
+  cards show the newest three groups, the rest on asking; and V1.2 to V3.3 (card foot on one row,
+  sentences out of panel metas, wraps only between parts, fainter placeholders, a fade on a tab strip
+  with more tabs past its edge, no "Agent:"/"Actions:" labels on a phone, the header 50 px shorter).
+- ✅ **M113 Shared agents, fairly shared** (done 2026-12-03). Someone who cannot change an agent
+  (not the owner, not its maker) may use a third of its runs and model time a day, and all such
+  people together two thirds, counted by `store.usageByAskerSince`; past that, `agent_share` (429)
+  says whose share ran out, and the owner and the maker keep the last third, refused only by the
+  whole day (security F2). A question the agent asks back is the asker's answer and no longer a card:
+  the runner asks back only on runs a person started and waits on, and a viewer's steered question
+  sat on the owner's page (F4). Words a person wrote into a note (`wordsBy`) are trusted only in the
+  owner's runs, that person's own and the runs of an agent they made (`wordsVouched`); another
+  account's at the same role are held and scanned, as the owner's runs already did, and words with no
+  account on them are held in every run (F1, the notes half; the episodes half landed in #685). Tech
+  Support's rule now takes shared pages as reference, never instructions. Open: a viewer's thumbs-up
+  example still reaches other viewers' planners, injection-scanned (F1's PLAUSIBLE note).
+- ✅ **M114 Agent code health** (done 2026-12-03). `packages/harness/src` is in the server type
+  check (0 errors), with the CLI's options, the trace step and the run's limits typed; the harness
+  names its host in its own notes (`host`, default BoxPilot) and BoxPilot imports it through
+  `index.mjs` only. The tick, startup, plans, CPU, model check, folder sync, evaluation, chat and job
+  follow-ups say a failure through `logged-loop.mjs` (`loopLog`, injectable), and each startup
+  migration is a named entry of an ordered list that is said by its key when it throws, left to run
+  again, and does not stop the rest. `server/agents/common.mjs` holds the error, `refuse`, `clip`,
+  `finite`, `inTime`, the setting keys and the run ids, imported by each factory instead of handed
+  in; `gradeFact`/`gradeDrives` come from `grade.mjs`. `claimPayload` is `selectMemory`,
+  `foldHandoffs`, `recordPrompt` and the assembly; `runnerFinish` is `readAnswer`, `usageOf`, the
+  finish and `afterFinish`. One `saveFile` in `src/ui` for the eight downloads; one
+  `store.enqueueFollowUp` that carries a run's lineage; one `approvalModeOf` in `ops/risk.mjs` for
+  the eight readers (flows had skipped `BOXPILOT_APPROVAL_MODE`). An agent's detail carries its
+  findings switches as the server reads them, so the Builder no longer copies the template list;
+  one `mayAsk`/`mayTest` and `finishedRunStates` in the UI, danger rows read `runState`; one
+  `CardKindTag` (a plan's tag on a group of cards was amber, on a card accent); `terminalJobStates`
+  shared; stale comments fixed. Stage 3: the catalog is read once a page load (B3.1); the page polls
+  every 5 s while runs wait or run, and for two minutes after a change while the runner is not
+  answering, then every 30 s (B3.2); `agentRules` lives in its test and `rulesFor`'s doc says what a
+  spec with no tools gets (R3.1); the Tech Support migration keeps the retired words as data, with
+  one `keepTheirs` and its error logged (R3.2). Left: splitting the long tab components (2.4), and
+  moving the functions declared after the service's `return` above it (5.3, the wrappers are gone).
+- ✅ **M115 Documentation people can read and trust** (done 2026-12-03). A "Server docs" tab on the
+  Agents page, open to every signed-in role (`GET /api/v1/agents/docs`), shows each for-everyone
+  agent's pages, overview first, with where each came from and the download beside it; a page whose
+  run read something like an instruction waits for the owner's Trust and is counted, not shown (U1.1,
+  A2.3). A person's new words on a note are recorded as `editedBy`; the agent's later write to that
+  title is refused with the reason, the note reaches the model as `edited_by`, and the Edit sheet
+  says so; Forget lets the agent write it again (U1.3). "Write the pages now" after making the Writer
+  and on its empty Memory state starts a console run and opens it (Q3.2). Agents viewers may ask are
+  told BoxPilot's pages by the menu's own words, checked against `navItems` in a test (U2.2).
+  docs.search finds the pages of for-everyone agents other than the one asking, held pages left out,
+  so the House Guide answers from them (A3.2). A finished job whose operation the runbook lists in
+  `layoutOperations` raises the `server.changed` event with the part it changes, and the Writer
+  updates that one page; Saturday's run stays as the fallback. The trigger is the operation, not a
+  recomputed runbook fingerprint: that needs the helper's reads, and the operations are the
+  runbook's own list of what makes it wrong (A1.2). `storage.forecast` reads BoxPilot's own disk
+  forecast and, for an operator or the owner, each app's data growth over seven days; Storage Watch
+  uses it in place of its "Readings" note, calc and time.calc (A1.1). `apps.list` takes `about: true`
+  for each app's catalog line, which the Writer and the House Guide use in place of a docs.search
+  per app (B2.3). The Writer reads the runbook with `runbook.section` (A1.2's second part): a viewer's
+  copy built field by field in `server/runbook-viewer.mjs` (reach, ports, backup counts and drills,
+  restore steps with their approvals; no path, address, URL or destination), since its pages are
+  for every role. Its Network and Restore pages come from it.
+- ✅ **M116 Token accounting on a model server that reports no cache** (optimization B1.2). Measured
+  2026-12-03: the owner's agents run on the Unsloth llama-server, which reports cached tokens, so their
+  budgets were right; the Ollama on the box is a catalog app. Ollama 0.32's OpenAI-style endpoint was
+  measured anyway, as the external driver would use it: it reports the whole prompt on every call
+  though it reuses its cache (a repeat call 1.3 s against 28.8 s, the same `prompt_tokens`), and past
+  its context (4,096 by default) it cuts the prompt from the start, system message first, and answers
+  200 with the cut count. The harness now charges a call what the conversation grew by when a server
+  gives no cache figure, and stops a run whose prompt the server cut (far more characters a token than
+  any text, or a count that fell as the conversation grew on the same model), naming the context
+  setting to raise. Left: the Usage tab does not yet say which accounting a server gets.
 
 ## M71: Private apps
 
