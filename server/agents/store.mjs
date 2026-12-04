@@ -795,6 +795,24 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   /** How many runs since `since` ended at this limit (M48.6): what the Usage tab says about the context. */
   const countRunsWithLimit = (limit, since) => Number(prepare("SELECT COUNT(*) AS count FROM agent_runs WHERE started_at >= ? AND json_extract(flags_json, '$.limit') = ?").get(since, limit).count);
   /** How an agent's runs ended since `since`, evaluations left out (audit 2026-12-03 Q3.1): { state: count }. */
+  /**
+   * An agent's work since a time (M58): its runs by state (the agent's own housekeeping and its
+   * evaluations left out), how many stopped at a limit or answered with the tools' lines, its plans
+   * by what people did with them, and the feedback on its answers.
+   */
+  function trackRecord(agentId, since) {
+    const runs = prepare(`SELECT state, COUNT(*) AS count,
+        SUM(CASE WHEN json_extract(flags_json, '$.limitReached') THEN 1 ELSE 0 END) AS limited,
+        SUM(CASE WHEN json_extract(flags_json, '$.fallback') THEN 1 ELSE 0 END) AS pasted
+      FROM agent_runs WHERE agent_id = ? AND finished_at >= ? AND kind NOT IN ('eval', 'learn', 'index', 'describe', 'check', 'plan') GROUP BY state`).all(agentId, since);
+    const cards = prepare("SELECT state, COUNT(*) AS count FROM agent_proposals WHERE agent_id = ? AND kind = 'plan' AND created_at >= ? GROUP BY state").all(agentId, since);
+    const feedback = prepare("SELECT verdict, COUNT(*) AS count FROM agent_feedback WHERE agent_id = ? AND given_at >= ? GROUP BY verdict").all(agentId, since);
+    return {
+      runs: Object.fromEntries(runs.map((row) => [row.state, { count: Number(row.count), limited: Number(row.limited ?? 0), pasted: Number(row.pasted ?? 0) }])),
+      cards: Object.fromEntries(cards.map((row) => [row.state, Number(row.count)])),
+      feedback: Object.fromEntries(feedback.map((row) => [row.verdict, Number(row.count)])),
+    };
+  }
   const runStatesSince = (agentId, since) => Object.fromEntries(prepare("SELECT state, COUNT(*) AS count FROM agent_runs WHERE agent_id = ? AND finished_at >= ? AND kind != 'eval' GROUP BY state").all(agentId, since).map((row) => [row.state, Number(row.count)]));
   /** A stamp that changes when the book or the thumbs change (M48.5): what a cached count is keyed on. */
   const trainingStamp = (agentId) => {
@@ -954,6 +972,13 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   const findOpenProposal = (source, title) => proposalOf(prepare("SELECT * FROM agent_proposals WHERE source = ? AND title = ? AND state = 'open'").get(source, title));
   /** An agent's open "needs you to look" card that already says exactly this. */
   const findOpenEscalation = (agentId, reason, forRole) => proposalOf(prepare("SELECT * FROM agent_proposals WHERE agent_id = ? AND kind = 'escalation' AND reason = ? AND for_role = ? AND state = 'open' LIMIT 1").get(agentId, reason, forRole));
+  /** An agent's rolling health card for a role (M58): the one open card its limits and doubts land on. */
+  const findOpenHealthCard = (agentId, forRole) => proposalOf(prepare("SELECT * FROM agent_proposals WHERE agent_id = ? AND kind = 'escalation' AND for_role = ? AND state = 'open' AND json_extract(flags_json, '$.health') = 1 ORDER BY created_at DESC, rowid DESC LIMIT 1").get(agentId, forRole));
+  /** An open card moved on to a later run: its reason and flags replaced, its expiry never shortened. */
+  function refreshProposal(id, { runId, reason, flags, expiresAt }) {
+    const changed = prepare("UPDATE agent_proposals SET run_id = ?, reason = ?, flags_json = ?, expires_at = MAX(expires_at, ?) WHERE id = ? AND state = 'open'").run(runId, reason, json(flags), expiresAt, id).changes;
+    return Number(changed) ? getProposal(id) : null;
+  }
   const listProposalsForRun = (runId) => prepare("SELECT * FROM agent_proposals WHERE run_id = ? ORDER BY created_at, rowid LIMIT 10").all(runId).map(proposalOf);
 
   // ---- documents ----
@@ -1169,9 +1194,9 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     setVector, vectorsOf, vectorsFor, deleteVector, deleteVectorsLike, countVectors,
     addExample, listExamples, listAllExamples, countExamples, getExample, deleteExample, deleteExampleOfRun,
     setFeedback, getFeedback, listFeedback,
-    createProposal, getProposal, listProposals, decideProposal, findOpenProposal, findOpenEscalation, listProposalsForRun, setProposalStepJob, listOpenProposalsForJob,
+    createProposal, getProposal, listProposals, decideProposal, findOpenProposal, findOpenEscalation, findOpenHealthCard, refreshProposal, listProposalsForRun, setProposalStepJob, listOpenProposalsForJob,
     listOpenPlans, listDismissedPlans, mergeProposalFlags, extendProposal,
-    latestAnsweredPost, vectorKeys, countOutputs, countCarried, trainingStamp, countRunsWithLimit, runStatesSince,
+    latestAnsweredPost, vectorKeys, countOutputs, countCarried, trainingStamp, countRunsWithLimit, runStatesSince, trackRecord,
     addDocument, upsertDocument, listDocuments, countDocuments, getDocument, findDocument, setDocumentEnabled, setDocumentPinned, deleteDocument,
     getDocumentMedia, listUndescribed, describeDocument, countImageDocuments,
     queueChatPost, listChatPosts, getChatPost, markChatPost, chatPostsSince, countChatPosts, pruneChatPosts, dropQueuedChatPosts,

@@ -20,7 +20,7 @@ import { decodeVector } from "./memory.mjs";
 import { describePihole } from "./pihole.mjs";
 import { platformItems, platformPlaces, platformVectors, whereAnswer } from "./platform.mjs";
 import { describeTheyspy } from "./theyspy.mjs";
-import { describeAppDisk, describeChanges, describeDns, describeSetup, describeShares, describeStray, describeVms } from "./house-reads.mjs";
+import { describeAppDisk, describeBackupGrowth, describeChanges, describeDns, describeExposure, describeSetup, describeShares, describeStray, describeVms } from "./house-reads.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
 import { describeApps, describeCoverage, describeFirewall, describeForecast, describePlaces, describeProtection, describeReclaimable, describeRepair, describeServer, describeStorage, describeTunnel, describeUpdates, describeUsage, describeUsers, locate } from "./tool-text.mjs";
 
@@ -260,6 +260,22 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       return describeStray({ projects, containers, docker });
     },
     async "shares.status"(_input, context) { return describeShares(await read("samba.diagnose", {}, context)); },
+    // M58: the backups' own records, as the Backups page lists them for everyone signed in.
+    async "backups.growth"(_input, context) {
+      return describeBackupGrowth(state.listBackups?.(200) ?? [], { now: now().getTime(), allowed: (app) => appAllowed(context.spec, app) });
+    },
+    async "exposure.summary"(_input, context) {
+      // The tunnel's routes are the owner's read (tunnel.exposure); a count is all this gives even them.
+      const owner = context.readRole === "owner";
+      const [apps, snapshot, firewall, tunnel] = await Promise.all([
+        readApps().catch(() => null),
+        inventory ? inventory.inspect().catch(() => null) : null,
+        read("firewall.inspect", {}, context).catch(() => null),
+        owner ? read("cloudflare.tunnel.inspect", {}, context).catch(() => null) : null,
+      ]);
+      const applications = Array.isArray(apps?.applications) ? { applications: apps.applications.filter((app) => appAllowed(context.spec, app?.id)) } : null;
+      return describeExposure({ firewall, apps: applications, containers: snapshot?.docker?.containers ?? null, tunnel, tunnelRead: owner });
+    },
 
     async "docs.search"({ query, limit = 4 }, context) {
       const sources = readableSources(context);

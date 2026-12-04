@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { relativeTime } from "../../home/format";
 import { Button, EmptyState, Field, Notice, Panel, Progress, Select, StatusChip, Table, TextInput, type TableColumn } from "../../ui";
 import { agentsApi, type AccuracyPoint, type AgentSummary, type Comparison, type ComparisonSide, type EvalResult, type EvalRun, type Evaluation as EvaluationState, type ModuleState, type Question, type ToolInfo } from "./api";
-import { errorText, toolTitle, usd } from "./format";
+import { errorText, toolTitle, trackRecordLines, usd } from "./format";
 import { PausedNotice, isHeld } from "./Paused";
 
 /*
@@ -239,6 +239,12 @@ export function Evaluation({ agents, agentId, csrfToken, now, module, tools = nu
       )}
 
       {(state.comparisons?.length ?? 0) > 0 && <Comparisons comparisons={state.comparisons!} now={now} nightly={state.nightly?.compare === true} />}
+
+      {state.trackRecord && (
+        <Panel className="agents-track-record" title="Its work" padded meta={`the last ${state.trackRecord.days} days; evaluations and learning left out`}>
+          <ul className="agents-criteria__list">{trackRecordLines(state.trackRecord).map((line) => <li key={line}>{line}</li>)}</ul>
+        </Panel>
+      )}
 
       {(state.successCriteria?.length ?? 0) > 0 && (
         <Panel className="agents-criteria" title="It did its job when" count={state.successCriteria!.length} padded meta="from the Build tab: write a question for each">

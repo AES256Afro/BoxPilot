@@ -290,7 +290,8 @@ async function seed({ service, state, store, caller, at, runNext, script, world,
     const tools = withTools(body);
     if (tools === 0) return { toolCalls: [call("server.facts"), call("alerts.active"), call("backups.status")] };
     if (tools === 3) return { toolCalls: [call("plan.propose", { title: "Back up Vaultwarden", reason: "Vaultwarden holds the household's passwords and has never been backed up.", steps: [{ operationId: "app.backup", parameters: { id: "vaultwarden" }, why: "No backup of Vaultwarden exists yet." }] })] };
-    return { content: "Good morning. homebox ran quietly overnight: no health alerts are live [T2], and every key service is active [T1].\n\nOne thing needs you: Vaultwarden has never been backed up [T3]. A card proposes a backup; nothing runs until you approve it [T4].\n\nEverything else can wait." };
+    // Two sentences, as a digest agent is asked for (M58): BoxPilot lists the rest under them.
+    return { content: "One thing needs you: Vaultwarden has never been backed up [T3], and a card proposes a backup [T4]. Otherwise homebox ran quietly overnight: no health alerts are live [T2] and every key service is active [T1]." };
   });
   for (let index = 0; index < 6 && (await runNext()); index += 1) { /* everything that fell due in the night */ }
 

@@ -20,10 +20,14 @@ export interface Cores {
   waiting: number; background: number; ceiling: number; processors: number; physical: number | null; limits: { min: number; max: number; keepFree: number };
   now: { processors: number | null; burst: boolean; at: string | null; resetAt: string | null; error: { at: string; message: string } | null };
 }
+export interface RaiseCeiling { stepsPerRun: number | null; tokensPerRun: number | null; runSeconds: number | null }
+
 export interface ModuleState {
   enabled: boolean; paused: boolean; pausedUntil: string | null; killedAt: string | null; quietHours: { start: string; end: string }; inQuietHours: boolean; notify: boolean;
   budget?: ModuleBudget; embeddings?: boolean; webSearch?: { enabled: boolean; endpoint: string | null }; folder?: { enabled: boolean; path: string | null }; connectors?: Connectors;
   cores?: Cores;
+  /** M58: the most BoxPilot may raise an agent's own limits to, past its template; null is no further than the template. */
+  raiseCeiling?: RaiseCeiling;
   /** M45.7: whether the nightly evaluation compares the routes. */
   evaluation?: { compareNightly: boolean };
 }
@@ -356,8 +360,16 @@ export interface Evaluation {
   nightly?: { quietHours: { start: string; end: string }; next: string; compare?: boolean };
   /** M45.7: the routes side by side, and whether this person may start a comparison now. */
   comparisons?: Comparison[]; canCompare?: boolean;
+  /** M58: how its real work went over the last days, beside the questions it is graded on. */
+  trackRecord?: TrackRecord;
 }
-export interface Glance { enabled: boolean; paused: boolean; killedAt?: string | null; digestWriters?: string[]; runnerOnline: boolean; queued?: number; digest: { agentId: string; agentName: string; runId: string; at: string; excerpt: string; state: RunState } | null; cardsWaiting: number }
+export interface TrackRecord {
+  days: number;
+  runs: { total: number; answered: number; cutShort: number; failed: number; stopped: number; limits: number; pasted: number };
+  cards: { proposed: number; approved: number; dismissed: number; expired: number; open: number };
+  feedback: { up: number; down: number };
+}
+export interface Glance { enabled: boolean; paused: boolean; killedAt?: string | null; digestWriters?: string[]; runnerOnline: boolean; queued?: number; digest: { agentId: string; agentName: string; runId: string; at: string; excerpt: string; state: RunState; missed?: { runId: string; at: string; why: string } | null } | null; cardsWaiting: number }
 
 const base = "/api/v1/agents";
 const get = <T>(path: string) => fetch(`${base}${path}`).then((response) => readJson<T>(response));
@@ -468,6 +480,7 @@ export const agentsApi = {
     password?: string; enabled?: boolean; quietHours?: { start: string; end: string }; notify?: boolean; knowledge?: Partial<Record<KnowledgeSource["id"], boolean>>; runtime?: Partial<RuntimeSettings>;
     budget?: { runsPerDay?: number; modelSecondsPerDay?: number }; embeddings?: boolean; webSearch?: { enabled: boolean; endpoint: string | null }; folder?: { enabled: boolean; path: string | null };
     cores?: { waiting?: number; background?: number };
+    raiseCeiling?: Partial<RaiseCeiling>;
     evaluation?: { compareNightly: boolean };
     connectors?: { notion?: { enabled: boolean; credential: string | null }; slack?: { enabled: boolean; credential: string | null; channels?: string[] } };
   }) =>

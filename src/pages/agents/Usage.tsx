@@ -45,6 +45,14 @@ function coolness(usage: UsageState): { status: Status; label: string } {
 }
 
 /** About how much more memory a larger context takes while the model is loaded: a 4B model's cache is about 150 KB a token. */
+/** A ceiling as typed: empty is none (the template's figure), anything else a whole number the server checks. */
+function ceilingOf(text: string, scale = 1): number | null {
+  if (!text.trim()) return null;
+  const value = Number(text);
+  // A figure the browser let through as not a number is sent as one the server refuses, never as "none".
+  return Number.isFinite(value) ? Math.round(value * scale) : -1;
+}
+
 function contextMemory(from: number, to: number): string {
   const bytes = Math.max(0, to - from) * 150_000;
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
@@ -54,7 +62,7 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
   const [usage, setUsage] = useState<UsageState | null>(null);
   const [runtime, setRuntime] = useState<RuntimeState | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ driver: RuntimeDriver; endpoint: string; idleStopMinutes: string; contextTokens: string; quietStart: string; quietEnd: string; notify: boolean; runsPerDay: string; /** Typed in minutes; saved in seconds, as the server has it. */ modelMinutesPerDay: string; embeddings: boolean; waiting: string; background: string; compareNightly: boolean } | null>(null);
+  const [draft, setDraft] = useState<{ driver: RuntimeDriver; endpoint: string; idleStopMinutes: string; contextTokens: string; quietStart: string; quietEnd: string; notify: boolean; runsPerDay: string; /** Typed in minutes; saved in seconds, as the server has it. */ modelMinutesPerDay: string; embeddings: boolean; waiting: string; background: string; compareNightly: boolean; /** M58: empty is no ceiling past the template's. */ raiseSteps: string; raiseTokens: string; raiseMinutes: string } | null>(null);
   // The settings as last read or saved, in the form's own shape: what the draft is held against.
   const [baseline, setBaseline] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<null | "settings" | "off">(null);
@@ -89,6 +97,7 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
       driver: runtime.settings.driver, endpoint: runtime.settings.endpoint ?? "", idleStopMinutes: String(runtime.settings.idleStopMinutes ?? 60), contextTokens: String(runtime.settings.contextTokens ?? 8192), quietStart: module.quietHours.start, quietEnd: module.quietHours.end, notify: module.notify,
       runsPerDay: String(module.budget?.runsPerDay ?? 300), modelMinutesPerDay: minutesOf(module.budget?.modelSecondsPerDay ?? 21_600), embeddings: module.embeddings !== false, compareNightly: module.evaluation?.compareNightly === true,
       waiting: String(module.cores?.waiting ?? 8), background: String(module.cores?.background ?? 4),
+      raiseSteps: String(module.raiseCeiling?.stepsPerRun ?? ""), raiseTokens: String(module.raiseCeiling?.tokensPerRun ?? ""), raiseMinutes: module.raiseCeiling?.runSeconds ? String(module.raiseCeiling.runSeconds / 60) : "",
     };
     setDraft(first);
     setBaseline(JSON.stringify(first));
@@ -180,6 +189,7 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
       ...(typed ? { password: typed } : {}), quietHours: { start: draft.quietStart, end: draft.quietEnd }, notify: draft.notify, runtime: runtimeChange, embeddings: draft.embeddings, evaluation: { compareNightly: draft.compareNightly },
       budget: { runsPerDay: Number.parseInt(draft.runsPerDay, 10), modelSecondsPerDay: secondsOf(draft.modelMinutesPerDay) ?? Number.NaN },
       ...(cores ? { cores: { waiting: Number.parseInt(draft.waiting, 10), background: Number.parseInt(draft.background, 10) } } : {}),
+      raiseCeiling: { stepsPerRun: ceilingOf(draft.raiseSteps), tokensPerRun: ceilingOf(draft.raiseTokens), runSeconds: ceilingOf(draft.raiseMinutes, 60) },
     });
     setBaseline(JSON.stringify(draft));
     setSaved("Saved. The next run uses these settings.");
@@ -335,6 +345,13 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
           <div className="agents-form__grid">
             <Field label="Runs a day, all agents together" hint="10 to 2,000"><TextInput mono type="number" min={10} max={2000} value={draft.runsPerDay} onValueChange={(value) => setDraft({ ...draft, runsPerDay: value })} /></Field>
             <Field label="Thinking time a day (minutes), all together" hint={<><span>1 to 1,440</span>{(secondsOf(draft.modelMinutesPerDay) ?? 0) >= 3600 ? <> · {duration(secondsOf(draft.modelMinutesPerDay))}</> : null}</>}><TextInput mono type="number" step="any" min={1} max={1440} value={draft.modelMinutesPerDay} onValueChange={(value) => setDraft({ ...draft, modelMinutesPerDay: value })} /></Field>
+          </div>
+          {/* M58: set once, so an agent whose routine outgrew its template is not left to the owner each time. */}
+          <p className="agents-dim">When two scheduled runs in a row run out, BoxPilot raises that limit to the template's. Past it, it may go up to these; leave one empty to stop at the template's.</p>
+          <div className="agents-form__grid">
+            <Field label="Tool rounds a run, at most" hint="1 to 20"><TextInput mono type="number" min={1} max={20} value={draft.raiseSteps} onValueChange={(value) => setDraft({ ...draft, raiseSteps: value })} /></Field>
+            <Field label="Reading room a run, at most" hint="tokens, 500 to 96,000"><TextInput mono type="number" min={500} max={96000} value={draft.raiseTokens} onValueChange={(value) => setDraft({ ...draft, raiseTokens: value })} /></Field>
+            <Field label="Time limit a run, at most" hint="minutes, up to 60"><TextInput mono type="number" step="any" min={0.5} max={60} value={draft.raiseMinutes} onValueChange={(value) => setDraft({ ...draft, raiseMinutes: value })} /></Field>
           </div>
           {cores && (
             <div className="agents-form__grid">

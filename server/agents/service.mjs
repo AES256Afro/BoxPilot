@@ -63,6 +63,7 @@ import { createTemplateSync } from "./template-sync.mjs";
 import { createCardSteps } from "./card-steps.mjs";
 import { createCloudRuns } from "./cloud-runs.mjs";
 import { createTeamChat } from "./team-chat.mjs";
+import { composeDigest } from "./digest.mjs";
 import { logged } from "../logged-loop.mjs";
 import { agentsKnowledgeKey, agentsRuntimeKey, agentsSettingKey, clip, finite, imageDescribeAgentId, memoryIndexAgentId, modelSpeedKey, refuse, visionKey } from "./common.mjs";
 // Read from here by routes, scripts and tests that predate common.mjs.
@@ -1841,11 +1842,24 @@ export function createAgentService({
       const ofNotes = news?.length ? `read ${rememberedWhy(news)}. Until you trust or forget ${news.length === 1 ? "it" : "them"} on the Memory tab, every run that reads ${news.length === 1 ? "it" : "them"} is flagged and what it asks to tell you is held back; you are told this once for each.` : null;
       if (risky) reasons.push(ofNotes ? `It ${ofNotes}` : "Something it read looked like an instruction to it. It was told to treat it as data; check what it read and what it did.");
       if (reasons.length) {
-        // A card that already stands open saying exactly this tells the owner nothing a second time:
-        // an agent that met its step limit every night left a card a night (28 of them on the owner's
-        // server, 2026-11-10). The escalation is still audited; a run that read something like an
-        // instruction always gets its card.
-        if (risky || !store.findOpenEscalation(agent.id, reasons.join(" "), forRole)) card("escalation", `${agent.name} needs you to look`, reasons.join(" "), raise ? { flags: { raise } } : {});
+        // An agent that met its step limit every night left a card a night (28 of them on the owner's
+        // server, 2026-11-10). Its limits and doubts land on one rolling card per agent (M58), moved on
+        // to the latest run with its fix; a card that said exactly this before M58 is taken over. The
+        // escalation is still audited, and a run that read something like an instruction always gets
+        // a card of its own.
+        const text = reasons.join(" ");
+        const open = risky ? null : store.findOpenHealthCard(agent.id, forRole) ?? store.findOpenEscalation(agent.id, text, forRole);
+        if (open) {
+          const runs = (Number.isInteger(open.flags?.runs) ? open.flags.runs : 1) + 1;
+          const since = open.flags?.since ?? open.createdAt;
+          // The fix is the latest run's: a raise offered for an earlier limit may no longer be the one.
+          const kept = { ...open.flags };
+          delete kept.raise;
+          store.refreshProposal(open.id, {
+            runId: run.id, reason: `${runs} runs since ${String(since).slice(0, 10)} needed you. The latest: ${text}`,
+            flags: { ...kept, health: true, runs, since, ...(raise ? { raise } : {}) }, expiresAt: new Date(now().getTime() + limits.proposalTtlMs).toISOString(),
+          });
+        } else card("escalation", `${agent.name} needs you to look`, text, { flags: { ...(risky ? {} : { health: true, runs: 1, since: now().toISOString() }), ...(raise ? { raise } : {}) } });
         audit("agents.escalated", { actorId: run.requestedBy, subjectId: run.id, details: { agentId: agent.id, lowConfidence: !clarify && typeof confidence === "number" && confidence < limits.lowConfidence, limit: Boolean(run.flags?.limitReached), risk: Boolean(risky) } });
       }
       // Nothing proves the agent did not act on what it read (it may have proposed a plan or kept a
@@ -1984,6 +1998,7 @@ export function createAgentService({
       enabled: settings.enabled, paused: modulePaused(settings), pausedUntil: modulePaused(settings) ? settings.pausedUntil : null,
       killedAt: settings.killedAt, quietHours: settings.quietHours, inQuietHours: inQuietHours(now(), settings.quietHours), notify: settings.notify !== false,
       budget: moduleBudget(), embeddings: settings.embeddings !== false,
+      raiseCeiling: { ...defaultModuleSettings.raiseCeiling, ...(settings.raiseCeiling ?? {}) },
       // M45.7: whether the nightly evaluation compares the routes.
       evaluation: { compareNightly: settings.evaluation?.compareNightly === true },
       // M40: processors while someone waits and in the background, this machine's ceiling, and what is set now.
@@ -2216,15 +2231,36 @@ export function createAgentService({
     if (person.role === "viewer") refuse(403, "The digest and cards are for the owner and operators", "forbidden");
     const settings = moduleSettings();
     let digest = null;
+    let digestTried = "";
     for (const agent of store.listAgents()) {
-      const run = store.listRuns({ agentId: agent.id, limit: 30 }).find((entry) => entry.outputKind === "digest" && ["completed", "degraded"].includes(entry.state) && canSeeRun(person, entry, agent));
-      if (run && (!digest || run.finishedAt > digest.at)) digest = { agentId: agent.id, agentName: agent.name, runId: run.id, at: run.finishedAt, excerpt: clip(run.answer ?? "", 600), state: run.state };
+      const runs = store.listRuns({ agentId: agent.id, limit: 30 }).filter((entry) => entry.outputKind === "digest" && ["completed", "degraded"].includes(entry.state) && canSeeRun(person, entry, agent));
+      const newest = runs[0];
+      if (!newest || (digest && newest.finishedAt <= digestTried)) continue;
+      // M58: a morning the model did not finish shows the last digest it did write, and says so;
+      // only an agent that never wrote one shows the facts BoxPilot composed without its words.
+      const good = runs.find((entry) => entry.state === "completed" && !entry.flags?.fallback);
+      const shown = good ?? newest;
+      const excerpt = composeDigest({ answer: shown.answer, fallback: Boolean(shown.flags?.fallback), steps: store.listSteps(shown.id), cards: store.listProposalsForRun(shown.id) });
+      digestTried = newest.finishedAt;
+      digest = {
+        agentId: agent.id, agentName: agent.name, runId: shown.id, at: shown.finishedAt, excerpt: clip(excerpt || shown.answer || "", 1_200), state: shown.state,
+        missed: good && newest.id !== good.id ? { runId: newest.id, at: newest.finishedAt, why: missedWords(newest.flags ?? {}) } : null,
+      };
     }
     // queued: runs waiting for the runner, so Home and Ops can say what a stopped runner holds up.
     // killedAt, so they say "Stopped" after the kill switch; digestWriters, so an empty digest line
     // names who writes one, or that none does (audit 2026-12-03 usability 1.1, 1.2).
     const digestWriters = store.listAgents().filter((agent) => agent.spec?.outputs?.digest === true).map((agent) => agent.name);
     return { enabled: settings.enabled, paused: modulePaused(settings), killedAt: settings.killedAt ?? null, runnerOnline: runnerOnline(), queued: queueCounts().queued, digest, digestWriters, cardsWaiting: store.listProposals().filter((proposal) => canSeeProposal(person, proposal)).length };
+  }
+
+  /** Why a digest run left no digest of the model's own, in the words the glance uses after "because". */
+  function missedWords(flags) {
+    if (flags.degraded === "timeout") return "the model took too long";
+    if (flags.degraded === "budget") return "the agents' model time for the day ran out";
+    if (flags.degraded === "model-unavailable" || flags.degraded === "no-model") return "the model could not be started";
+    if (flags.limitReached) return "it reached a limit before it finished";
+    return "the model did not finish";
   }
 
   function usage(caller) {
@@ -2256,8 +2292,9 @@ export function createAgentService({
   /**
    * Budgets that follow the work (M48.6): a scheduled run that ran out of tokens, steps or time, as
    * the one before it did, has a budget its work has outgrown. The field rises to its template's
-   * when lower, once, with a version note; a budget already at or above the template's is left to
-   * the owner (the Build tab says what to raise). The owner's Steve ran out of tokens every morning
+   * when lower, once, with a version note. At or above the template's, it rises a step at a time
+   * (as a limit card raises it) up to the most the owner set once on the Usage tab (M58), and with no
+   * such figure is left to the owner (the Build tab says what to raise). The owner's Steve ran out of tokens every morning
    * on a budget from M43 the template had long outgrown. An answer the model server cut short (the
    * limits "answer" and "time") ran out of none of the three, and raises nothing: read as tokens,
    * two such runs took an agent's tokens a run from 32,000 to 64,000 (M66).
@@ -2265,21 +2302,25 @@ export function createAgentService({
   function followTheWork(run, { limit, degraded }) {
     try {
       const agent = store.getAgent(run.agentId);
-      const template = agent?.template ? templateById(agent.template) : null;
-      if (!agent || !template || agentPaused(agent)) return;
+      if (!agent || agentPaused(agent)) return;
+      const template = agent.template ? templateById(agent.template) : null;
       const field = limit === "tokens" ? "tokensPerRun" : limit === "steps" || limit === "toolCalls" ? "stepsPerRun" : degraded === "timeout" ? "runSeconds" : null;
       if (!field) return;
       const previous = store.listRuns({ agentId: agent.id, limit: 12 }).filter((entry) => entry.kind === "schedule" && entry.id !== run.id && finishedStates.has(entry.state))[0];
       const sameWall = previous && (previous.flags?.limit === limit || (degraded === "timeout" && previous.flags?.degraded === "timeout"));
       if (!sameWall) return;
       const current = agent.spec.budget?.[field] ?? 0;
-      const target = template.spec.budget?.[field] ?? 0;
-      if (!(current < target)) return;
+      const templates = template?.spec.budget?.[field] ?? 0;
+      // M58: past the template, a step at a time (as a limit card raises), never past the owner's ceiling.
+      const ceiling = moduleSettings().raiseCeiling?.[field];
+      const target = current < templates ? templates : Number.isInteger(ceiling) && current < ceiling ? Math.min(ceiling, budgetRaise(field, current) ?? ceiling) : null;
+      if (target === null || !(current < target)) return;
+      const whose = current < templates ? "the template's" : "within the most you set on the Usage tab";
       let spec;
       try { spec = normalizeSpec({ ...agent.spec, budget: { ...agent.spec.budget, [field]: target }, sharing: sharingFor(agent) }); } catch { return; }
       const words = { tokensPerRun: "reading room (tokens a run)", stepsPerRun: "tool rounds a run", runSeconds: "time limit (seconds a run)" }[field];
-      const version = store.addVersion(agent.id, { spec, note: `BoxPilot raised its ${words} from ${current} to ${target}, the template's: its last two scheduled runs ran out`, createdBy: null, nextRunAt: agent.nextRunAt ?? nextRunFor(spec) });
-      if (version) audit("agents.updated", { subjectId: agent.id, details: { version, fields: [`budget.${field}`], by: "boxpilot", reason: "limit" } });
+      const version = store.addVersion(agent.id, { spec, note: `BoxPilot raised its ${words} from ${current} to ${target}, ${whose}: its last two scheduled runs ran out`, createdBy: null, nextRunAt: agent.nextRunAt ?? nextRunFor(spec) });
+      if (version) audit("agents.updated", { subjectId: agent.id, details: { version, fields: [`budget.${field}`], by: "boxpilot", reason: "limit", ...(current < templates ? {} : { past: "template" }) } });
     } catch (error) { loopLog("agents.budget-raise")(error); /* a budget is a help, never a reason for a finish to fail */ }
   }
 

@@ -175,7 +175,9 @@ export function systemMessage(spec, { specialists = [], chat = null, useFindings
   } else if (prompt.output?.style) {
     lines.push("", `How to write your answer: ${own(prompt.output.style)}`);
   }
-  if (outputs.digest) lines.push("When you run on your schedule, your answer is the daily digest: lead with anything that needs the owner, then what changed, then say plainly if all is well.");
+  // M58: BoxPilot lists what each tool found under these sentences, so a small model's long digest
+  // only repeated it, and a digest it did not finish was the tools' output pasted.
+  if (outputs.digest) lines.push("When you run on your schedule, your answer leads the daily digest: at most two sentences, on what needs the owner, or that all is well. BoxPilot lists what each tool found under them; do not repeat it.");
   if (prompt.escalate?.length) lines.push("", `${escalateLead(offered ? (id) => offered.includes(id) : (id) => (spec?.tools?.[id] ?? "off") !== "off")} when you find:`, ...bullets(prompt.escalate.map(own)));
   if (specialists.length) {
     // Each specialist's name and job are its maker's words - another account's, perhaps - so they

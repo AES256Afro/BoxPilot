@@ -4,7 +4,7 @@ import type { PendingOperation } from "../../shell/ApproveDialog";
 import { Button, EmptyState, Field, Notice, Panel, Select, Sheet, StatusChip, Table, Tag, Textarea, type TableColumn } from "../../ui";
 import { agentsApi, type AboutTarget, type AgentSummary, type CloudState, type Glance, type Overview, type Proposal, type ZulipState } from "./api";
 import type { RunnerWait } from "./setup";
-import { agentState, duration, errorText, mayAsk, runState, sendKeyHint, triggerWords } from "./format";
+import { agentState, digestMissed, duration, errorText, mayAsk, runState, sendKeyHint, triggerWords } from "./format";
 import { CardGroup, groupCards } from "./CardGroup";
 import { ProposalCard } from "./ProposalCard";
 import { AnswerText } from "./Trace";
@@ -212,7 +212,13 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
             <Button variant="ghost" onClick={() => onOpen(glance.digest!.agentId, "test", glance.digest!.runId)}>Open the run</Button>
           </>}>
           {/* A run without the model's words is not the digest it looks like: said here, with why on the run. */}
-          {glance.digest.state === "degraded" && <p className="agents-quiet">The model's words are missing from this run, so this is what its tools found. Open the run to see why.</p>}
+          {glance.digest.state === "degraded" && <p className="agents-quiet">The model has not finished a digest yet, so this is what its tools found. Open the run to see why.</p>}
+          {glance.digest.missed && (
+            <p className="agents-quiet">
+              {digestMissed(glance.digest.missed, relativeTime(glance.digest.missed.at, now))}{" "}
+              <Button variant="ghost" onClick={() => onOpen(glance.digest!.agentId, "test", glance.digest!.missed!.runId)}>Open that run</Button>
+            </p>
+          )}
           <AnswerText text={glance.digest.excerpt} />
         </Panel>
       )}

@@ -11,6 +11,7 @@ import { coreLimits, effectiveCores } from "./caps.mjs";
 import { agentsRuntimeKey, agentsSettingKey, refuse } from "./common.mjs";
 import { connectors, readFolderSetting } from "./connectors.mjs";
 import { defaultModuleSettings, moduleBudgetCeilings, normalizeRuntimeSettings } from "./settings.mjs";
+import { budgetCeilings } from "./spec.mjs";
 
 /**
  * @param {{
@@ -52,6 +53,20 @@ export function createAgentSwitch({ store, state, now, audit, wake, personOf, ag
       };
       const current_ = current.budget ?? defaultModuleSettings.budget;
       next.budget = { runsPerDay: whole(raw.runsPerDay, current_.runsPerDay, moduleBudgetCeilings.runsPerDay, "Runs a day for all agents"), modelSecondsPerDay: whole(raw.modelSecondsPerDay, current_.modelSecondsPerDay, moduleBudgetCeilings.modelSecondsPerDay, "Thinking time a day for all agents, in seconds,") };
+    }
+    if (input.raiseCeiling !== undefined) {
+      const raw = input.raiseCeiling ?? {};
+      if (typeof raw !== "object" || Array.isArray(raw)) refuse(400, "Send the most BoxPilot may raise each limit to", "invalid_setting");
+      const saved = current.raiseCeiling ?? defaultModuleSettings.raiseCeiling;
+      const ceiling = (field, what) => {
+        const value = raw[field];
+        if (value === undefined) return saved[field] ?? null;
+        if (value === null) return null;
+        const { min, max } = budgetCeilings[field];
+        if (!Number.isInteger(value) || value < min || value > max) refuse(400, `${what} must be ${min} to ${max}, or left empty`, "invalid_setting");
+        return value;
+      };
+      next.raiseCeiling = { stepsPerRun: ceiling("stepsPerRun", "Tool rounds a run"), tokensPerRun: ceiling("tokensPerRun", "Reading room a run, in tokens,"), runSeconds: ceiling("runSeconds", "The time limit a run, in seconds,") };
     }
     if (input.cores !== undefined) {
       // Processors while a person waits and in the background (M40): 2 to 8, never more than this
@@ -109,7 +124,7 @@ export function createAgentSwitch({ store, state, now, audit, wake, personOf, ag
       state.setSetting(agentsRuntimeKey, runtime, { updatedBy: person.id });
     }
     if (input.knowledge !== undefined) setKnowledgeSources(person, input.knowledge);
-    audit("settings.agents.changed", { actorId: person.id, subjectId: person.id, details: { enabled: next.enabled, quietHours: next.quietHours, notify: next.notify, driver: runtime.driver, endpoint: runtime.endpoint, budget: next.budget, embeddings: next.embeddings, webSearch: next.webSearch?.enabled ?? false, folder: next.folder?.enabled ?? false, notion: next.connectors?.notion?.enabled ?? false, slack: next.connectors?.slack?.enabled ?? false, cores: next.cores ?? defaultModuleSettings.cores } });
+    audit("settings.agents.changed", { actorId: person.id, subjectId: person.id, details: { enabled: next.enabled, quietHours: next.quietHours, notify: next.notify, driver: runtime.driver, endpoint: runtime.endpoint, budget: next.budget, embeddings: next.embeddings, webSearch: next.webSearch?.enabled ?? false, folder: next.folder?.enabled ?? false, notion: next.connectors?.notion?.enabled ?? false, slack: next.connectors?.slack?.enabled ?? false, cores: next.cores ?? defaultModuleSettings.cores, raiseCeiling: next.raiseCeiling ?? defaultModuleSettings.raiseCeiling } });
     if (next.enabled && !current.enabled) void ensureRunnerToken().catch(loopLog("agents.runner-token"));
     // A new background number applies at once when nothing waits on the runner (M40).
     if (input.cores !== undefined || (input.enabled !== undefined && !next.enabled)) void settleCpu({ force: true }).catch(loopLog("agents.cpu"));

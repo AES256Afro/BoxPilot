@@ -4026,13 +4026,28 @@ loop; what changed is where the findings were, from proven faults in new code do
 What the sweeps found and did not fix in a day, and the forty-four feature ideas of the three
 feature sweeps, in the order they earn their place. Sizes are a person-week unless said.
 
-- **M58: Agents worth leaving on** (1 to 2 weeks). The owner's Agents page showed raw tool output as
-  the "Latest digest" and twenty-eight cards that all said a limit was reached. A digest that is
-  never raw tool output (a degraded one falls back to the last good one, said so); the morning
-  digest composed in code with the model adding two sentences at most; one rolling health card per
-  agent with a one-tap fix; `followTheWork` raising a budget past the template within a ceiling the
-  owner sets once; three missing readers (`changes.since`, `apps.disk`, `backups.growth`) and
-  `exposure.summary`; a track record per agent beside its golden questions.
+- ✅ **M58 Agents worth leaving on** (done 2026-12-03). The digest on Home, Ops and the Agents page
+  is composed by BoxPilot (`server/agents/digest.mjs`): the model's words cut to two sentences, the
+  cards the run left that still wait, and one line a tool from what the run read (a line that only
+  introduces a list takes the list's first item), the agent's own housekeeping and the house's fixed
+  facts left out. A digest agent is asked for those two sentences and told the rest is listed under
+  them. A morning the model did not finish shows the last digest it did write, with "The latest run,
+  3 hours ago, wrote no digest because the model took too long" and a link to that run; only an
+  agent that never wrote one shows the facts BoxPilot composed, labelled so. Its limits and doubts
+  land on one rolling card per agent and role ("3 runs since 2026-12-01 needed you. The latest: ..."),
+  moved on to the latest run with that run's raise, and a card from before that said the same is
+  taken over; a run that read something like an instruction still gets a card of its own. On the
+  Usage tab the owner sets once how far BoxPilot may raise tool rounds, reading room and the time
+  limit past a template: two scheduled runs in a row out of the same one raise it a step at a time,
+  as a limit card would, never past that figure (unset, the template's is as far as it goes), with a
+  version note and an audit entry marked `past: "template"`. Two readers, in the Builder for any
+  agent: `backups.growth` (each app's newest backup against its oldest in 30 days, fastest first;
+  not on the Backup Auditor, which is at the ten plan tools M110 holds a template to) and
+  `exposure.summary` (the firewall, each app's addresses by how far they reach, containers BoxPilot
+  did not start that publish on every address, and for the owner a count of the tunnel's public
+  names, never the names); `changes.since` and `apps.disk` came with M69. The Evaluation tab has
+  "Its work" beside the questions: the last 30 days of runs by outcome, how many stopped at a limit or
+  gave the tools' lines, plans by what people did with them, and people's verdicts.
 - **M59: Updates you can trust** (2 weeks). Hold an app at its version, and "skip this version"
   after a failed update (today Update all pulls the same failing image every night); release notes
   in the update preview; `health.kind: http`; a soak after an update with automatic rollback; a
@@ -4138,7 +4153,7 @@ no faster than four on it (137 against 136 tokens a second read, 21.5 against 21
   too ("9,800 of 16,384 (60%)"), for local runs only. Each row shows its last fourteen runs as one
   strip, oldest first, a notch where one stopped at a limit; evaluations are left out of both.
   An agent never changed after it was made and never run has Delete on its row. M58's rolling
-  health card does not exist yet; when it does, the raise belongs on it.
+  health card carries the raise.
 - ✅ **M68 It knows the house it lives in** (done 2026-12-03). The platform card
   (`server/agents/platform-card.json`) is built from the UI's own words by
   `scripts/platform-card.mjs`: the 22 pages by the menu's word, what each is for, and its 139
