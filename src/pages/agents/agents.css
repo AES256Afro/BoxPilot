@@ -21,7 +21,13 @@
    that could give, down to a word a line. They keep room to be read, and what starts an agent wraps. */
 .agents-agent-cell .agents-name { min-width: 14rem; }
 .agents-page td.agents-starts-cell { white-space: normal; }
-.agents-starts-cell .agents-dim { display: inline-block; min-width: 9rem; }
+.agents-starts-cell .agents-dim { display: inline-block; min-width: 9rem; max-width: 12rem; }
+/* Parts of one line that break between them, never inside one (audit V1.4). */
+.agents-part { white-space: nowrap; }
+.agents-week { display: block; flex-basis: 100%; white-space: normal; }
+.agents-week .agents-link { margin-left: 6px; font-weight: 500; font-size: inherit; }
+.agents-connections { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0 2px; }
+.agents-stop__pause { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 12px; }
 /* A table that scrolls sideways keeps its visually hidden headers inside it, not past the page's edge. */
 .agents-page .ui-table-wrap { position: relative; }
 /* A row's status mark sits beside a two-line first cell, not on a line of its own above it. */
@@ -31,6 +37,11 @@
 /* A row's actions, right-aligned and a size smaller than the page's. */
 .agents-today-cell span { display: block; white-space: nowrap; }
 .agents-actions-cell { width: 1%; }
+/* From about 761 to 1,140 px the table is wider than its panel and Ask and Pause sat past the edge
+   with no cue (audit V1.1): the actions column stays pinned to the right on the panel's colour. */
+.agents-list td.agents-actions-cell, .agents-list th.agents-actions-cell { position: sticky; right: 0; z-index: 1; background: linear-gradient(var(--surface), var(--surface)), var(--canvas, Canvas); box-shadow: -1px 0 0 var(--border), -8px 0 8px -8px var(--border-strong); }
+/* The status cell carries the week line under its chips, so it wraps between them. */
+.agents-list td.agents-status-cell { white-space: normal; min-width: 11rem; }
 .agents-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 4px; white-space: nowrap; }
 .agents-actions .ui-button { min-height: 26px; padding-right: 8px; padding-left: 8px; font-size: 12.5px; }
 
@@ -54,7 +65,12 @@
 .agents-card__params { display: grid; gap: 1px; margin-top: 2px; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-strong); overflow-wrap: anywhere; }
 .agents-card__param code { color: var(--text-muted); font-size: inherit; }
 .agents-card__dropped { margin: 0; color: var(--text-muted); font-size: 12.5px; }
-.agents-card__foot { display: flex; justify-content: flex-end; }
+.agents-card__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
+.agents-card__buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+/* The card a link named (M108): marked until the page is left, and the focus can land on it. */
+.agents-card[data-focused] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agents-card[data-focused]:focus { outline: 2px solid var(--accent); }
+.agents-card__confirm { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 
 /* ---- a run: its answer and its trace ---- */
 .agents-run { display: grid; gap: 10px; min-width: 0; }
@@ -89,8 +105,37 @@
 .agents-digest .agents-answer { max-height: 16rem; overflow: auto; }
 
 /* ---- the builder ---- */
-.agents-builder { display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem); align-items: start; gap: 10px; min-width: 0; }
-.agents-builder__side { display: grid; gap: 10px; min-width: 0; }
+/* M111 (audit design 2.1): the form at full width; Versions and the prompt are views of it, not a
+   column that squeezed the form to 583 px. */
+.agents-builder { display: grid; gap: 10px; min-width: 0; }
+/* Clipped without being a scroll container, so the save bar can hold to the foot of the window. */
+.agents-editor.ui-panel { overflow: clip; }
+/* The form scrolls under the bar, so it is opaque over the canvas as the list's action column is: a
+   look's glass panels make the surface tokens see-through. Lifted above the shell's dock, which the
+   Builder measures. */
+.agents-editor > .ui-panel__foot:has(.agents-savebar--sticky) { position: sticky; bottom: var(--agents-savebar-lift, 0px); z-index: 2; background: linear-gradient(var(--surface-overlay), var(--surface-overlay)), var(--canvas, Canvas); box-shadow: var(--shadow-md); }
+.agents-editor .agents-versions.ui-panel { border: 0; }
+.agents-sections ol { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; padding: 0; list-style: none; }
+.agents-sections__link { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); background: transparent; font: inherit; font-size: 12.5px; cursor: pointer; }
+.agents-sections__link:hover { border-color: var(--border-hover); color: var(--text-strong); background: var(--surface-hover); }
+.agents-form__heading { scroll-margin-top: 72px; }
+/* The agent the per-agent tabs are about (design 3.2), in one bar under the tabs. */
+.agents-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
+.agents-bar > .ui-select { flex: 0 1 18rem; min-width: 0; }
+.agents-bar__actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+/* The tools that are on, by category, and one list to add the rest. */
+.agents-tools { display: grid; gap: 10px; min-width: 0; }
+.agents-tools__category { display: grid; gap: 2px; min-width: 0; }
+.agents-tools__heading { margin: 0; color: var(--text-strong); font-size: 13px; font-weight: 600; }
+.agents-tools__add, .agents-picklist__add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.agents-tools__add > .ui-select, .agents-picklist__add > .ui-select { flex: 1 1 16rem; max-width: 28rem; min-width: 0; }
+.agents-tool__lock { color: var(--text-muted); font-size: 12.5px; font-style: italic; }
+/* Apps and operations chosen by name (QoL 2.1). */
+.agents-picklist { display: grid; flex: 1 1 18rem; gap: 6px; min-width: 0; }
+.agents-picklist__label { color: var(--text-strong); font-size: 13px; font-weight: 600; }
+.agents-picklist__chosen { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; padding: 0; list-style: none; }
+.agents-picklist__item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding-inline-start: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+.agents-form__row--top { align-items: flex-start; }
 .agents-templates__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 10px; }
 .agents-template { display: grid; align-content: start; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); }
 .agents-template .ui-button { justify-self: start; margin-top: 4px; }
@@ -99,7 +144,8 @@
 .agents-form { display: grid; gap: 0; min-width: 0; margin: 0; padding: 0; border: 0; }
 .agents-form__section { display: grid; gap: 10px; min-width: 0; padding: 12px 0; border-top: 1px solid var(--border-subtle); }
 .agents-form__section:first-child { padding-top: 0; border-top: 0; }
-.agents-form__section--flush .ui-table-wrap, .agents-form__section--flush .ui-table { margin-inline: -12px; }
+/* The wrap bleeds to the panel edge; the table inside it stays put, or its first letters are cut off. */
+.agents-form__section--flush .ui-table-wrap { margin-inline: -12px; }
 .agents-form__heading { margin: 0; color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 .agents-form__note { margin: 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.45; }
 .agents-form__row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
@@ -121,6 +167,33 @@
 /* The limits, a row for the day and a row for one run, each named at its start. */
 .agents-limits { display: grid; grid-template-columns: 5rem minmax(0, 1fr); align-items: start; gap: 6px 12px; }
 .agents-limits__when { padding-top: 2px; color: var(--text-strong); font-size: 13px; font-weight: 600; }
+/* M67.2: each limit against what the last runs used. The bar is drawn to the most a run used, with
+   a mark at the typical, against the figure in the field; the words beside it say the same. */
+.agents-limit { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.agents-use { display: grid; gap: 4px; margin: 0; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
+.agents-use b { font-weight: 600; color: var(--status-danger-text); }
+.agents-use[data-status="warning"] b { color: var(--status-warning-text); }
+.agents-use__bar { position: relative; height: 6px; border-radius: 3px; background: var(--surface-muted); box-shadow: inset 0 0 0 1px var(--border-subtle); overflow: hidden; }
+.agents-use__most { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--status-good); }
+.agents-use__bar[data-status="warning"] .agents-use__most { background: var(--status-warning); }
+.agents-use__bar[data-status="danger"] .agents-use__most { background: var(--status-danger); }
+.agents-use__typical { position: absolute; top: -1px; bottom: -1px; width: 2px; margin-left: -1px; background: var(--text-strong); }
+/* The context is the server's, not one field's: its line spans the section, its bar no wider than a field's. */
+.agents-limits ~ .agents-use { margin-top: 4px; }
+.agents-limits ~ .agents-use .agents-use__bar { max-width: 24rem; }
+
+/* M67.2: an agent's last fourteen runs on its row, oldest first: one mark a run, by how it ended,
+   notched on top where it stopped at a limit. One button for all of them. */
+.agents-last--runs { row-gap: 6px; }
+.agents-strip { display: inline-flex; flex-basis: 100%; align-items: flex-end; gap: 2px; width: max-content; padding: 2px; border: 0; border-radius: 4px; background: none; cursor: pointer; }
+.agents-strip:hover { background: var(--surface-hover); }
+.agents-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agents-strip__run { position: relative; width: 6px; height: 14px; border-radius: 2px; background: var(--status-neutral); }
+.agents-strip__run[data-status="good"] { background: var(--status-good); }
+.agents-strip__run[data-status="warning"] { background: var(--status-warning); }
+.agents-strip__run[data-status="danger"] { background: var(--status-danger); }
+.agents-strip__run[data-status="unknown"] { background: transparent; box-shadow: inset 0 0 0 1px var(--status-unknown-border); }
+.agents-strip__run[data-stopped] { height: 10px; margin-top: 4px; box-shadow: 0 -3px 0 0 var(--status-warning); }
 .agents-tool { display: grid; gap: 2px; min-width: 0; padding-block: 5px; white-space: normal; }
 .agents-tool__name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .agents-tool__title { color: var(--text-strong); font-size: 13.5px; font-weight: 600; }
@@ -128,7 +201,7 @@
 .agents-tool__description { color: var(--text-muted); font-family: var(--font-condensed); font-size: 12.5px; line-height: 1.3; }
 .agents-tool__tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .agents-tool__permission { width: 1%; white-space: nowrap; }
-/* On, Asked, Off on one line: a narrow column would otherwise stack them. */
+/* On, On questions only, Off on one line: a narrow column would otherwise stack them. */
 .agents-tool__permission .ui-segmented { flex-wrap: nowrap; }
 .agents-editor__foot { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 8px; }
 .agents-editor__result { flex: 1 1 100%; min-width: 0; }
@@ -171,7 +244,13 @@
 
 /* ---- evaluation ---- */
 .agents-questions__list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.agents-question { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) auto; align-items: end; gap: 8px 12px; padding: 8px 0; border-top: 1px solid var(--border-subtle); }
+/* The expected words take a row of their own under the question (M109): in the third column, sized
+   for the Remove button, the field and its hint ran over the question. */
+.agents-question { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) auto; grid-template-areas: "question kind remove" "words words ."; align-items: end; gap: 8px 12px; padding: 8px 0; border-top: 1px solid var(--border-subtle); }
+.agents-question__question { grid-area: question; }
+.agents-question__kind { grid-area: kind; }
+.agents-question__words { grid-area: words; }
+.agents-question__remove { grid-area: remove; }
 .agents-question:first-child { border-top: 0; padding-top: 0; }
 .agents-question__remove.ui-button { min-height: 30px; }
 
@@ -217,6 +296,7 @@
 .agents-form__field-row { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr) auto; align-items: end; gap: 6px 10px; }
 .agents-template__title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .agents-template__job { margin: 0; color: var(--text); font-size: 13px; line-height: 1.4; }
+.agents-template__needs { margin: 0; color: var(--warn-text); font-size: 13px; line-height: 1.4; }
 
 /* ---- memory and outside data ---- */
 .agents-turns { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -260,20 +340,23 @@
 .agents-chat__row:first-child { border-top: 0; }
 
 @media (max-width: 1100px) {
-  .agents-builder, .agents-console, .agents-split { grid-template-columns: minmax(0, 1fr); }
+  .agents-console, .agents-split { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 640px) {
+  /* The kind tag and "from" on one line, the title on its own below, in every card (audit V3.2). */
+  .agents-card__title { flex-basis: 100%; }
+  .agents-list td.agents-actions-cell { position: static; box-shadow: none; }
   .agents-actions { flex-wrap: wrap; justify-content: flex-start; padding-top: 4px; white-space: normal; }
   .agents-actions-cell, .agents-tool__permission { width: auto; }
   .agents-budget { grid-template-columns: minmax(0, 1fr); }
-  .agents-question { grid-template-columns: minmax(0, 1fr); }
+  .agents-question { grid-template-columns: minmax(0, 1fr); grid-template-areas: "question" "kind" "words" "remove"; }
   .agents-form__field-row { grid-template-columns: minmax(0, 1fr); }
   .agents-answer--fields { grid-template-columns: minmax(0, 1fr); }
   .agents-zulip__channel, .agents-chat__row { grid-template-columns: minmax(0, 1fr); }
   .agents-limits { grid-template-columns: minmax(0, 1fr); }
   .agents-step__facts { margin-left: 0; }
-  .agents-form__section--flush .ui-table-wrap, .agents-form__section--flush .ui-table { margin-inline: 0; }
+  .agents-form__section--flush .ui-table-wrap { margin-inline: 0; }
 }
 
 /* M48.7: a citation in an answer that opens its step in the trace, a chip that opens the evaluation, a tool's id beside its title, the export dialog's rows. */
@@ -308,6 +391,32 @@
   .agents-question__remove.ui-button { min-height: 44px; }
   .agents-link,
   .agents-chip-link { padding-block: 15px; margin-block: -15px; }
+  .agents-strip { min-height: 44px; align-items: center; }
   .agents-answer__cite--link { position: relative; }
   .agents-answer__cite--link::after { content: ""; position: absolute; inset: -15px -4px; min-height: 44px; }
 }
+
+/* Server docs (M115): pages to read, so a measure and room between them rather than table rows. */
+.agents-docs { display: grid; gap: 16px; }
+.agents-docs__contents { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 16px 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.agents-docs__page { display: grid; gap: 6px; max-width: 72ch; padding: 14px 16px; scroll-margin-top: 72px; }
+.agents-docs__page + .agents-docs__page { border-top: 1px solid var(--border); }
+.agents-docs__title { margin: 0; color: var(--text-strong); font-size: 15px; font-weight: 600; }
+.agents-docs__meta { margin: 0; color: var(--text-muted); font-size: 12.5px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.agents-prose.agents-docs__body { font-size: 14px; line-height: 1.5; }
+
+/* M107: what a question was about, the run's tools, and "How it found this" for anyone but staff. */
+.agents-run__about { margin: 0; color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
+.agents-run__tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.agents-run__how { display: grid; gap: 10px; }
+.agents-run__how > summary { width: fit-content; color: var(--text-muted); font-size: 13px; cursor: pointer; }
+.agents-trace__all { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.agents-ask__conversation { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+/* The reply under a question the agent asked back (M108): the field, its button on the right. */
+.agents-answerback { display: grid; gap: 6px; }
+.agents-answerback__send { display: flex; justify-content: flex-end; }
+.agents-ask__conversation > p { flex: 1 1 18rem; margin: 0; }
+.agents-history__filters { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 10px 14px 0; }
+.agents-history__filters > * { flex: 1 1 14rem; max-width: 22rem; }
+.agents-history > .ui-button { margin: 8px 14px 12px; }
+.agents-prose__page { font: inherit; }

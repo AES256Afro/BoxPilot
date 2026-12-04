@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalRequirement, knownJobTypes, normalizeApprovalMode, riskTierForJob, riskTiers } from "./risk.mjs";
+import { approvalModeOf, approvalRequirement, knownJobTypes, normalizeApprovalMode, riskTierForJob, riskTiers } from "./risk.mjs";
 
 describe("risk tiers", () => {
   it("maps known job types to tiers and defaults unknown types to high", () => {
@@ -17,6 +17,15 @@ describe("risk tiers", () => {
     expect(normalizeApprovalMode("tiered")).toBe("tiered");
     expect(normalizeApprovalMode("yolo")).toBe("tiered");
     expect(normalizeApprovalMode(undefined)).toBe("tiered");
+  });
+
+  it("reads the mode in force from the saved setting, then the environment, then tiered", () => {
+    const saved = (value) => ({ getSetting: (_key, fallback) => value ?? fallback });
+    expect(approvalModeOf(saved("always-password"), { BOXPILOT_APPROVAL_MODE: "tiered" })).toBe("always-password");
+    expect(approvalModeOf(saved(null), { BOXPILOT_APPROVAL_MODE: "always-password" })).toBe("always-password");
+    expect(approvalModeOf(saved(null), {})).toBe("tiered");
+    expect(approvalModeOf(saved("yolo"), {})).toBe("tiered");
+    expect(approvalModeOf(null, {})).toBe("tiered");
   });
 
   it("requires a password only for high risk unless the session is elevated or the mode is always-password", () => {

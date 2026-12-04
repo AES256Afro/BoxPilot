@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { navItems } from "../data";
 import { viewFeatures } from "../pageCopy";
-import { actionCommands, buildCommands, featureDetails, searchCommands, shellCommands } from "./commandIndex";
+import { actionCommands, buildCommands, searchCommands, shellCommands } from "./commandIndex";
+import { featureDetails } from "./commandWords";
 
 describe("the command bar's index", () => {
   it("finds Appearance by the words people look for it by, and opens Settings at that tab", () => {

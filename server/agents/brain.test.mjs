@@ -203,7 +203,10 @@ describe("memory", () => {
   });
 
   it("keeps a run as an episode without its citation marks", () => {
-    expect(episodeOf({ question: "Is Pi-hole blocking?", answer: "It is blocking [T1]. Lists are fresh [T1, T2]." })).toBe('Asked "Is Pi-hole blocking?". It is blocking. Lists are fresh.');
+    expect(episodeOf({ question: "Is Pi-hole blocking?", answer: "It is blocking [T1]. Lists are fresh [T1, T2]." })).toBe('Asked "Is Pi-hole blocking?" It is blocking. Lists are fresh.');
+    // A scheduled run is said as one, and a question without its own stop gets one (Stage 3 R2.2).
+    expect(episodeOf({ kind: "schedule", trigger: { title: "Its schedule" }, answer: "All quiet." })).toBe("Its scheduled run found: All quiet.");
+    expect(episodeOf({ question: "Which drives", answer: "Two." })).toBe('Asked "Which drives". Two.');
     expect(episodeOf({ question: null, trigger: { title: "Its schedule" }, answer: "" })).toBeNull();
   });
 });

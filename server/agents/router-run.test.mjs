@@ -110,6 +110,31 @@ describe("an auto agent", () => {
     expect(run.usage.route).toBe("both");
   });
 
+  it("moves to Claude when a scheduled run's steps name a change, though no planning call was made (M66.2)", async () => {
+    await setUp();
+    const agent = h.service.createAgent(h.caller("owner"), { template: "server-keeper" });
+    routed(agent, "auto");
+    const withSteps = (steps) => h.service.updateAgent(h.caller("owner"), agent.id, { spec: { ...h.service.getAgent(h.caller("owner"), agent.id).spec, prompt: { ...h.service.getAgent(h.caller("owner"), agent.id).spec.prompt, steps } } });
+    const scheduled = async () => {
+      h.store.enqueueRun({ agentId: agent.id, version: h.store.getAgent(agent.id).version, kind: "schedule", readRole: "owner" });
+      return h.runNext();
+    };
+    withSteps(["Read the apps with apps.list.", "If one is stuck, propose a restart with plan.propose."]);
+    const changing = await scheduled();
+    expect(h.fake.prompts().filter((prompt) => /understanding/.test(JSON.stringify(prompt)))).toHaveLength(0);
+    expect(modelSteps(changing)).toContain("Moved to claude-opus-5-5: The plan proposes a change, so the stronger model carries it out.");
+    expect(changing.usage.route).toBe("claude");
+    // Claude's context is not this server's: a run on Claude alone says nothing of how full it was (M67.2).
+    expect(changing.usage.contextPeak).toBeUndefined();
+    expect(changing.usage.rounds).toBeGreaterThanOrEqual(1);
+    // Steps that only read stay on the local model.
+    wire.requests.length = 0;
+    withSteps(["Read the apps with apps.list.", "Say which are stopped."]);
+    const reading = await scheduled();
+    expect(modelSteps(reading).some((text) => text.startsWith("Moved to"))).toBe(false);
+    expect(wire.requests).toHaveLength(0);
+  });
+
   it("moves to Claude when the local model stops while it plans, and the run is not cut short", async () => {
     await setUp();
     const agent = h.service.createAgent(h.caller("owner"), { template: "server-keeper" });

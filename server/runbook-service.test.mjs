@@ -305,6 +305,20 @@ describe("an operator's copy, through GET /runbook (sweep 3)", () => {
   });
 });
 
+describe("a viewer's section, for the Documentation Writer (audit 2026-12-03 A1.2)", () => {
+  it("leaves out every address and destination, and gathers the facts once for a run's sections", async () => {
+    const { service, calls } = await setup();
+    const runbook = service();
+    const sections = [];
+    for (const id of ["server", "apps", "storage", "network", "backups", "automation", "restore"]) sections.push(await runbook.viewerSection(id));
+    const text = sections.join("\n");
+    expect(sections[0]).toMatch(/^Hostname: homeserver\./);
+    for (const secret of [sentinel, "backup.example", "example-bucket", "/srv/backups", "192.0.2.10", "100.64.0.10", "homeserver.example.ts.net", "/var/lib", "/etc/boxpilot", "hooks.example"]) expect(text).not.toContain(secret);
+    expect(calls.filter((operation) => operation === "app.inspect")).toHaveLength(1);
+    expect(await runbook.viewerSection("issues")).toBeNull();
+  });
+});
+
 describe("where things live", () => {
   it("finds the mount a path is on, and the disk a device is part of", () => {
     const mounts = [{ target: "/" }, { target: "/mnt/media" }, { target: "/mnt/media2" }];
