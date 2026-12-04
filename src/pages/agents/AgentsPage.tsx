@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useOperation } from "../../shell/ApproveDialog";
+import { publishCardsWaiting } from "../../shell/cardsWaiting";
 import { Button, Notice, PageHeader, Sheet, Tabs, mayStart, useUrlParam, type TabItem } from "../../ui";
 import { AgentList } from "./AgentList";
 import { agentsApi, followRun, type AgentSummary, type Catalog, type Glance, type Overview, type Proposal, type Run, type RuntimeState } from "./api";
@@ -55,7 +56,13 @@ function readRunParam(): string | null {
   const value = new URLSearchParams(window.location.search).get("run");
   return value && /^[0-9a-f-]{36}$/i.test(value) ? value : null;
 }
-function writeParam(name: "agent" | "run", id: string | null) {
+/** A card named in the address (?card=<id>), which a card's link from the team chat opens (M108): read once. */
+function readCardParam(): string | null {
+  if (typeof window === "undefined") return null;
+  const value = new URLSearchParams(window.location.search).get("card");
+  return value && /^[0-9a-f-]{36}$/i.test(value) ? value : null;
+}
+function writeParam(name: "agent" | "run" | "card", id: string | null) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
   if (id) url.searchParams.set(name, id); else url.searchParams.delete(name);
@@ -78,6 +85,9 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   const [tab, setTab] = useUrlParam<Tab>("tab", allTabs, "agents");
   const [agentId, setAgentIdState] = useState<string | null>(readAgentParam);
   const [runId, setRunId] = useState<string | null>(readRunParam);
+  // Marked while the page is open; the address stops naming it once shown, so a reload is the plain list.
+  const [focusCard] = useState<string | null>(readCardParam);
+  const focusSeen = useCallback(() => writeParam("card", null), []);
   const [draft, setDraft] = useState<string | null>(null);
   const [turningOn, setTurningOn] = useState(false);
   // The kill switch asks first (M48.7): it cancels every run, and only the owner undoes it.
@@ -208,6 +218,11 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
     else setNotice(fresh ? "Agents are on." : "Agents are on. What runs them could not be read; the Usage tab shows whether anything is missing.");
   };
   const afterTurningOn = turningOn ? setupSteps(runtime, { enabled: true }) : null;
+
+  // The Agents item's count follows the list as cards are decided here (M108).
+  useEffect(() => {
+    if (staff && proposals !== null) publishCardsWaiting(proposals.filter((proposal) => proposal.state === "open").length);
+  }, [staff, proposals]);
 
   if (!overview) {
     return (
@@ -347,7 +362,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
               onSelectAgent={setAgentId} onOpenRun={(id, run) => open(id, "test", run)} />;
           }
           return <>
-            <AgentList overview={overview} proposals={proposals} glance={glance} csrfToken={csrfToken} role={role} now={now()} runnerWait={runnerWait}
+            <AgentList overview={overview} proposals={proposals} glance={glance} csrfToken={csrfToken} role={role} now={now()} runnerWait={runnerWait} focusCard={focusCard} onFocusSeen={focusSeen}
               onOpen={open} onNew={() => { setAgentId(null); setTab("build"); }}
               onPause={(agent, until) => void agentAction(() => agentsApi.pause(csrfToken, agent.id, until), until ? `${agent.name} is paused until 07:00 tomorrow.` : `${agent.name} is paused.`)}
               onResume={(agent) => void agentAction(() => agentsApi.resume(csrfToken, agent.id), `${agent.name} is running again.`)}

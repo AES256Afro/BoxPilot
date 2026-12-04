@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { relativeTime } from "../../home/format";
 import type { PendingOperation } from "../../shell/ApproveDialog";
 import { Button, EmptyState, Field, Notice, Panel, Select, Sheet, StatusChip, Table, Tag, Textarea, type TableColumn } from "../../ui";
@@ -37,9 +37,13 @@ export interface AgentListProps {
   onUsage?: () => void;
   /** Set while Agents are on and the runner is not answering: why runs wait, and the owner's step. */
   runnerWait?: RunnerWait | null;
+  /** The card a link named (?card=, M108): opened, scrolled to and marked; said when it no longer waits. */
+  focusCard?: string | null;
+  /** The named card was shown, or said to be gone: the address stops naming it. */
+  onFocusSeen?: () => void;
 }
 
-export function AgentList({ overview, proposals, glance, csrfToken, role, now, onOpen, onNew, onPause, onResume, onStage, onProposalDecided, onTurnOn, onUsage, runnerWait = null }: AgentListProps) {
+export function AgentList({ overview, proposals, glance, csrfToken, role, now, onOpen, onNew, onPause, onResume, onStage, onProposalDecided, onTurnOn, onUsage, runnerWait = null, focusCard = null, onFocusSeen }: AgentListProps) {
   const { agents, module, can } = overview;
   const waiting = overview.queue.queued;
   /** An agent's status, said as the runner being down when that is why it waits. */
@@ -126,6 +130,18 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
   const askCard = (proposal: Proposal) => askAbout({ proposalId: proposal.id }, `${proposal.agentName}'s card: ${proposal.title}`, proposal.agentId);
   const groups = groupCards(open);
   const shownGroups = 3;
+  // A card a link named (M108): its group is shown even past the newest three, once; gone, that is said.
+  const focusAt = focusCard ? groups.findIndex((group) => group.cards.some((card) => card.id === focusCard)) : -1;
+  const [focusGone, setFocusGone] = useState(false);
+  // Once, when the cards are first read: a card decided afterwards is not "no longer waits" news.
+  const focusHandled = useRef(false);
+  useEffect(() => {
+    if (!focusCard || proposals === null || focusHandled.current) return;
+    focusHandled.current = true;
+    if (focusAt >= shownGroups) setAllCards(true);
+    if (focusAt < 0) setFocusGone(true);
+    onFocusSeen?.();
+  }, [focusCard, proposals, focusAt, onFocusSeen]);
   const cardsPanel = staff && (
     <Panel className="agents-cards" title="Cards waiting" count={proposals ? { status: open.length ? "warning" : "good", label: String(open.length) } : undefined}
       meta={open.length ? "each step is staged at its own tier" : undefined} padded={open.length === 0}>
@@ -135,6 +151,7 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
           ? <p className="agents-quiet">No cards. When an agent finds something a registered operation fixes, it leaves a card here; nothing runs until you stage and approve it.</p>
           : (
             <div className="agents-cards__list">
+              {focusGone && <Notice tone="info" live onDismiss={() => setFocusGone(false)}>The card the link named no longer waits: it was decided, or it lapsed.</Notice>}
               {cardsRefused > 0 && (
                 <Notice tone="danger" live>
                   {cardsRefused === 1 ? "1 card could not be marked done. It is" : `${cardsRefused} cards could not be marked done. They are`} still here. Try again.
@@ -142,8 +159,8 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
               )}
               {/* Cards that say the same thing share one head; a plan is always its own card. */}
               {groups.slice(0, allCards ? groups.length : shownGroups).map((group) => (group.cards.length > 1
-                ? <CardGroup key={group.key} cards={group.cards} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAskAbout={askable.length ? askCard : undefined} onAllDone={setCardsRefused} />
-                : <ProposalCard key={group.key} proposal={group.cards[0]} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAskAbout={askable.length ? askCard : undefined} />))}
+                ? <CardGroup key={group.key} cards={group.cards} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAskAbout={askable.length ? askCard : undefined} onAllDone={setCardsRefused} focusId={focusCard} />
+                : <ProposalCard key={group.key} proposal={group.cards[0]} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAskAbout={askable.length ? askCard : undefined} focused={group.cards[0].id === focusCard} />))}
               {groups.length > shownGroups && (
                 <Button variant="ghost" aria-expanded={allCards} onClick={() => setAllCards(!allCards)}>
                   {allCards ? "Show the newest three" : `Show all ${open.length} cards`}

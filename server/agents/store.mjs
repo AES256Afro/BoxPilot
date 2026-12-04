@@ -913,6 +913,21 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     ? prepare("SELECT * FROM agent_proposals WHERE state = 'open' AND steps_json LIKE ?").all(`%"jobId":"${jobId}"%`).map(proposalOf).filter((proposal) => proposal.steps.some((step) => step.jobId === jobId))
     : []);
 
+  /** An agent's open plans, newest first: a run's plan is compared with them before it becomes a card (M108). */
+  const listOpenPlans = (agentId) => prepare("SELECT * FROM agent_proposals WHERE agent_id = ? AND kind = 'plan' AND state = 'open' ORDER BY created_at DESC, rowid DESC LIMIT 50").all(String(agentId ?? "")).map(proposalOf);
+  /** An open card's flags with `flags` laid over them; null when the card is not open. */
+  function mergeProposalFlags(id, flags) {
+    const row = prepare("SELECT flags_json FROM agent_proposals WHERE id = ? AND state = 'open'").get(String(id ?? ""));
+    if (!row) return null;
+    prepare("UPDATE agent_proposals SET flags_json = ? WHERE id = ? AND state = 'open'").run(json({ ...parse(row.flags_json, {}), ...flags }), id);
+    return getProposal(id);
+  }
+  /** An open card kept open until `expiresAt`, never shortened. */
+  const extendProposal = (id, expiresAt) => {
+    prepare("UPDATE agent_proposals SET expires_at = ? WHERE id = ? AND state = 'open' AND expires_at < ?").run(expiresAt, id, expiresAt);
+    return getProposal(id);
+  };
+
   const findOpenProposal = (source, title) => proposalOf(prepare("SELECT * FROM agent_proposals WHERE source = ? AND title = ? AND state = 'open'").get(source, title));
   /** An agent's open "needs you to look" card that already says exactly this. */
   const findOpenEscalation = (agentId, reason, forRole) => proposalOf(prepare("SELECT * FROM agent_proposals WHERE agent_id = ? AND kind = 'escalation' AND reason = ? AND for_role = ? AND state = 'open' LIMIT 1").get(agentId, reason, forRole));
@@ -1132,6 +1147,7 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     addExample, listExamples, listAllExamples, countExamples, getExample, deleteExample, deleteExampleOfRun,
     setFeedback, getFeedback, listFeedback,
     createProposal, getProposal, listProposals, decideProposal, findOpenProposal, findOpenEscalation, listProposalsForRun, setProposalStepJob, listOpenProposalsForJob,
+    listOpenPlans, mergeProposalFlags, extendProposal,
     latestAnsweredPost, vectorKeys, countOutputs, countCarried, trainingStamp, countRunsWithLimit, runStatesSince,
     addDocument, upsertDocument, listDocuments, countDocuments, getDocument, findDocument, setDocumentEnabled, setDocumentPinned, deleteDocument,
     getDocumentMedia, listUndescribed, describeDocument, countImageDocuments,

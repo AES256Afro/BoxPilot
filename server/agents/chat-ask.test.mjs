@@ -191,7 +191,7 @@ describe("someone the owner mapped", () => {
     await h.service.chat.drain();
     const toAlex = posted.filter((post) => post.to?.[0] === 11);
     expect(toAlex).toHaveLength(2);
-    expect(toAlex[1].content).toMatch(/proposes: \*\*Back up Vaultwarden\*\*[\s\S]*Decide in BoxPilot: \[the card on the Agents page\]\(https:\/\/homebox\.tail1234\.ts\.net\/\?view=agents&agent=[^)]+\)\. Nothing runs until a person approves each step there\./);
+    expect(toAlex[1].content).toMatch(/proposes: \*\*Back up Vaultwarden\*\*[\s\S]*Decide in BoxPilot: \[the card on the Agents page\]\(https:\/\/homebox\.tail1234\.ts\.net\/\?view=agents&agent=[0-9a-f-]+&card=[0-9a-f-]+\)\. Nothing runs until a person approves each step there\./);
     expect(h.store.listProposals({}).every((proposal) => proposal.state === "open")).toBe(true);
     expect(h.helperCalls.some((call) => call.operation === "app.backup")).toBe(false);
   });

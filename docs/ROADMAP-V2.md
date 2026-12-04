@@ -4204,10 +4204,21 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   for the owner, one per run, so the cards anyone can send stay within M113's share, in BoxPilot's
   words, never the model's. A page an answer names ("the Storage page") opens it, chosen from
   `navItems`.
-- **M108 Proposals an agent can make, and cards that reach someone** (4 days; 5.1 and 5.2 done). A schedule does not leave the same card every run (5.3); a question
-  card is answered where it is shown (QoL 5.1, design 3.3); a scheduled run's card notifies and badges
-  the Agents item, and the link from chat opens the card (QoL 5.4, 9.1); an operator is told why a
-  high step has no Stage (usability 5.1).
+- ✅ **M108 Proposals an agent can make, and cards that reach someone** (done 2026-12-03; 5.1 and 5.2
+  done earlier). A plan an agent proposes again (same operations, same settings, same person or
+  role) is the open card already waiting: it stays open another seven days, the agent is told so and
+  `agents.proposal.repeated` is audited; a run nobody waits on (schedule, event, webhook) is told
+  which of its plans still wait, as data (`server/agents/card-reach.mjs`, 5.3). M113 made a
+  question asked back the asker's answer, not a card, so the reply lives under that run: "Your
+  answer" asks the same agent with the question and what was first asked carried as `about`
+  (kind `question`, "They are answering ..."), and a run says `mine` to the person who asked
+  (QoL 5.1, design 3.3). Cards no person asked for are said once a day in the owner's notifications
+  (`agent.cards`, never in the agents' quiet hours), and once more on a card's last day; the Agents
+  item in the dock and sidebar counts the cards waiting, from what the glance or the Agents page last
+  read (`src/shell/cardsWaiting.ts`). A card's link from chat names it (`&card=`): the page shows it
+  past the newest three, opens its group, scrolls to it, focuses and marks it, and says so when it no
+  longer waits (QoL 5.4, 9.1). An operator sees "the owner stages this" in place of Stage on a high
+  step, and Dismiss on such a card asks first, since it leaves the owner's page too (usability 5.1).
 - **M109 An evaluation that measures the job** (4 days; the grader half, 8.1, is done). `includes` questions do not carry the expected word
   (8.2); the agent's own questions before the built-in ones, rotating when time is short (8.3); a
   golden set per template that tests its job, not lookups (8.4); questions on screen saved before Run

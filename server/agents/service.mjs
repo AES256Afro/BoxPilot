@@ -46,6 +46,7 @@ import { createAgentRunCalls } from "./run-calls.mjs";
 import { createAgentSwitch } from "./switch.mjs";
 import { createAgentMemoryTab } from "./memory-tab.mjs";
 import { createAgentAnswers } from "./answers.mjs";
+import { createCardReach } from "./card-reach.mjs";
 import { createAgentRuntime } from "./runtime-state.mjs";
 import { createAgentTaint } from "./taint.mjs";
 import { createAgentEvaluation } from "./evaluation.mjs";
@@ -1072,7 +1073,7 @@ export function createAgentService({
     // a tool is chosen. A supervisor's follow-up does not: it writes up what it was handed.
     const understand = run.kind !== "continue";
     const candidates = understand ? exampleCandidates(agent, run, offered) : [];
-    const taskContent = [taskMessage({ kind: run.kind, question: run.question, trigger: run.trigger, notes, memories: recalled.map(memoryLine), findings: findings.map((finding) => finding.wrapped), thread: context, now: now() }), ...handoffOutputs].join("\n\n");
+    const taskContent = [taskMessage({ kind: run.kind, question: run.question, trigger: run.trigger, notes, memories: recalled.map(memoryLine), findings: findings.map((finding) => finding.wrapped), thread: context, openCards: openCardsFor(run, spec), now: now() }), ...handoffOutputs].join("\n\n");
     recordPrompt(run, taskContent, { notes, recalled, findings, leftOut, handoffSteps, context });
     return {
       run: { id: run.id, kind: run.kind, question: run.question, trigger: run.trigger, readRole: run.readRole, startedAt: run.startedAt, deadlineAt },
@@ -1435,6 +1436,10 @@ export function createAgentService({
     const checked = await validatePlan(inside, { registry, role: run.readRole, secretEnvNamesFor });
     checked.dropped.push(...outside.map((entry) => ({ index: entry.index, operationId: entry.operationId, reason: "not on this agent's list of operations it may propose" })));
     if (!checked.steps.length) return answer("proposal", { state: "refused", text: `None of the steps can be proposed: ${checked.dropped.map((entry) => entry.reason).join("; ") || "there were none"}.`, flags: { refused: true } });
+    // The same plan already waiting is that card, kept open longer; the agent is told so, and that
+    // a second one would say nothing new (M108).
+    const repeated = keepRepeat(run, checked.steps);
+    if (repeated) return answer("proposal", { text: `This plan is already waiting as a card from ${repeated.createdAt.slice(0, 10)}, "${repeated.title}". It stays open another ${Math.round(limits.proposalTtlMs / 86_400_000)} days; nothing new was saved. Do not propose it again.`, input: { title, steps: checked.steps.map((step) => step.operationId) }, flags: { proposalId: repeated.id, repeated: true } });
     const flags = store.getRun(run.id)?.flags?.injection ? { afterSuspiciousOutput: true } : {};
     const proposal = store.createProposal({
       agentId: run.agentId, runId: run.id, source: "agent",
@@ -1961,6 +1966,8 @@ export function createAgentService({
       queuedAt: run.queuedAt, startedAt: run.startedAt, finishedAt: run.finishedAt,
       answer: run.answer, outputKind: run.outputKind, usage: run.usage, flags: run.flags, eval: run.eval,
       requestedBy: caller.role === "owner" || run.requestedBy === caller.id ? run.requestedBy : null,
+      // Asked by this person, which `requestedBy` cannot say to the owner, who is given everyone's (M108).
+      mine: Boolean(run.requestedBy) && run.requestedBy === caller.id,
       parentRunId: run.parentRunId, rootRunId: root, depth: run.depth ?? 0,
       feedback: feedback ? { verdict: feedback.verdict, note: feedback.note, mine: feedback.givenBy === caller.id } : null,
       proposals: store.listProposalsForRun(run.id).map((proposal) => presentProposal(caller, proposal)),
@@ -2247,6 +2254,12 @@ export function createAgentService({
     store, state, now, audit, redact, limits, personOf, canSeeRun, canSeeProposal, agentNameOf, runHop, flaggedBy, presentProposal,
   });
 
+  // ---- a plan proposed again, open cards named to a scheduled run, the daily notice, card-reach.mjs ----
+  const { keepRepeat, openCardsFor, tellCardsWaiting } = createCardReach({
+    store, state, now, audit, limits, healthAlerts, agentNameOf,
+    notifyOn: () => moduleSettings().notify !== false,
+  });
+
   // ---- memory, as the owner sees and edits it, memory-tab.mjs ----
   const { memoryOf, ownConversation, docsOf, editMemory, forgetMemory } = createAgentMemoryTab({
     store, now, audit, redact, personOf, agentFor, canEdit, moduleSettings, runtimeSettings, embedModelName, ownNotes, stale, readableItem, sharingFor, presentFinding, usableFindings, pendingEmbeddings, itemReach, noteHopFor, noteItem, unwarn, wordsHeld,
@@ -2346,6 +2359,9 @@ export function createAgentService({
       runEnded(store.finishRun(run.id, { state: "cancelled", reason: tooLongReason }));
     }
     store.expireProposals(at);
+    // Cards no person asked for, said once a day, never in the agents' quiet hours: a schedule runs
+    // there, and its card is told of when the owner is up (M108).
+    if (settings.enabled && !inQuietHours(at, settings.quietHours)) await tellCardsWaiting().catch(loopLog("agents.cards"));
     // What an agent staged that no one approved within the hour is dropped (ADR-013).
     dropUnapprovedActs();
     // Plans go on (M45.6): past their day they end, and after a pause they pick up where they were.

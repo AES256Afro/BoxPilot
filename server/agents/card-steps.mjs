@@ -4,7 +4,7 @@
  * the agents service (service.mjs), which hands it what it uses.
  */
 
-import { refuse } from "./common.mjs";
+import { canonicalJson, refuse } from "./common.mjs";
 
 /**
  * @param {{
@@ -75,9 +75,6 @@ export function createCardSteps({ store, state, audit, personOf, canSeeProposal,
     return decided;
   }
 
-  /** A value written the same whatever order its keys came in. */
-  const canonical = (value) => JSON.stringify(value, (_key, inner) => (inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.keys(inner).sort().map((name) => [name, inner[name]])) : inner));
-
   /**
    * "This step was staged as this job": the caller's own job, for the step's operation with the
    * step's settings (a prepare hook may have pinned more beside them), on a card still open. A step
@@ -101,7 +98,7 @@ export function createCardSteps({ store, state, audit, personOf, canSeeProposal,
     const job = state.getJob?.(jobId) ?? null;
     // Someone else's job and no job get the same answer: neither is this person's to name.
     if (!job || job.createdBy !== person.id) refuse(404, "There is no such job", "job_not_found");
-    const same = job.type === `op:${step.operationId}` && Object.entries(step.parameters ?? {}).every(([name, value]) => canonical(value) === canonical(job.parameters?.[name]));
+    const same = job.type === `op:${step.operationId}` && Object.entries(step.parameters ?? {}).every(([name, value]) => canonicalJson(value) === canonicalJson(job.parameters?.[name]));
     if (!same) refuse(409, "That job is not this step: it runs another operation, or with other settings", "job_mismatch");
     // The same job again (named once staged, and again once approved) changes nothing.
     if (step.jobId === job.id) return presentProposal(person, proposal);

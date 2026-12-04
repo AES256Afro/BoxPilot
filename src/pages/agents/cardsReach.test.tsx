@@ -18,6 +18,7 @@ vi.mock("./api", async (importOriginal) => {
       ask: vi.fn(async () => mocked.followed[1]),
       decide: vi.fn(async (_csrf: string, id: string) => ({ id, state: "dismissed" })),
       conversation: vi.fn(async () => ({ kept: false, turns: 0, thread: null })),
+      glance: vi.fn(async () => ({ enabled: true, paused: false, runnerOnline: true, digest: null, cardsWaiting: 4 })),
     },
     followRun: vi.fn((id: string, onEvent: (event: { event: "snapshot"; data: unknown }) => void) => {
       const run = mocked.followed.find((entry) => (entry as Run).id === id);
@@ -27,7 +28,7 @@ vi.mock("./api", async (importOriginal) => {
   };
 });
 
-import { publishCardsWaiting } from "../../shell/cardsWaiting";
+import { publishCardsWaiting, useReadCardsWaiting } from "../../shell/cardsWaiting";
 import { ShellDock } from "../../shell/ShellNav";
 import { agentsApi } from "./api";
 import { Console } from "./Console";
@@ -118,5 +119,17 @@ describe("the Agents item", () => {
     expect(agents().textContent).toContain("cards waiting");
     act(() => publishCardsWaiting(0));
     expect(agents().textContent).not.toMatch(/\d/);
+  });
+
+  it("is read by the shell once an operator or the owner signs in, and never for a viewer", async () => {
+    const Shell = ({ role }: { role: string }) => { useReadCardsWaiting(role); return <ShellDock view="today" onSelect={() => undefined} />; };
+    const { rerender } = render(<Shell role="viewer" />);
+    expect(agentsApi.glance).not.toHaveBeenCalled();
+    rerender(<Shell role="operator" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Agents/ }).textContent).toContain("4"));
+    expect(agentsApi.glance).toHaveBeenCalledTimes(1);
+    // Shown again within a few minutes: not read again.
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(agentsApi.glance).toHaveBeenCalledTimes(1);
   });
 });

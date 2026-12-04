@@ -67,6 +67,10 @@
 .agents-card__dropped { margin: 0; color: var(--text-muted); font-size: 12.5px; }
 .agents-card__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
 .agents-card__buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+/* The card a link named (M108): marked until the page is left, and the focus can land on it. */
+.agents-card[data-focused] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agents-card[data-focused]:focus { outline: 2px solid var(--accent); }
+.agents-card__confirm { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 
 /* ---- a run: its answer and its trace ---- */
 .agents-run { display: grid; gap: 10px; min-width: 0; }
@@ -343,6 +347,9 @@
 .agents-run__how > summary { width: fit-content; color: var(--text-muted); font-size: 13px; cursor: pointer; }
 .agents-trace__all { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .agents-ask__conversation { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+/* The reply under a question the agent asked back (M108): the field, its button on the right. */
+.agents-answerback { display: grid; gap: 6px; }
+.agents-answerback__send { display: flex; justify-content: flex-end; }
 .agents-ask__conversation > p { flex: 1 1 18rem; margin: 0; }
 .agents-history__filters { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 10px 14px 0; }
 .agents-history__filters > * { flex: 1 1 14rem; max-width: 22rem; }
