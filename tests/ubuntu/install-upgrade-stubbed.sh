@@ -210,7 +210,9 @@ tar -czf "${WORK}/installer-real.tar.gz" -C "${WORK}/installer-real" BoxPilot-2.
 SOCKET_PID=$!
 wait_for "${WORK}/helper.sock" || { echo "could not make the stand-in helper socket" >&2; exit 2; }
 
-common_env=(PATH="${BIN}:${PATH}" STUB_LOG="$STUB_LOG" STUB_SLEEP="$(command -v sleep)" STUB_VERSION=2.0.0
+# BOXPILOT_PREBUILT=0: these runs are about the build and the swap; the release's prebuilt tree has
+# its own test (scripts/boxpilot-upgrade-prebuilt.test.mjs) and a real install in install-smoke.yml.
+common_env=(PATH="${BIN}:${PATH}" STUB_LOG="$STUB_LOG" STUB_SLEEP="$(command -v sleep)" STUB_VERSION=2.0.0 BOXPILOT_PREBUILT=0
   STUB_ENV_FILE="${FAKE}/etc/boxpilot/boxpilot.env" BOXPILOT_NODE_BIN="${BIN}/node" BOXPILOT_UPGRADE_LOCK="${FAKE}/run/boxpilot-upgrade.lock" BOXPILOT_HELPER_SOCKET=helper.sock)
 
 # A box running BoxPilot 1.0.0 whose env file holds $1 (printf %b: \r, \t and \n are written as such).

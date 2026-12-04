@@ -1,4 +1,4 @@
-import { verifyPassword } from "./security.mjs";
+import { passwordRule, verifyPassword } from "./security.mjs";
 import { defaultThrottle as throttle } from "./login-throttle.mjs";
 import { approvalModeOf, approvalRequirement, elevationTtlMs, higherTier } from "./ops/risk.mjs";
 import { registry } from "./ops/index.mjs";
@@ -199,7 +199,7 @@ export function createJobService(store, helper, {
     // The job first, then the password (M50): a wrong guess at someone else's job used to count. The
     // route checks the password through the sign-in throttle and says so; this is for callers that did not.
     if (passwordProvided && !passwordVerified) {
-      if (password.length > 256) throw Object.assign(new Error("Wrong password"), { code: "wrong_password" });
+      if (password.length > passwordRule.max) throw Object.assign(new Error("Wrong password"), { code: "wrong_password" });
       const gate = throttle.check([`user:${owner.id}`]);
       if (gate.blocked) throw Object.assign(new Error(`Too many wrong passwords. Try again in ${Math.ceil(gate.retryAfterMs / 1000)} s`), { code: "wrong_password" });
       const ok = await verifyPassword(password, owner.passwordHash);
@@ -287,7 +287,6 @@ export function createJobService(store, helper, {
       applied: `${registeredOperation.title} finished`,
       verified: `${registeredOperation.title} completed`,
       failed: `${registeredOperation.title} failed; review the recorded error and job log`,
-      validate: () => true,
     };
     // The transition is the atomic guard against a double approval; record evidence only once it succeeded.
     store.transitionJob(jobId, "awaiting_approval", "applying");
@@ -401,11 +400,9 @@ export function createJobService(store, helper, {
       onQueued: () => note("waiting", "Waiting for earlier work on the server to finish; its time limit starts when it begins"),
       onStarted: () => note("completed", "Started once the earlier work had finished"),
     };
-    const send = () => (execution.run
-      ? execution.run()
-      : execution.timeoutMs
-        ? helper.request(execution.operation, execution.parameters, { timeoutMs: execution.timeoutMs, jobId, ...(execution.budgetMs ? { budgetMs: execution.budgetMs } : {}), ...queue })
-        : helper.request(execution.operation, execution.parameters, { jobId, ...queue }));
+    // Every job is a registry operation sent to the helper with its budget (M62 took out an in-process
+    // `run` and a result check that nothing had set since the registry landed).
+    const send = () => helper.request(execution.operation, execution.parameters, { timeoutMs: execution.timeoutMs, jobId, ...(execution.budgetMs ? { budgetMs: execution.budgetMs } : {}), ...queue });
     /**
      * Sent; and, when the helper never started it because BoxPilot was restarting (sweep 5), sent
      * again once, when BoxPilot is back. An automation's next step used to be refused in the moment
@@ -417,7 +414,7 @@ export function createJobService(store, helper, {
       try {
         return await send();
       } catch (error) {
-        if (execution.run || !notStarted(error)) throw error;
+        if (!notStarted(error)) throw error;
         note("waiting", error.code === "helper_restarting" ? "BoxPilot is restarting, so this has not started; it is sent again once BoxPilot is back" : "BoxPilot's admin service is not answering, so this has not started; it is sent again once it is back");
         if (!await helperBack()) throw Object.assign(new Error(`BoxPilot was not back within ${formatDuration(helperReturnMs)}, so this did not start and nothing was changed. Run it again once BoxPilot is back.`), { code: error.code, worded: true });
         // From here it may start: a web restart now reads it as cut off, never as never started.
@@ -429,8 +426,8 @@ export function createJobService(store, helper, {
       const result = splitOneTime(job, await sendOnceBack());
       store.transitionJob(jobId, "applying", "verifying", { result });
       store.addJobStep(jobId, "apply", "completed", execution.applied);
-      if (!execution.validate(result)) throw new Error(execution.run ? "Operation returned an invalid result" : "BoxPilot's admin service returned an invalid operation result");
-      // Registry ops with durable evidence record it web-side; a failed record fails the job.
+      // Registry ops with durable evidence record it web-side; a failed record fails the job. That
+      // is what the verifying state and the verify step stand for.
       if (job.type.startsWith("op:")) await recordResult(job, result);
       store.addJobStep(jobId, "verify", "completed", execution.verified);
       await refreshEvidence();

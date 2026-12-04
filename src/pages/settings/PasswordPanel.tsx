@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchPasskeyStatus, recoverPassword } from "../../passkey";
 import { Button, Field, Notice, Panel, SecretInput, TextInput } from "../../ui";
+import { passwordRule } from "../../passwordRule";
 
 /**
  * Self-service password change for the signed-in account (any role). Other sessions are signed out.
@@ -45,7 +46,7 @@ export default function PasswordPanel({ csrfToken }: { csrfToken: string }) {
   };
 
   return (
-    <Panel title="Your password" meta="12 characters or more" padded className="settings-panel">
+    <Panel title="Your password" meta={`${passwordRule.min} characters or more`} padded className="settings-panel">
       <form className="settings-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         {recovering ? (
           <Field label="Another recovery code" hint="You signed in with a recovery code. A second, different one sets a new password without the old one.">
@@ -57,10 +58,10 @@ export default function PasswordPanel({ csrfToken }: { csrfToken: string }) {
           </Field>
         )}
         <Field label="New password" hint="Changing it signs out your other devices; this one stays signed in.">
-          <SecretInput autoComplete="new-password" minLength={12} value={newPassword} onValueChange={setNewPassword} required />
+          <SecretInput autoComplete="new-password" minLength={passwordRule.min} maxLength={passwordRule.max} value={newPassword} onValueChange={setNewPassword} required />
         </Field>
         <Field label="New password again" hint={again && again !== newPassword ? "Not the same yet" : undefined}>
-          <SecretInput autoComplete="new-password" minLength={12} value={again} onValueChange={setAgain} required />
+          <SecretInput autoComplete="new-password" minLength={passwordRule.min} maxLength={passwordRule.max} value={again} onValueChange={setAgain} required />
         </Field>
         <div className="settings-actions"><Button type="submit" busy={busy}>{recovering ? "Set the new password" : "Change password"}</Button></div>
       </form>

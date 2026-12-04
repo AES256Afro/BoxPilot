@@ -3,10 +3,15 @@
  * <directory>/<jobId>.log, created 0640 root:<group> inside a 0750 directory so the unprivileged
  * web service can tail it and stream it to the browser. The web service persists and removes the
  * file when the job finishes.
+ *
+ * Every line is redacted as it is written (M62): the log is the service group's to read, shown to
+ * anyone who can see the job, and kept with it, and a root command line or a tool's output can
+ * carry a password, a token or a key.
  */
 import { appendFile, chmod, chown, mkdir, open, rm, stat } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { redactOutputLine } from "./redaction.mjs";
 
 export const defaultJobLogDirectory = process.env.BOXPILOT_JOB_LOG_DIRECTORY ?? "/run/boxpilot/logs";
 let cachedServiceGroupId = null;
@@ -28,6 +33,41 @@ export const maxJobLogLineBytes = 64 * 1024;
 const jobLogTailReserveBytes = 256 * 1024;
 const jobLogTailLines = 200;
 const jobLogTailLineBytes = 1024;
+
+const keyBegin = /-{4,5} ?BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)? ?-{4,5}/gi;
+const keyEnd = /-{4,5} ?END (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)? ?-{4,5}/gi;
+const puttyPrivateLines = /^\s*Private-Lines:\s*\d+\s*$/i;
+/** What a key's body is made of: base64, blank lines, and the headers PEM, PGP and PuTTY put in one. */
+const keyBodyLine = /^[\sA-Za-z0-9+/=]*$|^(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|Public-Lines|Encryption|Key-Derivation|Argon2-[A-Za-z]+):/i;
+/** A PuTTY key's MAC follows its private lines, and is not the key. */
+const puttyMac = /^\s*Private-MAC:/i;
+const lastMatch = (pattern, text) => { let at = -1; pattern.lastIndex = 0; for (let match; (match = pattern.exec(text));) at = match.index + match[0].length; return at; };
+
+/**
+ * A job's output redacted a line at a time, with what one line cannot say carried to the next: a
+ * private key printed over many lines arrives as its BEGIN line and then its body, so after a BEGIN
+ * with no END the lines are dropped until its END, or until a line that cannot be part of a key.
+ * Returns null when nothing of the text is left to write.
+ */
+function createOutputScrubber() {
+  let inKey = false;
+  return (text) => {
+    const kept = [];
+    for (let piece of String(text).split("\n")) {
+      if (inKey) {
+        const end = lastMatch(keyEnd, piece);
+        if (end >= 0) { inKey = false; piece = piece.slice(end); if (!piece.trim()) continue; }
+        else if (puttyMac.test(piece)) inKey = false;
+        else if (keyBodyLine.test(piece)) continue;
+        else inKey = false;
+      }
+      // A BEGIN after the last END on the line: the key goes on below it.
+      if (lastMatch(keyBegin, piece) > lastMatch(keyEnd, piece) || puttyPrivateLines.test(piece)) inKey = true;
+      kept.push(redactOutputLine(piece));
+    }
+    return kept.length ? kept.join("\n") : null;
+  };
+}
 
 /** End at a UTF-8 boundary when a byte budget cuts through a multi-byte character. */
 function utf8End(buffer, limit) {
@@ -82,9 +122,13 @@ export function createJobLogWriter({ jobId, directory = defaultJobLogDirectory, 
   // is usually the last thing it printed. The tail is held here and written by flush().
   let truncated = false; let omitted = 0;
   const tail = [];
-  async function write(line, stream = "stdout") {
+  const scrub = createOutputScrubber();
+  async function write(raw, stream = "stdout") {
     if (!prepared) prepared = prepare().then(() => true, () => false);
     if (!await prepared) return false;
+    // Cut to a line's most before the rules read it, so a huge line costs no more than a full one.
+    const line = scrub(String(raw).slice(0, maxJobLogLineBytes));
+    if (line === null) return true;
     if (!truncated) {
       const text = format(line, stream, Math.min(maxJobLogLineBytes, maxJobLogBytes - jobLogTailReserveBytes - bytes));
       if (text !== null) {

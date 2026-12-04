@@ -32,6 +32,17 @@ Updates:
 - The update preview links the new version's release notes, and shows them when they are a GitHub release.
 - Apps can be checked over HTTP after a start or an update (`health.kind: http`); Homepage, IT-Tools, FreshRSS, Navidrome, ntfy and Audiobookshelf use it.
 - "Restart the server if an update needs it" can run every night; afterwards a notice says which apps came back. The Updates page sets it up at 04:00.
+- An update to a release installs the tree the release workflow built and tested (`boxpilot-X.Y.Z.tar.gz` on the GitHub Release) instead of building it: no type-check and no development dependencies on the server. It is used only when it matches its checksum, the release and the commit the System page reviewed, and, on a server with a release key, carries that key's signature; otherwise the release is built from source as before.
+
+Upkeep:
+
+- The admin service's socket belongs to the web service's own account, mode 0600.
+- The agents runner's key is read as the web service's account and handed to the runner by root, so a link put in its place reaches nothing the web service could not already read.
+- Job logs hide the passwords, tokens and private keys a command prints, where they have a shape BoxPilot knows.
+- Pages are sent compressed with Brotli where the browser takes it.
+- A hosted domain's uptime keeps a week of checks as one entry an hour.
+- Old database copies can be removed after every update by a rule the owner sets (System, Housekeeping).
+- One rule for how long a password may be, 12 to 256 characters, everywhere a password is set or typed; a password longer than 128 characters no longer fails at sign-in.
 
 Agents:
 

@@ -38,8 +38,13 @@ describe("the agents runner's unit", () => {
     expect(unit).not.toMatch(/^ReadWritePaths=/m);
   });
 
-  it("gets its key from systemd, keeps the model server in its own cgroup, and starts the runner", () => {
-    expect(directives("LoadCredential")).toEqual(["runner-token:/var/lib/boxpilot/agents/runner.token"]);
+  it("gets its key from root's hand-over, keeps the model server in its own cgroup, and starts the runner", () => {
+    // LoadCredential= reads as root through a link the web service could plant (M62).
+    expect(directives("LoadCredential")).toEqual([]);
+    expect(directives("ExecStartPre")).toEqual(["+/usr/local/bin/node /opt/boxpilot/scripts/boxpilot-agents-token.mjs"]);
+    expect(directives("RuntimeDirectory")).toEqual(["boxpilot-agents"]);
+    expect(directives("RuntimeDirectoryMode")).toEqual(["0700"]);
+    expect(directives("Environment")).toContain("BOXPILOT_AGENTS_TOKEN_FILE=/run/boxpilot-agents/runner-token");
     expect(directives("KillMode")).toEqual(["control-group"]);
     expect(directives("ExecStart")).toEqual(["/usr/local/bin/node /opt/boxpilot/server/agents/runner-main.mjs"]);
   });

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, errorWords, isNetworkError, readJson } from "./http";
 import RuntimeHealth from "./RuntimeHealth";
 import PackageRecovery from "./PackageRecovery";
@@ -6,21 +6,21 @@ import ControllerDoctor from "./repair/ControllerDoctor";
 import ServerRunbook from "./repair/ServerRunbook";
 import { ApproveDialog, useOperation } from "./shell/ApproveDialog";
 import { onPageRefresh } from "./shell/refresh";
-import { openActivity } from "./activityEvents";
-import { JobActions } from "./JobActions";
-import { AskTechSupport } from "./pages/agents/AskTechSupport";
 import { useAutoReconnect } from "./AutoReconnect";
 import { inspectOperation, type Job as ActivityJob } from "./operations";
-import { stateWords, stepWords } from "./jobStepWords";
-import { jobStatus } from "./jobStatus";
 import { countOf, type ViewName } from "./data";
-import { Button, Field, Notice, PageHeader, Panel, RiskTag, SecretInput, StatusChip, Table, TextInput, saveFile, type RiskTier, type Status, type TableColumn } from "./ui";
-import { mayStart, riskOf, type KnownOperation } from "./ui/operationRisk";
+import { Button, Notice, PageHeader, Panel, StatusChip, Table, type Status, type TableColumn } from "./ui";
+import { mayStart } from "./ui/operationRisk";
 import { DriveAutoReconnect } from "./repair/DriveAutoReconnect";
-import { AwaySheetPanel, RecoveryKitPaper, noteKitSaved, type AwaySheet } from "./repair/RecoveryKitPrint";
 import { FindingCard, severityStatus } from "./repair/FindingCard";
 import { fixesOf, scanFrom, type Finding, type RepairScan, type Severity } from "./repair/types";
 import { tierOf, useRepairFixes, type BatchEntry } from "./repair/useRepairFixes";
+import { clockTime, type ActionCenter, type Job, type Prerequisite, type RecoveryKit } from "./repair/collectors";
+import { ActivityPanel } from "./repair/ActivityPanel";
+import { ApprovalDesk } from "./repair/ApprovalDesk";
+import { Prerequisites } from "./repair/Prerequisites";
+import { ProtectionGaps } from "./repair/ProtectionGaps";
+import { RebuildChecklist } from "./repair/RebuildChecklist";
 import "./repair/repair.css";
 
 /*
@@ -34,84 +34,9 @@ import "./repair/repair.css";
  * first (the kit's PageHeader, its name in the bar, since M33.14), then console panels with small-capital titles, mono figures and a tier on every button.
  * Below the findings are the checks that are not findings - prerequisites, the approval desk, the
  * helper, BoxPilot's own resources, installation and packages, protection gaps, the rebuild
- * checklist, the runbook and Activity. Its styles are beside it, in src/repair/repair.css.
+ * checklist, the runbook and Activity, each a panel of its own in src/repair/. Its styles are beside
+ * it, in src/repair/repair.css.
  */
-
-interface Prerequisite {
-  id: string;
-  group: string;
-  name: string;
-  status: "ready" | "missing" | "conflict" | "repairable";
-  summary: string;
-  repair: { kind: string; description: string } | null;
-}
-
-interface JobStep {
-  name: string;
-  state: string;
-  detail: string;
-  createdAt: string;
-}
-
-interface Job {
-  id: string;
-  title: string;
-  type: string;
-  state: string;
-  risk: string;
-  error: string | null;
-  steps: JobStep[];
-  parameters?: Record<string, unknown>;
-  // Optional in truth, not just in principle: a job whose recovery block was missing took the
-  // whole Repair Center down, because the type said it could not happen.
-  recovery?: { reason?: string; manual?: string };
-  createdAt?: string;
-}
-
-interface ApprovalPolicy { confirmText?: string | null;
-  tier: "low" | "medium" | "high";
-  passwordRequired: boolean;
-  elevated: boolean;
-  mode: "tiered" | "always-password";
-  reason: string;
-}
-
-const tierCopy: Record<ApprovalPolicy["tier"], { label: string; description: string }> = {
-  low: { label: "Low risk", description: "One click." },
-  medium: { label: "Medium risk", description: "Confirm to run. Read what it will do first." },
-  high: { label: "High risk", description: "Enter your owner password to run this." },
-};
-
-interface RecoveryKit {
-  schemaVersion: number;
-  generatedAt: string;
-  product: { name: string; version: string };
-  summary: { status: string; verified: number; actionRequired: number; operatorChecks: number; notApplicable: number; total: number };
-  checks: Array<{ id: string; state: "verified" | "action-required" | "operator-check" | "not-applicable" | "unavailable"; title: string; evidence: string; action: string }>;
-  evidence: { jobs: unknown[]; controllerBackups: unknown[]; controllerProtections?: unknown[]; controllerRetentionRuns?: unknown[]; applications?: unknown[]; virtualMachines?: unknown[]; vmBackups?: unknown[]; prerequisites?: unknown[] };
-  boundary: { mutationsPerformed: boolean; databaseCopied: boolean; backupDataIncluded: boolean; configurationFilesIncluded: boolean; credentialsIncluded: boolean; excluded: string[] };
-  runbookMarkdown: string;
-  recoveryOrder?: Array<{ order: number; title: string; instruction: string }>;
-  cloudCopy?: { configured: boolean; provider: string | null; config: string[]; notes: string[] };
-  externalItems?: string[];
-}
-
-interface ActionNotice {
-  id: string;
-  severity: "critical" | "warning" | "info";
-  category: string;
-  title: string;
-  summary: string;
-  evidence: string[];
-  recommendation: { view: ViewName; title: string; steps: string[] };
-}
-
-interface ActionCenter {
-  generatedAt: string;
-  sourceStatus: "ready" | "unavailable";
-  summary: { critical: number; warning: number; info: number; total: number };
-  notices: ActionNotice[];
-}
 
 /** The managed drive a finding is about when that drive dropped or went read-only: what can be reconnected automatically. */
 function droppedDrive(problem: Finding): string | null {
@@ -124,10 +49,6 @@ const groups: Array<{ severity: Severity; title: string; summary: string }> = [
   { severity: "warning", title: "To fix", summary: "Working, but wrong in a way that will bite." },
   { severity: "info", title: "Suggestions", summary: "Worth doing; nothing is broken." },
 ];
-
-const prerequisiteStatus: Record<Prerequisite["status"], Status> = { ready: "good", repairable: "warning", missing: "warning", conflict: "danger" };
-const recoveryStatus: Record<RecoveryKit["checks"][number]["state"], Status> = { verified: "good", "action-required": "warning", "operator-check": "neutral", "not-applicable": "neutral", unavailable: "unknown" };
-const tierWord = (risk: string): RiskTier => (risk === "low" || risk === "medium" || risk === "high" ? risk : "high");
 
 /** The finding the scan reports when BoxPilot's admin service is not answering (M89): the page's verdict, not one card among many. */
 const adminServiceFindingId = "helper.not-answering";
@@ -160,18 +81,11 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
   const [actionCenter, setActionCenter] = useState<ActionCenter | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // Which panel a failed click came from, so its error is said there: a wrong approval password or a
-  // helper that did not answer used to be said at the top of a long page, out of sight of the button.
-  const [errorAt, setErrorAt] = useState<"page" | "prerequisites" | "desk">("page");
   const [prerequisiteError, setPrerequisiteError] = useState<string | null>(null);
   const [jobError, setJobError] = useState<string | null>(null);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [password, setPassword] = useState("");
-  const [approvalPolicy, setApprovalPolicy] = useState<ApprovalPolicy | null>(null);
-  const [pending, setPending] = useState(false);
-  const [canaryResult, setCanaryResult] = useState<string | null>(null);
   const [scan, setScan] = useState<RepairScan | null>(null);
   // Counts scans read, so the admin service is asked once per scan that could not read through it.
   const [scanCount, setScanCount] = useState(0);
@@ -236,7 +150,6 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
         setRecoveryError(recoveryResult.status === "rejected" ? errorWords(recoveryResult.reason, "The rebuild checklist returned incomplete data.") : "The rebuild checklist returned incomplete data.");
       }
     } catch (requestError) {
-      setErrorAt("page");
       setError(errorWords(requestError, "Unable to inspect prerequisites."));
     } finally {
       if (!quiet) setLoading(false);
@@ -268,19 +181,6 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
   }, [running, wasRunning, refresh]);
 
   const awaitingApproval = useMemo(() => jobs.find((job) => job.state === "awaiting_approval"), [jobs]);
-
-  // Read once per job waiting, not on every ten-second poll (each brings a new object for the same
-  // job): a poll whose read failed swapped the typed confirmation for a password field mid-entry.
-  const awaitingId = awaitingApproval?.id ?? null;
-  useEffect(() => {
-    if (!awaitingId) { setApprovalPolicy(null); return; }
-    let cancelled = false;
-    fetch(`/api/v1/jobs/${awaitingId}/approval`)
-      .then((response) => (response.ok ? response.json() : null))
-      .then((policy: ApprovalPolicy | null) => { if (!cancelled) setApprovalPolicy(policy); })
-      .catch(() => { if (!cancelled) setApprovalPolicy(null); });
-    return () => { cancelled = true; };
-  }, [awaitingId]);
 
   // A reconnect done here by hand lifts an automatic reconnect's hold, so both are read again after it.
   const autoReconnect = useAutoReconnect(csrfToken);
@@ -320,126 +220,6 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
     return () => { gone = true; };
   }, [probeFor]);
   const serviceProbe: ServiceProbe | null = probeFor === null ? null : probe?.scan === probeFor ? probe : { scan: probeFor, state: "asking", words: "Asking the admin service directly whether it answers…" };
-
-  // One generic review flow: read the live pinned versions from the registry inspect,
-  // then stage the matching install through the shared risk-tiered dialog.
-  const repairDefinitions: Record<string, { inspect: string; install: KnownOperation; describe: (result: Record<string, unknown>) => { title: string; parameters: Record<string, unknown>; preview: ReactNode } }> = {
-    "storage.drive-tools": {
-      inspect: "prerequisite.drive-tools.inspect", install: "prerequisite.drive-tools.install",
-      describe: (result) => {
-        const packages = (result.candidatePackages ?? {}) as Record<string, string>;
-        return { title: "Install the drive check tools", parameters: { expectedPackages: packages }, preview: <span>Installs <code>{Object.entries(packages).map(([name, version]) => `${name} ${version}`).join(", ")}</code> from the configured Ubuntu source, then confirms smartctl and fsck.exfat answer and reads every disk's SMART health again. The job re-checks the pinned versions before it runs. No drive is touched.</span> };
-      },
-    },
-    "backup.restic": {
-      inspect: "prerequisite.restic.inspect", install: "prerequisite.restic.install",
-      describe: (result) => ({ title: `Install restic ${result.selectedVersion}`, parameters: { expectedVersion: result.selectedVersion }, preview: <span>Installs <code>restic {String(result.selectedVersion)}</code>. Repository setup stays a separate step.</span> }),
-    },
-    "containers.docker": {
-      inspect: "prerequisite.docker.inspect", install: "prerequisite.docker.install",
-      describe: (result) => ({ title: `Install Docker Engine ${result.selectedVersion}`, parameters: { expectedVersion: result.selectedVersion }, preview: <span>Installs Ubuntu's <code>docker.io {String(result.selectedVersion)}</code> and starts the service. Existing compatible Docker providers are never replaced.</span> }),
-    },
-    "virtualization.libvirt": {
-      inspect: "prerequisite.virtualization.inspect", install: "prerequisite.virtualization.install",
-      describe: (result) => ({ title: "Install KVM, QEMU, and libvirt", parameters: { expectedPackages: result.candidatePackages }, preview: <span>Installs the fixed Ubuntu bundle at its current exact versions: {Object.entries(result.candidatePackages as Record<string, string>).map(([name, version]) => `${name} ${version}`).join(", ")}.</span> }),
-    },
-    "host.apt-metadata": {
-      inspect: "prerequisite.apt-metadata.inspect", install: "prerequisite.apt-metadata.refresh",
-      describe: (result) => ({ title: "Refresh APT metadata", parameters: { expectedUpdatedAt: result.updatedAt ?? null }, preview: <span>Runs the fixed <code>apt-get update</code>; no package is installed, upgraded, or removed.</span> }),
-    },
-  };
-
-  const reviewRepair = async (checkId: string) => {
-    const definition = repairDefinitions[checkId];
-    if (!definition) return;
-    setPending(true);
-    setError(null);
-    try {
-      const { result } = await inspectOperation<Record<string, unknown>>(definition.inspect);
-      startOperation({ operationId: definition.install, ...definition.describe(result) });
-    } catch (requestError) {
-      setErrorAt("prerequisites");
-      setError(errorWords(requestError, "Unable to inspect the prerequisite."));
-    } finally {
-      setPending(false);
-    }
-  };
-
-  const runCanary = async () => {
-    setPending(true);
-    setError(null);
-    setCanaryResult(null);
-    try {
-      const { result } = await inspectOperation<{ helperVersion: string }>("canary.verify");
-      setCanaryResult(`Answered: the admin service is running, version ${result.helperVersion}. Nothing on the server was changed.`);
-    } catch (requestError) {
-      setErrorAt("desk");
-      setError(errorWords(requestError, "The admin service did not answer."));
-    } finally {
-      setPending(false);
-    }
-  };
-
-  const [confirmTyped, setConfirmTyped] = useState("");
-  const approve = async () => {
-    if (!awaitingApproval) return;
-    setPending(true);
-    setError(null);
-    try {
-      await readJson(await fetch(`/api/v1/jobs/${awaitingApproval.id}/approve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-BoxPilot-CSRF": csrfToken },
-        body: JSON.stringify({ ...(password ? { password } : {}), ...(confirmTyped ? { confirmText: confirmTyped } : {}) }),
-      }));
-      if (password) window.dispatchEvent(new Event("boxpilot:auth-changed"));
-      setPassword("");
-      setConfirmTyped("");
-      await refresh();
-    } catch (requestError) {
-      setErrorAt("desk");
-      setError(errorWords(requestError, "Job approval failed."));
-    } finally {
-      setPending(false);
-    }
-  };
-
-  // The desk offers whatever job is waiting, which may have been staged on another page or in
-  // another tab. Withdrawing it is as available as approving it.
-  const withdraw = async () => {
-    if (!awaitingApproval) return;
-    setPending(true);
-    setError(null);
-    try {
-      await readJson(await fetch(`/api/v1/jobs/${encodeURIComponent(awaitingApproval.id)}`, { method: "DELETE", headers: { "X-BoxPilot-CSRF": csrfToken } }));
-      setPassword("");
-      setConfirmTyped("");
-      await refresh();
-    } catch (requestError) {
-      setErrorAt("desk");
-      setError(errorWords(requestError, "Could not withdraw the job."));
-    } finally {
-      setPending(false);
-    }
-  };
-
-  const ready = checks.filter((item) => item.status === "ready").length;
-
-  const downloadRecoveryKit = (format: "json" | "markdown") => {
-    if (!recoveryKit) return;
-    const contents = format === "json" ? `${JSON.stringify(recoveryKit, null, 2)}\n` : recoveryKit.runbookMarkdown;
-    saveFile(format === "json" ? "boxpilot-recovery-kit.json" : "boxpilot-recovery-runbook.md", contents, format === "json" ? "application/json" : "text/markdown");
-    noteKitSaved(csrfToken, "download");
-  };
-  // Printing (M61): the paper is drawn while this is set, printed, and put away again.
-  const [awaySheet, setAwaySheet] = useState<AwaySheet | null>(null);
-  const keepAwaySheet = useCallback((sheet: AwaySheet) => setAwaySheet(sheet), []);
-  const [printing, setPrinting] = useState(false);
-  useEffect(() => {
-    if (!printing) return;
-    window.print();
-    noteKitSaved(csrfToken, "print");
-    setPrinting(false);
-  }, [printing, csrfToken]);
 
   // The admin service not answering is the verdict, said once at the top with what to run (M89).
   const serviceFinding = scan?.findings.find((finding) => finding.id === adminServiceFindingId) ?? null;
@@ -485,24 +265,6 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
     { id: "back", header: <span className="ui-visually-hidden">Bring back</span>, label: "", cell: (finding) => (role === "owner" || role === "operator" ? <Button variant="ghost" onClick={() => void fixes.restore(finding.id)} aria-label={`Bring back: ${finding.title}`}>Bring back</Button> : null) },
   ];
 
-  const prerequisiteColumns: Array<TableColumn<Prerequisite>> = [
-    { id: "state", header: "State", cell: (item) => <StatusChip status={prerequisiteStatus[item.status] ?? "neutral"}>{item.status}</StatusChip> },
-    { id: "check", header: "Check", className: "rp-cell-wrap rp-cell-strong", cell: (item) => <>{item.name}<span className="rp-row__kicker"> · {item.group}</span></> },
-    { id: "found", header: "Found", className: "rp-cell-wrap", cell: (item) => <>{item.summary}{item.repair && <span className="rp-cell-dim"> {item.repair.description}</span>}</> },
-    { id: "act", header: <span className="ui-visually-hidden">Repair</span>, label: "", cell: (item) => (item.repair?.kind === "approved" && repairDefinitions[item.id] && mayStart(role, repairDefinitions[item.id].install)
-      ? <Button risk={riskOf(repairDefinitions[item.id].install)} onClick={() => void reviewRepair(item.id)} disabled={pending}>Review exact repair</Button> : null) },
-  ];
-
-  const recoveryColumns: Array<TableColumn<RecoveryKit["checks"][number]>> = [
-    { id: "state", header: "State", cell: (item) => <StatusChip status={recoveryStatus[item.state] ?? "neutral"}>{item.state.replaceAll("-", " ")}</StatusChip> },
-    { id: "check", header: "Check", className: "rp-cell-wrap rp-cell-strong", cell: (item) => item.title },
-    { id: "evidence", header: "Evidence", className: "rp-cell-wrap", cell: (item) => item.evidence },
-    { id: "action", header: "To do", hideOnPhone: true, className: "rp-cell-wrap", cell: (item) => item.action },
-  ];
-
-  const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const gaps = actionCenter?.summary;
-
   // One notice for everything this check could not read, naming the cause when it is known and
   // carrying the retry (M89, s1-05 Design #1): the same partial failure was said four to seven times.
   const ownsRebuild = role === "owner";
@@ -539,7 +301,7 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
         title="Repair"
         status={{ status: verdict.status, label: verdict.label }}
         summary={verdict.sentence}
-        meta={<>critical <b>{counts.critical}</b> · to fix <b>{counts.warning}</b> · suggestions <b>{counts.info}</b> · dismissed <b>{dismissed.length}</b>{scan?.checkedAt ? <> · checked <b>{time(scan.checkedAt)}</b></> : null}</>}
+        meta={<>critical <b>{counts.critical}</b> · to fix <b>{counts.warning}</b> · suggestions <b>{counts.info}</b> · dismissed <b>{dismissed.length}</b>{scan?.checkedAt ? <> · checked <b>{clockTime(scan.checkedAt)}</b></> : null}</>}
         actions={<>
           {/* Every fix runs through the admin service: while it is down each would wait for it and fail. */}
           {safe.length > 0 && <Button variant="primary" risk="low" onClick={() => fixes.startBatch(safe)} disabled={fixes.busy || serviceDown}
@@ -551,7 +313,7 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
 
       {verdictNotice}
       {fixes.notice && <p className="rp-note" role="status">{fixes.notice}</p>}
-      {error && errorAt === "page" && <p className="rp-note" data-tone="danger" role="alert">{error}</p>}
+      {error && <p className="rp-note" data-tone="danger" role="alert">{error}</p>}
       {operationDialog}
       {fixes.dialog}
       {reviewing && (
@@ -589,62 +351,8 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
       )}
 
       <div className="rp-grid">
-        <Panel title="Prerequisites" label="Prerequisites"
-          count={!loading && !prerequisiteError && checks.length > 0 ? { status: ready === checks.length ? "good" : "warning", label: `${ready}/${checks.length}` } : undefined}
-          meta={loading ? "Checking…" : prerequisiteError ? "not read" : checks.length ? `${ready} of ${checks.length} ready` : "No prerequisite checks returned"}>
-          {error && errorAt === "prerequisites" && <p className="rp-note" data-tone="danger" role="alert">{error}</p>}
-          {checks.length > 0 && <Table caption="Prerequisites" columns={prerequisiteColumns} rows={checks} rowKey={(item) => item.id} />}
-        </Panel>
-
-        <Panel title={awaitingApproval ? "Approval desk" : "Admin service"} label={awaitingApproval ? "Approval desk" : "Check the admin service"} className={awaitingApproval ? "rp-desk" : undefined}
-          count={awaitingApproval ? { status: "warning", label: "1 waiting" } : undefined}
-          meta={awaitingApproval ? undefined : "connection and logging"}>
-          <div className="rp-body">
-            {error && errorAt === "desk" && <p className="rp-note" data-tone="danger" role="alert">{error}</p>}
-            {awaitingApproval ? (
-              <>
-                <p className="rp-row__title">{awaitingApproval.title}</p>
-                <p className="rp-row__text"><RiskTag risk={tierWord(awaitingApproval.risk)} /> {awaitingApproval.recovery?.reason ?? "Follow the recorded recovery instructions if verification fails."}</p>
-                <dl className="rp-kv" aria-label="What this job will run">
-                  <dt>operation</dt><dd>{awaitingApproval.type.replace(/^op:/, "")}</dd>
-                  {Object.keys(awaitingApproval.parameters ?? {}).length > 0
-                    ? Object.entries(awaitingApproval.parameters ?? {}).map(([name, value]) => <Fragment key={name}><dt>{name}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value)}</dd></Fragment>)
-                    : <><dt>parameters</dt><dd>none</dd></>}
-                </dl>
-                {(() => {
-                  const tier = approvalPolicy?.tier ?? "high";
-                  const passwordRequired = approvalPolicy ? approvalPolicy.passwordRequired : true;
-                  const copy = tierCopy[tier];
-                  return (
-                    <>
-                      <p className="rp-row__text"><strong>{passwordRequired ? `${copy.label} · password required` : `${copy.label} · ${tier === "low" ? "one click" : "confirm to run"}`}</strong> {passwordRequired ? tierCopy.high.description : copy.description}{approvalPolicy?.elevated && tier === "high" ? " Your session is elevated, so no password is needed right now." : ""}</p>
-                      {approvalPolicy?.confirmText && (
-                        <Field label="Typed confirmation" hint={<>Type <code>{approvalPolicy.confirmText}</code> exactly as shown.</>}>
-                          <TextInput mono autoComplete="off" spellCheck={false} autoCapitalize="off" value={confirmTyped} onValueChange={setConfirmTyped} />
-                        </Field>
-                      )}
-                      {passwordRequired && (
-                        <Field label="Approval password">
-                          <SecretInput autoComplete="current-password" value={password} onValueChange={setPassword} revealLabel="Show" />
-                        </Field>
-                      )}
-                      <div className="rp-finding__actions">
-                        <Button variant="primary" risk={tier} onClick={() => void approve()} disabled={pending || (passwordRequired && password.length < 12) || Boolean(approvalPolicy?.confirmText && confirmTyped !== approvalPolicy.confirmText)}>{pending ? "Working…" : tier === "low" && !passwordRequired ? "Run" : "Approve and run"}</Button>
-                        <Button variant="ghost" onClick={() => void withdraw()} disabled={pending}>Withdraw</Button>
-                      </div>
-                    </>
-                  );
-                })()}
-              </>
-            ) : (
-              <>
-                <p className="rp-row__text">Run this if jobs fail to start or their output is missing: it asks BoxPilot's admin service to answer and writes a small test log.</p>
-                <div className="rp-finding__actions"><Button onClick={() => void runCanary()} busy={pending}>{pending ? "Checking…" : "Check the admin service"}</Button></div>
-                {canaryResult && <p className="rp-note" data-tone="good" role="status">{canaryResult}</p>}
-              </>
-            )}
-          </div>
-        </Panel>
+        <Prerequisites checks={checks} loading={loading} unread={Boolean(prerequisiteError)} role={role} startOperation={startOperation} />
+        <ApprovalDesk csrfToken={csrfToken} job={awaitingApproval} onChanged={refresh} />
       </div>
 
       <div className="rp-grid rp-grid--three">
@@ -653,86 +361,14 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
         <PackageRecovery csrfToken={csrfToken} />
       </div>
 
-      {actionError && !actionCenter && <Panel title="Protection gaps" label="Protection gaps" meta="not read" />}
-      {actionCenter && gaps && (
-        <Panel title="Protection gaps" label="Protection gaps"
-          count={{ status: gaps.critical ? "danger" : gaps.warning ? "warning" : gaps.total ? "neutral" : "good", label: gaps.total ? String(gaps.total) : "none" }}
-          meta={`checked ${time(actionCenter.generatedAt)}${actionCenter.sourceStatus === "ready" ? "" : " · incomplete"}`}>
-          {actionCenter.notices.length === 0 ? <p className="rp-quiet">Backups and recovery cover what they should.</p> : (
-            <div className="rp-rows">
-              {actionCenter.notices.map((item) => (
-                <article className="rp-row" key={item.id} data-status={item.severity === "critical" ? "danger" : item.severity === "warning" ? "warning" : "neutral"}>
-                  <div className="rp-row__body">
-                    <span className="rp-row__kicker">{item.category}</span>
-                    <strong className="rp-row__title">{item.title}</strong>
-                    <p className="rp-row__text">{item.summary}</p>
-                    <details className="rp-more"><summary>Evidence and steps</summary><ul>{item.evidence.map((evidence) => <li key={evidence}>{evidence}</li>)}</ul><ol className="rp-row__text">{item.recommendation.steps.map((step) => <li key={step}>{step}</li>)}</ol></details>
-                  </div>
-                  <div className="rp-row__act"><Button onClick={() => onNavigate(item.recommendation.view)}>{item.recommendation.title}</Button></div>
-                </article>
-              ))}
-            </div>
-          )}
-        </Panel>
-      )}
-
-      {/* The owner keeps the rebuild checklist; for anyone else it is not a failure (s1-05). */}
-      {recoveryError && !recoveryKit && ownsRebuild && <Panel title="Rebuild checklist" label="Rebuild checklist" meta="not read" />}
-      {recoveryKit && (
-        <Panel title="Rebuild checklist" label="Rebuild checklist"
-          count={{ status: recoveryKit.summary.actionRequired > 0 ? "warning" : recoveryKit.summary.operatorChecks > 0 ? "neutral" : "good", label: recoveryKit.summary.actionRequired > 0 ? `${recoveryKit.summary.actionRequired} to sort out` : recoveryKit.summary.operatorChecks > 0 ? `${recoveryKit.summary.operatorChecks} to check` : "ready" }}
-          meta={`BoxPilot ${recoveryKit.product.version} · private: keep a copy on another device`}
-          actions={<><Button onClick={() => setPrinting(true)}>Print the kit</Button><Button onClick={() => downloadRecoveryKit("markdown")}>Download rebuild steps (.md)</Button><Button onClick={() => downloadRecoveryKit("json")}>Download recovery data (.json)</Button></>}>
-          <div className="rp-figures">
-            <span data-status="good"><b>{recoveryKit.summary.verified}</b>verified</span>
-            <span data-status={recoveryKit.summary.actionRequired ? "warning" : undefined}><b>{recoveryKit.summary.actionRequired}</b>action required</span>
-            <span><b>{recoveryKit.summary.operatorChecks}</b>operator checks</span>
-            <span><b>{recoveryKit.summary.notApplicable}</b>not applicable</span>
-            <span><b>{recoveryKit.evidence.controllerBackups.length}</b>database backups</span>
-            <span><b>{recoveryKit.evidence.controllerProtections?.length ?? 0}</b>second copies</span>
-            <span><b>{recoveryKit.evidence.applications?.length ?? 0}</b>apps</span>
-            <span><b>{recoveryKit.evidence.vmBackups?.length ?? 0}</b>vm backups</span>
-          </div>
-          <details className="rp-more rp-body"><summary>{`All ${recoveryKit.checks.length} recovery checks`}</summary>
-            <Table caption="Recovery checks" columns={recoveryColumns} rows={recoveryKit.checks} rowKey={(item) => item.id} />
-          </details>
-        </Panel>
-      )}
-
-      {ownsRebuild && <AwaySheetPanel csrfToken={csrfToken} onChange={keepAwaySheet} />}
-      {printing && recoveryKit && <RecoveryKitPaper kit={recoveryKit} away={awaySheet} host={window.location.hostname} />}
+      <ProtectionGaps center={actionCenter} unread={Boolean(actionError)} onNavigate={onNavigate} />
+      <RebuildChecklist kit={recoveryKit} unread={Boolean(recoveryError)} owns={ownsRebuild} csrfToken={csrfToken} />
 
       {/* Beside the recovery kit: the kit says whether this server could be rebuilt, the runbook
           says what it is and how to put each thing back (M34.4). */}
       <ServerRunbook />
 
-      {/* The same words as the Activity drawer (M50): "Checked the request · done", "medium risk",
-          "Awaiting approval", where this printed the server's own step names and states. */}
-      <Panel title="Activity" label="Activity on this server" count={jobs.length ? { status: jobs.some((job) => job.state === "failed") ? "warning" : "neutral", label: String(jobs.length) } : undefined}
-        meta={jobError ? (jobs.length ? "not read · from the last check" : "not read") : "every job, with its steps"}>
-        {jobs.length === 0 ? <p className="rp-quiet">{jobError ? "Activity is unavailable." : "Nothing has run yet."} Every change you approve appears here with its steps.</p> : (
-          <div className="rp-rows">
-            {jobs.map((job) => (
-              <details className="rp-job" key={job.id} open={job === jobs[0]} data-status={job.state === "completed" ? "good" : job.state === "failed" ? "danger" : "neutral"}>
-                <summary>
-                  <strong>{job.title}</strong>
-                  <span className="rp-job__meta">{/^(low|medium|high)$/.test(job.risk) ? `${job.risk} risk · ` : ""}{countOf(job.steps.length, "step")}{job.createdAt ? ` · ${new Date(job.createdAt).toLocaleString()}` : ""}</span>
-                  <StatusChip status={job.state === "completed" ? "good" : job.state === "failed" ? "danger" : "neutral"}>{jobStatus(job as unknown as ActivityJob).label}</StatusChip>
-                </summary>
-                {job.steps.length > 0 && <ol className="rp-job__steps">{job.steps.map((step, index) => <li key={`${step.createdAt}-${index}`}><span>{stateWords(step.state)}</span><strong>{stepWords(step.name)}</strong><p>{step.detail}</p></li>)}</ol>}
-                {job.error && <p className="rp-finding__note rp-finding__note--failed">{job.error}</p>}
-                {job.recovery?.manual && <p className="rp-finding__manual"><strong>Recovery:</strong> {job.recovery.manual}</p>}
-                {/* What Activity offers for it (M89): approve, cancel, try again, dismiss; and its output there. */}
-                <div className="rp-job__actions">
-                  <JobActions job={job as unknown as ActivityJob} role={role} csrfToken={csrfToken} onReview={setReviewing} onRetry={setAgain} />
-                  <Button variant="ghost" onClick={() => openActivity(job.id)}>Open in Activity</Button>
-                  {job.state === "failed" && <AskTechSupport csrfToken={csrfToken} about={{ jobId: job.id }} question={`Why did “${job.title}” fail, and what should I do?`} />}
-                </div>
-              </details>
-            ))}
-          </div>
-        )}
-      </Panel>
+      <ActivityPanel jobs={jobs} unread={Boolean(jobError)} role={role} csrfToken={csrfToken} onReview={setReviewing} onRetry={setAgain} />
     </div>
   );
 }

@@ -40,6 +40,14 @@ jobs:
             exit 1
           fi
 
+      # The prebuilt tree (M62): what this run built and tested, so a server updates without the
+      # type-check or the dev dependencies. Signed when the repository keeps a signing key; a server
+      # with a release key set takes it only with that key's signature (docs/GITHUB.md).
+      - name: Build the prebuilt release tree
+        env:
+          BOXPILOT_RELEASE_SIGNING_KEY: ${{ secrets.BOXPILOT_RELEASE_SIGNING_KEY }}
+        run: sh scripts/boxpilot-release-tarball.sh "${RUNNER_TEMP}/release"
+
       # The install smoke test (install-smoke.yml) is the only real install and upgrade of a commit on
       # Ubuntu 24.04 and 26.04, and it runs on pushes to main, never on pull requests: 1.156.0 went
       # out while it had been failing on main for three days. A release pushes its commit to main
@@ -107,6 +115,8 @@ jobs:
             printf '%s\n' "$instructions" > notes.md
             gh release create "${GITHUB_REF_NAME}" --title "BoxPilot ${GITHUB_REF_NAME}" --notes-file notes.md --generate-notes
           fi
+          # A .sig uploaded by hand to a release published before this run is kept: only what was built here is replaced.
+          gh release upload "${GITHUB_REF_NAME}" "${RUNNER_TEMP}"/release/* --clobber
 
   # The public demo (demo-site/, a Cloudflare Worker serving a frozen copy of the demo's answers)
   # follows every release. It was deployed by hand and sat at 1.219.0 while 1.240.1 shipped.

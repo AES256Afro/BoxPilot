@@ -5,8 +5,9 @@
 # cgroup, from the kernel's counters:
 #
 #   1. The unit carries the caps as shipped (CPUQuota=400%: four processors, CPUWeight=idle, Nice=19,
-#      IOSchedulingClass=idle, MemoryMax=12G, loopback only), its key comes from LoadCredential, and it
-#      runs as its own user.
+#      IOSchedulingClass=idle, MemoryMax=12G, loopback only), it runs as its own user, and its key is
+#      handed over by root's ExecStartPre (scripts/boxpilot-agents-token.mjs), read as the web
+#      service's account, 0400 for the runner alone.
 #   2. The quota is enforced. GitHub's runners have four processors, so the shipped 400% can never be
 #      reached there; the test lowers the running unit's quota to 200% (systemctl set-property
 #      --runtime, a drop-in under /run that goes with the machine) and burns three threads under it:
@@ -14,6 +15,8 @@
 #      kernel throttled it to keep it there.
 #   3. The model server is the runner's child, niced and in the idle I/O class with it.
 #   4. When the run is over the runner stops the model server, and the service idles near 0%.
+#   6. A key the web service's account cannot read, and a link at the key's name, are refused: the
+#      unit does not start (M62; LoadCredential= read both as root).
 #
 #   sudo bash tests/ubuntu/agents-caps.sh /path/to/node-24
 #
@@ -71,13 +74,16 @@ trap cleanup EXIT
 
 section "Setting up the runner as it ships"
 id -u boxpilot-agents >/dev/null 2>&1 || useradd --system --home-dir /var/lib/boxpilot-agents --no-create-home --shell /usr/sbin/nologin --user-group boxpilot-agents
+id -u boxpilot >/dev/null 2>&1 || useradd --system --home-dir /var/lib/boxpilot --no-create-home --shell /usr/sbin/nologin --user-group boxpilot
 [ -x /usr/local/bin/node ] || ln -sf "$NODE" /usr/local/bin/node
 rm -rf /opt/boxpilot && install -d -m 0755 /opt/boxpilot
-# The runner imports the harness from packages/, which the release tarball carries beside server/.
-cp -r "${ROOT}/server" "${ROOT}/packages" "${ROOT}/package.json" /opt/boxpilot/
+# The runner imports the harness from packages/, which the release tarball carries beside server/;
+# its key is handed over by scripts/.
+cp -r "${ROOT}/server" "${ROOT}/packages" "${ROOT}/scripts" "${ROOT}/package.json" /opt/boxpilot/
 chmod -R a+rX /opt/boxpilot
-install -d -m 0700 /var/lib/boxpilot /var/lib/boxpilot/agents
-printf '%s\n' "$TOKEN" >/var/lib/boxpilot/agents/runner.token && chmod 0600 /var/lib/boxpilot/agents/runner.token
+# The key in the web service's own folder, as the web service leaves it.
+install -d -m 0700 -o boxpilot -g boxpilot /var/lib/boxpilot /var/lib/boxpilot/agents
+printf '%s\n' "$TOKEN" >/var/lib/boxpilot/agents/runner.token && chmod 0600 /var/lib/boxpilot/agents/runner.token && chown boxpilot:boxpilot /var/lib/boxpilot/agents/runner.token
 install -m 0644 "${ROOT}/deploy/${UNIT}" "/etc/systemd/system/${UNIT}"
 # The test's only change to the unit: where BoxPilot is, and the fake model made busy.
 install -d "/etc/systemd/system/${UNIT}.d"
@@ -113,6 +119,8 @@ check "MemoryMax is 12G ($(show MemoryMax))" [ "$(show MemoryMax)" = "$((12 * 10
 check "the cgroup's cpu.max is 400000 per 100000" [ "$(cut -d' ' -f1-2 "${CGROUP}/cpu.max")" = "400000 100000" ]
 check "only loopback is allowed ($(show IPAddressDeny))" [ -n "$(show IPAddressDeny)" ]
 check "it runs as boxpilot-agents" [ "$(show User)" = "boxpilot-agents" ]
+check "no LoadCredential= is left in the unit" sh -c "! grep -q '^LoadCredential=' /etc/systemd/system/${UNIT}"
+check "its key was handed over 0400, to it alone ($(stat -c '%a %U' /run/boxpilot-agents/runner-token 2>&1))" [ "$(stat -c '%a %U' /run/boxpilot-agents/runner-token)" = "400 boxpilot-agents" ]
 check "the runner said hello with its key" wait_for 30 said_hello
 check "no request came without the key" [ "$(field refused)" = "0" ]
 
@@ -189,6 +197,30 @@ check "the memory cap holds while raised ($(show MemoryMax))" [ "$(show MemoryMa
 check "the timer puts the background quota back by itself" wait_for 80 at_background
 check "and its transient units are collected" sh -c '! systemctl is-active --quiet boxpilot-agents-cpu-reset.timer'
 check "the run finished under its quotas" wait_for 90 finished
+
+section "6. A key the web service could not read itself is refused (M62)"
+# What a web service taken over could plant in its own folder. Each time the unit must not start, for
+# the hand-over's reason (not its ConditionPathExists=, which root's view satisfies both times).
+refused() { # refused <what>
+  systemctl stop "$UNIT" >/dev/null 2>&1
+  systemctl reset-failed "$UNIT" >/dev/null 2>&1
+  local since; since="$(date '+%Y-%m-%d %H:%M:%S')"
+  systemctl start "$UNIT" >/dev/null 2>&1 || true
+  sleep 2
+  check "$1: the unit does not run" sh -c "! systemctl is-active --quiet ${UNIT}"
+  check "$1: the hand-over said why" sh -c "journalctl -u ${UNIT} --since '${since}' --no-pager | grep -q \"the runner's key was not handed over\""
+  check "$1: no key was left for the runner" sh -c "! test -e /run/boxpilot-agents/runner-token"
+}
+mv /var/lib/boxpilot/agents /var/lib/boxpilot/agents.real
+install -d -m 0700 /etc/boxpilot-test-secret && printf '%s\n' "$TOKEN" >/etc/boxpilot-test-secret/runner.token
+ln -s /etc/boxpilot-test-secret /var/lib/boxpilot/agents
+refused "the key's folder a link to a root-only folder"
+rm /var/lib/boxpilot/agents && mv /var/lib/boxpilot/agents.real /var/lib/boxpilot/agents
+mv /var/lib/boxpilot/agents/runner.token /var/lib/boxpilot/agents/runner.token.real
+ln -s /etc/boxpilot-test-secret/runner.token /var/lib/boxpilot/agents/runner.token
+refused "a link at the key's name"
+rm /var/lib/boxpilot/agents/runner.token && mv /var/lib/boxpilot/agents/runner.token.real /var/lib/boxpilot/agents/runner.token
+rm -rf /etc/boxpilot-test-secret
 
 section "Results"
 printf '%s' "$RESULTS"

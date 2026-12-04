@@ -7,6 +7,7 @@ import { Button, CodeBlock, CopyButton, Field, Progress, SecretInput, TextInput 
 import { ThemeSwitch } from "../../ui/ThemeSwitch";
 import { useSigninStyle } from "./signinStyle";
 import "./signin.css";
+import { passwordRule, tooShort } from "../../passwordRule";
 
 /*
  * The sign-in page (M33.13): the first thing anyone sees, so it has Home's welcome rather than the
@@ -308,7 +309,7 @@ export default function SignInPage({ bootstrapRequired, onAuthenticated, notice 
                 <SecretInput autoComplete="current-password" value={devicePassword} onValueChange={setDevicePassword} />
               </Field>
               {errorFor("tailscale")}
-              <Button variant="primary" type="submit" disabled={submitting || devicePassword.length < 12}>Confirm and sign in</Button>
+              <Button variant="primary" type="submit" disabled={submitting || tooShort(devicePassword)}>Confirm and sign in</Button>
             </form>
           )}
           {!devicePrompt && errorFor("tailscale")}
@@ -321,7 +322,7 @@ export default function SignInPage({ bootstrapRequired, onAuthenticated, notice 
           <TextInput required autoComplete="username" autoCapitalize="off" spellCheck={false} value={username} onValueChange={setUsername} pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" />
         </Field>
         <Field label="Password">
-          <SecretInput required autoComplete={bootstrapRequired ? "new-password" : "current-password"} minLength={12} maxLength={128} value={password} onValueChange={setPassword} />
+          <SecretInput required autoComplete={bootstrapRequired ? "new-password" : "current-password"} minLength={passwordRule.min} maxLength={passwordRule.max} value={password} onValueChange={setPassword} />
         </Field>
         {bootstrapRequired && (
           <Field label="Setup code">
