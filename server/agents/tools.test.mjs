@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { createKnowledgeIndex } from "../assistant/knowledge.mjs";
 import { registry } from "../ops/index.mjs";
 import { readToolInput, toModelTool, toolById } from "./tool-catalog.mjs";
+import { platformChunks } from "./platform.mjs";
 import { aboutBuildingBoxPilot, createToolRunner, internalDocument } from "./tools.mjs";
 
 const documents = {
@@ -98,6 +99,40 @@ describe("docs.search and the pages for-everyone agents keep (M115, audit A3.2)"
   it("leaves them out when notes are off as knowledge, and for the agent that wrote them", async () => {
     expect(await pagesTools.run("docs.search", { query: "photos outside" }, asking("house-guide", { notes: false }))).toMatch(/^Nothing in the documents matched/);
     expect(await pagesTools.run("docs.search", { query: "photos outside" }, asking("w"))).toMatch(/^Nothing in the documents matched/);
+  });
+});
+
+describe("BoxPilot's own pages and operations (M68)", () => {
+  const house = createKnowledgeIndex({
+    registry, catalog: null, root: "/repo", version: "1.255.0",
+    readDirectory: async () => ["RELEASE-NOTES.md"],
+    readText: async (file) => (file.endsWith("RELEASE-NOTES.md") ? "## Unreleased\n\n- help.where names the page.\n\n## 1.255.0 (2026-12-02)\n\n- The network settings do what they say.\n" : Promise.reject(new Error("missing"))),
+    extraChunks: () => platformChunks(registry),
+  });
+  const houseTools = createToolRunner({ state: {}, store: { listDocuments: () => [] }, registry, knowledge: house });
+  const reading = (knowledge) => ({ spec: { knowledge: { docs: true, registry: true, catalog: false, documents: false, ...knowledge } }, readRole: "viewer", readAs: "v" });
+
+  it("docs.search finds a page with the documents, an area with the operations, and the installed release", async () => {
+    expect(await houseTools.run("docs.search", { query: "change the time zone page" }, reading({ registry: false }))).toContain("## BoxPilot page: System");
+    expect(await houseTools.run("docs.search", { query: "time zone operations" }, reading({ docs: false }))).toMatch(/## BoxPilot operations: system/);
+    expect(await houseTools.run("docs.search", { query: "network settings release" }, reading({ registry: false }))).toContain("BoxPilot 1.255.0, released 2026-12-02, the version installed here");
+  });
+
+  it("help.where names the page and the operation, and leaves the operation out when the registry is off", async () => {
+    const text = await houseTools.run("help.where", { task: "change the time zone" }, reading());
+    expect(text).toMatch(/^Time zone and language is on the System page/);
+    expect(text).toContain("system.timezone.set");
+    const without = await houseTools.run("help.where", { task: "change the time zone" }, { ...reading(), sources: { registry: false } });
+    expect(without).toContain("System page");
+    expect(without).not.toContain("system.timezone.set");
+  });
+
+  it("help.where takes the task the tool's parameters allow, and no more", () => {
+    const tool = toolById("help.where");
+    expect(readToolInput(tool, { task: "x".repeat(201) })).toEqual({ problem: '"task" is too long' });
+    expect(readToolInput(tool, "{}")).toEqual({ problem: 'Where in BoxPilot needs "task"' });
+    expect(readToolInput(tool, '{"task":"change the time zone","page":"System"}')).toEqual({ problem: 'Where in BoxPilot takes no "page"' });
+    expect(readToolInput(tool, '{"task":"  change the time zone "}')).toEqual({ value: { task: "change the time zone" } });
   });
 });
 

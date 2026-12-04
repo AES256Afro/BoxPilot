@@ -241,6 +241,17 @@ export const toolCatalog = Object.freeze([
     },
   },
   {
+    // M68: the pages and features the command bar opens (the platform card), and the registered
+    // operation that matches with its tier. A small model told to "name the page to open" named
+    // pages that do not exist.
+    id: "help.where", title: "Where in BoxPilot", category: "document", role: "viewer", cost: "cheap",
+    description: "Where in BoxPilot something is done: the page, the feature on it to type into the search bar, and the registered operation that matches with its tier and who may run it. Give it what the person wants to do.",
+    use: "where do I do X in BoxPilot, which page, how to find a setting",
+    // A person's own doing, not where something runs: "where is Pi-hole running" is where.runs.
+    askedFor: [/\bwhere (do|can|would|should) (i|we|you)\b/i, /\bwhere (is|are) the\b[^.?!]{0,30}\b(page|setting|settings|option|button|tab|menu|switch)\b/i, /\bwhich (page|tab|screen|menu|setting)\b/i, /\bhow (do|can) (i|we) (find|get to|open|reach)\b/i],
+    params: { task: { type: "string", maxLength: 200, required: true, description: "What the person wants to do or find, such as change the time zone." } },
+  },
+  {
     id: "document.read", title: "Read a document", category: "document", role: "viewer", cost: "cheap",
     description: "Read one of the owner's documents from the learning library by its title, up to 6,000 characters from a starting point.",
     params: {

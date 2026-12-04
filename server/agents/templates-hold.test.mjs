@@ -231,8 +231,8 @@ describe("a template's seeds (audit function 9.1)", () => {
     const byId = (id) => book.find((example) => example.source === `seed:${id}`);
     h.store.deleteExample(helper.id, byId("hostname").id);
     h.store.addExample({ agentId: helper.id, source: "seed:hostname", signal: "seed", request: "What's the box called?", plan: [{ step: "Read", tool: "server.facts" }], readRole: "viewer" });
-    h.store.deleteExample(helper.id, byId("firewall").id);
-    h.store.addExample({ agentId: helper.id, source: "seed:firewall", signal: "seed", request: "Is the firewall on?", plan: [{ step: "Read", tool: "repair.findings" }], readRole: "viewer" });
+    h.store.deleteExample(helper.id, byId("running").id);
+    h.store.addExample({ agentId: helper.id, source: "seed:running", signal: "seed", request: "Is Jellyfin running?", plan: [{ step: "Read", tool: "repair.findings" }], readRole: "viewer" });
     h.store.addExample({ agentId: helper.id, source: "seed:where-pihole", signal: "seed", request: "Where does Pi-hole run on this server?", plan: [{ step: "Read", tool: "where.runs" }], readRole: "viewer" });
     // The owner deleted one, and kept one of their own.
     h.store.deleteExample(helper.id, byId("slow").id);
@@ -241,7 +241,7 @@ describe("a template's seeds (audit function 9.1)", () => {
     stop();
     const after = seeds();
     expect(after["seed:hostname"]).toBe("What is this server called? -> server.facts");
-    expect(after["seed:firewall"]).toBe("Is the firewall on? -> firewall.status");
+    expect(after["seed:running"]).toBe("Is Jellyfin running? -> apps.list");
     expect(after).not.toHaveProperty("seed:where-pihole");
     expect(after).not.toHaveProperty("seed:slow");
     expect(Object.keys(after)).toHaveLength(shipped.length - 1);
@@ -263,7 +263,8 @@ describe("agents already made from a template (templatesHold)", () => {
     const migrations = createAgentMigrations({
       store: {
         listAgents: () => agents, getAgent: () => null,
-        addVersion: (agentId, { spec, note }) => { versions.push({ agentId, spec, note }); return 2; },
+        // As the store does: the next migration reads the version the last one saved.
+        addVersion: (agentId, { spec, note }) => { versions.push({ agentId, spec, note }); const agent = agents.find((entry) => entry.id === agentId); if (agent) agent.spec = spec; return 2; },
         listNotes: (agentId) => notes.filter((note) => note.agentId === agentId),
         updateNote: (agentId, noteId, { title }) => { renamed.push(`${agentId} ${noteId} ${title}`); return { id: noteId, title }; },
       },
@@ -283,7 +284,10 @@ describe("agents already made from a template (templatesHold)", () => {
     reviewer.job = "Review how this server is exposed (the firewall, fail2ban, SSH and accounts, the tunnel, the apps that listen) and rank what to tighten, most important first, with evidence and a next step.";
     reviewer.prompt.rules = [...reviewer.prompt.rules, "Use the numbers and names the tools give, as they give them. Do not work out new ones."];
     const support = before("it-support");
-    for (const id of ["where.runs", "updates.status", "repair.findings", "protection.status", "document.read"]) support.tools[id] = "auto";
+    for (const id of ["where.runs", "updates.status", "repair.findings", "protection.status", "document.read", "firewall.status"]) support.tools[id] = "auto";
+    // As it was before help.where (M68): the next migration gives it the tool's rule.
+    support.tools["help.where"] = "off";
+    support.prompt.rules = support.prompt.rules.map((rule) => (rule.includes("help.where") ? "Answer a how-to question from docs.search, and name the page it gives." : rule));
     const watch = before("resource-watch");
     watch.prompt.rules = watch.prompt.rules.map((rule) => (rule.startsWith("Keep one note titled") ? "Keep one note titled \"Readings\": the machine's load, memory and swap and each app's share, with today's date. Your notes come with the request; compare with them, then write it again." : rule));
     watch.prompt.steps = watch.prompt.steps.map((step) => (step.startsWith("Compare with your") ? "Compare with your Readings note, work out what changed with calc, and write today's readings with notes.write." : step));
@@ -316,9 +320,37 @@ describe("agents already made from a template (templatesHold)", () => {
     expect(saved.keeper.tools).toMatchObject({ calc: "auto", "time.calc": "off", "units.convert": "off" });
     expect(saved.reviewer.job).toBe(templateById("security-reviewer").spec.job);
     expect(Object.keys(saved.support.tools).filter((id) => saved.support.tools[id] !== "off").sort()).toEqual(Object.keys(templateById("it-support").spec.tools).filter((id) => templateById("it-support").spec.tools[id] !== "off").sort());
+    expect(saved.support.prompt.rules).toEqual(templateById("it-support").spec.prompt.rules);
     for (const spec of Object.values(saved)) expect(scopeWarnings(spec)).toEqual([]);
     expect(w.renamed).toEqual(["watch n1 Resource readings"]);
     expect(w.versions.every((version) => version.note.startsWith("BoxPilot brought it in line with its template"))).toBe(true);
+  });
+
+  it("gives Tech Support help.where where its tools and how-to rule are still BoxPilot's (helpWhere, M68)", () => {
+    const shippedM110 = () => {
+      const spec = before("it-support");
+      spec.tools = { ...spec.tools, "help.where": "off", "firewall.status": "auto" };
+      spec.prompt.rules = spec.prompt.rules.map((rule) => (rule.includes("help.where") ? "Answer a how-to question from docs.search, and name the page it gives." : rule));
+      return spec;
+    };
+    const asShipped = shippedM110();
+    // Its maker reworded the rule: the tools still change, the rule is theirs.
+    const reworded = shippedM110();
+    reworded.prompt.rules = reworded.prompt.rules.map((rule) => (rule.startsWith("Answer a how-to question") ? "Answer a how-to question from docs.search and say where to click." : rule));
+    // Its maker turned another tool on: nothing changes.
+    const added = shippedM110();
+    added.tools["logs.query"] = "auto";
+    const agents = [["shipped", asShipped], ["reworded", reworded], ["added", added]].map(([id, spec]) => ({ id, template: "it-support", spec: normalizeSpec(spec), nextRunAt: null }));
+    const w = world(agents);
+    w.migrateDefaults();
+    expect(w.failures).toEqual([]);
+    const saved = Object.fromEntries(w.versions.map((version) => [version.agentId, version.spec]));
+    expect(Object.keys(saved).sort()).toEqual(["reworded", "shipped"]);
+    expect(saved.shipped.tools).toMatchObject({ "help.where": "auto", "firewall.status": "off" });
+    expect(saved.shipped.prompt.rules).toEqual(templateById("it-support").spec.prompt.rules);
+    expect(scopeWarnings(saved.shipped)).toEqual([]);
+    expect(saved.reworded.tools).toMatchObject({ "help.where": "auto", "firewall.status": "off" });
+    expect(saved.reworded.prompt.rules).toContain("Answer a how-to question from docs.search and say where to click.");
   });
 
   it("leaves an agent whose maker changed those lines and tools as they made it", () => {

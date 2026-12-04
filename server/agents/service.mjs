@@ -29,6 +29,7 @@ import { createAgentChat } from "./chat.mjs";
 import { scanFolder } from "./connectors.mjs";
 import { findingReaderKinds, sharingOf, withoutToolCitations } from "./findings.mjs";
 import { decodeVector, episodeOf, foldThread, hybridSearch, memoryTiers, readVector } from "./memory.mjs";
+import { platformEmbeddingItems } from "./platform.mjs";
 import { unslothModelSpec } from "./models.mjs";
 import { agentsNamed, chainOf, checkHandoff, specialistsFor, treeOf } from "./orchestrator.mjs";
 import { plannerTaskMessage, systemMessage, taskMessage } from "./prompt.mjs";
@@ -99,6 +100,8 @@ export const serviceLimits = Object.freeze({
   promptChars: 16_000,
   modelStepsPerRun: 64,
   proposalTtlMs: 7 * 86_400_000,
+  // M68: how long a plan a person dismissed is not proposed again by the same agent.
+  dismissedQuietMs: 14 * 86_400_000,
   asksPerHour: 30,
   runGraceMs: 60_000,
   memoryInPrompt: 4,
@@ -1087,7 +1090,7 @@ export function createAgentService({
     const plannedBy = unaskedKinds.includes(run.kind) && named.some((id) => !toolById(id)?.always) ? named : [];
     const understand = run.kind !== "continue" && !plannedBy.length;
     const candidates = understand ? exampleCandidates(agent, run, offered) : [];
-    const taskContent = [taskMessage({ kind: run.kind, question: run.question, trigger: run.trigger, notes, memories: recalled.map(memoryLine), findings: findings.map((finding) => finding.wrapped), thread: context, openCards: openCardsFor(run, spec), now: now() }), ...handoffOutputs].join("\n\n");
+    const taskContent = [taskMessage({ kind: run.kind, question: run.question, trigger: run.trigger, notes, memories: recalled.map(memoryLine), findings: findings.map((finding) => finding.wrapped), thread: context, openCards: openCardsFor(run, spec), dismissedCards: dismissedCardsFor(run, spec), now: now() }), ...handoffOutputs].join("\n\n");
     recordPrompt(run, taskContent, { notes, recalled, findings, leftOut, handoffSteps, context, plannedBy });
     return {
       run: { id: run.id, kind: run.kind, question: run.question, trigger: run.trigger, readRole: run.readRole, startedAt: run.startedAt, deadlineAt },
@@ -1257,7 +1260,8 @@ export function createAgentService({
     const { value, problem } = readToolInput(tool, rawInput);
     if (problem) return answer("tool", { state: "refused", text: problem, input: { raw: redact(clip(typeof rawInput === "string" ? rawInput : JSON.stringify(rawInput ?? {}), 400)) }, flags: { refused: true } });
     // `sources`: the owner's knowledge switches for every agent, which the tools hold the agent's own to.
-    const context = { readRole: run.readRole, readAs: run.readAs, spec, run, sources: keepsDocumentsHome(spec, run) ? { ...knowledgeSettings(), documents: false } : knowledgeSettings() };
+    // `vector`: the request's embedding where the runner made one (memory.search and help.where), and the model it is under.
+    const context = { readRole: run.readRole, readAs: run.readAs, spec, run, sources: keepsDocumentsHome(spec, run) ? { ...knowledgeSettings(), documents: false } : knowledgeSettings(), vector: readVector(extras.vector), embedModel: embedModelName() };
     if (tool.id === "web.search" && !(moduleSettings().webSearch?.enabled && moduleSettings().webSearch?.endpoint)) return answer("tool", { state: "refused", text: "Web search is off on this server.", flags: { refused: true } });
     try {
       if (tool.id === "memory.search") {
@@ -1469,6 +1473,9 @@ export function createAgentService({
     // a second one would say nothing new (M108).
     const repeated = keepRepeat(run, checked.steps);
     if (repeated) return answer("proposal", { text: `This plan is already waiting as a card from ${repeated.createdAt.slice(0, 10)}, "${repeated.title}". It stays open another ${Math.round(limits.proposalTtlMs / 86_400_000)} days; nothing new was saved. Do not propose it again.`, input: { title, steps: checked.steps.map((step) => step.operationId) }, flags: { proposalId: repeated.id, repeated: true } });
+    // M68: the same plan a person dismissed lately is not a card again until its quiet days are over.
+    const dismissed = dismissedRepeat(run, checked.steps);
+    if (dismissed) return answer("proposal", { state: "refused", text: `Not proposed: a person dismissed this plan on ${dismissed.decidedAt.slice(0, 10)} ("${dismissed.title}"), and it is not proposed again before ${dismissed.quietUntil.slice(0, 10)}. If it still matters, say so in your answer.`, input: { title, steps: checked.steps.map((step) => step.operationId) }, flags: { refused: true, dismissedId: dismissed.id } });
     const flags = store.getRun(run.id)?.flags?.injection ? { afterSuspiciousOutput: true } : {};
     const proposal = store.createProposal({
       agentId: run.agentId, runId: run.id, source: "agent",
@@ -2291,6 +2298,7 @@ export function createAgentService({
   // ---- documents, knowledge sources, and the index and describe runs, library.mjs ----
   const { chunksOf, pendingEmbeddings, runnerVectors, queueIndexing, queueDescribing, indexPayload, describePayload, finishIndex, finishDescribe, uploadDocument, syncFolder, syncFolderNow, ingestConnector, reindexMemory, setKnowledgeSources, knowledgeState, addDocument, removeDocument, toggleDocument, pinDocument, relearn } = createAgentLibrary({
     store, state, limits, now, audit, redact, wake, personOf, agentFor, canEdit, ownActor, knowledge, folderScan, moduleSettings, modulePaused, runtimeSettings, knowledgeSettings, moduleBudget, embedModelName, heldRun, runtimeClaim, runEnded, visionNow, presentModule, enqueueSystem,
+    platformItems: platformEmbeddingItems,
   });
 
   // ---- acting under grants (M45.5, ADR-013) and plans (M45.6), acting.mjs ----
@@ -2345,7 +2353,7 @@ export function createAgentService({
   });
 
   // ---- a plan proposed again, open cards named to a scheduled run, the daily notice, card-reach.mjs ----
-  const { keepRepeat, openCardsFor, tellCardsWaiting } = createCardReach({
+  const { keepRepeat, dismissedRepeat, openCardsFor, dismissedCardsFor, tellCardsWaiting } = createCardReach({
     store, state, now, audit, limits, healthAlerts, agentNameOf,
     notifyOn: () => moduleSettings().notify !== false,
   });

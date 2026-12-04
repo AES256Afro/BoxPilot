@@ -16,7 +16,7 @@ const unattendedKinds = new Set(["schedule", "event", "webhook"]);
 /**
  * @param {{
  *   store: any, state: any, now: BoxPilot.Agents.Now, audit: BoxPilot.Agents.Audit,
- *   limits: { proposalTtlMs: number },
+ *   limits: { proposalTtlMs: number, dismissedQuietMs: number },
  *   healthAlerts?: any,
  *   notifyOn: () => boolean,
  *   agentNameOf: (agentId: string) => string,
@@ -40,6 +40,23 @@ export function createCardReach({ store, state, now, audit, limits, healthAlerts
     return store.getProposal(held.id) ?? held;
   }
 
+  /** The same agent's plans for the same person or role a person dismissed within `dismissedQuietMs`. */
+  const dismissedFor = (run) => store.listDismissedPlans(run.agentId, new Date(now().getTime() - limits.dismissedQuietMs).toISOString())
+    .filter((proposal) => proposal.forRole === run.readRole && (proposal.requestedBy ?? null) === (run.requestedBy ?? null));
+
+  /**
+   * The dismissed plan this run's plan repeats, or null (M68): dismissals were kept and nothing
+   * read them, so a scheduled agent proposed the plan a person had just turned down, every night.
+   * Said to the model with when it may come back. A person who asks gets their own card: only a
+   * card for the same person, or for nobody, is matched.
+   */
+  function dismissedRepeat(run, steps) {
+    const dismissed = dismissedFor(run).find((proposal) => sameSteps(proposal.steps, steps));
+    if (!dismissed) return null;
+    audit("agents.proposal.withheld", { actorId: run.requestedBy, subjectId: dismissed.id, details: { agentId: run.agentId, runId: run.id } });
+    return { ...dismissed, quietUntil: new Date(Date.parse(dismissed.decidedAt) + limits.dismissedQuietMs).toISOString() };
+  }
+
   /**
    * The plans a run nobody waits on left earlier that still wait, for its task: a scheduled agent
    * is never told its card from last night is open, so it proposed it again. Its own words, so
@@ -49,6 +66,12 @@ export function createCardReach({ store, state, now, audit, limits, healthAlerts
     if (run.requestedBy || !spec?.outputs?.proposals || !unattendedKinds.has(run.kind)) return [];
     return store.listOpenPlans(run.agentId).filter((proposal) => !proposal.requestedBy && proposal.forRole === run.readRole).slice(0, 5)
       .map((proposal) => ({ title: proposal.title, createdAt: proposal.createdAt }));
+  }
+
+  /** The plans a person dismissed lately, for the same task (M68): told so the model spends no step proposing them. */
+  function dismissedCardsFor(run, spec) {
+    if (run.requestedBy || !spec?.outputs?.proposals || !unattendedKinds.has(run.kind)) return [];
+    return dismissedFor(run).slice(0, 5).map((proposal) => ({ title: proposal.title, decidedAt: proposal.decidedAt }));
   }
 
   /**
@@ -82,5 +105,5 @@ export function createCardReach({ store, state, now, audit, limits, healthAlerts
     return { fresh: fresh.length, lapsing: lapsing.length };
   }
 
-  return { keepRepeat, openCardsFor, tellCardsWaiting };
+  return { keepRepeat, dismissedRepeat, openCardsFor, dismissedCardsFor, tellCardsWaiting };
 }

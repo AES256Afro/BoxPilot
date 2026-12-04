@@ -182,7 +182,7 @@ describe("asking an agent", () => {
     ask(helper, "viewer", "What do the logs say?");
     const claim = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
     expect(claim.run.readRole).toBe("viewer");
-    expect(claim.tools.every((tool) => ["server.facts", "apps.list", "services.status", "storage.health", "docs.search", "document.read", "alerts.active", "where.runs", "firewall.status", "updates.status", "repair.findings", "protection.status", "apps.usage", "jobs.recent", "backups.status", "memory.search", "calc", "time.calc", "units.convert"].includes(tool.id))).toBe(true);
+    expect(claim.tools.every((tool) => ["server.facts", "apps.list", "services.status", "storage.health", "docs.search", "help.where", "document.read", "alerts.active", "where.runs", "firewall.status", "updates.status", "repair.findings", "protection.status", "apps.usage", "jobs.recent", "backups.status", "memory.search", "calc", "time.calc", "units.convert"].includes(tool.id))).toBe(true);
     await h.runner.execute(claim);
     const run = h.service.getRun(h.caller("viewer"), claim.run.id);
     expect(toolSteps(run)[0]).toMatchObject({ name: "logs.query", state: "refused" });
@@ -431,9 +431,10 @@ describe("evaluation", () => {
     const evaluation = h.service.getEvaluation(h.caller("owner"), helper.id);
     // The built-in questions its own tools answer (M40), and its template's, asked first (M109).
     expect(evaluation.builtIn.map((question) => question.id)).toEqual(["builtin-drives", "builtin-root", "builtin-stopped", "builtin-os"]);
-    expect(evaluation.questions.map((question) => question.id)).toEqual(["hostname", "restore-howto"]);
+    expect(evaluation.questions.map((question) => question.id)).toEqual(["hostname", "restore-howto", "where-timezone"]);
     const route = [
       [/restore/, "docs_search", { query: "restore backup" }, "Open the app's Backups tab in Apps and pick a backup [T1]."],
+      [/time zone/, "help_where", { task: "change the time zone" }, "Open the System page and type Time zone and language in the search bar [T1]."],
       [/drives/, "storage_health", {}, "Two drives: /dev/nvme0n1, an NVMe SSD and the system disk, and /dev/sda, a USB drive [T1]."],
       [/root filesystem/, "storage_health", {}, "The root filesystem is 31% full [T1]."],
       [/Pi-hole/, "where_runs", { name: "pihole" }, "Pi-hole runs as a BoxPilot app, in the container bp-pi-hole [T1]."],
@@ -450,17 +451,18 @@ describe("evaluation", () => {
     expect(started.results.map((result) => [result.questionId, result.expected])).toEqual([
       ["hostname", { fact: "hostname", value: "testbox" }],
       ["restore-howto", { includes: ["Backups tab"] }],
+      ["where-timezone", { includes: ["System"] }],
       ["builtin-drives", { fact: "drives", value: [{ device: "/dev/nvme0n1", transport: "nvme", system: true, sizeBytes: 1_024.2e9, mounts: ["/", "/boot", "/boot/efi"] }, { device: "/dev/sda", transport: "usb", system: false, sizeBytes: 16_000.9e9, mounts: ["/mnt/archive"] }] }],
       ["builtin-root", { fact: "rootDiskPercent", value: 31 }],
       ["builtin-stopped", { fact: "stoppedApps", value: [] }],
       ["builtin-os", { fact: "operatingSystem", value: "Ubuntu 24.04.3 LTS" }],
     ]);
-    for (let asked = 0; asked < 6; asked += 1) await h.runNext();
+    for (let asked = 0; asked < 7; asked += 1) await h.runNext();
     const after = h.service.getEvaluation(h.caller("owner"), helper.id);
     expect(after.runs[0]).toMatchObject({ state: "done", score: 1 });
     expect(after.runs[0].results.every((result) => result.passed)).toBe(true);
     // Accuracy over time: one evaluation so far, and nothing to call a drop.
-    expect(after.history).toEqual([expect.objectContaining({ score: 1, right: 6, questions: 6, nightly: false })]);
+    expect(after.history).toEqual([expect.objectContaining({ score: 1, right: 7, questions: 7, nightly: false })]);
     expect(after.drop).toBeNull();
     // Once an hour at most: each question is a run of the model.
     await expect(h.service.runEvaluation(h.caller("owner"), helper.id)).rejects.toMatchObject({ status: 429, code: "evaluation_recent" });

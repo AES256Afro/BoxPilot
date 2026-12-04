@@ -27,9 +27,10 @@ import { agentsKnowledgeKey, clip, describePrompt, finite, imageDescribeAgentId,
  *   heldRun: (runId: string, lease: string) => any, runtimeClaim: (spec: any, cpuInfo?: any) => any,
  *   runEnded: (run: any, options?: { tree?: boolean }) => void, visionNow: () => any,
  *   presentModule: (person: any) => any, enqueueSystem: (agent: any, kind: string, trigger?: object) => any,
+ *   platformItems?: () => Array<{ key: string, text: string }>,
  * }} deps
  */
-export function createAgentLibrary({ store, state, limits, now, audit, redact, wake, personOf, agentFor, canEdit, ownActor, knowledge, folderScan, moduleSettings, modulePaused, runtimeSettings, knowledgeSettings, moduleBudget, embedModelName, heldRun, runtimeClaim, runEnded, visionNow, presentModule, enqueueSystem }) {
+export function createAgentLibrary({ store, state, limits, now, audit, redact, wake, personOf, agentFor, canEdit, ownActor, knowledge, folderScan, moduleSettings, modulePaused, runtimeSettings, knowledgeSettings, moduleBudget, embedModelName, heldRun, runtimeClaim, runEnded, visionNow, presentModule, enqueueSystem, platformItems = () => [] }) {
   /** A document in the pieces it is embedded as: at most 1,200 characters, twenty pieces. */
   function chunksOf(document) {
     const pieces = [];
@@ -64,7 +65,9 @@ export function createAgentLibrary({ store, state, limits, now, audit, redact, w
       for (const example of store.listExamples(agent.id, { limit: 400 })) items.push({ key: `example:${example.id}`, text: example.request });
     }
     for (const document of store.listDocuments({ enabled: true })) chunksOf(document).forEach((text, index) => items.push({ key: `doc:${document.id}#${index}`, text: `${document.title}\n${text}` }));
-    const kinds = ["note", "episode", "doc", "example"];
+    // M68: the places in BoxPilot, for help.where by meaning.
+    items.push(...platformItems());
+    const kinds = ["note", "episode", "doc", "example", "platform"];
     const vectors = store.vectorKeys(kinds);
     return items.filter((item) => { const stored = vectors.get(item.key); return !stored || stored.model !== model || stored.textHash !== textHash(item.text); });
   }

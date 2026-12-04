@@ -25,6 +25,12 @@ const retiredItSupport = Object.freeze({
   style: "Short steps a person can follow.",
 });
 
+/** Tech Support's tools and how-to rule between M110 and M68, which gave it help.where. */
+const beforeM68 = Object.freeze({
+  techSupportTools: ["server.facts", "apps.list", "services.status", "storage.health", "docs.search", "alerts.active", "firewall.status", "apps.usage", "jobs.recent", "backups.status", "memory.search"],
+  techSupportRule: "Answer a how-to question from docs.search, and name the page it gives.",
+});
+
 /**
  * The templates' words and tools before M110 (audit function, section 10), kept as data: a line or
  * a tool set still as BoxPilot shipped it is changed; one the maker changed is theirs.
@@ -376,7 +382,8 @@ export function createAgentMigrations({ store, state, now, audit, nextRunFor, sh
         rules = swap(rules, old.reviewer.numbers, null);
       } else if (agent.template === "it-support") {
         const on = Object.keys(tools).filter((id) => tools[id] !== "off").sort();
-        if (on.join(" ") === [...old.techSupportTools].sort().join(" ")) for (const id of old.techSupportTools) tools[id] = template.spec.tools[id] ?? "off";
+        // Every tool the template names, not only the old ones: a tool added since (help.where, M68) is on.
+        if (on.join(" ") === [...old.techSupportTools].sort().join(" ")) for (const id of new Set([...old.techSupportTools, ...Object.keys(template.spec.tools)])) tools[id] = template.spec.tools[id] ?? "off";
       } else if (agent.template === "resource-watch") {
         rules = swap(rules, old.resourceWatch.rule, ruleOf(template, "Keep one note titled"));
         steps = swap(steps, old.resourceWatch.step, stepOf(template, "Compare with your Resource readings"));
@@ -395,6 +402,31 @@ export function createAgentMigrations({ store, state, now, audit, nextRunFor, sh
       if (save(agent, spec, "BoxPilot brought it in line with its template: steps, rules and tools that agree with each other", fields)) changed += 1;
     }
     return { counts: { changed, renamed }, changed: changed + renamed };
+  }
+
+  /**
+   * M68: Tech Support answers "where do I..." with help.where. One whose tools are still the ones
+   * BoxPilot shipped gets the template's (help.where in, the firewall out), and its how-to rule
+   * names help.where while that rule is still BoxPilot's words and help.where is on.
+   */
+  function helpWhere() {
+    const template = templateById("it-support");
+    const rule = template.spec.prompt.rules.find((line) => line.includes("help.where")) ?? null;
+    let changed = 0;
+    for (const agent of store.listAgents()) {
+      if (agent.template !== "it-support" || !rule) continue;
+      const tools = { ...agent.spec.tools };
+      const on = Object.keys(tools).filter((id) => tools[id] !== "off").sort();
+      if (on.join(" ") === [...beforeM68.techSupportTools].sort().join(" ")) for (const id of new Set([...Object.keys(tools), ...Object.keys(template.spec.tools)])) tools[id] = template.spec.tools[id] ?? "off";
+      const prompt = agent.spec.prompt ?? {};
+      const rules = (prompt.rules ?? []).map((line) => (line === beforeM68.techSupportRule && tools["help.where"] === "auto" ? rule : line));
+      if (JSON.stringify(tools) === JSON.stringify(agent.spec.tools) && lines(rules) === lines(prompt.rules)) continue;
+      let spec;
+      try { spec = normalizeSpec({ ...agent.spec, tools, prompt: { ...prompt, rules }, sharing: sharingFor(agent) }); } catch (error) { logFailure("helpWhere", error); continue; }
+      const fields = [JSON.stringify(tools) !== JSON.stringify(agent.spec.tools) && "tools", lines(rules) !== lines(prompt.rules) && "prompt"].filter(Boolean);
+      if (save(agent, spec, "BoxPilot brought it in line with its template: help.where for where things are in BoxPilot", fields)) changed += 1;
+    }
+    return { counts: { changed }, changed };
   }
 
   // M46: agents made before the example book get their template's examples, once.
@@ -419,6 +451,7 @@ export function createAgentMigrations({ store, state, now, audit, nextRunFor, sh
     { key: "techSupport", run: techSupport },
     { key: "examples", run: examples },
     { key: "templatesHold", run: templatesHold },
+    { key: "helpWhere", run: helpWhere },
   ];
 
   function migrateDefaults() {
