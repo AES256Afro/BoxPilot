@@ -7,7 +7,7 @@ description: "Personal CRM: remember birthdays, gifts, conversations, and the li
 website: https://www.monicahq.com
 risk: low
 image:
-  reference: monica:4.1.2-apache@sha256:5cc0f1a10decf289df5043402b8c72a47ae326fbf2ccc68d8e6dfe4954e94e92
+  reference: monica:4.1.2-apache@sha256:6e48cd8be4e2cf75008a267e80cdf782c9b1da45872e4c5a21cde84bcb06addf
   version: "4.1.2"
 ports:
   - id: web

@@ -72,7 +72,9 @@ describe("the demo's agents", { timeout: 60_000 }, () => {
   });
 
   // The demo stages nothing: a card told its step is the demo's job answers as it stands (sweep 3).
-  it("let each M69 template read the demo house from the fixtures its pages show", async () => {
+  // Each run is waited out before the next ask: a person may have one question waiting at a time,
+  // so on a slow CI runner a run still going after a fixed number of polls made the next ask a 429.
+  it("let each M69 template read the demo house from the fixtures its pages show", { timeout: 240_000 }, async () => {
     const post = async (path, body) => {
       const response = await fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", referer: "http://127.0.0.1/?scenario=default" }, body: JSON.stringify(body) });
       return { status: response.status, body: await response.json() };
@@ -90,13 +92,15 @@ describe("the demo's agents", { timeout: 60_000 }, () => {
       const created = await post("/agents", { template, ...(template === "media-librarian" ? { params: { app: "jellyfin", drive: "/mnt/media" } } : {}) });
       expect(created.status, `${template}: ${JSON.stringify(created.body)}`).toBe(201);
       const started = await post(`/agents/${created.body.id}/ask`, { question });
-      expect(started.status, template).toBe(202);
+      expect(started.status, `${template}: ${JSON.stringify(started.body)}`).toBe(202);
       let run;
-      for (let tries = 0; tries < 200; tries += 1) {
+      const deadline = Date.now() + 30_000;
+      do {
         run = (await get(`/agents/runs/${started.body.id}`)).body;
         if (["completed", "failed", "cancelled"].includes(run.state)) break;
         await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+      } while (Date.now() < deadline);
+      expect(["completed", "failed", "cancelled"], `${template}: still ${run.state} after 30 s`).toContain(run.state);
       const step = run.steps.find((entry) => entry.kind === "tool" && entry.name === tool);
       expect(step, `${template}: ${JSON.stringify(run.steps.map((entry) => [entry.name, entry.state, entry.output?.slice(0, 80)]))}`).toBeTruthy();
       expect(step.state, `${template}: ${step.output}`).toBe("done");
