@@ -233,7 +233,7 @@ const changeRoutes = [
   "POST /api/v1/storage/shares/list", "POST /api/v1/virtualization/media/uploads", "POST /api/v1/virtualization/plans",
   // Agents (M37): making, changing, running, pausing and stopping them, their cards, notes, library
   // and evaluations, and the owner's switch. None stages or runs an operation.
-  "POST /api/v1/agents", "PUT /api/v1/agents/:id", "DELETE /api/v1/agents/:id", "POST /api/v1/agents/:id/rollback",
+  "POST /api/v1/agents", "PUT /api/v1/agents/:id", "DELETE /api/v1/agents/:id", "POST /api/v1/agents/:id/rollback", "POST /api/v1/agents/:id/template",
   "POST /api/v1/agents/:id/pause", "POST /api/v1/agents/:id/resume", "POST /api/v1/agents/:id/runs",
   "DELETE /api/v1/agents/:id/notes/:noteId", "PUT /api/v1/agents/:id/evaluation", "POST /api/v1/agents/:id/evaluation/run",
   "POST /api/v1/agents/proposals/:proposalId/decide", "POST /api/v1/agents/proposals/:proposalId/raise", "POST /api/v1/agents/proposals/:proposalId/steps/:step/job", "POST /api/v1/agents/plans/:planId/cancel",
@@ -541,7 +541,7 @@ const dataRoutes = {
       expect(body.cardsWaiting, role).toBe(role === "owner" ? 1 : 0);
     },
   }],
-  "GET /api/v1/agents/catalog": [{ ...open, check: ({ role, body }) => expect(body.templates.length, role).toBe(14) }],
+  "GET /api/v1/agents/catalog": [{ ...open, check: ({ role, body }) => expect(body.templates.length, role).toBe(22) }],
   "GET /api/v1/agents/usage": [{ ...open, check: ({ role, body }) => expect(body.caps.cpuQuotaPercent, role).toBe(400) }],
   // M45.3: Claude's state is everyone's to read; it never holds the key.
   "GET /api/v1/agents/cloud": [{ ...open, check: ({ role, body }) => { expect(body.connected, role).toBe(false); expect(JSON.stringify(body)).not.toMatch(/sk-ant-/); } }],

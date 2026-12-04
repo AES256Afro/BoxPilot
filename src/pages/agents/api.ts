@@ -94,7 +94,7 @@ export interface RecentRun { id: string; kind: RunKind; state: RunState; finishe
 export interface LimitUse { most: number; typical: number; stopped: number; of: number }
 export interface AgentUse { runs: number; stepsPerRun: LimitUse | null; tokensPerRun: LimitUse | null; runSeconds: LimitUse | null; context: (LimitUse & { size: number }) | null }
 export interface AgentVersion { version: number; note: string | null; createdBy: string | null; createdAt: string }
-export interface AgentDetail extends AgentSummary { spec: AgentSpec; versions: AgentVersion[]; createdBy: string | null; prompt: string; warnings: string[]; use?: AgentUse; webhook: { enabled: boolean; minted: boolean }; specialists: Array<{ id: string; name: string }> }
+export interface AgentDetail extends AgentSummary { spec: AgentSpec; versions: AgentVersion[]; createdBy: string | null; prompt: string; warnings: string[]; use?: AgentUse; webhook: { enabled: boolean; minted: boolean }; specialists: Array<{ id: string; name: string }>; behindTemplate?: TemplateChange[]; parameters?: Record<string, string> }
 export type SpecChange = { field: string; before?: unknown; after?: unknown; lines?: Array<{ op: "keep" | "add" | "remove"; text: string }> };
 export interface VersionDetail { version: AgentVersion & { spec: AgentSpec }; changes: SpecChange[]; againstCurrent: SpecChange[] }
 
@@ -114,7 +114,11 @@ export interface Question { id: string; question: string; expect: { fact?: strin
  * it could not be told. Its schedule waits while the app is absent. Older servers send none.
  */
 export interface TemplateNeeds { app: string; title: string; present: boolean | null }
-export interface Template { id: string; title: string; summary: string; spec: AgentSpec; questions: Question[]; needs?: TemplateNeeds | null }
+/** What a template asks when it is made (M69): the app it watches, the drive it reads. */
+export interface TemplateParameter { id: string; kind: "app" | "drive"; label: string; default: string | null; choices?: Array<{ id: string; name: string; present: boolean | null }> }
+export interface Template { id: string; title: string; summary: string; spec: AgentSpec; questions: Question[]; needs?: TemplateNeeds | null; parameters?: TemplateParameter[] }
+/** A field its template changed that its maker changed too (M69), each side as lines. */
+export interface TemplateChange { field: string; label: string; mine: string; template: string }
 /** What an agent may do with one operation itself (M45.5): ask a person first, or run it at once (low risk only). */
 export type GrantLevel = "ask" | "run";
 export interface Grantable { id: string; title: string; risk: "low" | "medium"; most: GrantLevel }
@@ -405,7 +409,8 @@ export const agentsApi = {
   notes: (id: string) => get<{ notes: Note[] }>(`/${encodeURIComponent(id)}/notes`),
   evaluation: (id: string) => get<Evaluation>(`/${encodeURIComponent(id)}/evaluation`),
 
-  create: (csrf: string, body: { template?: string; spec?: AgentSpec }) => send<AgentDetail>("POST", "", csrf, body),
+  create: (csrf: string, body: { template?: string; spec?: AgentSpec; params?: Record<string, string> }) => send<AgentDetail>("POST", "", csrf, body),
+  settleTemplate: (csrf: string, id: string, field: string, take: "template" | "mine") => send<AgentDetail>("POST", `/${encodeURIComponent(id)}/template`, csrf, { field, take }),
   update: (csrf: string, id: string, spec: AgentSpec, note?: string) => send<AgentDetail & { unchanged?: boolean }>("PUT", `/${encodeURIComponent(id)}`, csrf, { spec, note }),
   remove: (csrf: string, id: string) => send<{ deleted: boolean }>("DELETE", `/${encodeURIComponent(id)}`, csrf),
   rollback: (csrf: string, id: string, version: number) => send<AgentDetail>("POST", `/${encodeURIComponent(id)}/rollback`, csrf, { version }),

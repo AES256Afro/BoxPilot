@@ -466,6 +466,9 @@ const agents = createAgentService({
   runbookSection: (sectionId) => runbook.viewerSection(sectionId),
   // M45.5: an agent with leave to act stages its jobs here, in its maker's name.
   jobs,
+  // M69: setup.status reads the Overview's setup list, dns.status the Network page's DNS check.
+  setupChecklist: () => gatherChecklistEvidence({ state, helper, notifications, inventory, network, storage: storageRead }).then(buildChecklist),
+  dnsResilience,
   // M47: repair.findings runs the Repair page's own scan, as the run's person.
   repairScan: ({ operatorReads, visibleJobs }) => scanRemediations({ helper, state, catalogService, inventory, collect: collectStorage, fileExists: (file) => access(file).then(() => true, () => false), readListeners: listListeners, notifications, dnsResilience, operatorReadsWanted: operatorReads, visibleJobsGiven: visibleJobs }),
   // The daily look for a newer small Qwen reads Hugging Face's public model list; it never switches anything.

@@ -62,7 +62,7 @@ const continuing = (body) => JSON.stringify(body?.messages ?? []).includes("have
 const call = (name, args = {}) => ({ name: name.replace(/\./g, "_"), arguments: args });
 
 /** What the demo's helper answers: the fictional server's apps, services and Pi-hole, and the runtime. */
-function helperFor(world, { apps, services }) {
+function helperFor(world, { apps, services, reads = {} }) {
   const model = modelById("qwen3.5-4b");
   const runtime = {
     default: { runtime: { installed: true, path: "/var/lib/boxpilot-agents/unsloth/bin/unsloth" }, service: { unit: runnerUnit, loaded: true, active: "active", sub: "running", enabled: "enabled" },
@@ -98,7 +98,12 @@ function helperFor(world, { apps, services }) {
       messages: [{ id: 57, kind: "direct", senderId: 12, senderEmail: "sam@example.com", senderName: "Sam", to: [12], channel: null, topic: null, content: "Is the Wi-Fi down again?", at: new Date(Date.now() - hours(1)).toISOString() }],
     }),
   };
-  return { request: async (operation, parameters) => { const answer = answers[operation]; if (!answer) throw new Error(`${operation} is not in the demo`); return answer(parameters ?? {}); } };
+  return { request: async (operation, parameters) => {
+    if (answers[operation]) return answers[operation](parameters ?? {});
+    // Only reads fall through to the pages' fixtures: a change an agent asks for never lands here.
+    if (/\.(inspect|verify|diagnose)$/.test(operation) && reads[operation] !== undefined) return structuredClone(reads[operation]);
+    throw new Error(`${operation} is not in the demo`);
+  } };
 }
 
 /**
@@ -147,6 +152,8 @@ async function buildWorld(world, fixtures) {
     limits: world === "trouble" ? { runnerOnlineMs: 1 } : {},
     // The demo house's names, never those of the machine running the demo.
     cloud, houseNamesFor: () => ({ hosts: ["homebox"], domains: ["homebox.tail0a1b.ts.net"], users: ["alex"] }),
+    setupChecklist: fixtures.checklist ? async () => fixtures.checklist() : null,
+    dnsResilience: fixtures.resilience ? { check: async () => fixtures.resilience() } : null,
   });
 
   const base = createRuntime({ client });
@@ -452,11 +459,12 @@ async function seed({ service, state, store, caller, at, runNext, script, world,
  * The Agents routes for the demo: one world per scenario, built on first use. `handle` answers any
  * /agents or /settings/agents request from the world the page is in.
  */
-export function createAgentsDemo({ inventory, apps, services, scenarioOf }) {
+export function createAgentsDemo({ inventory, apps, services, scenarioOf, reads = () => ({}), checklistFor = null, resilienceFor = null }) {
   const worlds = new Map();
   const worldFor = (name) => {
     if (!worlds.has(name)) {
-      const fixtures = { inventory: () => (name === "trouble" ? { ...inventory(), storage: { ...inventory().storage, root: { ...inventory().storage.root, usedPercent: 91 } } } : inventory()), apps: name === "fresh" ? {} : apps, services: services[name] ?? services.default };
+      const fixtures = { inventory: () => (name === "trouble" ? { ...inventory(), storage: { ...inventory().storage, root: { ...inventory().storage.root, usedPercent: 91 } } } : inventory()), apps: name === "fresh" ? {} : apps, services: services[name] ?? services.default,
+        reads: reads(name), checklist: checklistFor ? () => checklistFor(name) : null, resilience: resilienceFor ? () => resilienceFor(name) : null };
       worlds.set(name, buildWorld(name, fixtures));
     }
     return worlds.get(name);

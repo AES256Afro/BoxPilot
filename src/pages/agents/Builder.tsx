@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { relativeTime } from "../../home/format";
 import { Button, Checkbox, CodeBlock, CopyButton, Facts, Field, Notice, Panel, Segmented, Select, Sheet, StatusChip, Switch, Table, Tag, TextInput, Textarea, saveFile, type TableColumn } from "../../ui";
-import { agentsApi, installedApps, type AgentDetail, type AgentUse, type AppChoice, type AgentSpec, type AgentSummary, type AgentVersion, type Catalog, type ChatKind, type ChatOutput, type ChatOutputs, type GrantLevel, type ModelRoute, type OutputField, type Schedule, type SpecChange, type Template, type ToolInfo, type ToolPermission, type VersionDetail } from "./api";
+import { agentsApi, installedApps, type AgentDetail, type AgentUse, type AppChoice, type AgentSpec, type AgentSummary, type AgentVersion, type Catalog, type ChatKind, type ChatOutput, type ChatOutputs, type GrantLevel, type ModelRoute, type OutputField, type Schedule, type SpecChange, type Template, type TemplateChange, type ToolInfo, type ToolPermission, type VersionDetail } from "./api";
 import { ConfirmSheet } from "./Confirm";
 import { duration, errorText, fileStem, limitNames, minutesOf, pagesWords, scheduleWords, secondsOf, triggerWords } from "./format";
 import { ContextUse, PerRunUse, TodayUse } from "./LimitUse";
@@ -97,19 +97,36 @@ const article = (word: string) => (/^[aeiou]/i.test(word) || /^IT\b/.test(word) 
  * left agents nobody had named. "Make it" makes it under this name; Cancel, Escape and Close make
  * nothing.
  */
+/** The defaults a template's parameters start at (M69). */
+const parameterDefaults = (template: Template): Record<string, string> => Object.fromEntries((template.parameters ?? []).map((parameter) => [parameter.id, parameter.default ?? ""]));
+
+/** A template's words with its parameters filled in, as the server fills them when the agent is made. */
+function fillIn(text: string, template: Template, values: Record<string, string> = parameterDefaults(template)): string {
+  if (!template.parameters?.length) return text;
+  return text.replace(/\{\{([a-z]+)(\.name)?\}\}/g, (match, id: string, name?: string) => {
+    const parameter = template.parameters?.find((entry) => entry.id === id);
+    if (!parameter) return match;
+    const value = values[id] ?? parameter.default ?? "";
+    return name ? parameter.choices?.find((choice) => choice.id === value)?.name ?? value : value;
+  });
+}
+
 function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Template; csrfToken: string; onCreated: BuilderProps["onCreated"]; onClose: () => void }) {
   const blank = template.id === "blank";
   const [name, setName] = useState(blank ? "" : template.title);
+  const [values, setValues] = useState<Record<string, string>>(() => parameterDefaults(template));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const asked = template.parameters ?? [];
   const make = async () => {
     if (!name.trim() || busy) return;
     setBusy(true);
     try {
       // The server takes a name only inside a definition, beside the template it came from. Which
       // model runs it is left out, so the server still chooses: Claude when a run needs it, once connected.
+      // The template's own words go back as they ship; the server fills in the parameters.
       const { route: _route, ...model } = template.spec.model;
-      const agent = await agentsApi.create(csrfToken, { template: template.id, spec: { ...template.spec, name: name.trim(), model } });
+      const agent = await agentsApi.create(csrfToken, { template: template.id, spec: { ...template.spec, name: name.trim(), model }, ...(asked.length ? { params: values } : {}) });
       onClose();
       onCreated(agent.id, agent.template);
     } catch (requestError) {
@@ -123,7 +140,17 @@ function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Temp
       <Field label="Name" required hint="You can change it later.">
         <TextInput value={name} maxLength={60} onValueChange={setName} />
       </Field>
-      <p className="agents-template__job"><span className="agents-dim">Its job:</span> {template.spec.job}</p>
+      {asked.map((parameter) => parameter.kind === "app" ? (
+        <Field key={parameter.id} label={parameter.label} hint={parameter.choices?.find((choice) => choice.id === values[parameter.id])?.present === false ? "Not on this server yet: its schedule waits until it is installed." : undefined}>
+          <Select value={values[parameter.id] ?? ""} onValueChange={(value) => setValues((current) => ({ ...current, [parameter.id]: value }))}
+            options={(parameter.choices ?? []).map((choice) => ({ value: choice.id, label: choice.present === false ? `${choice.name} (not installed)` : choice.name }))} />
+        </Field>
+      ) : (
+        <Field key={parameter.id} label={parameter.label} hint="The drive's mount point, such as /mnt/media.">
+          <TextInput value={values[parameter.id] ?? ""} maxLength={200} onValueChange={(value) => setValues((current) => ({ ...current, [parameter.id]: value }))} />
+        </Field>
+      ))}
+      <p className="agents-template__job"><span className="agents-dim">Its job:</span> {fillIn(template.spec.job, template, values)}</p>
       <MissingApp template={template} />
       {error && <Notice tone="danger" live>{error}</Notice>}
     </Sheet>
@@ -172,7 +199,7 @@ function TemplatePicker({ catalog, canCreate, csrfToken, onCreated }: Pick<Build
             <article key={template.id} className="agents-template" aria-label={template.title}>
               <h3 className="agents-template__title">{template.title}{template.spec.orchestration?.supervisor ? <Tag tone="accent">supervisor</Tag> : null}</h3>
               <p className="agents-template__summary">{template.summary}</p>
-              <p className="agents-template__job"><span className="agents-dim">Its job:</span> {template.spec.job}</p>
+              <p className="agents-template__job"><span className="agents-dim">Its job:</span> {fillIn(template.spec.job, template)}</p>
               <Facts>
                 <b>{tools}</b> {tools === 1 ? "tool" : "tools"} · {triggerWords({ triggers: template.spec.triggers })} · asked by {template.spec.audience.join(", ")}
               </Facts>
@@ -795,6 +822,43 @@ function Versions({ agent, csrfToken, now, onRolledBack }: { agent: AgentDetail;
 }
 
 /** The webhook that starts the agent: its URL is shown once, when it is made. */
+/**
+ * What its template changed since it was made that its maker changed too (M69): each field with
+ * both sides, settled one at a time. What only the template changed came in by itself at the start
+ * after the update, as a version of its own.
+ */
+function BehindTemplate({ agent, csrfToken, dirty, onSettled }: { agent: AgentDetail; csrfToken: string; dirty: boolean; onSettled: (next: AgentDetail) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const changes: TemplateChange[] = agent.behindTemplate ?? [];
+  const settle = async (field: string, take: "template" | "mine") => {
+    setBusy(`${field}:${take}`);
+    try { onSettled(await agentsApi.settleTemplate(csrfToken, agent.id, field, take)); setError(null); } catch (requestError) { setError(errorText(requestError, "That did not work")); } finally { setBusy(null); }
+  };
+  return (
+    <section className="agents-behind" aria-label="Behind its template">
+      <Notice tone="info" title={`Behind its template: ${changes.length === 1 ? "one field" : `${changes.length} fields`}`}
+        action={changes.length > 1 ? <Button variant="ghost" busy={busy === "*:template"} disabled={dirty || busy !== null} onClick={() => void settle("*", "template")}>Take the template's for all</Button> : undefined}>
+        BoxPilot's template changed these since this agent was made, and so did you. Take the template's to get the change, or keep yours.{dirty ? " Save or discard your edits first." : ""}
+      </Notice>
+      {error && <Notice tone="danger" live>{error}</Notice>}
+      {changes.map((change) => (
+        <article key={change.field} className="agents-behind__field" aria-label={change.label}>
+          <h4 className="agents-behind__label">{change.label}</h4>
+          <div className="agents-behind__sides">
+            <div><span className="agents-dim">Yours</span><pre className="agents-behind__text">{change.mine}</pre></div>
+            <div><span className="agents-dim">The template's</span><pre className="agents-behind__text">{change.template}</pre></div>
+          </div>
+          <div className="agents-behind__actions">
+            <Button variant="ghost" busy={busy === `${change.field}:mine`} disabled={dirty || busy !== null} onClick={() => void settle(change.field, "mine")}>Keep mine</Button>
+            <Button variant="secondary" busy={busy === `${change.field}:template`} disabled={dirty || busy !== null} onClick={() => void settle(change.field, "template")}>Take the template's</Button>
+          </div>
+        </article>
+      ))}
+    </section>
+  );
+}
+
 function Webhook({ agent, csrfToken, onChanged }: { agent: AgentDetail; csrfToken: string; onChanged: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1059,6 +1123,7 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
           options={[{ value: "edit", label: agent.canEdit ? "Edit" : "Settings" }, { value: "versions", label: `Versions (${agent.versions.length})` }, { value: "prompt", label: "What the model is told" }]} />
         {!agent.canEdit && <Notice tone="info">Only the owner and the person who made it change it. You can read it and test it.</Notice>}
         {agent.warnings?.length > 0 && <Notice tone="warning" title="About its scope">{agent.warnings.join(" ")}</Notice>}
+        {agent.canEdit && (agent.behindTemplate?.length ?? 0) > 0 && view === "edit" && <BehindTemplate agent={agent} csrfToken={csrfToken} dirty={dirty} onSettled={(next) => { setAgent(next); setDraftState(clone(next.spec)); onChanged(); }} />}
         {leaving && dirty && (
           <Notice tone="warning" live title="Your changes are not saved"
             action={<>

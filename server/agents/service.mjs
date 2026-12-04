@@ -59,6 +59,7 @@ import { createAgentMigrations } from "./migrations.mjs";
 import { createAppNeeds } from "./app-needs.mjs";
 import { createRunnerKey } from "./runner-key.mjs";
 import { createAgentAdmin } from "./agent-admin.mjs";
+import { createTemplateSync } from "./template-sync.mjs";
 import { createCardSteps } from "./card-steps.mjs";
 import { createCloudRuns } from "./cloud-runs.mjs";
 import { createTeamChat } from "./team-chat.mjs";
@@ -191,6 +192,7 @@ function leftOutWords({ notes = 0, memories = 0, findings = 0 }) {
  *   fetcher?: typeof fetch | null, productVersion?: string | null, chatOptions?: object | null, processors?: number,
  *   physicalCoreCount?: number | null, folderScan?: typeof scanFolder, cloud?: any, houseNamesFor?: typeof houseNames,
  *   jobs?: any, repairScan?: any, appGlances?: any, runbookSection?: ((sectionId: string) => Promise<string | null>) | null,
+ *   setupChecklist?: (() => Promise<any>) | null, dnsResilience?: { check: (options?: { fresh?: boolean, counts?: boolean }) => Promise<any> } | null,
  *   loopLog?: typeof logged,
  * }} [options]
  */
@@ -236,9 +238,12 @@ export function createAgentService({
   repairScan = null,
   // M51: the apps Today reads (server/app-glances.mjs), for baselinewatch.digest; null where there are none.
   appGlances = null,
+  // M69: the Overview's setup list and the network page's DNS check, for setup.status and dns.status.
+  setupChecklist = null,
+  dnsResilience = null,
 } = {}) {
   const limits = { ...serviceLimits, ...overrides };
-  const tools = createToolRunner({ state, store, registry, helper, inventory, knowledge, catalog: appCatalog, secretEnvNamesFor, now, webSearch: () => moduleSettings().webSearch, ...(fetcher ? { fetcher } : {}), repairScan, appGlances, runbookSection });
+  const tools = createToolRunner({ state, store, registry, helper, inventory, knowledge, catalog: appCatalog, secretEnvNamesFor, now, webSearch: () => moduleSettings().webSearch, ...(fetcher ? { fetcher } : {}), repairScan, appGlances, runbookSection, setupChecklist, dnsResilience });
   const audit = (type, entry) => { try { state.recordAudit?.(type, entry); } catch { /* the audit never stops a run */ } };
   const askLimit = createRateLimit({ capacity: limits.asksPerHour, refillPerSecond: limits.asksPerHour / 3600, now: () => now().getTime() });
   let redactorReady = redactor ? Promise.resolve(redactor) : null;
@@ -2030,6 +2035,9 @@ export function createAgentService({
       use: limitUse(work),
       webhook: { enabled: Boolean(spec.triggers?.webhook), minted: Boolean(agent.webhookHash) },
       specialists: specialistsFor(spec, store.listAgents(), agent.id).map(({ id, name }) => ({ id, name })),
+      // M69: what its template changed that its maker changed too, field by field, for the maker to settle.
+      behindTemplate: summary.canEdit ? templateSync.changesOf(agent) : [],
+      parameters: agent.template ? templateSync.parametersOf(agent) : {},
     };
   }
 
@@ -2096,11 +2104,21 @@ export function createAgentService({
   }
 
   async function catalog() {
-    // Each template's app, read once for all of them (M110): the Builder says when it is missing.
-    const apps = [...new Set(agentTemplates.map((template) => template.needs?.app).filter(Boolean))];
+    // Each template's app, read once for all of them (M110): the Builder says when it is missing. A
+    // template that asks which app (M69) has each of its choices read, and its needs follow the choice.
+    const choiceApps = (template) => (template.parameters ?? []).filter((parameter) => parameter.kind === "app").flatMap((parameter) => parameter.choices.map((choice) => choice.id));
+    const apps = [...new Set(agentTemplates.flatMap((template) => (template.parameters?.length ? choiceApps(template) : [template.needs?.app])).filter(Boolean))];
     const present = new Map(await Promise.all(apps.map(async (app) => /** @type {[string, boolean | null]} */ ([app, await appNeeds.present(app)]))));
+    const parametersOf = (template) => (template.parameters ?? []).map((parameter) => ({
+      id: parameter.id, kind: parameter.kind, label: parameter.label, default: parameter.default ?? null,
+      ...(parameter.kind === "app" ? { choices: parameter.choices.map((choice) => ({ id: choice.id, name: choice.name, present: present.get(choice.id) ?? null })) } : {}),
+    }));
     return {
-      templates: agentTemplates.map(({ id, title, summary, spec, needs }) => ({ id, title, summary, spec, questions: templateQuestions[id] ?? [], needs: needs ? { app: needs.app, title: needs.title, present: present.get(needs.app) ?? null } : null })),
+      templates: agentTemplates.map((template) => {
+        const { id, title, summary, spec, needs } = template;
+        const fixed = needs && !template.parameters?.length;
+        return { id, title, summary, spec, questions: templateQuestions[id] ?? [], parameters: parametersOf(template), needs: fixed ? { app: needs.app, title: needs.title, present: present.get(needs.app) ?? null } : null };
+      }),
       tools: describeTools(),
       events: Object.entries(agentEvents).map(([id, title]) => ({ id, title })),
       limits: { budget: budgetCeilings, module: moduleBudgetCeilings },
@@ -2327,7 +2345,13 @@ export function createAgentService({
   });
 
   // ---- the app a watcher's schedule waits for (M110), app-needs.mjs ----
-  const appNeeds = createAppNeeds({ whereRuns: (name) => tools.whereRuns(name), now, audit });
+  const appNeeds = createAppNeeds({ whereRuns: (name) => tools.whereRuns(name), now, audit, parametersOf: (agent) => templateSync.parametersOf(agent) });
+
+  // ---- each agent beside the template it was made from (M69), template-sync.mjs ----
+  const templateSync = createTemplateSync({
+    store, audit, personOf, agentFor, presentAgent, nextRunFor, sharingFor,
+    logFailure: (key, error) => loopLog(`agents.template-sync.${key}`)(error),
+  });
 
   // ---- one-time changes to saved agents, at startup, migrations.mjs ----
   const { migrateDefaults } = createAgentMigrations({
@@ -2371,6 +2395,7 @@ export function createAgentService({
   return {
     // people
     overview, catalog, getAgent, createAgent, updateAgent, rollbackAgent, deleteAgent, versionDetail,
+    settleTemplate: templateSync.settleTemplate, syncTemplates: templateSync.sync,
     pauseAgent, resumeAgent, pauseModule, resumeModule, killSwitch, saveModule,
     startRun, cancelRun, listRuns, getRun, subscribeRun, sendToOwner, ownConversation,
     listNotes, deleteNote, listProposals, decideProposal, getProposal, stageProposalStep, raiseLimit, glance, usage,
@@ -2547,6 +2572,8 @@ export function createAgentService({
     recoverAtStartup();
     // A migration that throws leaves the agents as they were saved and is said, with its key (migrations.mjs).
     try { migrateDefaults(); } catch (error) { loopLog("agents.migrations")(error); }
+    // After the hand-written migrations: an agent they brought up to its template starts from there.
+    try { templateSync.sync(); } catch (error) { loopLog("agents.template-sync")(error); }
     try { for (const agent of store.listAgents()) if (agent.template) syncSeeds(agent); } catch (error) { loopLog("agents.seeds")(error); }
     const timer = setInterval(() => { void tick().catch(loopLog("agents")); }, limits.tickMs);
     timer.unref?.();

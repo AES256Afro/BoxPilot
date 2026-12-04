@@ -12,6 +12,7 @@ import { exportDefinition, readDefinition } from "./portable.mjs";
 import { SpecError, diffSpecs, normalizeSpec, specText } from "./spec.mjs";
 import { digestToken, finishedStates } from "./store.mjs";
 import { templateById, templateQuestions } from "./templates.mjs";
+import { readParameters, renderSpec, shippedSpec } from "./template-sync.mjs";
 import { AgentError, clip, refuse } from "./common.mjs";
 
 /**
@@ -32,24 +33,34 @@ import { AgentError, clip, refuse } from "./common.mjs";
  * }} deps
  */
 export function createAgentAdmin({ store, registry, cloud, limits, now, audit, redact, productVersion, personOf, agentFor, canEdit, canSeeRun, ownActor, presentAgent, runEnded, enqueueSystem, sharingFor, seedAgentExamples, normalizeQuestions, rememberExample }) {
-  function createAgent(caller, { template = null, spec = null } = {}) {
+  /**
+   * @param {any} caller
+   * @param {{ template?: string | null, spec?: any, params?: any }} [body] `params`: the template's
+   *   parameters (the app it watches, the drive it reads), filled into its words before it is saved.
+   */
+  function createAgent(caller, { template = null, spec = null, params = null } = {}) {
     const person = personOf(caller);
     if (!["owner", "operator"].includes(person.role)) refuse(403, "Only the owner and operators make agents", "forbidden");
     const base = template ? templateById(template) : null;
     if (template && !base) refuse(400, `There is no template called ${template}`, "invalid_agent");
+    if (!base && params !== null && params !== undefined) refuse(400, "Parameters come with a template", "invalid_agent");
     if (store.listAgents().length >= 30) refuse(409, "Thirty agents is the most BoxPilot keeps. Delete one first.", "agent_limit");
+    const values = base ? readParameters(base, params) : {};
     // A new agent moves to Claude when a run needs it, once Claude is connected (M45.4): one made from
     // a template, or from a definition that names no model. The templates name none of their own.
-    const given = spec ?? base?.spec ?? {};
+    // The form sends the template's own words back with its name: they are filled in here too.
+    const given = base ? renderSpec(base, spec ?? base.spec, values) : spec ?? {};
     const routed = !spec?.model?.route && cloud?.settings().connected ? { ...given, model: { ...(given.model ?? {}), route: "auto" } } : given;
     const normalized = wrapSpecError(() => normalizeSpec(routed));
     checkGrants(person, normalized, null);
     checkModel(person, normalized, null);
     refuseReservedName(normalized.name);
     const agent = store.createAgent({ spec: normalized, template: base?.id ?? null, createdBy: person.id, nextRunAt: nextRunFor(normalized) });
-    if (base && templateQuestions[base.id]?.length) store.setQuestions(agent.id, templateQuestions[base.id], { updatedBy: person.id });
+    // The template as it was taken, so a later BoxPilot can tell its own changes from the maker's (M69).
+    if (base) store.setTemplateBase(agent.id, { template: base.id, params: values, spec: shippedSpec(base, values, normalized) });
+    if (base && templateQuestions[base.id]?.length) store.setQuestions(agent.id, renderSpec(base, templateQuestions[base.id], values), { updatedBy: person.id });
     if (base) seedAgentExamples(agent);
-    audit("agents.created", { actorId: person.id, subjectId: agent.id, details: { template: base?.id ?? null, name: normalized.name } });
+    audit("agents.created", { actorId: person.id, subjectId: agent.id, details: { template: base?.id ?? null, name: normalized.name, ...(Object.keys(values).length ? { params: values } : {}) } });
     return presentAgent(person, agent, { detail: true });
   }
 

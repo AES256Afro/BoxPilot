@@ -20,6 +20,7 @@ import { decodeVector } from "./memory.mjs";
 import { describePihole } from "./pihole.mjs";
 import { platformItems, platformPlaces, platformVectors, whereAnswer } from "./platform.mjs";
 import { describeTheyspy } from "./theyspy.mjs";
+import { describeAppDisk, describeChanges, describeDns, describeSetup, describeShares, describeStray, describeVms } from "./house-reads.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
 import { describeApps, describeCoverage, describeFirewall, describeForecast, describePlaces, describeProtection, describeReclaimable, describeRepair, describeServer, describeStorage, describeTunnel, describeUpdates, describeUsage, describeUsers, locate } from "./tool-text.mjs";
 
@@ -59,13 +60,24 @@ export const aboutBuildingBoxPilot = (query) => /\b(roadmap|milestones?|M\d{2}(?
 
 /** Longest a `since` may reach back: a week. */
 export function sinceWithinWeek(since) {
-  const match = /^(\d{1,3})([mhd])$/.exec(String(since ?? ""));
-  if (!match) return false;
-  const minutes = Number(match[1]) * { m: 1, h: 60, d: 1440 }[match[2]];
+  const minutes = sinceMinutes(since);
   return minutes >= 1 && minutes <= 7 * 1440;
 }
+const sinceMinutes = (since) => {
+  const match = /^(\d{1,3})([mhd])$/.exec(String(since ?? ""));
+  return match ? Number(match[1]) * { m: 1, h: 60, d: 1440 }[match[2]] : 0;
+};
+const sinceWords = (since) => {
+  const match = /^(\d{1,3})([mhd])$/.exec(String(since));
+  const count = Number(match?.[1] ?? 0);
+  const unit = { m: "minute", h: "hour", d: "day" }[match?.[2] ?? "d"];
+  return `${count === 1 ? "" : `${count} `}${unit}${count === 1 ? "" : "s"}`;
+};
+/** A private IPv4 address of this server, for asking its DNS the way a laptop on the LAN would. */
+const lanAddressOf = (snapshot) => (Array.isArray(snapshot?.network?.addresses) ? snapshot.network.addresses : [])
+  .map((entry) => String(entry?.address ?? "")).find((address) => /^(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}$/.test(address)) ?? null;
 
-export function createToolRunner({ state, store, registry, helper = null, inventory = null, knowledge = null, catalog = null, secretEnvNamesFor = null, now = () => new Date(), helperTimeoutMs = 30_000, webSearch = () => ({ enabled: false, endpoint: null }), fetcher = fetch, repairScan = null, appGlances = null, runbookSection = null }) {
+export function createToolRunner({ state, store, registry, helper = null, inventory = null, knowledge = null, catalog = null, secretEnvNamesFor = null, now = () => new Date(), helperTimeoutMs = 30_000, webSearch = () => ({ enabled: false, endpoint: null }), fetcher = fetch, repairScan = null, appGlances = null, runbookSection = null, setupChecklist = null, dnsResilience = null }) {
   let appsRead = null;
   /** app.inspect, shared for fifteen seconds: a run asks several tools that all start from it. */
   function readApps() {
@@ -195,6 +207,59 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       const visibleJobs = state.listJobs?.(200, seesEveryAccount(request) ? {} : { createdBy: context.readAs }) ?? [];
       return describeRepair(await repairScan({ operatorReads, visibleJobs }));
     },
+
+    // M69: the reads the eight new templates stand on, each the read its page makes (house-reads.mjs).
+    async "setup.status"() {
+      if (!setupChecklist) throw new ToolError("The setup list is not available here");
+      const [checklist, snapshot] = await Promise.all([setupChecklist(), inventory ? inventory.inspect().catch(() => null) : null]);
+      return describeSetup(checklist, { docker: snapshot?.docker ?? null });
+    },
+    "changes.since"({ since = "1d" }, context) {
+      if (!sinceWithinWeek(since)) throw new ToolError("since reaches back at most 7d");
+      // The Audit page's rule: the owner reads every account's changes, anyone else their own.
+      const everyone = seesEveryAccount(asRequest({ id: context.readAs, role: context.readRole }));
+      const events = state.listAudit?.(200, everyone ? {} : { actorId: context.readAs }) ?? [];
+      const from = new Date(now().getTime() - sinceMinutes(since) * 60_000);
+      return describeChanges(events, { since: from, sinceWords: sinceWords(since), titleOf: (id) => registry.get(id)?.title ?? null, everyone, full: events.length >= 200 && Date.parse(events.at(-1)?.createdAt) >= from.getTime() });
+    },
+    async "vms.status"(_input, context) {
+      const domains = await read("virtualization.inventory.inspect", { scope: "domains" }, context);
+      return describeVms({ inventory: domains, exports: state.listVmExports?.(100) ?? [], backups: state.listVmBackups?.(200) ?? [] });
+    },
+    async "dns.status"(_input, context) {
+      // Pi-hole's counts behind the verdict are an operator's read (ADR-003), as on the Network page.
+      const resilience = dnsResilience ? await dnsResilience.check({ counts: roleAtLeast(context.readRole, "operator") }).catch(() => null) : null;
+      const snapshot = resilience?.lanAddress ? null : await inventory?.inspect().catch(() => null);
+      const address = /^\d{1,3}(\.\d{1,3}){3}$/.test(String(resilience?.lanAddress ?? "")) ? resilience.lanAddress : lanAddressOf(snapshot);
+      const [blocker, names] = await Promise.all([
+        address ? read("dns.blocker.verify", { address }, context).catch(() => null) : null,
+        read("dns.names.inspect", {}, context).catch(() => null),
+      ]);
+      return describeDns({ blocker, names, resilience });
+    },
+    async "apps.disk"({ app, drive = null }, context) {
+      // Its folders' sizes are app.data.usage's, an operator's read (ADR-003), kept in a setting the helper is not asked for.
+      if (!roleAtLeast(context.readRole, "operator")) throw new ToolError("An app's disk needs an operator");
+      if (!appAllowed(context.spec, app)) throw new ToolError(`This agent may not look at ${app}`);
+      if (drive && drive.split("/").includes("..")) throw new ToolError("drive must be a mount point, such as /mnt/media");
+      const setting = (name) => { try { return state.getSetting?.(name, {}) ?? {}; } catch { return {}; } };
+      const performance = await read("system.performance.inspect", {}, context).catch(() => null);
+      const row = Array.isArray(performance?.apps) ? performance.apps.find((entry) => entry?.id === app) : null;
+      const usage = performance ? row ?? { running: false, cpuPercent: 0 } : null;
+      return describeAppDisk({ app, drive: drive ? drive.replace(/\/+$/, "") || "/" : null, history: setting("appDataUsageHistory"), disks: setting("diskUsageHistory"), usage, now: now() });
+    },
+    async "compose.projects"(_input, context) {
+      // Each read below fails soft, so the role is held here rather than by the first one's refusal.
+      if (!roleAtLeast(context.readRole, "operator")) throw new ToolError("What runs outside BoxPilot needs an operator");
+      const [projects, snapshot, docker] = await Promise.all([
+        read("compose.projects.inspect", {}, context).catch(() => null),
+        inventory ? inventory.inspect().catch(() => null) : null,
+        read("docker.disk.inspect", {}, context).catch(() => null),
+      ]);
+      const containers = Array.isArray(snapshot?.docker?.containers) ? snapshot.docker.containers.filter((container) => !container?.app || appAllowed(context.spec, container.app)) : null;
+      return describeStray({ projects, containers, docker });
+    },
+    async "shares.status"(_input, context) { return describeShares(await read("samba.diagnose", {}, context)); },
 
     async "docs.search"({ query, limit = 4 }, context) {
       const sources = readableSources(context);
