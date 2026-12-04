@@ -966,6 +966,39 @@ describe("App catalog: an installed app's sheet", () => {
     expect(bodies).toEqual([{ id: "jellyfin", lines: 200 }, { id: "jellyfin", lines: 200, container: "vpn" }]);
   });
 
+  it("finds in an app's log: the matches counted, the lines between, the words marked, more lines on request (M60)", async () => {
+    const bodies: Array<{ lines: number }> = [];
+    const log = ["02:13:58 WARN Thumbnail queue is slow: timeout is 60 s", ...Array.from({ length: 212 }, (_, index) => `02:14:0${index % 10} INFO request ${index} ok`), "02:14:07 ERROR Database query timeout after 30000 ms", "02:14:07 INFO served", "02:14:39 WARN Retrying 14 jobs after timeout"];
+    serve(catalogOf([{ manifest, live: running("jellyfin") }]), (url, init) => {
+      if (url.endsWith("/operations/app.logs/run")) { bodies.push(JSON.parse(String(init?.body)).parameters); return json({ result: { lines: log } }); }
+      return undefined;
+    });
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: vi.fn(async () => undefined) } });
+    render(<CatalogPage csrfToken="csrf-token" />);
+    const sheet = await openApp("Jellyfin");
+    fireEvent.click(within(sheet).getByRole("tab", { name: "Logs" }));
+    await within(sheet).findByText(/request 211 ok/);
+    fireEvent.change(within(sheet).getByRole("searchbox", { name: "Find in the logs" }), { target: { value: "TIMEOUT" } });
+    expect(within(sheet).getByRole("status").textContent).toBe("3 of 216 lines");
+    const found = within(sheet).getByLabelText("Logs for Jellyfin, matching lines");
+    expect([...found.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["timeout", "timeout", "timeout"]);
+    expect([...found.querySelectorAll(".catalog-logs__gap")].map((gap) => gap.textContent)).toEqual(["· 212 lines between ·", "· 1 line between ·"]);
+    fireEvent.click(within(sheet).getByRole("switch", { name: "Show lines around a match" }));
+    expect(within(found).getByText("02:14:07 INFO served")).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("button", { name: /^Copy these/ }));
+    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalled());
+    expect(String(vi.mocked(navigator.clipboard.writeText).mock.calls[0][0]).split("\n")).toContain("02:14:07 INFO served");
+    // Errors and warnings only, with the box cleared.
+    fireEvent.change(within(sheet).getByRole("searchbox", { name: "Find in the logs" }), { target: { value: "" } });
+    fireEvent.click(within(sheet).getByRole("switch", { name: "Errors and warnings only" }));
+    expect(within(sheet).getByRole("status").textContent).toBe("3 of 216 lines");
+    expect(within(sheet).getByText("Errors and warnings only. Switch it off to see everything again.")).toBeTruthy();
+    fireEvent.change(within(sheet).getByRole("searchbox", { name: "Find in the logs" }), { target: { value: "nothing like this" } });
+    expect(within(sheet).getByText("No lines hold “nothing like this”")).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("radio", { name: "Last 1,000" }));
+    await waitFor(() => expect(bodies.at(-1)).toEqual({ id: "jellyfin", lines: 1000 }));
+  });
+
   it("says an app with no container has no logs, rather than failing a read that Read again would fail the same way", async () => {
     const fetchMock = serve(catalogOf([{ manifest, live: running("jellyfin", 8096, { container: { exists: false, running: false, status: "absent", health: "none", restarts: 0, image: null } }) }]));
     render(<CatalogPage csrfToken="csrf-token" />);

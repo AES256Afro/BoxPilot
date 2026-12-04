@@ -619,6 +619,31 @@
       ]
     },
     {
+      "id": "changes",
+      "name": "Changes",
+      "menu": "Changes",
+      "inMenu": true,
+      "title": "Changes",
+      "description": "What changed on this server and who changed it, newest first.",
+      "features": [
+        {
+          "label": "Every job as it ended, with its log"
+        },
+        {
+          "label": "Schedules, settings and people changed"
+        },
+        {
+          "label": "Who changed it"
+        },
+        {
+          "label": "Sign-ins and job steps on request"
+        },
+        {
+          "label": "Since you last looked, on Today"
+        }
+      ]
+    },
+    {
       "id": "settings",
       "name": "Settings",
       "menu": "Settings",

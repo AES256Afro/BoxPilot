@@ -15,7 +15,6 @@ import { archivedComposeRisk } from "./ops/apps.mjs";
 import { adminAccountRisk, escalationRiskHooks, higherOf, homepageHostRisk, serveWithdrawRisk } from "./ops/escalation.mjs";
 import { createJobLogReader } from "./job-log.mjs";
 import { createActionCenterService } from "./action-center.mjs";
-import { createAuditLog } from "./audit.mjs";
 import { createControllerProtectionService } from "./controller-protection.mjs";
 import { createControllerRetentionService } from "./controller-retention.mjs";
 import { createGithubProvenanceService } from "./github-provenance.mjs";
@@ -120,7 +119,6 @@ const dist = path.join(root, "dist");
 // Services. Everything that mutates the host does so through registry operations
 // executed by the root helper; the web process stays unprivileged.
 const vmPlanner = createVmPlanner();
-const audit = createAuditLog();
 const state = createStateStore();
 // The identity service is created below; the throttle asks it who the caller is, lazily, so the
 // two can be wired without ordering them.
@@ -156,7 +154,7 @@ const vmRestoreDrills = createVmRestoreDrillService({ store: state, helper });
 const recoveryKit = createRecoveryKitService({ store: state, prerequisites, helper, libvirt });
 // Anyone but the owner is shown only their own jobs, so their failed-job count is of their own (M29.4).
 const actionCenter = createActionCenterService({ recoveryKit, inventory, listJobs: (createdBy) => state.listJobs(100, { createdBy }) });
-const supportBundle = createSupportBundleService({ inventory, prerequisites, actionCenter, audit, helper, store: state });
+const supportBundle = createSupportBundleService({ inventory, prerequisites, actionCenter, helper, store: state });
 const catalogService = createCatalogService();
 // Device globs in manifests are resolved by this process: the helper's sandbox has no real /dev.
 const withResolvedDevices = createDeviceResolver({ catalog: catalogService });
@@ -605,7 +603,7 @@ app.use("/api/v1/people", auth.requireRole("owner"));
 app.use("/api/v1", createPeopleRouter({ state, auth }));
 app.use("/api/v1", createOperationsRouter({ state, helper, jobs, prerequisites, recoveryKit, actionCenter, auth }));
 app.use("/api/v1", createJobsRouter({ state, jobs, scheduler, flows, autoReconnect, helper, jobLogReader, auth }));
-app.use("/api/v1", createVirtualizationRouter({ libvirt, libvirtFoundation, vmPlanner, vmMedia, vmCreation, vmExports, vmProtection, vmRetention, vmRecoveries, audit, auth }));
+app.use("/api/v1", createVirtualizationRouter({ libvirt, libvirtFoundation, vmPlanner, vmMedia, vmCreation, vmExports, vmProtection, vmRetention, vmRecoveries, recordAudit: (type, entry) => state.recordAudit(type, entry), auth }));
 app.use("/api/v1", createSettingsRouter({ state, notifications, notificationHistory, weeklyReport, healthAlerts, auth }));
 app.use("/api/v1", createPushRouter({ push: pushApprovals, auth }));
 app.use("/api/v1", createFirewallRouter({ state, helper, catalogService, webPort: port, webHost: host }));
@@ -613,7 +611,7 @@ app.use("/api/v1", createStorageRouter({ auth, helper, inventory, state }));
 app.use("/api/v1", createPowerRouter({ state, alerts: healthAlerts, auth }));
 app.use("/api/v1", createChecklistRouter({ state, helper, notifications, inventory, network, storage: storageRead }));
 app.use("/api/v1", createHostedDomainsRouter({ hostedDomains, auth }));
-app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, audit, auth, identity, webHost: host, webPort: port }));
+app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, auth, identity, webHost: host, webPort: port }));
 app.use("/api/v1", createOidcAdminRouter({ oidc, auth }));
 // The runbook for this server (M34.4), from the same services the pages read.
 const runbook = createRunbookService({ store: state, helper, catalogService, inventory, network, notifications, autoReconnect, identity, secretEnvNamesFor, collect: storageRead, webHost: host, webPort: port, tlsDir });

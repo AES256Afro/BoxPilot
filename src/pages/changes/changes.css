@@ -1,0 +1,13 @@
+/* Changes (M60): the audit trail a day a panel, and the same rows on Today. */
+.changes-page { display: grid; gap: 10px; min-width: 0; }
+.changes-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.changes-more { display: flex; justify-content: center; padding: 4px 0 12px; }
+
+.change-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.change-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; padding: 7px 12px; border-top: 1px solid var(--border); }
+.change-row:first-child { border-top: 0; }
+.change-row__time { flex: 0 0 auto; min-width: 3.2rem; color: var(--text-muted); font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.change-row__words { flex: 1 1 14rem; min-width: 0; color: var(--text); font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.change-row__who { color: var(--text-muted); font-family: var(--font-condensed); font-size: 12.5px; }
+.change-row--routine .change-row__words { color: var(--text-muted); }
+.change-row[data-status="danger"] .change-row__words { color: var(--text-strong); }

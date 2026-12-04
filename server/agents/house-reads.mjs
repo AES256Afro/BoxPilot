@@ -7,6 +7,7 @@
  * helper's answer is a remote reply.
  */
 import { growthByApp } from "../app-data-growth.mjs";
+import { isQuiet } from "../change-log.mjs";
 import { projectDaysToFull } from "../disk-forecast.mjs";
 import { platformCard } from "./platform.mjs";
 import { sizeWords } from "./tool-text.mjs";
@@ -51,9 +52,6 @@ export function describeSetup(checklist, { docker = null } = {}) {
   return lines.join("\n");
 }
 
-/** Audit types that say nothing changed on the server: sign-ins, notices, the agents' own runs, jobs queued (their end is counted). */
-const quietPrefixes = ["session.", "notifications.", "agents.", "test.", "health.alert."];
-const quietTypes = new Set(["job.created", "plan.created", "schedule.run", "schedule.skipped", "flow.skipped", "stored-secrets.masked"]);
 const changeLimit = 30;
 
 /**
@@ -66,7 +64,8 @@ const changeLimit = 30;
  */
 export function describeChanges(events, { since, sinceWords, titleOf, everyone, full }) {
   const within = list(events).filter((event) => Date.parse(event?.createdAt) >= since.getTime());
-  const changes = within.filter((event) => typeof event?.type === "string" && !quietTypes.has(event.type) && !quietPrefixes.some((prefix) => event.type.startsWith(prefix)));
+  // The same routine entries the Changes page leaves out (server/change-log.mjs).
+  const changes = within.filter((event) => !isQuiet(event?.type));
   const whose = everyone ? "every account's" : "your own";
   if (!changes.length) return `Nothing changed in the last ${sinceWords} (since ${minute(since.toISOString())}), in ${whose} changes on BoxPilot's audit trail.`;
   const named = (details) => ["name", "title", "appId", "app", "domain", "share", "hostname"].map((key) => details?.[key]).find((value) => typeof value === "string" && value.trim());

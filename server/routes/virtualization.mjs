@@ -11,7 +11,7 @@ import { buildConsoleGuidanceResponse } from "../helper-libvirt.mjs";
 import { validateVmPlanInput } from "../vm-plan.mjs";
 import { withOwnActors } from "./access.mjs";
 
-export function createVirtualizationRouter({ libvirt, libvirtFoundation, vmPlanner, vmMedia, vmCreation, vmExports, vmProtection, vmRetention, vmRecoveries, audit, auth = null }) {
+export function createVirtualizationRouter({ libvirt, libvirtFoundation, vmPlanner, vmMedia, vmCreation, vmExports, vmProtection, vmRetention, vmRecoveries, recordAudit, auth = null }) {
   // The CSRF check named on the route (M50), as every other change route has; the global one stays.
   // It used to default to a middleware that called next(), so a caller that forgot `auth` lost the
   // check in silence, on the two routes that take a multi-gigabyte upload and a creation preview
@@ -99,9 +99,8 @@ export function createVirtualizationRouter({ libvirt, libvirtFoundation, vmPlann
     }
     if (result.ok) {
       try {
-        await audit.record("vm.plan.created", {
-          // Who planned it, so GET /audit can show each account its own plans (M29.4).
-          actorId: request.boxpilotSession?.owner?.id ?? null,
+        // Who planned it, so GET /audit can show each account its own plans (M29.4).
+        recordAudit("vm.plan.created", { actorId: request.boxpilotSession?.owner?.id ?? null, subjectId: result.plan.input.name, details: {
           domain: result.plan.input.name,
           revision: result.plan.revision,
           osProfile: result.plan.input.osProfile,
@@ -110,7 +109,7 @@ export function createVirtualizationRouter({ libvirt, libvirtFoundation, vmPlann
           diskGiB: result.plan.input.diskGiB,
           media: result.plan.media.name,
           warningCount: result.plan.warnings.length,
-        });
+        } });
       } catch {
         console.warn(JSON.stringify({ timestamp: new Date().toISOString(), event: "audit_write", result: "failed", type: "vm.plan.created" }));
       }

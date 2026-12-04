@@ -145,6 +145,23 @@
         "found": 7
       }
     },
+    "changes": {
+      "usability": {
+        "lastReviewed": null,
+        "sweep": null,
+        "found": null
+      },
+      "visual": {
+        "lastReviewed": null,
+        "sweep": null,
+        "found": null
+      },
+      "qol": {
+        "lastReviewed": null,
+        "sweep": null,
+        "found": null
+      }
+    },
     "logs": {
       "usability": {
         "lastReviewed": "2026-11-10",

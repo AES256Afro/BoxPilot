@@ -465,7 +465,7 @@ export function ApproveDialog({ operationId, title, parameters, preview, confirm
               )}
               {phase === "done" && finished && oneTimeFields(finished.result).length > 0 && <OneTimeResult jobId={finished.id} fields={oneTimeFields(finished.result)} csrfToken={csrfToken} />}
               {finished && ownError && <Notice tone="danger" live title={errorTitle}>{ownError}</Notice>}
-              {finished && <JobLogView job={finished} title={title} onMoreTime={(timedOut) => setRetryFrom(timedOut.id)} />}
+              {finished && <JobLogView job={finished} title={title} fixOffered={Boolean(advice?.next)} onMoreTime={(timedOut) => setRetryFrom(timedOut.id)} />}
             </section>
           )}
         </div>

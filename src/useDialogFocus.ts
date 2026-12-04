@@ -17,8 +17,11 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, enabled = tru
       }
       return true;
     });
+    // Only the innermost dialog keeps focus: one opened over this (the assistant asked from a job in
+    // Activity) would otherwise have focus pulled back and forth between the two.
+    const innermost = () => { const dialogs = document.querySelectorAll('[aria-modal="true"]'); return dialogs.length === 0 || dialogs[dialogs.length - 1] === dialog; };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Tab") return;
+      if (event.key !== "Tab" || !innermost()) return;
       const elements = focusable();
       const first = elements[0]; const last = elements.at(-1);
       if (!first || !last) { event.preventDefault(); dialog.focus(); return; }
@@ -27,7 +30,7 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, enabled = tru
       else if (event.shiftKey && active === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
     };
-    const onFocus = (event: FocusEvent) => { if (event.target instanceof Node && !dialog.contains(event.target)) dialog.focus(); };
+    const onFocus = (event: FocusEvent) => { if (event.target instanceof Node && !dialog.contains(event.target) && innermost()) dialog.focus(); };
     document.addEventListener("keydown", onKey);
     document.addEventListener("focusin", onFocus);
     return () => {

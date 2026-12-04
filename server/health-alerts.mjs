@@ -1,3 +1,4 @@
+import { alertMutesSetting, muteOf } from "./alert-mutes.mjs";
 import { shared } from "./cache.mjs";
 /**
  * Health alerts: watches the sanitized inventory and pushes one notification per condition
@@ -299,6 +300,8 @@ export function createHealthAlerts({ inventory, notifications, store, history = 
    */
   async function announce(key, { title, message, priority = "default", actorId }, kind = "alert") {
     const said = (delivered, reason = null) => history?.record({ key, kind, title, message, priority, delivered, reason, actorId });
+    // Snoozed or switched off by the owner (M60): shown everywhere, not pushed; told once a snooze lapses.
+    if (kind === "alert" && muteOf(store.getSetting?.(alertMutesSetting, {}), key, now())) { said(false, "muted"); return false; }
     if (!notifications.getTarget()) { said(false, "no-target"); return false; }
     try {
       const result = await notifications.send({ title: `BoxPilot: ${title}`, message, priority }, { key, kind });

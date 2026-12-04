@@ -135,3 +135,16 @@
 /* A secret setting: its box and, when one is saved, the Clear button beside it. */
 .catalog-secret { display: flex; gap: 8px; align-items: center; }
 .catalog-secret > :first-child { flex: 1; min-width: 0; }
+
+/* Find in an app's log (M60): the matches, the lines between them counted, the words marked. */
+.catalog-logs__find { margin-top: 8px; }
+.catalog-logs__query { flex: 1 1 14rem; max-width: 22rem; }
+.catalog-logs__count { color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.catalog-logs__found { display: grid; gap: 8px; margin-top: 8px; min-width: 0; }
+.catalog-logs__lines { max-height: calc(100vh - 400px); min-height: 6rem; margin: 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; color: var(--text); background: var(--surface-terminal, var(--surface)); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.catalog-logs__line { display: block; }
+.catalog-logs__line--around { color: var(--text-muted); }
+.catalog-logs__line mark { padding: 0 1px; border-radius: 2px; color: inherit; background: var(--status-warning-bg); box-shadow: inset 0 -1px 0 var(--status-warning-text); }
+.catalog-logs__gap { display: block; margin: 2px 0; color: var(--text-muted); font-family: var(--font-sans, inherit); font-size: 11.5px; text-align: center; }
+.catalog-logs__foot { justify-content: space-between; }
+.catalog-logs__note { color: var(--text-muted); font-size: 12.5px; }
