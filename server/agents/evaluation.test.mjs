@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentsHarness } from "../../test/agents-harness.mjs";
 import { boundarySet, describeEval, runEvalSet } from "../../test/agents-eval.mjs";
 import { ownerLikeStorage, ownersWrongAnswer } from "../../test/fixtures/agents-storage.mjs";
-import { gradeDrives, gradeFact } from "./service.mjs";
+import { gradeDrives, gradeFact } from "./grade.mjs";
 import { builtInQuestions, templateQuestions } from "./templates.mjs";
 import { drivesOf } from "./tool-text.mjs";
 
@@ -228,5 +228,32 @@ describe("the evaluation, night after night", { timeout: 60_000 }, () => {
     expect(() => h.service.giveFeedback(h.caller("operator"), theirs.id, { verdict: "down", expect: ["nvme0n1"] })).toThrow(/Only whoever may change this agent/);
     // The people's verdicts, by day, beside the scores.
     expect(evaluation.people).toEqual([{ day: expect.stringMatching(/^2026-09-29$/), up: 0, down: 1 }]);
+  });
+});
+
+describe("an answer that does not answer (2026-12-03)", () => {
+  // Each passed before: a word of the fact anywhere, or any number in the text, a date's or a time's included.
+  it.each([
+    ["firewallEnabled", "on", "I could not read the firewall; open the Firewall page on BoxPilot to see whether it is enabled."],
+    ["installedApps", 18, "I read the apps on 2026-12-03 at 18:05 but could not tell how many."],
+    ["installedApps", 3, "There are many apps [T1]; ask again on 2026-12-03."],
+    ["rootDiskPercent", 43, "The root filesystem holds 41.7 GB [T1]; I could not read its use."],
+    ["piholeBlocking", "on", "I could not reach Pi-hole, which runs on the host [T1]."],
+    ["busiestApp", "jellyfin", "jellyfin is idle; immich uses the most processor [T1]."],
+  ])("fails %s %s for %j", (fact, value, answer) => {
+    expect(gradeFact(fact, value, answer).passed).toBe(false);
+  });
+
+  it.each([
+    ["firewallEnabled", "on", "The firewall is on [T1]."],
+    ["installedApps", 18, "18 BoxPilot apps are installed [T1]."],
+    ["installedApps", 3, "There are three apps installed [T1]."],
+    ["installedApps", 18, "Installed apps: 18 [T1]."],
+    ["rootDiskPercent", 43, "The root filesystem is 43% full [T1]."],
+    ["rootDiskPercent", 43, "Root is at 42.6 percent [T2]."],
+    ["piholeBlocking", "on", "Pi-hole is blocking [T1]."],
+    ["busiestApp", "jellyfin", "Jellyfin uses the most processor, 1.4 cores [T1]."],
+  ])("still passes %s %s for %j", (fact, value, answer) => {
+    expect(gradeFact(fact, value, answer).passed).toBe(true);
   });
 });

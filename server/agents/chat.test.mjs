@@ -137,7 +137,9 @@ describe("posting a run's outcome", () => {
     const card = h.store.listChatPosts({ state: "queued" }).find((post) => post.content.includes("proposes"));
     expect(card).toMatchObject({ channel: "agent-findings" });
     expect(card.content).toContain("**Server Keeper** proposes: **Restart Jellyfin**");
-    expect(card.content).toContain(`Decide in BoxPilot: [the card on the Agents page](https://homebox.tail1234.ts.net/?view=agents&agent=${agent.id}). Nothing runs until a person approves each step there.`);
+    // The link names the card (M108): the page opens on it, not on every card waiting.
+    const [proposal] = h.store.listProposals();
+    expect(card.content).toContain(`Decide in BoxPilot: [the card on the Agents page](https://homebox.tail1234.ts.net/?view=agents&agent=${agent.id}&card=${proposal.id}). Nothing runs until a person approves each step there.`);
   });
 
   it("follows an agent's own channels and switches", async () => {

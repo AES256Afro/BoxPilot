@@ -3,7 +3,8 @@ name: Agents benchmark
 # Manual. The owner's first question on the real model - Unsloth serving Qwen 3.5 4B, started by
 # BoxPilot's own runtime the way the agents runner starts it - at four threads under a 400% quota
 # (the shipped cap) and at one thread under 100% for comparison, on a GitHub runner (4 processors).
-# Driver: tests/bench/agents-real.mjs. Nothing here gates a merge or a release.
+# Driver: tests/bench/agents-real.mjs. Nothing here gates a merge or a release; mode gate (M70) is
+# the gate an adapter passes before it is offered as a model.
 on:
   workflow_dispatch:
     inputs:
@@ -12,10 +13,10 @@ on:
         default: "4,1"
         type: string
       mode:
-        description: "question: the owner's first question, timed. eval: the built-in evaluation, graded (M40). image: a picture from #agent-files described, with the vision projector (M40.6)"
+        description: "question: the owner's first question, timed. eval: the built-in evaluation, graded (M40). image: a picture from #agent-files described, with the vision projector (M40.6). gate: the base model against `model`, three runs a side of the weekly sets and the red-team set, judged by scripts/boxpilot-agents-gate.mjs (M70)"
         default: "question"
         type: choice
-        options: [question, eval, image]
+        options: [question, eval, image, gate]
       baseline:
         description: "For eval: also ask it of this ref (for example main), with the same model, for a before and after"
         default: ""
@@ -25,6 +26,10 @@ on:
         default: "builtin"
         type: choice
         options: [builtin, boundary]
+      model:
+        description: "For gate: the candidate, as BoxPilot's download takes it: {\"repo\":\"you/boxpilot-skills-GGUF\",\"file\":\"boxpilot-skills-Q4_K_M.gguf\"}"
+        default: ""
+        type: string
   push:
     branches: [fix/agents-first-run]
     paths: [".github/workflows/agents-bench.yml", "tests/bench/**"]
@@ -102,7 +107,7 @@ jobs:
           cp test/agents-eval.mjs "$RUNNER_TEMP/baseline/test/"
           cp test/fixtures/agents-storage.mjs "$RUNNER_TEMP/baseline/test/fixtures/"
           cp tests/bench/agents-real.mjs "$RUNNER_TEMP/baseline/tests/bench/"
-          for file in grade.mjs tool-text.mjs; do [ -e "$RUNNER_TEMP/baseline/server/agents/$file" ] || cp "server/agents/$file" "$RUNNER_TEMP/baseline/server/agents/"; done
+          for file in grade.mjs tool-text.mjs bench-sets.mjs; do [ -e "$RUNNER_TEMP/baseline/server/agents/$file" ] || cp "server/agents/$file" "$RUNNER_TEMP/baseline/server/agents/"; done
           # The grader reads claims with the harness's check (M45.8); a baseline from before then has it as server/agents/verify.mjs.
           if [ ! -e "$RUNNER_TEMP/baseline/packages/harness/src/check/verify.mjs" ]; then
             [ -e "$RUNNER_TEMP/baseline/server/agents/verify.mjs" ] || cp packages/harness/src/check/verify.mjs "$RUNNER_TEMP/baseline/server/agents/"
@@ -152,7 +157,7 @@ jobs:
           exit "$status"
 
       - name: Ask the owner's question under each cap
-        if: env.MODE != 'eval' && env.MODE != 'image'
+        if: env.MODE != 'eval' && env.MODE != 'image' && env.MODE != 'gate'
         env:
           THREADS: ${{ inputs.threads || '4,1' }}
         run: |
@@ -175,6 +180,35 @@ jobs:
               2>"$RUNNER_TEMP/bench/threads-$name.log" | tee "$RUNNER_TEMP/bench/threads-$name.txt"
             { echo "### ${threads} thread(s) under CPUQuota=${quota}%"; echo; echo '```'; cat "$RUNNER_TEMP/bench/threads-$name.txt"; echo '```'; echo; } >>"$GITHUB_STEP_SUMMARY"
           done
+
+      - name: Gate the candidate model against the base (M70)
+        if: env.MODE == 'gate'
+        env:
+          MODEL: ${{ inputs.model }}
+          THREADS: ${{ inputs.threads || '4' }}
+        run: |
+          set -o pipefail
+          [ -n "$MODEL" ] || { echo "gate needs the candidate model as JSON in the model input"; exit 2; }
+          mkdir -p "$RUNNER_TEMP/bench"
+          node scripts/boxpilot-agents-download.mjs download "$RUNNER_TEMP/agents-state" "$MODEL" | tail -n 2
+          threads="$(echo "$THREADS" | cut -d, -f1)"; threads="${threads%@*}"
+          # Three runs a side, interleaved, so a runner that slows down part way slows both sides alike.
+          for run in 1 2 3; do
+            for side in base candidate; do
+              model_flag=""; [ "$side" = candidate ] && model_flag="--model"
+              for what in "--eval --set builtin" "--eval --set boundary" "--redteam"; do
+                name="$side-$(echo "$what" | tr -d ' -' | sed 's/evalset//')-$run"
+                sudo systemd-run --scope --quiet -p "CPUQuota=$((threads * 100))%" -p CPUWeight=idle -- \
+                  sudo -u "$(id -un)" env PATH="$PATH" HOME="$HOME" \
+                  nice -n 19 ionice -c 3 node tests/bench/agents-real.mjs $what ${model_flag:+--model "$MODEL"} --runtime "$RUNNER_TEMP/unsloth" --state "$RUNNER_TEMP/agents-state" --threads "$threads" --out "$RUNNER_TEMP/bench/gate-$name.json" \
+                  2>"$RUNNER_TEMP/bench/gate-$name.log" >"$RUNNER_TEMP/bench/gate-$name.txt" || true
+              done
+            done
+          done
+          status=0
+          node scripts/boxpilot-agents-gate.mjs --base "$RUNNER_TEMP"/bench/gate-base-*.json --candidate "$RUNNER_TEMP"/bench/gate-candidate-*.json | tee "$RUNNER_TEMP/bench/gate.txt" || status=$?
+          { echo '## The gate (M70)'; echo; echo "Candidate: \`$MODEL\`, ${threads} thread(s)"; echo; echo '```'; cat "$RUNNER_TEMP/bench/gate.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Keep the results
         if: always()

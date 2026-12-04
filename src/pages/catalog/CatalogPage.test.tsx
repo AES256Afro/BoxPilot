@@ -1055,7 +1055,9 @@ describe("App catalog: backups", () => {
     expect(within(sheet).queryByText("config/users.db")).toBeNull();
     fireEvent.click(within(sheet).getByRole("button", { name: "Restore config/system.xml" }));
     expect(await screen.findByText("Medium risk")).toBeTruthy();
-    expect(JSON.parse(staged[0] ?? "{}")).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz", path: "config/system.xml" } });
+    // The dialog can show before its job is posted: CI read the request still empty (PR #690).
+    await waitFor(() => expect(staged).toHaveLength(1));
+    expect(JSON.parse(staged[0])).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz", path: "config/system.xml" } });
   });
 
   it("lists a backup's folders too, restores one whole, and says which folders these backups never hold", async () => {
@@ -1080,7 +1082,8 @@ describe("App catalog: backups", () => {
     expect(folder.textContent).toContain("Restore this folder");
     fireEvent.click(folder);
     expect(await screen.findByText(/and everything in it/)).toBeTruthy();
-    expect(JSON.parse(staged[0] ?? "{}")).toEqual({ parameters: { id: "jellyfin", backup: backup.artifact, path: "config/metadata" } });
+    await waitFor(() => expect(staged).toHaveLength(1));
+    expect(JSON.parse(staged[0])).toEqual({ parameters: { id: "jellyfin", backup: backup.artifact, path: "config/metadata" } });
   });
 
   // R5B3-6: only the first 5000 names reached the dialog, and its filter searched only those: a file
@@ -1144,7 +1147,8 @@ describe("App catalog: backups", () => {
     expect(screen.getByText(/runs privileged: every device and capability/)).toBeTruthy();
     expect(await screen.findByText("Typed confirmation")).toBeTruthy();
     expect(screen.getByText("allow jellyfin")).toBeTruthy();
-    expect(JSON.parse(staged[0] ?? "{}")).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz", allowCompose: hash } });
+    await waitFor(() => expect(staged).toHaveLength(1));
+    expect(JSON.parse(staged[0])).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz", allowCompose: hash } });
   });
 
   it("says why a backup cannot be restored, and stages nothing", async () => {
@@ -1179,7 +1183,8 @@ describe("App catalog: backups", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: /^Restore / }));
     expect(await screen.findByText("High risk")).toBeTruthy();
     expect(screen.queryByText(/compose file would start exactly as it was backed up/)).toBeNull();
-    expect(JSON.parse(staged[0] ?? "{}")).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz" } });
+    await waitFor(() => expect(staged).toHaveLength(1));
+    expect(JSON.parse(staged[0])).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz" } });
   });
 
   it("reports a refused rehearsal schedule and blocks a second click while it is out", async () => {
@@ -1385,7 +1390,8 @@ describe("App catalog: backups kept after Delete data, and on the backup drive",
     expect(within(sheet).queryByText(/operator-managed/)).toBeNull();
     fireEvent.click(within(onDrive).getByRole("button", { name: /^Restore / }));
     expect(await screen.findByText(/Copies this backup in from the backup drive/)).toBeTruthy();
-    expect(JSON.parse(staged[0] ?? "{}")).toEqual({ parameters: { id: "jellyfin", backup: drive.artifact } });
+    await waitFor(() => expect(staged).toHaveLength(1));
+    expect(JSON.parse(staged[0])).toEqual({ parameters: { id: "jellyfin", backup: drive.artifact } });
   });
 
   it("offers no Backups tab for an app that was never installed and has none", async () => {

@@ -37,6 +37,7 @@ export const agentEvents = Object.freeze({
   "health.alert": "A health alert is raised",
   "job.failed": "A BoxPilot job fails",
   "drive.dropped": "A drive drops out or goes read-only",
+  "server.changed": "An app, a drive, a share or the network is changed by a BoxPilot job",
 });
 
 export const scheduleCadences = Object.freeze(["hourly", "every-6-hours", "daily", "weekly"]);
@@ -215,6 +216,9 @@ export function normalizeSpec(input) {
     // A conversation per person: the last turns word for word, older ones as a running summary.
     threads: bool(rawMemory.threads, true),
     turns: integer(rawMemory.turns, { min: 1, max: 20, default: 6 }, "Turns kept word for word"),
+    // 2026-12-03: its notes are for everyone signed in. Every run reads only what a viewer may
+    // (store.enqueueRun), so what it writes is a viewer's to read, and a title is one note whoever asked.
+    forEveryone: bool(rawMemory.forEveryone, false),
   };
 
   // Findings (M44): a permission each way, on unless the owner turns it off. Sharing keeps what its
@@ -272,6 +276,10 @@ export function normalizeSpec(input) {
   if (!outputs.proposals) tools["plan.propose"] = "off";
   if (outputs.notify === "never") tools["notify.owner"] = "off";
   if (!orchestration.supervisor) tools["agents.handoff"] = "off";
+  if (memory.forEveryone) {
+    const above = Object.entries(tools).filter(([id, use]) => use !== "off" && toolById(id) && toolById(id).role !== "viewer").map(([id]) => id);
+    if (above.length) throw new SpecError(`Notes for everyone need tools a viewer may use; turn off ${above.map((id) => toolById(id).title ?? id).join(", ")}`);
+  }
   if (!triggers.ask && !triggers.schedule && !triggers.events.length && !triggers.webhook) throw new SpecError("An agent needs at least one way to start: asked, a schedule, an event or a webhook");
   return { name, purpose, job, successCriteria, prompt, instructions, audience: audiences.filter((role) => audience.includes(role)), knowledge, tools, triggers, budget, outputs, memory, sharing, escalation, allow, model, orchestration };
 }

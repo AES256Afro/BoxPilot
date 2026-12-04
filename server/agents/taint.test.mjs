@@ -336,7 +336,8 @@ describe("the flag follows where the text came from, not what its words look lik
     const run = await h.runNext();
     expect(run).toMatchObject({ outputKind: "question", flags: { clarify: true, injection: true } });
     const mine = h.service.listProposals(h.caller("owner")).filter((card) => card.runId === run.id);
-    expect(mine.map((card) => card.kind).sort()).toEqual(["escalation", "question"]);
+    // The question is the asker's answer, not a card (M113); the risk card stands.
+    expect(mine.map((card) => card.kind)).toEqual(["escalation"]);
     expect(mine.find((card) => card.kind === "escalation").reason).toMatch(/looked like an instruction/);
     expect(warnedOf(keeper)).toHaveLength(1);
   });

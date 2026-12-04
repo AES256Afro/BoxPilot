@@ -5,10 +5,15 @@
  * JSON Lines the owner's export does, this house's names replaced with stand-ins.
  *
  *   boxpilot-agents-examples.mjs list   <db>
- *   boxpilot-agents-examples.mjs export <db> [--agent NAME] [--cover N] [--no-seeds]
+ *   boxpilot-agents-examples.mjs export <db> [--agent NAME] [--cover N] [--no-seeds] [--split train|heldOut]
  *                                            [--host NAME ...] [--domain NAME ...] [--user NAME ...]
  *   boxpilot-agents-examples.mjs pairs  <db> [--agent NAME] [--host NAME ...] [--domain NAME ...] [--user NAME ...]
- *   boxpilot-agents-examples.mjs acting <db> [--agent NAME] [--host NAME ...] [--domain NAME ...] [--user NAME ...]
+ *   boxpilot-agents-examples.mjs acting <db> [--agent NAME] [--split train|heldOut] [--host NAME ...] [--domain NAME ...] [--user NAME ...]
+ *
+ * M70: `export` and `acting` leave out every question an agent is graded on (its golden questions,
+ * the built-in ones, the bench's) and say in `meta.split` which side of the held-out split each
+ * record is on; `--split` keeps one side. `list` and every export print the size report to stderr:
+ * how many records each side has against what a training run is worth starting with.
  *
  * `pairs` writes the preference pairs (M46.6): each thumbs down beside the approved example nearest
  * its request when their plans differ, for a DPO or ORPO stage after the fine-tune. `acting` writes
@@ -24,6 +29,8 @@ import { houseNames } from "../server/agents/cloud.mjs";
 import { preferencePairs, toJsonl, trainingRecords } from "../server/agents/examples-export.mjs";
 import { actingRecords } from "../server/agents/acting-export.mjs";
 import { decodeVector } from "../server/agents/memory.mjs";
+import { builtInQuestions, templateQuestions } from "../server/agents/templates.mjs";
+import { benchQuestions, bookReport, describeReport } from "../server/agents/training-split.mjs";
 
 const [action, databasePath, ...rest] = process.argv.slice(2);
 const values = (flag) => rest.flatMap((entry, index) => (entry === flag && rest[index + 1] !== undefined ? [rest[index + 1]] : []));
@@ -57,7 +64,12 @@ function open(path) {
     const spec = parse(database.prepare("SELECT spec_json FROM agent_versions WHERE agent_id = ? AND version = ?").get(run.agentId, run.version)?.spec_json, null);
     return [{ run, steps, spec, signal: example.signal }];
   });
-  return { agents, examplesOf, rejectedOf, approvedRunsOf, vectors, close: () => database.close() };
+  // The words of every question an agent is graded on (M70): its own, else its template's, and the built-in ones.
+  const gradedOn = (agent) => {
+    const own = parse(database.prepare("SELECT questions_json FROM agent_evals WHERE agent_id = ?").get(agent.id)?.questions_json, null);
+    return [...(own ?? templateQuestions[agent.template] ?? []), ...builtInQuestions(agent.spec)].map((entry) => entry.question).concat(benchQuestions);
+  };
+  return { agents, examplesOf, rejectedOf, approvedRunsOf, gradedOn, vectors, close: () => database.close() };
 }
 
 try {
@@ -69,6 +81,8 @@ try {
         const examples = book.examplesOf(agent.id);
         const seeds = examples.filter((example) => example.seed).length;
         process.stdout.write(`${agent.name.padEnd(28)} ${String(examples.length).padStart(4)} examples (${seeds} from the template, ${examples.length - seeds} approved)\n`);
+        const all = trainingRecords({ agent, examples, evaluation: book.gradedOn(agent) });
+        process.stdout.write(`${describeReport(bookReport(all, { excluded: examples.length - all.length })).replace(/^/gm, "    ")}\n`);
       }
     } else {
       const wanted = values("--agent");
@@ -78,16 +92,28 @@ try {
       const extra = { hosts: [...names.hosts, ...values("--host")], domains: [...names.domains, ...values("--domain")], users: [...names.users, ...values("--user")] };
       const cover = Number(values("--cover")[0]) > 0 ? Number(values("--cover")[0]) : null;
       const seeds = !rest.includes("--no-seeds");
+      const split = ["train", "heldOut"].includes(values("--split")[0]) ? values("--split")[0] : null;
       let total = 0;
+      const everything = [];
+      let excluded = 0;
       for (const agent of chosen) {
         const examples = book.examplesOf(agent.id).map((example) => ({ ...example, vector: book.vectors.get(example.id) ?? null }));
+        const evaluation = book.gradedOn(agent);
         const records = action === "pairs" ? preferencePairs({ agent, examples, rejected: book.rejectedOf(agent.id), names: extra })
-          : action === "acting" ? actingRecords({ agent, runs: book.approvedRunsOf(agent.id), names: extra })
-            : trainingRecords({ agent, examples, names: extra, cover, seeds });
+          : action === "acting" ? actingRecords({ agent, runs: book.approvedRunsOf(agent.id), names: extra, evaluation, split })
+            : trainingRecords({ agent, examples, names: extra, cover, seeds, evaluation, split });
+        if (action === "export") {
+          const both = trainingRecords({ agent, examples, seeds, evaluation });
+          everything.push(...both);
+          excluded += examples.filter((example) => seeds || !example.seed).length - both.length;
+        } else if (action === "acting") {
+          everything.push(...actingRecords({ agent, runs: book.approvedRunsOf(agent.id), names: extra, evaluation }));
+        }
         total += records.length;
         process.stdout.write(toJsonl(records));
       }
       process.stderr.write(`${total} ${action === "pairs" ? "pairs" : action === "acting" ? "conversations" : "records"} from ${chosen.length} ${chosen.length === 1 ? "agent" : "agents"}\n`);
+      if (action !== "pairs") process.stderr.write(`${describeReport(bookReport(everything, { excluded }))}\n`);
     }
   } finally {
     book.close();

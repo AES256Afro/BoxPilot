@@ -21,6 +21,7 @@ import { queuedCeilingMs } from "./helper-client.mjs";
 import { mayStillBeRunning } from "./timeouts.mjs";
 import { restartsBoxPilot } from "./ops/services.mjs";
 import { logged } from "./logged-loop.mjs";
+import { approvalModeOf } from "./ops/risk.mjs";
 
 const nameLimit = 80;
 const stepLimit = 10;
@@ -458,7 +459,7 @@ export function createFlowService({ store, jobs, secretEnvNamesFor = async () =>
     if (running.has(id)) throw new Error(`${flow.name} is already running`);
     const problem = validateFlow(flow, registry) ?? unvouchedStep(flow);
     if (problem) throw new Error(`This flow is no longer valid: ${problem}`);
-    if (store.getSetting?.("approvalMode", null) === "always-password") {
+    if (approvalModeOf(store) === "always-password") {
       throw new Error("Approval mode is set to always ask, so flows cannot run: each step would need its own password. Change the approval mode to run flows.");
     }
     return flow;
