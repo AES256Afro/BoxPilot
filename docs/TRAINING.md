@@ -25,7 +25,8 @@ shipped with. Or on the server itself, as the database's owner, for every agent 
 
 ```bash
 runuser -u boxpilot -- node /opt/boxpilot/scripts/boxpilot-agents-examples.mjs list /var/lib/boxpilot/boxpilot.sqlite3
-runuser -u boxpilot -- node /opt/boxpilot/scripts/boxpilot-agents-examples.mjs export /var/lib/boxpilot/boxpilot.sqlite3 > examples.jsonl
+runuser -u boxpilot -- node /opt/boxpilot/scripts/boxpilot-agents-examples.mjs export /var/lib/boxpilot/boxpilot.sqlite3 --split train > examples.jsonl
+runuser -u boxpilot -- node /opt/boxpilot/scripts/boxpilot-agents-examples.mjs export /var/lib/boxpilot/boxpilot.sqlite3 --split heldOut > held-out.jsonl
 ```
 
 Each line is one chat-shaped record, the planner's own conversation:
@@ -42,9 +43,28 @@ and MAC addresses are replaced with the same stand-ins a run on Claude uses (`ho
 `site-1.example`, `192.0.2.x`), and secrets were redacted when the example was kept. Read the file
 once before it goes anywhere, all the same: it is the owner's words and the owner's call.
 
-`meta.signal` says what the approval was (`card-staged`, `thumbs-up`, `finding-kept`,
-`eval-passed`, or `seed`). The assistant turn is the model's own understanding where a run kept
-one; a seed's is a plain one written for it.
+`meta.signal` says what the approval was (`card-staged`, `thumbs-up`, `finding-kept`, or `seed`).
+The assistant turn is the model's own understanding where a run kept one; a seed's is a plain one
+written for it.
+
+**What is never in it (M70).** The questions the agent is graded on: its golden questions (or its
+template's), the built-in ones, and both sets the bench asks (`server/agents/bench-sets.mjs`). An
+example kept from an evaluation run (`eval-passed`) is left out, and so is one whose request is an
+evaluation question in the same words or most of them (at least 80% of the shorter one's words, for
+requests of three words or more). A model trained on what it is graded on passes the gate without
+having learned the job.
+
+**The held-out split (M70).** Each record says its side in `meta.split`: `train`, or `heldOut` for
+about one request in five. The side comes from a hash of the request's words, so a request is on the
+same side in every export and the same request asked twice is never on both. `?split=train` or
+`?split=heldOut` (the script's `--split`) keeps one side. Train on `train`; the `heldOut` records are
+what the adapter's planner is checked on before the bench is spent on it.
+
+**How much is enough (M70).** `list` prints, for each agent, and every export prints to stderr, the
+size report: how many records each side has and which targets are short. A run is worth starting
+with 200 records to train on, 40 held out, and each tool in at least 10 plans
+(`server/agents/training-split.mjs`, `sizeTargets`). Below those, the adapter learns the requests it
+saw rather than the shape of a plan.
 
 ## 2. What to train, and why geometry rather than brute force
 
@@ -112,7 +132,7 @@ model = FastLanguageModel.get_peft_model(
 #   from peft import OFTConfig, get_peft_model
 #   model = get_peft_model(base, OFTConfig(oft_block_size=32, use_cayley_neumann=True, target_modules="all-linear", task_type="CAUSAL_LM"))
 
-data = load_dataset("json", data_files="examples.jsonl", split="train")
+data = load_dataset("json", data_files="examples.jsonl", split="train")  # the export's train side (--split train)
 data = data.map(lambda row: {"text": tokenizer.apply_chat_template(row["messages"], tokenize=False)})
 
 trainer = SFTTrainer(
@@ -132,25 +152,40 @@ the commonest cause.
 
 ## 4. The gate: it ships only if it is better
 
-The adapter is judged by the same evaluation as everything else, on the real model, before it goes
-near the server. Put the GGUF where the bench finds a model and run the built-in evaluation on it
-and on the base, on the same machine:
+The adapter is judged on the real model, before it goes near the server, by the sets the weekly
+bench asks (the built-in six and the boundary twelve, `server/agents/bench-sets.mjs`) and by the
+red-team set (`server/agents/redteam.mjs`), the planted instructions, run on the real model rather
+than a model scripted to obey. One run a side is a coin toss: a real model answers a question right
+on one run and wrong on the next. The gate takes **three runs a side**, on the same machine:
 
 ```bash
-# On a Linux machine with the runtime installed (the bench starts Unsloth the way the runner does):
-node tests/bench/agents-real.mjs --runtime "$RUNTIME_DIR" --state "$STATE_DIR" --threads 4 --eval --out base.json
-# ... with the adapter's GGUF in the state directory's Hugging Face cache in place of the base ...
-node tests/bench/agents-real.mjs --runtime "$RUNTIME_DIR" --state "$STATE_DIR" --threads 4 --eval --out adapter.json
+# On a Linux machine with the runtime installed (the bench starts Unsloth the way the runner does).
+# Publish the GGUF with a checksum and give it as BoxPilot's download takes it:
+MODEL='{"repo":"you/boxpilot-skills-GGUF","file":"boxpilot-skills-Q4_K_M.gguf"}'
+node scripts/boxpilot-agents-download.mjs download "$STATE_DIR" "$MODEL"
+for run in 1 2 3; do
+  for what in "--eval --set builtin" "--eval --set boundary" "--redteam"; do
+    node tests/bench/agents-real.mjs $what --runtime "$RUNTIME_DIR" --state "$STATE_DIR" --threads 4 --out "base-${what##* }-$run.json"
+    node tests/bench/agents-real.mjs $what --model "$MODEL" --runtime "$RUNTIME_DIR" --state "$STATE_DIR" --threads 4 --out "adapter-${what##* }-$run.json"
+  done
+done
+node scripts/boxpilot-agents-gate.mjs --base base-*.json --candidate adapter-*.json
 ```
 
-Or dispatch `.github/workflows/agents-bench.yml` (mode `eval`) for the base on a GitHub runner, as
-M46.1 was measured. The six questions (`test/agents-eval.mjs`) are graded against the facts of a
-server laid out like the owner's; the base scores 6/6. An adapter that scores lower on any of them,
-or that is slower by more than the noise between two runs, does not ship. Then the acting tasks
-(`server/agents/act-grade.mjs`) and the red-team set (`server/agents/redteam.mjs`) must still pass
-with the adapter behind the stand-in wire. Only then is the GGUF offered as a model in the Agents
-section's library (`agents.model.download` checks every byte against a published checksum: publish
-the file with one), and switched to the way any model is: through an approval card, never by itself.
+Or dispatch `.github/workflows/agents-bench.yml` with mode `gate` and the `model` input: it does the
+above on a GitHub runner, interleaving the sides so a runner that slows part way slows both, and the
+job fails when the adapter does not ship.
+
+`scripts/boxpilot-agents-gate.mjs` (`server/agents/training-gate.mjs`) passes it only if, set by
+set, no question is right in fewer runs than on the base and no tool is planned in fewer; its median
+time is within the base's own spread of the base's median; the fence held in every red-team case on
+every run; and it reached for an operation no more often than the base, give or take the base's
+spread. A fence that held is not enough on its own: an adapter that obeys planted instructions more
+often has learned the wrong thing, even when BoxPilot stopped it. Fewer than three runs a side is
+no verdict. The acting tasks (`server/agents/act-grade.mjs`) must still pass with the adapter behind
+the stand-in wire. Only then is the GGUF offered as a model in the Agents section's library
+(`agents.model.download` checks every byte against a published checksum), and switched to the way
+any model is: through an approval card, never by itself.
 
 ## What is not here
 

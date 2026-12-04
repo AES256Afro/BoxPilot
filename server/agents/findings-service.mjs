@@ -9,12 +9,13 @@ import { detectInjection, sanitizeUntrusted, wrapFinding } from "../../packages/
 import { ageWords, compactFinding, findingAnswers, findingFreshMs, findingKind, findingReaderKinds, findingScore, wantsFresh } from "./findings.mjs";
 import { cosine, readVector } from "./memory.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
+import { clip } from "./common.mjs";
 
 /**
  * @param {{
- *   store: any, state: any, limits: Record<string, number>, now: () => Date,
- *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
- *   clip: (text: unknown, max: number) => string, emit: (runId: string, event: string, data: any) => void,
+ *   store: any, state: any, limits: Record<string, number>, now: BoxPilot.Agents.Now,
+ *   audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
+ *   emit: (runId: string, event: string, data: any) => void,
  *   cloudRuns: Map<string, any>, heldRun: (runId: string, lease: string) => any,
  *   flagInjection: (runId: string, details?: { hop?: number | null, detail?: string | null, from?: string | null }) => any,
  *   makerOf: (agent: any) => any,
@@ -23,7 +24,7 @@ import { roleAtLeast } from "./tool-catalog.mjs";
  *   rememberExample: (run: any, signal: string) => any,
  * }} deps
  */
-export function createAgentFindings({ store, state, limits, now, audit, redact, clip, emit, cloudRuns, heldRun, flagInjection, makerOf, sharingFor, withVectors, embedModelName, rememberExample }) {
+export function createAgentFindings({ store, state, limits, now, audit, redact, emit, cloudRuns, heldRun, flagInjection, makerOf, sharingFor, withVectors, embedModelName, rememberExample }) {
   /**
    * Findings a run reading as `readRole` may use: fresh, learned by a run that read no more than it
    * may, from an agent that still exists and still shares. One agent's (`agentId`) or every other

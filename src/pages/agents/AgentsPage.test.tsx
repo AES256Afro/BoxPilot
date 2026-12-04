@@ -50,12 +50,12 @@ const catalog: Catalog = {
   tools: [
     { id: "server.facts", fn: "server_facts", title: "Server facts", description: "Name, system, load.", category: "boxpilot", categoryTitle: "BoxPilot's reads", role: "viewer", cost: "cheap", writes: null, defaultOff: false, params: [] },
     { id: "logs.query", fn: "logs_query", title: "Logs", description: "Bounded logs.", category: "boxpilot", categoryTitle: "BoxPilot's reads", role: "operator", cost: "moderate", writes: null, defaultOff: false, params: [] },
-    { id: "plan.propose", fn: "plan_propose", title: "Propose a plan", description: "A card.", category: "action", categoryTitle: "Actions (proposed only)", role: "viewer", cost: "cheap", writes: "cards", defaultOff: false, params: [] },
+    { id: "plan.propose", fn: "plan_propose", title: "Propose a plan", description: "A card.", category: "action", categoryTitle: "Actions", role: "viewer", cost: "cheap", writes: "cards", defaultOff: false, params: [] },
     { id: "web.search", fn: "web_search", title: "Web search (SearXNG)", description: "Opt-in.", category: "web", categoryTitle: "Web (opt-in)", role: "operator", cost: "moderate", writes: null, defaultOff: true, params: [] },
   ],
   events: [{ id: "health.alert", title: "A health alert is raised" }],
   limits: { budget: { runsPerDay: { min: 1, max: 200, default: 12 }, modelSecondsPerDay: { min: 10, max: 7200, default: 900 }, stepsPerRun: { min: 1, max: 12, default: 6 }, tokensPerRun: { min: 500, max: 32000, default: 12000 }, runSeconds: { min: 30, max: 1800, default: 600 } }, module: { runsPerDay: { min: 10, max: 2000 }, modelSecondsPerDay: { min: 60, max: 86400 } } },
-  categories: { boxpilot: "BoxPilot's reads", action: "Actions (proposed only)", web: "Web (opt-in)" }, outputFormats: ["text", "json"], memoryTiers: { fact: "Facts it learned" },
+  categories: { boxpilot: "BoxPilot's reads", action: "Actions", web: "Web (opt-in)" }, outputFormats: ["text", "json"], memoryTiers: { fact: "Facts it learned" },
 };
 const detail = (version = 2, name = "Server Keeper"): AgentDetail => ({
   ...(summary(keeperId, name, { version }) as unknown as AgentDetail), spec: { ...spec, name }, prompt: "BoxPilot's rules.\nLook before you answer.",
@@ -320,10 +320,14 @@ describe("Agents page", () => {
       [`POST /api/v1/agents/${keeperId}/pause`]: summary(keeperId, "Server Keeper", { paused: true }),
     }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Pause until tomorrow" }));
+    // Pause and the kill switch share one button and a sheet, so the switch is not read as Pause (audit 1.2).
+    fireEvent.click(await screen.findByRole("button", { name: "Pause or stop…" }));
+    const sheet = await screen.findByRole("dialog", { name: "Pause or stop every agent" });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Pause until tomorrow" }));
     await waitFor(() => expect(calls.find((call) => call.path === "/api/v1/agents/module/pause")?.body).toEqual({ until: "tomorrow" }));
     // The kill switch asks first (M48.7): it cancels every run, and only the owner undoes it.
-    fireEvent.click(screen.getByRole("button", { name: "Kill switch" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(Stop|Pause or stop)…$/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: /every agent$/ })).getByRole("button", { name: "Stop every agent…" }));
     expect(calls.some((call) => call.path === "/api/v1/agents/module/kill")).toBe(false);
     const stop = await screen.findByRole("dialog", { name: "Stop every agent now?" });
     expect(stop.textContent).toContain("Only you, the owner, start them again.");
@@ -368,10 +372,53 @@ describe("Agents page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Resume IT Support helper" }));
     await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.path === `/api/v1/agents/${helperId}/resume`)).toBe(true));
 
-    // Ask opens the agent where it is asked, as Test did; its name still opens Build.
+    // Ask opens a question box for that agent; "Open the Ask tab" goes where it is asked, as Test did.
     fireEvent.click(screen.getByRole("button", { name: "Ask Server Keeper" }));
+    const box = screen.getByRole("dialog", { name: "Server Keeper" });
+    expect((within(box).getByRole("button", { name: "Ask" }) as HTMLButtonElement).disabled).toBe(true);
+    // What was typed goes with it (Stage 3 U3.3: it was dropped).
+    fireEvent.change(within(box).getByLabelText("Question"), { target: { value: "Is the backup drive filling up?" } });
+    fireEvent.click(within(box).getByRole("button", { name: "Open the Test tab" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Test" }).getAttribute("aria-selected")).toBe("true"));
     expect(new URLSearchParams(window.location.search).get("agent")).toBe(keeperId);
+    expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toBe("Is the backup drive filling up?");
+  });
+
+  it("says on the row's Ask box that a paused agent is paused, and sends nothing", async () => {
+    const calls = serve(base({
+      "GET /api/v1/agents": overview({ agents: [summary(keeperId, "Server Keeper", { paused: true, status: "paused" })] as Overview["agents"] }),
+    }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ask Server Keeper" }));
+    const box = screen.getByRole("dialog", { name: "Server Keeper" });
+    expect(within(box).getByText(/paused/i)).toBeTruthy();
+    fireEvent.change(within(box).getByLabelText("Question"), { target: { value: "Anything wrong?" } });
+    expect((within(box).getByRole("button", { name: "Ask" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(within(box).getByLabelText("Question"), { key: "Enter", ctrlKey: true });
+    expect(calls.some((call) => call.path.endsWith("/ask"))).toBe(false);
+  });
+
+  it("asks an agent from its row: the question starts the run and the Ask tab follows it", async () => {
+    const runId = "77777777-7777-4777-8777-777777777778";
+    const calls = serve(base({
+      "GET /api/v1/agents": overview({ agents: [summary(keeperId, "Server Keeper")] as Overview["agents"] }),
+      [`POST /api/v1/agents/${keeperId}/ask`]: () => json({ ...finishedRun, id: runId, agentId: keeperId, state: "queued", steps: [], proposals: [], answer: null }, 202),
+      [`GET /api/v1/agents/runs/${runId}`]: { ...finishedRun, id: runId, agentId: keeperId, proposals: [] },
+    }));
+    vi.stubGlobal("EventSource", undefined);
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ask Server Keeper" }));
+    const box = screen.getByRole("dialog", { name: "Server Keeper" });
+    const field = within(box).getByLabelText("Question");
+    fireEvent.change(field, { target: { value: "Which drives are connected?" } });
+    // Enter alone is a new line; Ctrl+Enter sends.
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(calls.some((call) => call.path.endsWith("/ask"))).toBe(false);
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(calls.find((call) => call.path === `/api/v1/agents/${keeperId}/ask`)?.body).toEqual({ question: "Which drives are connected?" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Test" }).getAttribute("aria-selected")).toBe("true"));
+    expect(screen.queryByRole("dialog", { name: "Server Keeper" })).toBeNull();
+    await waitFor(() => expect(calls.some((call) => call.path === `/api/v1/agents/runs/${runId}`)).toBe(true));
   });
 
   it("says Agents are off, and turns them on only with the owner's password", async () => {
@@ -381,7 +428,7 @@ describe("Agents page", () => {
     }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
     expect((await screen.findByText("Off")).closest(".ui-chip")?.getAttribute("data-status")).toBe("neutral");
-    expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Pause or stop/ })).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: "Turn Agents on" })[0]);
     const sheet = await screen.findByRole("dialog", { name: "Turn Agents on" });
     fireEvent.change(within(sheet).getByLabelText("Your password"), { target: { value: "wrong" } });
@@ -442,6 +489,22 @@ describe("the builder", () => {
     expect(within(sheet).getByText("+ Look first.", { exact: false })).toBeTruthy();
     fireEvent.click(within(sheet).getByRole("button", { name: "Roll back to version 1" }));
     await waitFor(() => expect(calls.find((call) => call.path.endsWith("/rollback"))?.body).toEqual({ version: 1 }));
+  });
+});
+
+describe("notes for everyone", () => {
+  // Stage 3 U3.1 and U3.2: the box said nothing until Save, then named tools by id, and left sharing off.
+  it("names the tools a viewer may not use as it is ticked, and turns sharing on with it", async () => {
+    window.history.replaceState(null, "", `/?view=agents&tab=build&agent=${keeperId}`);
+    serve(base({ [`GET /api/v1/agents/${keeperId}`]: { ...detail(2), spec: { ...spec, memory: { ...spec.memory, share: false } } } }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const forEveryone = await screen.findByRole("checkbox", { name: /Its notes are for everyone signed in/ });
+    const share = screen.getByRole("checkbox", { name: /Other agents may read its notes/ }) as HTMLInputElement;
+    expect(share.checked).toBe(false);
+    fireEvent.click(forEveryone);
+    expect(screen.getByText("Turn off first, as a viewer may not use them: Logs.")).toBeTruthy();
+    expect(share.checked).toBe(true);
+    expect(share.disabled).toBe(true);
   });
 });
 
@@ -784,6 +847,85 @@ describe("the brain in the console", () => {
   }, 15_000);
 });
 
+describe("the Agents tab is the agents (M112)", () => {
+  it("counts the cards waiting on the tab, shows the newest three, and the rest on asking", async () => {
+    const plans = ["a", "b", "c", "d", "e"].map((letter, index) => ({ ...proposal, id: `plan-${letter}`, title: `Plan ${letter}`, createdAt: ago(10 + index) }));
+    serve(base({ "GET /api/v1/agents/proposals": { proposals: plans }, "GET /api/v1/agents": overview({ cardsWaiting: 5 }) }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const cards = await screen.findByRole("region", { name: "Cards waiting" });
+    const tab = screen.getByRole("tab", { name: /^Agents/ });
+    expect(tab.querySelector(".ui-tabs__count")?.textContent).toBe("5");
+    expect(tab.textContent).toContain("cards waiting");
+    expect(within(cards).getAllByText(/^Plan [a-e]$/).map((title) => title.textContent)).toEqual(["Plan a", "Plan b", "Plan c"]);
+    fireEvent.click(within(cards).getByRole("button", { name: "Show all 5 cards" }));
+    expect(within(cards).getAllByText(/^Plan [a-e]$/)).toHaveLength(5);
+    expect(within(cards).getByRole("button", { name: "Show the newest three" })).toBeTruthy();
+  });
+
+  it("opens on the card a chat link names, past the newest three and inside its group, and marks it (M108)", async () => {
+    const plans = ["a", "b", "c", "d"].map((letter, index) => ({ ...proposal, id: `3333333${index}-3333-4333-8333-333333333333`, title: `Plan ${letter}`, createdAt: ago(10 + index) }));
+    const alike = (id: string, minutes: number) => ({ ...proposal, id, kind: "escalation" as const, steps: [], title: "Server Keeper needs you to look", reason: "It ran out of steps.", createdAt: ago(minutes) });
+    const named = "55555555-5555-4555-8555-555555555552";
+    serve(base({ "GET /api/v1/agents/proposals": { proposals: [...plans, alike("55555555-5555-4555-8555-555555555551", 30), alike(named, 40)] }, "GET /api/v1/agents": overview({ cardsWaiting: 6 }) }));
+    window.history.replaceState(null, "", `/?view=agents&agent=${keeperId}&card=${named}`);
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const cards = await screen.findByRole("region", { name: "Cards waiting" });
+    // The fifth group, so all are shown; a group of two, so it is open on its cards.
+    await waitFor(() => expect(cards.querySelector("[data-focused]")).toBeTruthy());
+    expect(within(cards).getAllByText(/^Plan [a-d]$/)).toHaveLength(4);
+    const marked = cards.querySelector("[data-focused]") as HTMLElement;
+    expect(marked.closest(".agents-cardgroup")).toBeTruthy();
+    expect(document.activeElement).toBe(marked);
+    // Shown once: a reload is the plain list.
+    expect(new URLSearchParams(window.location.search).get("card")).toBeNull();
+  });
+
+  it("says when the card a link names no longer waits", async () => {
+    serve(base({ "GET /api/v1/agents/proposals": { proposals: [proposal] } }));
+    window.history.replaceState(null, "", "/?view=agents&card=66666666-6666-4666-8666-666666666666");
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    expect(await screen.findByText("The card the link named no longer waits: it was decided, or it lapsed.")).toBeTruthy();
+    expect(document.querySelector("[data-focused]")).toBeNull();
+  });
+
+  it("puts the team chat and Claude in one line under the list, and their setup on Usage", async () => {
+    serve(base({
+      "GET /api/v1/agents/zulip": {
+        connected: true, site: "https://chat.example.test", realm: null, botEmail: null, channels: { findings: "agent-findings", logs: "agent-logs", knowledge: "agent-knowledge", files: "agent-files" },
+        notPrivate: [], connectedAt: ago(90), boxpilotUrl: null, lastPost: null, lastError: null, files: { lastPollAt: null, lastIngest: null, lastError: null },
+        counts: { sent: 12 }, recent: [], active: true, app: { installed: true, running: true, port: 8543 }, canChange: true,
+      },
+      "GET /api/v1/agents/cloud": { connected: true, model: "claude-opus-5-5", models: ["claude-opus-5-5"], capUsd: 20, connectedAt: ago(60), gateway: "answering", month: "2026-10", spentUsd: 17.5, calls: 42, problem: null },
+      "GET /api/v1/agents/usage": usage, "GET /api/v1/agents/runtime": runtime,
+    }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const line = (await screen.findByText("Team chat: connected, 12 posted")).closest("p") as HTMLElement;
+    expect(line.textContent).toContain("Claude: $17.50 of $20 this month");
+    expect(screen.queryByRole("region", { name: "Team chat" })).toBeNull();
+    fireEvent.click(within(line).getByRole("button", { name: "Set up on the Usage tab" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Usage" }).getAttribute("aria-selected")).toBe("true"));
+    // Both panels sit on Usage, folded to their head line while all is well.
+    expect(await screen.findByRole("region", { name: "Team chat" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Claude" }).textContent).toContain("$17.50 of $20");
+    expect(screen.queryByLabelText("New monthly cap, in dollars")).toBeNull();
+  });
+
+  it("gives a viewer the usage figures without the runtime, the models or the chat setup", async () => {
+    window.history.replaceState(null, "", "/?view=agents&tab=usage");
+    serve(base({
+      "GET /api/v1/agents": overview({ cardsWaiting: 0, can: { create: false, configure: false, pause: false } }),
+      "GET /api/v1/agents/usage": usage, "GET /api/v1/agents/runtime": runtime,
+    }));
+    vi.stubGlobal("EventSource", undefined);
+    render(<AgentsPage csrfToken="csrf" role="viewer" now={() => now} />);
+    expect(await screen.findByText("The runtime and the models are for the owner and operators to look after.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Runtime" })).toBeNull();
+    expect(screen.queryByRole("table", { name: "Models agents can use" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Team chat" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Claude" })).toBeNull();
+  });
+});
+
 describe("usage and the runtime", () => {
   it("measures the runner against its caps, gives each runtime step its tier, and says which model does not fit", async () => {
     window.history.replaceState(null, "", "/?view=agents&tab=usage");
@@ -937,10 +1079,10 @@ describe("a runner that is not running", () => {
     const chip = (await screen.findByText("Runner stopped")).closest(".ui-chip");
     expect(chip?.getAttribute("data-status")).toBe("warning");
     await waitFor(() => expect(header().textContent).toContain("Agents are on, but nothing runs until the runner is started."));
-    // In the header's actions, beside Pause all, with its tier.
+    // In the header's actions, beside Pause or stop, with its tier.
     const start = await within(header()).findByRole("button", { name: "Start the runner" });
     expect(start.getAttribute("data-risk")).toBe("medium");
-    expect(within(header()).getByRole("button", { name: "Pause all" })).toBeTruthy();
+    expect(within(header()).getByRole("button", { name: "Pause or stop…" })).toBeTruthy();
     // The list says why the run waits, with the same step, and the agent says it waits for the runner.
     const waiting = screen.getByText("Waiting for the runner, which is stopped").closest(".ui-notice") as HTMLElement;
     expect(waiting.textContent).toContain("1 run waits, and it starts as soon as the runner does.");
@@ -988,7 +1130,7 @@ describe("a runner that is not running", () => {
     const waiting = screen.getByText("Waiting for the runner, which is stopped").closest(".ui-notice") as HTMLElement;
     expect(within(waiting).queryByRole("button")).toBeNull();
     expect(screen.queryByRole("button", { name: "Start the runner" })).toBeNull();
-    expect(within(header()).getByRole("button", { name: "Pause all" })).toBeTruthy();
+    expect(within(header()).getByRole("button", { name: "Pause or stop…" })).toBeTruthy();
   });
 
   it("says in the console that a question waits for the stopped runner, with the owner's step", async () => {
@@ -1147,8 +1289,8 @@ describe("a viewer", () => {
     vi.stubGlobal("EventSource", undefined);
     render(<AgentsPage csrfToken="csrf" role="viewer" now={() => now} />);
     const tabs = await screen.findByRole("tablist", { name: "Agents" });
-    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, "").trim())).toEqual(["Agents", "Ask", "Usage"]);
-    expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
+    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, "").trim())).toEqual(["Agents", "Ask", "Server docs", "Usage"]);
+    expect(screen.queryByRole("button", { name: /^Pause or stop/ })).toBeNull();
     fireEvent.change(await screen.findByLabelText("Question"), { target: { value: "How do I restore a backup?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     await waitFor(() => expect(calls.find((call) => call.path.endsWith("/ask"))?.body).toEqual({ question: "How do I restore a backup?" }));
@@ -1302,6 +1444,23 @@ describe("memory", () => {
     await waitFor(() => expect(calls.some((call) => call.path.endsWith("/reindex"))).toBe(true));
     // Only a fact kept after suspicious tool output can be trusted as it is (sweep 3).
     expect(within(facts).queryByRole("button", { name: "Trust the fact The server" })).toBeNull();
+  });
+
+  it("offers the Documentation Writer's first pages now when it has none, and opens the run (audit Q3.2)", async () => {
+    window.history.replaceState(null, "", `/?view=agents&tab=memory&agent=${keeperId}`);
+    const runId = "77777777-7777-4777-8777-777777777778";
+    const calls = serve(base({
+      "GET /api/v1/agents": overview({ agents: [summary(keeperId, "Documentation Writer", { template: "doc-writer" })] as Overview["agents"] }),
+      [`GET /api/v1/agents/${keeperId}/memory`]: { facts: [], shared: [], episodes: [], thread: null, findings: { shared: [], usable: [] }, settings: { enabled: true, share: true, threads: true, turns: 6, freshDays: 30, maxNotes: 20 }, search: { byMeaning: false, model: "none", pending: 0, vectors: 0 } },
+      [`POST /api/v1/agents/${keeperId}/runs`]: () => json({ ...finishedRun, id: runId, state: "queued", steps: [], proposals: [], answer: null }, 202),
+      [`GET /api/v1/agents/runs/${runId}`]: { ...finishedRun, id: runId, state: "queued", steps: [], proposals: [], answer: null },
+    }));
+    vi.stubGlobal("EventSource", undefined);
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    expect(await screen.findByText("No pages yet")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Write the pages now" }));
+    await waitFor(() => expect(calls.find((call) => call.method === "POST" && call.path.endsWith("/runs"))?.body).toEqual({ question: "Write all your pages now, from what your tools show today." }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Test", selected: true })).toBeTruthy());
   });
 
   it("lists the examples the planner is shown, says why each was kept, forgets one, and offers the owner the export (M46)", async () => {
@@ -1475,9 +1634,11 @@ describe("findings (M44)", () => {
     await waitFor(() => expect((calls.find((call) => call.method === "PUT")?.body as { spec: AgentSpec } | undefined)?.spec.sharing).toEqual({ shareFindings: true, useFindings: false }));
   });
 
-  it("has an IT Support helper saved before them use findings and share none", async () => {
+  // The server resolves a helper saved before them (findings.test.mjs); the form shows what it is sent.
+  it("shows the findings switches the server sends for an IT Support helper saved before them", async () => {
     window.history.replaceState(null, "", `/?view=agents&tab=build&agent=${keeperId}`);
-    serve(base({ [`GET /api/v1/agents/${keeperId}`]: { ...detail(2, "IT Support helper"), template: "it-support" } }));
+    const saved = detail(2, "IT Support helper");
+    serve(base({ [`GET /api/v1/agents/${keeperId}`]: { ...saved, template: "it-support", spec: { ...saved.spec, sharing: { shareFindings: false, useFindings: true } } } }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
     expect((await screen.findByRole("switch", { name: "Shares its findings with the other agents" })).getAttribute("aria-checked")).toBe("false");
     expect(screen.getByRole("switch", { name: "Uses the other agents' findings" }).getAttribute("aria-checked")).toBe("true");
@@ -1566,6 +1727,30 @@ describe("the evaluation", () => {
     await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.path.endsWith("/evaluation/run"))).toBe(true));
   });
 
+  // M109: a changed question was dropped by another tab unasked, as the Build tab's changes once were.
+  it("asks before another tab, or the browser, drops changed questions", async () => {
+    window.history.replaceState(null, "", `/?view=agents&tab=evaluation&agent=${keeperId}`);
+    serve(base({
+      [`GET /api/v1/agents/${keeperId}/evaluation`]: { questions: [{ id: "q1", question: "What is this server called?", expect: { fact: "hostname" } }], runs: [], canEdit: true },
+      "GET /api/v1/agents/usage": usage, "GET /api/v1/agents/runtime": runtime,
+    }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const closing = () => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; };
+    const field = await screen.findByDisplayValue("What is this server called?");
+    expect(closing()).toBe(false);
+    fireEvent.change(field, { target: { value: "What is this box called?" } });
+    await waitFor(() => expect(closing()).toBe(true));
+    fireEvent.click(screen.getByRole("tab", { name: "Usage" }));
+    expect(screen.getByRole("tab", { name: "Evaluation" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText(/Leaving the Evaluation tab drops the questions you changed/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((screen.getByDisplayValue("What is this box called?") as HTMLInputElement)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Usage" }));
+    fireEvent.click(screen.getByRole("button", { name: "Drop the changes" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Usage" }).getAttribute("aria-selected")).toBe("true"));
+    expect(closing()).toBe(false);
+  });
+
   it("lists the built-in questions, follows accuracy over time and flags a drop (M40)", async () => {
     window.history.replaceState(null, "", `/?view=agents&tab=evaluation&agent=${keeperId}`);
     const point = (id: string, hoursAgo: number, score: number, version: number) => ({ id, at: ago(hoursAgo * 60), score, version, model: "unsloth/Qwen3.5-4B-GGUF", nightly: true, right: Math.round(score * 5), questions: 5 });
@@ -1599,5 +1784,30 @@ describe("the evaluation", () => {
     const rows = within(within(accuracy).getByRole("table", { name: "Each evaluation's score" })).getAllByRole("row").slice(1);
     expect(rows[0].getAttribute("data-status")).toBe("warning");
     expect(rows[0].textContent).toContain("60% · 3/5");
+  });
+});
+
+describe("the list's poll (audit B3.2)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("reads every five seconds for two minutes while the runner is not answering, then every half minute", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let at = now;
+    const calls = serve(base({
+      "GET /api/v1/agents": overview({ runner: { ...runner, online: false } }),
+      "GET /api/v1/agents/runtime": runtime,
+    }));
+    render(<AgentsPage csrfToken="csrf" now={() => at} />);
+    await screen.findByRole("table", { name: "Agents on this server" });
+    const reads = () => calls.filter((call) => call.method === "GET" && call.path === "/api/v1/agents").length;
+    const wait = async (ms: number) => { at += ms; await vi.advanceTimersByTimeAsync(ms); };
+    const first = reads();
+    await wait(30_000);
+    expect(reads() - first).toBe(6);
+    // Past two minutes with nothing changed: the half-minute rate.
+    await wait(100_000);
+    const later = reads();
+    await wait(30_000);
+    expect(reads() - later).toBe(1);
   });
 });

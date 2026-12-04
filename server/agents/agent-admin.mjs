@@ -12,15 +12,14 @@ import { exportDefinition, readDefinition } from "./portable.mjs";
 import { SpecError, diffSpecs, normalizeSpec, specText } from "./spec.mjs";
 import { digestToken, finishedStates } from "./store.mjs";
 import { templateById, templateQuestions } from "./templates.mjs";
+import { AgentError, clip, refuse } from "./common.mjs";
 
 /**
  * @param {{
- *   store: any, registry: any, cloud: any, limits: Record<string, number>, now: () => Date,
- *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
- *   clip: (text: unknown, max: number) => string,
- *   refuse: (status: number, message: string, code?: string) => never,
- *   productVersion: string | null, AgentError: typeof import("./service.mjs").AgentError,
- *   personOf: (caller: any) => { id: string, role: string },
+ *   store: any, registry: any, cloud: any, limits: Record<string, number>, now: BoxPilot.Agents.Now,
+ *   audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
+ *   productVersion: string | null,
+ *   personOf: BoxPilot.Agents.PersonOf,
  *   agentFor: (caller: any, id: string, options?: { edit?: boolean }) => any,
  *   canEdit: (caller: any, agent: any) => boolean,
  *   canSeeRun: (caller: any, run: any, agent?: any) => boolean,
@@ -29,10 +28,10 @@ import { templateById, templateQuestions } from "./templates.mjs";
  *   runEnded: (run: any, options?: { tree?: boolean }) => void,
  *   enqueueSystem: (agent: any, kind: string, trigger?: object) => any,
  *   sharingFor: (agent: any, spec?: any) => any, seedAgentExamples: (agent: any) => void,
- *   normalizeQuestions: (input: any) => any[], rememberExample: (run: any, signal: string) => any,
+ *   normalizeQuestions: (input: any, options?: { known?: any[] }) => any[], rememberExample: (run: any, signal: string) => any,
  * }} deps
  */
-export function createAgentAdmin({ store, registry, cloud, limits, now, audit, redact, clip, refuse, productVersion, AgentError, personOf, agentFor, canEdit, canSeeRun, ownActor, presentAgent, runEnded, enqueueSystem, sharingFor, seedAgentExamples, normalizeQuestions, rememberExample }) {
+export function createAgentAdmin({ store, registry, cloud, limits, now, audit, redact, productVersion, personOf, agentFor, canEdit, canSeeRun, ownActor, presentAgent, runEnded, enqueueSystem, sharingFor, seedAgentExamples, normalizeQuestions, rememberExample }) {
   function createAgent(caller, { template = null, spec = null } = {}) {
     const person = personOf(caller);
     if (!["owner", "operator"].includes(person.role)) refuse(403, "Only the owner and operators make agents", "forbidden");
@@ -191,7 +190,10 @@ export function createAgentAdmin({ store, registry, cloud, limits, now, audit, r
     const words = Array.isArray(expect) ? expect.filter((entry) => typeof entry === "string" && entry.trim()).map((entry) => redact(entry.replace(/[\u0000-\u001f\u007f]/g, " ").trim()).slice(0, 80)).slice(0, 5) : [];
     let added = null;
     if (words.length) {
-      if (verdict !== "down") refuse(400, "Only a wrong answer becomes a golden question", "invalid_feedback");
+      // A right answer is kept too (M109, audit QoL 8.2), with words it holds: one it lacks would fail
+      // the answer that was just called right.
+      const absent = verdict === "up" ? words.find((word) => !String(run.answer ?? "").toLowerCase().includes(word.toLowerCase())) : null;
+      if (absent) refuse(400, `"${absent}" is not in this answer, so the answer would fail its own question. Pick words it holds.`, "invalid_feedback");
       const agent = store.getAgent(run.agentId);
       if (!agent || !canEdit(person, agent)) refuse(403, "Only whoever may change this agent adds to its evaluation", "forbidden");
       const question = String(run.question ?? "").trim();
@@ -200,7 +202,7 @@ export function createAgentAdmin({ store, registry, cloud, limits, now, audit, r
       const same = current.find((entry) => entry.question.toLowerCase() === question.slice(0, 300).toLowerCase());
       // eslint-disable-next-line boxpilot/use-the-injected-clock -- an id, not a date: nothing reads it back as a time.
     const kept = same ? current.map((entry) => (entry === same ? { ...entry, expect: { includes: words } } : entry)) : [...current, { id: `q${Date.now().toString(36)}`, question: question.slice(0, 300), expect: { includes: words } }];
-      const normalized = normalizeQuestions(kept);
+      const normalized = normalizeQuestions(kept, { known: current });
       store.setQuestions(agent.id, normalized, { updatedBy: person.id });
       added = { questionId: normalized.find((entry) => entry.question.toLowerCase() === question.slice(0, 300).toLowerCase())?.id ?? null };
       audit("agents.evaluation.changed", { actorId: person.id, subjectId: agent.id, details: { questions: normalized.length, fromFeedback: run.id } });
@@ -236,7 +238,9 @@ export function createAgentAdmin({ store, registry, cloud, limits, now, audit, r
     refuseReservedName(read.spec.name);
     const agent = store.createAgent({ spec: read.spec, template: read.template, createdBy: person.id, nextRunAt: nextRunFor(read.spec) });
     let questions = [];
-    try { questions = normalizeQuestions(read.questions); } catch { questions = []; }
+    // One by one (M109): a question refused under a newer rule leaves out only itself.
+    const fits = (question) => { try { normalizeQuestions([question]); return true; } catch { return false; } };
+    try { questions = Array.isArray(read.questions) ? normalizeQuestions(read.questions.slice(0, 10).filter(fits)) : []; } catch { questions = []; }
     if (questions.length) store.setQuestions(agent.id, questions, { updatedBy: person.id });
     audit("agents.imported", { actorId: person.id, subjectId: agent.id, details: { name: read.spec.name, template: read.template, questions: questions.length } });
     return presentAgent(person, store.getAgent(agent.id), { detail: true });

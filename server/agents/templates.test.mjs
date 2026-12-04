@@ -12,7 +12,8 @@ import { createAgentsHarness } from "../../test/agents-harness.mjs";
 import { registry } from "../ops/index.mjs";
 import { createAgentsRouter } from "../routes/agents.mjs";
 import { defaultQuietHours, inQuietHours } from "./budget.mjs";
-import { gradeFact, serviceLimits } from "./service.mjs";
+import { gradeFact } from "./grade.mjs";
+import { serviceLimits } from "./service.mjs";
 import { understandingSchema } from "./intent.mjs";
 import { specialistsFor } from "./orchestrator.mjs";
 import { systemMessage } from "./prompt.mjs";
@@ -32,7 +33,7 @@ const factTool = {
   hostname: "server.facts", operatingSystem: "server.facts", installedApps: "apps.list", stoppedApps: "apps.list", unhealthyApps: "apps.list", appUpdates: "apps.list",
   rootDiskPercent: "storage.health", drives: "storage.health", piholePlacement: "where.runs", piholeBlocking: "pihole.stats", failedServices: "services.status",
   firewallEnabled: "firewall.status", neverBackedUp: "backups.coverage", rebootRequired: "updates.status", busiestApp: "apps.usage",
-  theyspyContacts: "theyspy.status", theyspyUnblocked: "theyspy.status",
+  theyspyContacts: "theyspy.status", theyspyUnblocked: "theyspy.status", fullestFilesystem: "storage.health", sshRootLogin: "users.access",
 };
 /** Every question the evaluation asks an agent made from this template: its built-in ones not covered, then its own. */
 const evaluationOf = (template) => {
@@ -179,6 +180,19 @@ describe("the templates added in M43", () => {
     }
   });
 
+  // Stage 3 B2.1: the planner reads the steps, not the rules. The Documentation Writer's steps named
+  // seven reads and no notes.write, so a plan of them carried no way to write its pages.
+  it("carry notes.write in a scheduled run planned from their own steps, when their rules or steps say to write with it", () => {
+    for (const template of agentTemplates) {
+      const { spec } = template;
+      const writes = [...spec.prompt.rules, ...spec.prompt.steps].some((line) => mentions(line, "notes.write"));
+      if (!spec.triggers.schedule || !writes) continue;
+      const offered = Object.entries(spec.tools).filter(([, use]) => use !== "off").map(([id]) => id);
+      const planned = toolCatalog.filter((tool) => spec.prompt.steps.some((step) => mentions(step, tool.id))).map((tool) => tool.id);
+      expect(actToolIds(offered, { planned, kind: "schedule" }), template.id).toContain("notes.write");
+    }
+  });
+
   it("start as the owner would want: asked always, the heavy ones on a quiet-hours schedule, and only the Scout weekly", () => {
     const scout = templateById("environment-scout").spec;
     expect(scout.triggers).toMatchObject({ ask: true, schedule: { every: "weekly", weekday: 0, hour: 4, minute: 20, quietHours: true }, events: [] });
@@ -303,15 +317,16 @@ describe("making agents from them", () => {
       return !tool || body.messages.some((message) => message.role === "tool") ? { content: answer } : { toolCalls: [{ name: tool, arguments: {} }] };
     };
     const started = await h.service.runEvaluation(h.caller("owner"), scout.id);
+    // Its own questions first (M109), then the built-in ones.
     expect(started.results.map((result) => [result.questionId, result.expected])).toEqual([
-      ["builtin-drives", { fact: "drives", value: null }],
-      ["builtin-stopped", { fact: "stoppedApps", value: [] }],
-      ["builtin-os", { fact: "operatingSystem", value: "Ubuntu 24.04.3 LTS" }],
       ["unhealthy", { fact: "unhealthyApps", value: ["jellyfin"] }],
       ["failed-services", { fact: "failedServices", value: ["smartd.service"] }],
       ["root-disk", { fact: "rootDiskPercent", value: 42 }],
       ["firewall", { fact: "firewallEnabled", value: "on" }],
       ["not-checked", { includes: ["ports"] }],
+      ["builtin-drives", { fact: "drives", value: null }],
+      ["builtin-stopped", { fact: "stoppedApps", value: [] }],
+      ["builtin-os", { fact: "operatingSystem", value: "Ubuntu 24.04.3 LTS" }],
     ]);
     for (let asked = 0; asked < started.results.length; asked += 1) await h.runNext();
     const [done] = h.service.getEvaluation(h.caller("owner"), scout.id).runs;

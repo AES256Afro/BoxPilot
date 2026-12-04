@@ -60,6 +60,7 @@ Options:
   --quiet               Print only the answer
 `;
 
+/** @satisfies {NonNullable<import("node:util").ParseArgsConfig["options"]>} */
 const optionSpec = {
   dir: { type: "string" }, db: { type: "string" },
   endpoint: { type: "string" }, model: { type: "string" }, "api-key-file": { type: "string" }, context: { type: "string" },
@@ -224,7 +225,7 @@ async function runOnce({ task, opts, io, store, models, folderPath, approveMode 
   const shown = selectExamples({ query: task, candidates: store.listExamples(200).map((example) => ({ key: example.runId, text: example.task, label: example.tools[0] ?? null, tools: example.tools })), limit: 3 });
   if (shown.length) print(`· examples: ${shown.length} shown (${shown.map((example) => example.why).join(", ")})`);
   const result = await runTask({
-    task: shown.length ? `${demonstrationLines(shown)}\n\n${task}` : task, toolbox, route: models.route, now, signal: io.signal ?? null,
+    task: shown.length ? `${demonstrationLines(shown)}\n\n${task}` : task, toolbox, route: models.route, now, signal: io.signal ?? null, host: "Harness",
     system: cliRules({ folder: folderPath, today: new Date(now()).toISOString().slice(0, 10), tools: tools.map((tool) => tool.name), web: Boolean(opts.web) }),
     models: { local: sides.local, remote: sides.remote },
     limits: { ...(opts.steps ? { steps: whole(opts.steps, "steps", { max: 50 }) } : {}), ...(opts.seconds ? { seconds: whole(opts.seconds, "seconds", { min: 5, max: 86_400 }) } : {}), ...(opts["tool-calls"] ? { maxToolCalls: whole(opts["tool-calls"], "tool-calls", { max: 200 }) } : {}) },

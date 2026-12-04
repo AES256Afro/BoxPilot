@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Button, Notice, Sheet } from "../../ui";
+import { Button, Notice, Sheet, saveFile } from "../../ui";
 import { agentsApi, type Examples } from "./api";
-import { bytes, errorText } from "./format";
+import { bytes, errorText, fileStem } from "./format";
 
 /*
  * The owner's export of an agent's book as training data (M46.3), in one place (M48.7). Three
@@ -34,12 +34,8 @@ export function ExportSheet({ agent, counts, onClose }: { agent: { id: string; n
       }
       const blob = await response.blob();
       const named = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "");
-      const filename = named?.[1] ?? `${agent.name.replace(/[^A-Za-z0-9 _-]/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "agent"}-${choice.id}.jsonl`;
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
-      link.download = filename;
-      link.click();
-      URL.revokeObjectURL(link.href);
+      const filename = named?.[1] ?? `${fileStem(agent.name)}-${choice.id}.jsonl`;
+      saveFile(filename, blob);
       setSaved(`Saved ${filename} (${bytes(blob.size)}).`);
     } catch (requestError) {
       setError(errorText(requestError, "The export failed"));

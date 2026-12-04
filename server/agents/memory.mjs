@@ -181,7 +181,12 @@ export const memoryTiers = Object.freeze({
 
 /** An episode: what a run found, in a line or two, for later runs to recall. */
 export function episodeOf(run, { maxChars = 400 } = {}) {
-  const asked = run.question ? `Asked "${clip(run.question, 120)}". ` : run.trigger?.title ? `${clip(run.trigger.title, 120)}. ` : "";
+  // No full stop after a question that has its own; a scheduled run is said as one, not "Its schedule." (Stage 3 R2.2).
+  const ended = (text) => (/[.?!]["”]?$/.test(text) ? " " : ". ");
+  const question = run.question ? clip(run.question, 120) : null;
+  const asked = question ? `Asked "${question}"${ended(question)}`
+    : run.kind === "schedule" ? "Its scheduled run found: "
+      : run.trigger?.title ? `${clip(run.trigger.title, 120)}${ended(clip(run.trigger.title, 120))}` : "";
   const found = run.answer ? clip(String(run.answer).replace(/[ \t]*\[[TF]\d+(?:\s*[,;]\s*[TF]\d+)*\]/g, ""), maxChars) : "";
   return found ? `${asked}${found}` : null;
 }
