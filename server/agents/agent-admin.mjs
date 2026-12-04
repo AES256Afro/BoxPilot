@@ -12,15 +12,14 @@ import { exportDefinition, readDefinition } from "./portable.mjs";
 import { SpecError, diffSpecs, normalizeSpec, specText } from "./spec.mjs";
 import { digestToken, finishedStates } from "./store.mjs";
 import { templateById, templateQuestions } from "./templates.mjs";
+import { AgentError, clip, refuse } from "./common.mjs";
 
 /**
  * @param {{
- *   store: any, registry: any, cloud: any, limits: Record<string, number>, now: () => Date,
- *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
- *   clip: (text: unknown, max: number) => string,
- *   refuse: (status: number, message: string, code?: string) => never,
- *   productVersion: string | null, AgentError: typeof import("./service.mjs").AgentError,
- *   personOf: (caller: any) => { id: string, role: string },
+ *   store: any, registry: any, cloud: any, limits: Record<string, number>, now: BoxPilot.Agents.Now,
+ *   audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
+ *   productVersion: string | null,
+ *   personOf: BoxPilot.Agents.PersonOf,
  *   agentFor: (caller: any, id: string, options?: { edit?: boolean }) => any,
  *   canEdit: (caller: any, agent: any) => boolean,
  *   canSeeRun: (caller: any, run: any, agent?: any) => boolean,
@@ -32,7 +31,7 @@ import { templateById, templateQuestions } from "./templates.mjs";
  *   normalizeQuestions: (input: any) => any[], rememberExample: (run: any, signal: string) => any,
  * }} deps
  */
-export function createAgentAdmin({ store, registry, cloud, limits, now, audit, redact, clip, refuse, productVersion, AgentError, personOf, agentFor, canEdit, canSeeRun, ownActor, presentAgent, runEnded, enqueueSystem, sharingFor, seedAgentExamples, normalizeQuestions, rememberExample }) {
+export function createAgentAdmin({ store, registry, cloud, limits, now, audit, redact, productVersion, personOf, agentFor, canEdit, canSeeRun, ownActor, presentAgent, runEnded, enqueueSystem, sharingFor, seedAgentExamples, normalizeQuestions, rememberExample }) {
   function createAgent(caller, { template = null, spec = null } = {}) {
     const person = personOf(caller);
     if (!["owner", "operator"].includes(person.role)) refuse(403, "Only the owner and operators make agents", "forbidden");

@@ -1,6 +1,6 @@
 import { verifyPassword } from "./security.mjs";
 import { defaultThrottle as throttle } from "./login-throttle.mjs";
-import { approvalRequirement, defaultApprovalMode, elevationTtlMs, higherTier, normalizeApprovalMode } from "./ops/risk.mjs";
+import { approvalModeOf, approvalRequirement, elevationTtlMs, higherTier } from "./ops/risk.mjs";
 import { registry } from "./ops/index.mjs";
 import { budgetFor, internalRefusal, nextBudgetMs, placeholderPaths, restoreSecrets, secretPaths, splitSecrets } from "./ops/registry.mjs";
 import { restartsBoxPilot } from "./ops/services.mjs";
@@ -172,7 +172,7 @@ export function createJobService(store, helper, {
    * Pure with respect to the store except reading the approval-mode setting.
    */
   function approvalPolicy(job, session = null) {
-    const mode = normalizeApprovalMode(store.getSetting?.("approvalMode", null) ?? process.env.BOXPILOT_APPROVAL_MODE ?? defaultApprovalMode);
+    const mode = approvalModeOf(store);
     const registered = job.type.startsWith("op:") ? registry.get(job.type.slice(3)) : null;
     let confirmText = null;
     try { confirmText = registered?.confirm ? registered.confirm(job.parameters ?? {}) ?? null : null; } catch { confirmText = null; }

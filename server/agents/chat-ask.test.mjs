@@ -135,7 +135,7 @@ describe("someone the owner mapped", () => {
     // The answer comes back to Rosa, with a link to the run; nothing goes to #agent-findings.
     const reply = posted.find((post) => post.to?.[0] === 21);
     expect(reply.content).toMatch(/\[T1\]/);
-    expect(reply.content).toMatch(/IT Support helper · \[open the run in BoxPilot\]\(https:\/\/homebox\.tail1234\.ts\.net\/\?view=agents&tab=test/);
+    expect(reply.content).toMatch(/Tech Support · \[open the run in BoxPilot\]\(https:\/\/homebox\.tail1234\.ts\.net\/\?view=agents&tab=test/);
     expect(posted.filter((post) => post.channel === "agent-findings")).toEqual([]);
     expect(posted.some((post) => post.channel === "agent-logs")).toBe(true);
     // Her conversation is hers: the agent's memory of it is under her account.

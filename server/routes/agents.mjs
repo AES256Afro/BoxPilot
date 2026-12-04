@@ -49,6 +49,7 @@ export function createAgentsRouter({ agents, state, auth, cloud = noCloud, strea
   router.get("/agents/runtime", handle((request) => agents.runtimeState(callerOf(request))));
   router.get("/agents/glance", handle((request) => agents.glance(callerOf(request))));
   router.get("/agents/proposals", handle((request) => ({ proposals: agents.listProposals(callerOf(request)) })));
+  router.get("/agents/docs", handle((request) => agents.docsOf(callerOf(request))));
   router.get("/agents/knowledge", handle((request) => agents.knowledgeState(callerOf(request))));
   // M38: the team chat's panel, and "Check #agent-files now".
   router.get("/agents/zulip", handle((request) => agents.zulipState(callerOf(request))));
@@ -85,6 +86,8 @@ export function createAgentsRouter({ agents, state, auth, cloud = noCloud, strea
   // ---- runs ----
   router.get("/agents/runs/:runId", handle((request) => agents.getRun(callerOf(request), request.params.runId)));
   router.post("/agents/runs/:runId/cancel", auth.requireCsrf, handle((request) => agents.cancelRun(callerOf(request), request.params.runId)));
+  // M107: a person's own finished answer, as one card on the owner's page.
+  router.post("/agents/runs/:runId/send", auth.requireCsrf, handle((request, response) => { response.status(201); return { card: agents.sendToOwner(callerOf(request), request.params.runId) }; }));
   // M45.6: a person stops a plan an agent is carrying out.
   router.post("/agents/plans/:planId/cancel", auth.requireCsrf, handle((request) => agents.cancelPlan(callerOf(request), request.params.planId)));
   // "Was this right?": anyone who may see the run says so, and it feeds the evaluation.
@@ -132,11 +135,19 @@ export function createAgentsRouter({ agents, state, auth, cloud = noCloud, strea
   router.post("/agents/:id/rollback", auth.requireCsrf, handle((request) => agents.rollbackAgent(callerOf(request), request.params.id, request.body ?? {})));
   router.post("/agents/:id/pause", auth.requireCsrf, handle((request) => agents.pauseAgent(callerOf(request), request.params.id, { until: request.body?.until ?? null })));
   router.post("/agents/:id/resume", auth.requireCsrf, handle((request) => agents.resumeAgent(callerOf(request), request.params.id)));
-  router.get("/agents/:id/runs", handle((request) => ({ runs: agents.listRuns(callerOf(request), request.params.id, { limit: Number(request.query.limit) || 30 }) })));
+  // M107: paged back with `before` (a run id), narrowed by `kinds` (comma separated) and `q` (words in the question).
+  router.get("/agents/:id/runs", handle((request) => {
+    const limit = Math.max(1, Math.min(Number(request.query.limit) || 30, 100));
+    const text = (name) => (typeof request.query[name] === "string" ? request.query[name] : null);
+    const runs = agents.listRuns(callerOf(request), request.params.id, { limit: limit + 1, before: text("before"), kinds: text("kinds")?.split(",") ?? null, text: text("q") });
+    return { runs: runs.slice(0, limit), more: runs.length > limit };
+  }));
   // The test console: run once now, as the person pressing the button.
-  router.post("/agents/:id/runs", auth.requireCsrf, handle((request, response) => { response.status(202); return agents.startRun(callerOf(request), request.params.id, { kind: "manual", question: request.body?.question ?? null }); }));
+  router.post("/agents/:id/runs", auth.requireCsrf, handle((request, response) => { response.status(202); return agents.startRun(callerOf(request), request.params.id, { kind: "manual", question: request.body?.question ?? null, about: request.body?.about ?? null }); }));
   // A question, from anyone the agent takes them from.
-  router.post("/agents/:id/ask", auth.requireCsrf, handle((request, response) => { response.status(202); return agents.startRun(callerOf(request), request.params.id, { kind: "ask", question: request.body?.question ?? null }); }));
+  router.post("/agents/:id/ask", auth.requireCsrf, handle((request, response) => { response.status(202); return agents.startRun(callerOf(request), request.params.id, { kind: "ask", question: request.body?.question ?? null, about: request.body?.about ?? null }); }));
+  // M107: a person's own conversation with the agent, which they forget with DELETE .../memory/thread.
+  router.get("/agents/:id/conversation", handle((request) => agents.ownConversation(callerOf(request), request.params.id)));
   router.get("/agents/:id/notes", handle((request) => ({ notes: agents.listNotes(callerOf(request), request.params.id) })));
   // What it remembers, by tier; the owner edits a fact or makes it forget one, an episode or the conversation.
   router.get("/agents/:id/memory", handle((request) => agents.memoryOf(callerOf(request), request.params.id)));
@@ -146,7 +157,7 @@ export function createAgentsRouter({ agents, state, auth, cloud = noCloud, strea
   // M46.3: the book as training data, JSON Lines with the house's names as stand-ins (the owner's: it leaves the box).
   router.get("/agents/:id/examples/export", (request, response) => {
     try {
-      const exported = agents.exportExamples(callerOf(request), request.params.id, { cover: typeof request.query.cover === "string" ? request.query.cover : null, seeds: request.query.seeds !== "false", pairs: request.query.pairs === "true", acting: request.query.acting === "true" });
+      const exported = agents.exportExamples(callerOf(request), request.params.id, { cover: typeof request.query.cover === "string" ? request.query.cover : null, seeds: request.query.seeds !== "false", pairs: request.query.pairs === "true", acting: request.query.acting === "true", split: typeof request.query.split === "string" ? request.query.split : null });
       response.setHeader("Cache-Control", "no-store");
       response.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
       response.setHeader("Content-Disposition", `attachment; filename="${exported.filename}"`);

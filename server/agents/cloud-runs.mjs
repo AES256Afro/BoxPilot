@@ -4,21 +4,20 @@
  * gateway, redacted and turned back. Part of the agents service (service.mjs), which hands it what
  * it uses.
  */
-import { createStandIns, hideRequest, showResult } from "../../packages/harness/src/safety/stand-ins.mjs";
-import { routerDefaults, startRoute } from "../../packages/harness/src/router.mjs";
+import { createStandIns, hideRequest, routerDefaults, showResult, startRoute } from "../../packages/harness/src/index.mjs";
 import { zulipSettingKey } from "./chat.mjs";
+import { clip, refuse } from "./common.mjs";
 
 /**
  * @param {{
  *   state: any, store: any, cloud: any, houseNamesFor: () => any,
- *   redact: (text: string) => string, clip: (text: unknown, max: number) => string,
- *   refuse: (status: number, message: string, code?: string) => never,
+ *   redact: BoxPilot.Agents.Redact,
  *   emit: (runId: string, event: string, data: any) => void,
  *   runtimeClaim: (spec: any, cpuInfo?: any) => any, runtimeSettings: () => any,
  *   heldRun: (runId: string, lease: string) => any,
  * }} deps
  */
-export function createCloudRuns({ state, store, cloud, houseNamesFor, redact, clip, refuse, emit, runtimeClaim, runtimeSettings, heldRun }) {
+export function createCloudRuns({ state, store, cloud, houseNamesFor, redact, emit, runtimeClaim, runtimeSettings, heldRun }) {
   /** Runs given Claude, while they run: the model, how hard it thinks, the data policy, the stand-ins and the spend. */
   const cloudRuns = new Map();
   /** The public host names tunnel.exposure has read (M48.3): kept so the stand-ins hide them too. */

@@ -21,9 +21,11 @@
   },
   "include": [
     "server/**/*.mjs",
-    "server/types/*.d.ts"
+    "server/types/*.d.ts",
+    "packages/harness/src/**/*.mjs"
   ],
   "exclude": [
-    "server/**/*.test.mjs"
+    "server/**/*.test.mjs",
+    "packages/harness/src/**/*.test.mjs"
   ]
 }

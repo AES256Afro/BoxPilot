@@ -372,6 +372,18 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     return Number(prepare("UPDATE agents SET deleted_at = ?, next_run_at = NULL, webhook_hash = NULL WHERE id = ? AND deleted_at IS NULL").run(iso(), agentId).changes) > 0;
   }
 
+  /**
+   * A run that follows `origin` in its tree - a hand-off, a supervisor's follow-up, a plan's report
+   * or check - with origin's lineage copied once: whose it is and what it reads (`requestedBy`,
+   * `readRole`, `readAs`, which decide who sees it and what it may read), and where it sits
+   * (`parentRunId`, `rootRunId`, `depth`). `depth` is origin's unless the follow-up goes deeper.
+   * @param {any} origin
+   * @param {any} run
+   */
+  function enqueueFollowUp(origin, { depth = origin.depth ?? 0, ...run }) {
+    return enqueueRun({ ...run, requestedBy: origin.requestedBy, readRole: origin.readRole, readAs: origin.readAs, parentRunId: origin.id, rootRunId: origin.rootRunId ?? origin.id, depth });
+  }
+
   /** The webhook's digest (never the token), or null to take the webhook away. */
   function setWebhook(agentId, hash) {
     return Number(prepare("UPDATE agents SET webhook_hash = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").run(hash, iso(), agentId).changes) > 0;
@@ -389,6 +401,8 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   };
 
   function enqueueRun({ agentId, version, kind, trigger = {}, question = null, requestedBy = null, readRole, readAs = null, state = "queued", reason = null, evalInfo = null, parentRunId = null, rootRunId = null, depth = 0, threadId = null }) {
+    // An agent whose notes are for everyone reads, for anyone, only what a viewer may (spec.mjs).
+    if (getAgent(agentId, { includeDeleted: true })?.spec?.memory?.forEveryone) readRole = "viewer";
     const id = randomUUID();
     const at = iso();
     prepare(`INSERT INTO agent_runs (id, agent_id, version, kind, trigger_json, question, requested_by, read_role, read_as, state, reason, queued_at, finished_at, eval_json, parent_run_id, root_run_id, depth, thread_id)
@@ -406,14 +420,23 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     return runOf(prepare("SELECT * FROM agent_runs WHERE id = ?").get(String(id ?? "")));
   }
 
-  function listRuns({ agentId = null, limit = 50, states = null, kind = null, requestedBy = undefined } = {}) {
+  /**
+   * Runs, newest first. `before` pages back: runs queued before that run (M107: the list stopped at
+   * thirty, and a night's evaluation filled it); `kinds` keeps some kinds; `text` keeps runs whose
+   * question holds those words, as typed (a LIKE pattern's own characters are matched as themselves).
+   */
+  function listRuns({ agentId = null, limit = 50, states = null, kind = null, kinds = null, requestedBy = undefined, before = null, text = null } = {}) {
     const safe = Math.min(Math.max(Number.parseInt(String(limit), 10) || 50, 1), 200);
     const clauses = [];
     const values = [];
     if (agentId) { clauses.push("agent_id = ?"); values.push(agentId); }
     if (states?.length) { clauses.push(`state IN (${states.map(() => "?").join(", ")})`); values.push(...states); }
     if (kind) { clauses.push("kind = ?"); values.push(kind); }
+    if (kinds?.length) { clauses.push(`kind IN (${kinds.map(() => "?").join(", ")})`); values.push(...kinds); }
     if (requestedBy !== undefined) { clauses.push("requested_by IS ?"); values.push(requestedBy); }
+    const cursor = before ? prepare("SELECT queued_at, rowid FROM agent_runs WHERE id = ?").get(String(before)) : null;
+    if (cursor) { clauses.push("(queued_at < ? OR (queued_at = ? AND rowid < ?))"); values.push(cursor.queued_at, cursor.queued_at, cursor.rowid); }
+    if (text) { clauses.push("question LIKE ? ESCAPE '\\'"); values.push(`%${String(text).replace(/[\\%_]/g, (character) => `\\${character}`)}%`); }
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     return prepare(`SELECT * FROM agent_runs ${where} ORDER BY queued_at DESC, rowid DESC LIMIT ?`).all(...values, safe).map(runOf);
   }
@@ -482,20 +505,38 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
 
   /**
    * Runs started today (since `since`) and the model time they used: what a budget counts. Of the
-   * runs, `nightlyEvals` are the nightly evaluation's questions (an eval nobody asked for).
+   * runs, `nightlyEvals` are the nightly evaluation's questions (an eval nobody asked for). A
+   * follow-up (`continue`) finishes the question its first run was counted for: its model time
+   * counts, the run does not (audit 2026-12-03 bugs 2.1: a hand-off cost a supervisor two of its
+   * day's runs, and the row could read 5 of 4).
    */
   function usageSince(agentId, since) {
     const rows = agentId === null
       ? prepare("SELECT usage_json, kind, requested_by FROM agent_runs WHERE started_at >= ?").all(since)
       : prepare("SELECT usage_json, kind, requested_by FROM agent_runs WHERE agent_id = ? AND started_at >= ?").all(agentId, since);
-    let modelMs = 0; let tokens = 0; let nightlyEvals = 0;
+    let modelMs = 0; let tokens = 0; let nightlyEvals = 0; let followUps = 0;
     for (const row of rows) {
       const usage = parse(row.usage_json, {});
       modelMs += (Number(usage.modelMs) || 0) + (Number(usage.loadMs) || 0);
       tokens += (Number(usage.promptTokens) || 0) + (Number(usage.completionTokens) || 0);
       if (row.kind === "eval" && !row.requested_by) nightlyEvals += 1;
+      if (row.kind === "continue") followUps += 1;
     }
-    return { runs: rows.length, nightlyEvals, modelMs, tokens };
+    return { runs: rows.length - followUps, nightlyEvals, modelMs, tokens };
+  }
+
+  /** An agent's runs since `since` that people asked, and their model time, by the person who asked (M113). */
+  function usageByAskerSince(agentId, since) {
+    const byAsker = new Map();
+    for (const row of prepare("SELECT usage_json, kind, requested_by FROM agent_runs WHERE agent_id = ? AND started_at >= ? AND requested_by IS NOT NULL").all(agentId, since)) {
+      const usage = parse(row.usage_json, {});
+      const used = byAsker.get(row.requested_by) ?? { runs: 0, modelMs: 0 };
+      // A follow-up is the same question, as usageSince counts it.
+      if (row.kind !== "continue") used.runs += 1;
+      used.modelMs += (Number(usage.modelMs) || 0) + (Number(usage.loadMs) || 0);
+      byAsker.set(row.requested_by, used);
+    }
+    return byAsker;
   }
 
   /**
@@ -530,7 +571,9 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   }
 
   const listSteps = (runId) => prepare("SELECT * FROM agent_run_steps WHERE run_id = ? ORDER BY seq").all(runId).map(stepOf);
-  const countSteps = (runId, kind) => Number(prepare("SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND kind = ?").get(runId, kind).count);
+  const countSteps = (runId, kind, state = null) => Number((state === null
+    ? prepare("SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND kind = ?").get(runId, kind)
+    : prepare("SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND kind = ? AND state = ?").get(runId, kind, state)).count);
 
   // ---- plans (M45.6) ----
 
@@ -670,6 +713,9 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
       }
       const lowersWord = newTitle && Boolean(source.wordsBy?.role) && !roleAtLeast(person?.role ?? "viewer", source.wordsBy.role);
       if (person && (newWords || (trusted && outranks(source.wordsBy)) || lowersWord)) next = { ...next, wordsBy: person };
+      // A run's own `wordsBy` says whom it learned for; `editedBy` says a person rewrote it, and
+      // the agent's next run leaves it as they wrote it (M115).
+      if (person && newWords) next = { ...next, editedBy: { ...person, at: iso() } };
       const cleared = next === source ? current.source_json : json(next);
       prepare("UPDATE agent_notes SET title = ?, body = ?, fresh_until = ?, pinned = ?, shared = ?, source_json = ?, updated_at = ? WHERE id = ?")
         .run(title ?? current.title, body ?? current.body, freshUntil === undefined ? current.fresh_until : freshUntil, pinned === undefined ? current.pinned : pinned ? 1 : 0, shared === undefined ? current.shared : shared ? 1 : 0, cleared, iso(), noteId);
@@ -722,9 +768,13 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     return new Map(rows.map((row) => [`${row.kind}:${row.item_id}`, { model: row.model, textHash: row.text_hash }]));
   }
   /** How many of a run's steps answered a call so far (M48.5): the T number the next output gets, without the trace. */
+  /** A follow-up's steps carried from its first run (audit 2026-12-03 function 3.2): outputs it was given, not calls it made. */
+  const countCarried = (runId) => Number(prepare("SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND json_extract(flags_json, '$.carried') = 1").get(runId).count);
   const countOutputs = (runId, kinds) => Number(prepare(`SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND state = 'done' AND kind IN (${kinds.map(() => "?").join(", ")})`).get(runId, ...kinds).count);
   /** How many runs since `since` ended at this limit (M48.6): what the Usage tab says about the context. */
   const countRunsWithLimit = (limit, since) => Number(prepare("SELECT COUNT(*) AS count FROM agent_runs WHERE started_at >= ? AND json_extract(flags_json, '$.limit') = ?").get(since, limit).count);
+  /** How an agent's runs ended since `since`, evaluations left out (audit 2026-12-03 Q3.1): { state: count }. */
+  const runStatesSince = (agentId, since) => Object.fromEntries(prepare("SELECT state, COUNT(*) AS count FROM agent_runs WHERE agent_id = ? AND finished_at >= ? AND kind != 'eval' GROUP BY state").all(agentId, since).map((row) => [row.state, Number(row.count)]));
   /** A stamp that changes when the book or the thumbs change (M48.5): what a cached count is keyed on. */
   const trainingStamp = (agentId) => {
     const examples = prepare("SELECT COUNT(*) AS count, COALESCE(MAX(rowid), 0) AS last FROM agent_examples WHERE agent_id = ?").get(agentId);
@@ -1071,7 +1121,7 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   return {
     databasePath, transaction,
     createAgent, getAgent, listAgents, getVersion, listVersions, addVersion, setPaused, setNextRun, noteEvent, deleteAgent, setWebhook,
-    enqueueRun, getRun, listRuns, listChildren, listTree, activeRuns, claimNext, holdsLease, extendLease, releaseRun, finishRun, mergeRunFlags, setEvalInfo, markAgentRan, usageSince, findingsUseSince,
+    enqueueRun, enqueueFollowUp, getRun, listRuns, listChildren, listTree, activeRuns, claimNext, holdsLease, extendLease, releaseRun, finishRun, mergeRunFlags, setEvalInfo, markAgentRan, usageSince, usageByAskerSince, findingsUseSince,
     addStep, listSteps, countSteps, actionSteps, runForJob, countActionsSince, actionsSince,
     createPlan, getPlan, openPlans, savePlan,
     writeNote, listNotes, getNote, listSharedNotes, deleteNote, updateNote,
@@ -1082,7 +1132,7 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     addExample, listExamples, listAllExamples, countExamples, getExample, deleteExample, deleteExampleOfRun,
     setFeedback, getFeedback, listFeedback,
     createProposal, getProposal, listProposals, decideProposal, findOpenProposal, findOpenEscalation, listProposalsForRun, setProposalStepJob, listOpenProposalsForJob,
-    latestAnsweredPost, vectorKeys, countOutputs, trainingStamp, countRunsWithLimit,
+    latestAnsweredPost, vectorKeys, countOutputs, countCarried, trainingStamp, countRunsWithLimit, runStatesSince,
     addDocument, upsertDocument, listDocuments, countDocuments, getDocument, findDocument, setDocumentEnabled, setDocumentPinned, deleteDocument,
     getDocumentMedia, listUndescribed, describeDocument, countImageDocuments,
     queueChatPost, listChatPosts, getChatPost, markChatPost, chatPostsSince, countChatPosts, pruneChatPosts, dropQueuedChatPosts,

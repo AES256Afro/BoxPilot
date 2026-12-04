@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentSummary, Run } from "./api";
 
-const mocked = vi.hoisted(() => ({ runs: [] as unknown[], followed: [] as string[], runsFor: null as null | ((id: string) => Promise<{ runs: unknown[] }>), cancelled: null as unknown }));
+const mocked = vi.hoisted(() => ({ runs: [] as unknown[], followed: [] as string[], runsFor: null as null | ((id: string) => Promise<{ runs: unknown[] }>), cancelled: null as unknown, read: null as null | ((id: string) => unknown) }));
 vi.mock("./api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api")>();
   return {
@@ -11,6 +11,7 @@ vi.mock("./api", async (importOriginal) => {
       ...actual.agentsApi,
       runs: vi.fn(async (id: string) => (mocked.runsFor ? mocked.runsFor(id) : { runs: mocked.runs })),
       cancel: vi.fn(async () => mocked.cancelled),
+      run: vi.fn(async (id: string) => (mocked.read ? mocked.read(id) : mocked.runs.find((entry) => (entry as Run).id === id))),
     },
     followRun: vi.fn((id: string, onEvent: (event: { event: "snapshot"; data: unknown }) => void) => {
       mocked.followed.push(id);
@@ -23,7 +24,7 @@ vi.mock("./api", async (importOriginal) => {
 
 import { Console } from "./Console";
 
-afterEach(() => { cleanup(); mocked.runs = []; mocked.followed = []; mocked.runsFor = null; mocked.cancelled = null; vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); mocked.runs = []; mocked.followed = []; mocked.runsFor = null; mocked.cancelled = null; mocked.read = null; vi.restoreAllMocks(); });
 
 const now = Date.parse("2026-09-29T16:00:00Z");
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -119,6 +120,25 @@ describe("one request, several runs", () => {
     expect(mocked.followed).toEqual([supervisor.id, delegated.id]);
   });
 
+  it("follows a supervisor's follow-up once the specialists answer, and shows its answer, not the interim one (2026-12-03)", async () => {
+    const helperId = "22222222-2222-4222-8222-222222222222";
+    const asked = { ...run("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "Is Pi-hole doing its job?", 1), answer: "I asked the Pi-hole Watcher [T1]." } as Run;
+    const handoff = { id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", parentRunId: asked.id, depth: 1, agentId: helperId, agentName: "Pi-hole Watcher", kind: "handoff", state: "running", question: "Is it blocking?", finishedAt: null };
+    const followUp = { ...run("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "Is Pi-hole doing its job?", 0), kind: "continue", answer: "Pi-hole blocked 12% of queries today [T1]." } as Run;
+    const root = { id: asked.id, parentRunId: null, depth: 0, agentId, agentName: "Steve", kind: "ask", state: "completed", question: asked.question, finishedAt: asked.finishedAt };
+    const before = [root, handoff] as Run["tree"];
+    const after = [root, { ...handoff, state: "completed" }, { id: followUp.id, parentRunId: asked.id, depth: 0, agentId, agentName: "Steve", kind: "continue", state: "completed", question: asked.question, finishedAt: followUp.finishedAt }] as Run["tree"];
+    mocked.runs = [{ ...asked, tree: before }, { ...followUp, tree: after }];
+    let reads = 0;
+    mocked.read = (id) => (id === asked.id ? { ...asked, tree: ++reads > 1 ? after : before } : mocked.runs.find((entry) => (entry as Run).id === id));
+    const props = { agents: [agent], agentId, runId: asked.id, csrfToken: "csrf", role: "owner", now, module: live, onSelectAgent: () => undefined, onStage: () => undefined, onRunFinished: () => undefined };
+    render(<Console {...props} />);
+    expect(await screen.findByText(/It asked the specialists/)).toBeTruthy();
+    await waitFor(() => expect(mocked.followed).toContain(followUp.id), { timeout: 8_000 });
+    await waitFor(() => expect(screen.getAllByText(/blocked 12% of queries/).length).toBeGreaterThan(0));
+    expect(screen.queryByText(/It asked the specialists/)).toBeNull();
+  }, 12_000);
+
   it("opens the latest run of the agent chosen now, not of the one chosen before whose list arrived late", async () => {
     const otherId = "33333333-3333-4333-8333-333333333333";
     const other = { id: otherId, name: "Pi-hole Watcher", purpose: "Watches Pi-hole.", canAsk: true, canEdit: true } as unknown as AgentSummary;
@@ -178,5 +198,21 @@ describe("the run on show", () => {
     await screen.findByText("Cancelled by a person");
     expect(within(screen.getByRole("list", { name: "What the agent did" })).getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByRole("navigation", { name: "This request's runs" })).toBeTruthy();
+  });
+});
+
+describe("the question box", () => {
+  // Stage 3 Q2.3: the first question stayed in the box, so a follow-up began with deleting it.
+  it("starts with a question carried from a row's Ask box, and empties once the run has started", async () => {
+    const started = run("33333333-3333-4333-8333-333333333333", "Is the backup drive filling up?", 0);
+    mocked.runs = [started];
+    const { agentsApi } = await import("./api");
+    const ask = vi.spyOn(agentsApi, "ask").mockResolvedValue(started);
+    render(<Console agents={[agent]} agentId={agentId} runId={null} draft="Is the backup drive filling up?" csrfToken="csrf" role="owner" now={now} module={live} onSelectAgent={() => undefined} onStage={() => undefined} onRunFinished={() => undefined} />);
+    const box = await screen.findByLabelText("Question") as HTMLTextAreaElement;
+    expect(box.value).toBe("Is the backup drive filling up?");
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    await waitFor(() => expect(ask).toHaveBeenCalledWith("csrf", agentId, "Is the backup drive filling up?"));
+    await waitFor(() => expect(box.value).toBe(""));
   });
 });
