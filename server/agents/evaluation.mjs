@@ -6,7 +6,7 @@
  * which hands it what it uses.
  */
 import { randomUUID } from "node:crypto";
-import { startOfLocalDay } from "./budget.mjs";
+import { localDayOf, startOfLocalDay } from "./budget.mjs";
 import { gradeFact } from "./grade.mjs";
 import { builtInQuestions, evaluationFacts, templateQuestions } from "./templates.mjs";
 import { appUpdatesOf, drivesOf, failedServicesOf, placementOf, pseudoFilesystems, stoppedAppsOf, unhealthyAppsOf } from "./tool-text.mjs";
@@ -176,7 +176,9 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
     const since = new Date(now().getTime() - 30 * 86_400_000).toISOString();
     const days = new Map();
     for (const feedback of store.listFeedback(agent.id).filter((entry) => entry.givenAt >= since)) {
-      const day = feedback.givenAt.slice(0, 10);
+      // The server's own day, as the budgets count it (audit bugs 3.2): a thumb given at 21:00 in the
+      // Americas was the next day in UTC.
+      const day = localDayOf(feedback.givenAt);
       if (!days.has(day)) days.set(day, { day, up: 0, down: 0 });
       days.get(day)[feedback.verdict === "up" ? "up" : "down"] += 1;
     }

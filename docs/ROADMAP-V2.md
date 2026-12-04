@@ -4232,14 +4232,27 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   the Remove button's column it ran over the question), and leaving the tab or the page asks first
   (usability 8.1, QoL 8.1). After Right, "Ask this every night" keeps the question with
   words the answer holds; a word it lacks is refused (QoL 8.2).
-- **M110 Templates that hold up on a small model** (1 week). Four templates trip the Builder's own
-  scope warnings (function 2.1) and the warnings miss cross-checks (2.2); the watchers skip their
-  schedule when their app is absent (2.3); the Keeper's hand-off rule (10.3), the planner's fixed
-  confidence (10.4), a weekly finding fresh for a week (7.1), two agents writing "Readings" (7.2), the
-  Scout's paragraph rules (design 10.3), the Keeper's thirty tools (10.4); a local date in the prompt
-  (bugs 3.2); template examples re-seeded for agents made before a change. The Keeper's fixed prompt
-  is 3,170 of the test's 3,276 tokens: no room for another rule until something leaves (optimization
-  B1.1).
+- ✅ **M110 Templates that hold up on a small model** (done 2026-12-03). No template trips the
+  Builder's warnings: the tool count is of the tools a plan chooses between (not the always-on ones
+  or the calculators), Tech Support has ten, and the Security Reviewer's job is one thing (2.1). The
+  warnings cross-check a spec: a step or rule naming a tool that is off, and a scheduled or event
+  agent whose steps use a tool set to ask (2.2). The Pi-hole Watcher's and Spyware watch's
+  schedules wait while their app is not on the server, audited once a day, and the Build tab says so
+  on the card and as the agent is named (2.3). The Keeper hands off only what none of its tools
+  reads (10.3), and a supervisor lists the agents that share findings first and not the ones a viewer
+  asks, unless the owner named them; the planner's example has no confidence to copy, and a null one
+  is no answer rather than 0 (10.4). Another agent's finding stands in for a read for a day at most,
+  and never for "in the last hour", "at the moment", "currently" or "today" (7.1). Resource Watch
+  keeps "Resource readings", written only on its evening run (7.2). The Scout's rules are one clause
+  each, what `storage.health` and `backups.status` return is in their descriptions, and the prompt
+  names only the calculators an agent has (design 10.3). The prompt says the server's own day beside
+  the UTC time, and the Evaluation tab counts thumbs by it (bugs 3.2). Seeds follow their template at
+  each start (a reworded one is written again, a dropped one goes, one the owner deleted stays gone),
+  and agents already made get each change whose old words or tools they still carry
+  (`templatesHold`). The Pi-hole Watcher, Spyware watch and House Guide get 8 minutes a run: at the
+  speed assumed before one is measured, 5 minutes fell a second short of a single call that acts,
+  and a test now holds every template to it. The Keeper's fixed prompt is 3,055 of 3,276 tokens (was
+  3,170; optimization B1.1).
 - **M111 A Builder you can finish** (1 to 2 weeks). The form at full width with Save always in reach
   (design 2.1: 9,600 px to Save); one word for note, fact and memory (7.1) and one control set for
   notes (7.3); "Ask" one meaning (2.2); the agent picker in one place (3.2); copy an agent (QoL 2.3);

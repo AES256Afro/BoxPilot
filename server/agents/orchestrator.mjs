@@ -60,11 +60,22 @@ export function agentsNamed(agents, name) {
   return byId ? [byId] : agents.filter((agent) => nameKey(agent.name) === wanted);
 }
 
-/** The agents a supervisor may hand work to, as its prompt lists them. */
+/**
+ * The agents a supervisor may hand work to, as its prompt lists them, eight at most (audit function
+ * 10.3): those that share findings first, so a Watcher made ninth is not cut behind agents that
+ * answer people. With "anyone", an agent a viewer asks is left out: Tech Support and the House
+ * Guide answer people, not a supervisor. One the owner names in the list stays.
+ */
 export function specialistsFor(spec, agents, selfId) {
   if (!spec.orchestration?.supervisor) return [];
+  const anyone = spec.orchestration.delegates === "*";
+  const named = (agent) => anyone ? !(agent.spec?.audience ?? []).includes("viewer") : spec.orchestration.delegates.includes(agent.id);
+  const sharing = (agent) => agent.spec?.sharing?.shareFindings !== false;
   return agents
-    .filter((agent) => agent.id !== selfId && !agent.paused && (spec.orchestration.delegates === "*" || spec.orchestration.delegates.includes(agent.id)))
+    .filter((agent) => agent.id !== selfId && !agent.paused && named(agent))
+    .map((agent, index) => ({ agent, index }))
+    .sort((a, b) => Number(sharing(b.agent)) - Number(sharing(a.agent)) || a.index - b.index)
+    .map(({ agent }) => agent)
     .slice(0, 8)
     .map((agent) => ({ id: agent.id, name: agent.name, job: agent.spec?.job ?? agent.spec?.purpose ?? "" }));
 }

@@ -239,6 +239,7 @@
 .agents-form__field-row { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr) auto; align-items: end; gap: 6px 10px; }
 .agents-template__title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .agents-template__job { margin: 0; color: var(--text); font-size: 13px; line-height: 1.4; }
+.agents-template__needs { margin: 0; color: var(--warn-text); font-size: 13px; line-height: 1.4; }
 
 /* ---- memory and outside data ---- */
 .agents-turns { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }

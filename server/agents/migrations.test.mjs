@@ -26,7 +26,7 @@ describe("startup migrations", () => {
     const w = world();
     w.migrateDefaults();
     const done = w.settings.get("agentsMigrations");
-    expect(Object.keys(done)).toEqual(["runSeconds", "sharing", "eyes", "surveyWide", "eyesMore", "headroom", "wording", "techSupport", "examples"]);
+    expect(Object.keys(done)).toEqual(["runSeconds", "sharing", "eyes", "surveyWide", "eyesMore", "headroom", "wording", "techSupport", "examples", "templatesHold"]);
     expect(done.examples).toEqual({ at: at.toISOString(), seeded: 0 });
     w.settings.set("agentsMigrations", { ...done });
     const before = w.settings.get("agentsMigrations");
@@ -45,6 +45,6 @@ describe("startup migrations", () => {
       "examples: examples table is locked",
     ]);
     const done = w.settings.get("agentsMigrations");
-    expect(Object.keys(done).sort()).toEqual(["eyes", "headroom", "runSeconds", "sharing", "techSupport", "wording"]);
+    expect(Object.keys(done).sort()).toEqual(["eyes", "headroom", "runSeconds", "sharing", "techSupport", "templatesHold", "wording"]);
   });
 });

@@ -6,7 +6,7 @@
  * hands it what it uses.
  */
 import { detectInjection, sanitizeUntrusted, wrapFinding } from "../../packages/harness/src/index.mjs";
-import { ageWords, compactFinding, findingAnswers, findingFreshMs, findingKind, findingReaderKinds, findingScore, wantsFresh } from "./findings.mjs";
+import { ageWords, compactFinding, findingAnswers, findingFreshMs, findingFreshness, findingKind, findingReaderKinds, findingScore, wantsFresh } from "./findings.mjs";
 import { cosine, readVector } from "./memory.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
 import { clip } from "./common.mjs";
@@ -41,6 +41,9 @@ export function createAgentFindings({ store, state, limits, now, audit, redact, 
     return store.listFindings({ agentId, exceptAgentId }).filter((finding) => {
       const writer = agents.get(finding.agentId);
       if (!writer || !sharingFor(writer).shareFindings || !finding.freshUntil || Date.parse(finding.freshUntil) <= at || !roleAtLeast(readRole, finding.readRole)) return false;
+      // A day at most, whatever the finder's cadence (audit function 7.1): a weekly agent's finding
+      // stood in for a read for a week, and the planner was told to plan no tool for it.
+      if (at - Date.parse(finding.updatedAt) > findingFreshness.none) return false;
       return !toCloud || (writer.spec?.model?.route ?? "local") !== "local";
     });
   }

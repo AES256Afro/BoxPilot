@@ -131,7 +131,7 @@ describe("asking an agent", () => {
     expect(plan.output).toMatch(/^1\. Read where\.runs \(where\.runs\)\n2\. Read pihole\.stats \(pihole\.stats\)\n3\. Answer with citations$/);
     expect(understanding.messages[1].content).toMatch(/Tools made for requests worded like this: where_runs \(Where does it run\?\)\./);
     // The harness's clock is 10:00 in the machine's own time zone, so the hour in UTC is the machine's to say.
-    expect(first.messages.at(-1).content).toMatch(/<\/question>\n\nNow: 2026-09-29T\d\d:00Z\n\nYour plan:\n1\. Read where\.runs \(where_runs\)/);
+    expect(first.messages.at(-1).content).toMatch(/<\/question>\n\nNow: 2026-09-29T\d\d:00Z\. Today here: \w+ 2026-09-(28|29|30)\.\n\nYour plan:\n1\. Read where\.runs \(where_runs\)/);
     expect(first.messages[0].content).toMatch(/^You are an agent on a home server managed by BoxPilot/);
     // Only the tools the plan named, and the always-on ones this run was offered, in the catalog's order.
     expect(first.tools.map((tool) => tool.function.name)).toEqual(["memory_search", "plan_propose", "notify_owner", "where_runs", "pihole_stats"]);
@@ -429,7 +429,7 @@ describe("evaluation", () => {
     const helper = make("it-support");
     const evaluation = h.service.getEvaluation(h.caller("owner"), helper.id);
     // The built-in questions its own tools answer (M40), and its template's, asked first (M109).
-    expect(evaluation.builtIn.map((question) => question.id)).toEqual(["builtin-drives", "builtin-root", "builtin-pihole", "builtin-stopped", "builtin-os"]);
+    expect(evaluation.builtIn.map((question) => question.id)).toEqual(["builtin-drives", "builtin-root", "builtin-stopped", "builtin-os"]);
     expect(evaluation.questions.map((question) => question.id)).toEqual(["hostname", "restore-howto"]);
     const route = [
       [/restore/, "docs_search", { query: "restore backup" }, "Open the app's Backups tab in Apps and pick a backup [T1]."],
@@ -451,16 +451,15 @@ describe("evaluation", () => {
       ["restore-howto", { includes: ["Backups tab"] }],
       ["builtin-drives", { fact: "drives", value: [{ device: "/dev/nvme0n1", transport: "nvme", system: true, sizeBytes: 1_024.2e9, mounts: ["/", "/boot", "/boot/efi"] }, { device: "/dev/sda", transport: "usb", system: false, sizeBytes: 16_000.9e9, mounts: ["/mnt/archive"] }] }],
       ["builtin-root", { fact: "rootDiskPercent", value: 31 }],
-      ["builtin-pihole", { fact: "piholePlacement", value: "boxpilot-app" }],
       ["builtin-stopped", { fact: "stoppedApps", value: [] }],
       ["builtin-os", { fact: "operatingSystem", value: "Ubuntu 24.04.3 LTS" }],
     ]);
-    for (let asked = 0; asked < 7; asked += 1) await h.runNext();
+    for (let asked = 0; asked < 6; asked += 1) await h.runNext();
     const after = h.service.getEvaluation(h.caller("owner"), helper.id);
     expect(after.runs[0]).toMatchObject({ state: "done", score: 1 });
     expect(after.runs[0].results.every((result) => result.passed)).toBe(true);
     // Accuracy over time: one evaluation so far, and nothing to call a drop.
-    expect(after.history).toEqual([expect.objectContaining({ score: 1, right: 7, questions: 7, nightly: false })]);
+    expect(after.history).toEqual([expect.objectContaining({ score: 1, right: 6, questions: 6, nightly: false })]);
     expect(after.drop).toBeNull();
     // Once an hour at most: each question is a run of the model.
     await expect(h.service.runEvaluation(h.caller("owner"), helper.id)).rejects.toMatchObject({ status: 429, code: "evaluation_recent" });

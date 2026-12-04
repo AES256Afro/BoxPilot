@@ -9,7 +9,7 @@ import { detectInjection } from "../../packages/harness/src/index.mjs";
 import { actingRecords } from "./acting-export.mjs";
 import { preferencePairs, toJsonl, trainingRecords } from "./examples-export.mjs";
 import { decodeVector, hybridSearch } from "./memory.mjs";
-import { seedExamples } from "./templates.mjs";
+import { seedExamples, templateExamples } from "./templates.mjs";
 import { benchQuestions } from "./training-split.mjs";
 import { roleAtLeast, toolById } from "./tool-catalog.mjs";
 import { clip, refuse } from "./common.mjs";
@@ -71,11 +71,35 @@ export function createAgentExamples({ store, limits, now, audit, redact, personO
     try {
       let added = 0;
       for (const seed of seedExamples(agent.template, agent.spec)) {
-        const kept = store.addExample({ agentId: agent.id, source: `seed:${seed.id}`, signal: "seed", request: seed.request, plan: seed.tools.map((tool) => ({ step: `Read ${toolById(tool)?.title ?? tool}`, tool })), readRole: "viewer" });
+        const kept = store.addExample({ agentId: agent.id, source: `seed:${seed.id}`, signal: "seed", request: seed.request, plan: seedPlan(seed), readRole: "viewer" });
         if (kept?.added) added += 1;
       }
       return added;
     } catch { return 0; }
+  }
+  const seedPlan = (seed) => seed.tools.map((tool) => ({ step: `Read ${toolById(tool)?.title ?? tool}`, tool }));
+
+  /**
+   * An agent's seeds as its template ships them today (M110, audit function 9.1): addExample keeps a
+   * source it already has, so a seed the template reworded or moved to another tool stood as it was
+   * first written, and one the template dropped stayed for good. A seed the template still ships in
+   * other words is written again; one it no longer ships goes. One the owner deleted is not added
+   * back: new seeds come with a migration, once.
+   */
+  function syncSeeds(agent) {
+    const shipped = new Map((templateExamples[agent?.template] ?? []).map((seed) => [`seed:${seed.id}`, seed]));
+    let changed = 0;
+    try {
+      for (const example of store.listExamples(agent.id, { limit: 1_000 }).filter((entry) => entry.source?.startsWith("seed:"))) {
+        const seed = shipped.get(example.source);
+        const same = seed && example.request === seed.request && example.plan.map((entry) => entry.tool).join(" ") === seed.tools.join(" ");
+        if (same) continue;
+        store.deleteExample(agent.id, example.id);
+        if (seed) store.addExample({ agentId: agent.id, source: example.source, signal: "seed", request: seed.request, plan: seedPlan(seed), readRole: "viewer" });
+        changed += 1;
+      }
+    } catch { /* the examples help a plan; a failure leaves them as they were */ }
+    return changed;
   }
 
   /**
@@ -240,5 +264,5 @@ export function createAgentExamples({ store, limits, now, audit, redact, personO
     return { deleted: true };
   }
 
-  return { rememberExample, rememberProposal, seedAgentExamples, exampleCandidates, examplesOf, exportExamples, forgetExample };
+  return { rememberExample, rememberProposal, seedAgentExamples, syncSeeds, exampleCandidates, examplesOf, exportExamples, forgetExample };
 }

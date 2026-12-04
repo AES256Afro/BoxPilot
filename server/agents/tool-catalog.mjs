@@ -76,7 +76,7 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "storage.health", title: "Drives, filesystems and SMART", category: "boxpilot", role: "viewer", cost: "cheap",
-    description: "Every drive connected, each with its device (like /dev/nvme0n1 or /dev/sda), how it is attached (NVMe, SATA, USB), its size, its model and whether it is the system disk; every mounted filesystem with its mountpoint, the drive under it, its type, size, used and free space; and each drive's SMART health.",
+    description: "Every drive connected, each with its device (like /dev/nvme0n1 or /dev/sda), how it is attached (NVMe, SATA, USB), its size, its model and whether it is the system disk; every mounted filesystem with its mountpoint, the drive under it, its type, size, used and free space; and each drive's SMART health. A drive spun down to save power shows its last reading: BoxPilot does not wake it to read it.",
     use: "which drives are connected, how full a disk or / is, drive health",
     askedFor: [/\b(drives?|disks?|ssds?|nvme|hdds?|hard drives?|storage|filesystems?|mount(ed|s|points?)?|partitions?|space|capacity|smart)\b/i, /\bhow full\b/i],
     params: {},
@@ -108,7 +108,8 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "backups.status", title: "Backups", category: "boxpilot", role: "viewer", cost: "cheap",
-    description: "The most recent app backups, their restore checks, the copies off this server and in the cloud, and restore rehearsals.",
+    // M110: what it does not list was a rule in the Environment Scout's prompt; every agent with the tool reads it here.
+    description: "BoxPilot's own database backups, the most recent app backups and their restore checks, the copies off this server and in the cloud, and which apps' backups were test-restored. Not every app: backups.coverage lists each app's backups.",
     use: "when apps were backed up and whether the backups restore",
     askedFor: [/\b(backups?|backed up|restores?|snapshots?)\b/i],
     params: {},

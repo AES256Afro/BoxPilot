@@ -54,6 +54,7 @@ import { createAgentExamples } from "./examples.mjs";
 import { createAgentFindings } from "./findings-service.mjs";
 import { createAgentLibrary } from "./library.mjs";
 import { createAgentMigrations } from "./migrations.mjs";
+import { createAppNeeds } from "./app-needs.mjs";
 import { createRunnerKey } from "./runner-key.mjs";
 import { createAgentAdmin } from "./agent-admin.mjs";
 import { createCardSteps } from "./card-steps.mjs";
@@ -2008,9 +2009,12 @@ export function createAgentService({
     };
   }
 
-  function catalog() {
+  async function catalog() {
+    // Each template's app, read once for all of them (M110): the Builder says when it is missing.
+    const apps = [...new Set(agentTemplates.map((template) => template.needs?.app).filter(Boolean))];
+    const present = new Map(await Promise.all(apps.map(async (app) => /** @type {[string, boolean | null]} */ ([app, await appNeeds.present(app)]))));
     return {
-      templates: agentTemplates.map(({ id, title, summary, spec }) => ({ id, title, summary, spec, questions: templateQuestions[id] ?? [] })),
+      templates: agentTemplates.map(({ id, title, summary, spec, needs }) => ({ id, title, summary, spec, questions: templateQuestions[id] ?? [], needs: needs ? { app: needs.app, title: needs.title, present: present.get(needs.app) ?? null } : null })),
       tools: describeTools(),
       events: Object.entries(agentEvents).map(([id, title]) => ({ id, title })),
       limits: { budget: budgetCeilings, module: moduleBudgetCeilings },
@@ -2190,7 +2194,7 @@ export function createAgentService({
   });
 
   // ---- examples: the work a person approved (M46), examples.mjs ----
-  const { rememberExample, rememberProposal, seedAgentExamples, exampleCandidates, examplesOf, exportExamples, forgetExample } = createAgentExamples({
+  const { rememberExample, rememberProposal, seedAgentExamples, syncSeeds, exampleCandidates, examplesOf, exportExamples, forgetExample } = createAgentExamples({
     store, limits, now, audit, redact, personOf, agentFor, canEdit, embedModelName, houseNamesAll,
     // Made below, read only when an owner exports: the questions it is graded on stay out (M70).
     evaluationQuestions: (agent) => evaluationQuestionsOf(agent),
@@ -2230,6 +2234,9 @@ export function createAgentService({
   const { zulipState, zulipPollNow, setZulipPeople, feedbackFromChat, askFromChat } = createTeamChat({
     state, store, helper, chat, audit, personOf, canAsk, agentPaused, makerOf, startRun, giveFeedback,
   });
+
+  // ---- the app a watcher's schedule waits for (M110), app-needs.mjs ----
+  const appNeeds = createAppNeeds({ whereRuns: (name) => tools.whereRuns(name), now, audit });
 
   // ---- one-time changes to saved agents, at startup, migrations.mjs ----
   const { migrateDefaults } = createAgentMigrations({
@@ -2346,6 +2353,8 @@ export function createAgentService({
       if (!schedule) continue;
       if (!agent.nextRunAt) { store.setNextRun(agent.id, nextScheduledRun(schedule, at)?.toISOString() ?? null); continue; }
       if (Date.parse(agent.nextRunAt) > at.getTime()) continue;
+      // Its app is not on this server: it moves on to its next time without a run (M110).
+      if (await appNeeds.scheduleWaits(agent).catch(() => null)) { store.setNextRun(agent.id, nextScheduledRun(schedule, at)?.toISOString() ?? null); continue; }
       const queued = enqueueSystem(store.getAgent(agent.id), "schedule", { title: "Its schedule", quietHours: schedule.quietHours });
       // No room in the queue: it stays due, and goes at the next tick with room. Queued, refused
       // with a reason, paused or already waiting, it moves on to its next time (2026-10 sweep 2).
@@ -2447,6 +2456,7 @@ export function createAgentService({
     recoverAtStartup();
     // A migration that throws leaves the agents as they were saved and is said, with its key (migrations.mjs).
     try { migrateDefaults(); } catch (error) { loopLog("agents.migrations")(error); }
+    try { for (const agent of store.listAgents()) if (agent.template) syncSeeds(agent); } catch (error) { loopLog("agents.seeds")(error); }
     const timer = setInterval(() => { void tick().catch(loopLog("agents")); }, limits.tickMs);
     timer.unref?.();
     const unsubscribeJobs = subscribeJobs ? subscribeJobs(onJob) : null;

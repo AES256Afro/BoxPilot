@@ -94,7 +94,7 @@ describe("an agent's spec", () => {
     const warnings = scopeWarnings(wide);
     expect(warnings.join(" ")).toMatch(/do everything/);
     expect(warnings.join(" ")).toMatch(/several things/);
-    expect(warnings.join(" ")).toMatch(/tools on/);
+    expect(warnings.join(" ")).toMatch(/It has 12 tools a plan chooses between/);
   });
 
   it("compares by what it says, not by key order", () => {

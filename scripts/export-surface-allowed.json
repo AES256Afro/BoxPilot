@@ -57,7 +57,6 @@
     "server/agents/fake-model.mjs: policyReply": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/agents/fake-model.mjs: renderPrompt": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/agents/fake-model.mjs: structuredReply": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
-    "server/agents/findings.mjs: findingFreshness": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/agents/findings.mjs: nonSharingTemplates": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/agents/orchestrator.mjs: handoffLimits": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/agents/pihole.mjs: blockedStatuses": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",

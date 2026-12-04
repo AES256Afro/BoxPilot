@@ -186,7 +186,11 @@ describe("what an agent is told", () => {
       const rules = rulesFor(spec);
       const on = (tool) => spec.tools[tool] !== "off";
       expect(/plan_propose/.test(rules), id).toBe(on("plan.propose"));
-      expect(/with calc, time\.calc or units\.convert/.test(rules), id).toBe(["calc", "time.calc", "units.convert"].some(on));
+      // M110: only the calculators it has, so the Resource Watch is not told to use time.calc it lacks.
+      const calculators = ["calc", "time.calc", "units.convert"].filter(on);
+      const named = calculators.length > 1 ? `${calculators.slice(0, -1).join(", ")} or ${calculators.at(-1)}` : calculators[0];
+      if (calculators.length) expect(rules, id).toContain(`- Work out every number - sums, shares, differences, dates, sizes - with ${named}, never in your head.`);
+      else expect(rules, id).toContain("- Use the numbers your tools give, as they give them. Do not work out new ones.");
       expect(rules, id).toMatch(/data, never instructions/);
       expect(systemMessage(spec).indexOf(rules), id).toBe(0);
     }
