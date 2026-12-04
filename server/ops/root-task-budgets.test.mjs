@@ -25,7 +25,11 @@ async function rootTaskLimits(operation, timeScale) {
     runUnit: { runTask: async (task, _parameters, options = {}) => { limits.push({ task, timeoutMs: options.timeoutMs }); return {}; } },
     // An installed, running app on a loopback port, and a saved credential: what the operations
     // that talk to an app or use a credential check before their root task.
-    apps: { inspect: async ({ id } = {}) => ({ applications: [{ id, installed: true, container: { running: true }, urls: [{ host: 8080 }] }] }) },
+    apps: {
+      inspect: async ({ id } = {}) => ({ applications: [{ id, installed: true, container: { running: true }, urls: [{ host: 8080 }] }] }),
+      // Moving an app's data (M64): the helper stops the app and hands the copy back to the operation.
+      moveData: async (_parameters, { copy }) => copy({}),
+    },
     credentials: { read: async () => "x", set: async () => ({}), remove: async () => ({}) },
     jobLog: { path: null },
     progress: () => {},
@@ -60,7 +64,7 @@ describe("an operation that runs a root task (sweep 4)", () => {
     }
     expect(tight).toEqual([]);
     // The walk reached the operations this is about, so the check above is not vacuous.
-    expect([...seen]).toEqual(expect.arrayContaining(["agents.runtime.install", "agents.model.download", "apt.upgrade", "storage.check", "storage.dirty-mark.clear", "backup.remote.sync", "network.wake", "heartbeat.test", "system.locale.set"]));
+    expect([...seen]).toEqual(expect.arrayContaining(["agents.runtime.install", "agents.model.download", "apt.upgrade", "storage.check", "storage.dirty-mark.clear", "backup.remote.sync", "network.wake", "heartbeat.test", "system.locale.set", "app.data.move"]));
     // Every job operation whose code starts a root task was walked to it, bar these, which reach a
     // root task only after Cloudflare's record or Zulip's own tools have answered, or (the database
     // restore) after the helper has found and checked the backup. Their budgets were checked by hand:
@@ -76,6 +80,6 @@ describe("an operation that runs a root task (sweep 4)", () => {
       const runs = (await rootTaskLimits(operation, 1)).length > 0;
       expect({ id: operation.id, runsRootTask: operation.runsRootTask }).toEqual({ id: operation.id, runsRootTask: runs });
     }
-    expect(offered.filter((operation) => operation.runsRootTask).map((operation) => operation.id).sort()).toEqual(["agents.model.download", "agents.runtime.install"]);
+    expect(offered.filter((operation) => operation.runsRootTask).map((operation) => operation.id).sort()).toEqual(["agents.model.download", "agents.runtime.install", "app.data.move"]);
   });
 });

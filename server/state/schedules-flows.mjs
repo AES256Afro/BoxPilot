@@ -81,17 +81,18 @@ export function createScheduleFlowStore({ database, timestamp, recordAudit }) {
       enabled: row.enabled === 1 || row.enabled === undefined, nextDueAt: row.next_due_at,
       triggerFlowId: row.trigger_flow_id ?? null,
       triggerDrive: row.trigger_drive ?? null,
+      triggerAlert: row.trigger_alert ?? null,
       webhookEnabled: Boolean(row.webhook_hash),
       webhookHash: row.webhook_hash ?? null,
     };
   }
 
-  function createFlow({ name, steps, createdBy, frequency = null, minute = null, hour = null, weekday = null, nextDueAt = null, triggerFlowId = null, triggerDrive = null }) {
+  function createFlow({ name, steps, createdBy, frequency = null, minute = null, hour = null, weekday = null, nextDueAt = null, triggerFlowId = null, triggerDrive = null, triggerAlert = null }) {
     const id = randomUUID();
     const at = timestamp();
-    database.prepare("INSERT INTO flows (id, name, steps_json, created_by, created_at, updated_at, frequency, minute, hour, weekday, next_due_at, trigger_flow_id, trigger_drive) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, name, json(steps), createdBy, at, at, frequency, minute, hour, weekday, nextDueAt, triggerFlowId, triggerDrive);
-    recordAudit("flow.created", { actorId: createdBy, subjectId: id, details: { name, steps: steps.map((step) => step.operationId), ...(triggerDrive ? { triggerDrive } : {}) } });
+    database.prepare("INSERT INTO flows (id, name, steps_json, created_by, created_at, updated_at, frequency, minute, hour, weekday, next_due_at, trigger_flow_id, trigger_drive, trigger_alert) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, name, json(steps), createdBy, at, at, frequency, minute, hour, weekday, nextDueAt, triggerFlowId, triggerDrive, triggerAlert);
+    recordAudit("flow.created", { actorId: createdBy, subjectId: id, details: { name, steps: steps.map((step) => step.operationId), ...(triggerDrive ? { triggerDrive } : {}), ...(triggerAlert ? { triggerAlert } : {}) } });
     return getFlow(id);
   }
 
@@ -103,10 +104,10 @@ export function createScheduleFlowStore({ database, timestamp, recordAudit }) {
     return database.prepare("SELECT * FROM flows ORDER BY created_at").all().map(normalizeFlow);
   }
 
-  function updateFlow(id, { name, steps, frequency, minute, hour, weekday, enabled, nextDueAt, triggerFlowId }, { actorId = null } = {}) {
+  function updateFlow(id, { name, steps, frequency, minute, hour, weekday, enabled, nextDueAt, triggerFlowId, triggerAlert }, { actorId = null } = {}) {
     const current = getFlow(id);
     if (!current) throw new Error("Flow not found");
-    database.prepare("UPDATE flows SET name = ?, steps_json = ?, updated_at = ?, frequency = ?, minute = ?, hour = ?, weekday = ?, enabled = ?, next_due_at = ?, trigger_flow_id = ? WHERE id = ?")
+    database.prepare("UPDATE flows SET name = ?, steps_json = ?, updated_at = ?, frequency = ?, minute = ?, hour = ?, weekday = ?, enabled = ?, next_due_at = ?, trigger_flow_id = ?, trigger_alert = ? WHERE id = ?")
       .run(
         name ?? current.name, json(steps ?? current.steps), timestamp(),
         frequency === undefined ? current.frequency : frequency,
@@ -116,6 +117,7 @@ export function createScheduleFlowStore({ database, timestamp, recordAudit }) {
         (enabled === undefined ? current.enabled : enabled) ? 1 : 0,
         nextDueAt === undefined ? current.nextDueAt : nextDueAt,
         triggerFlowId === undefined ? current.triggerFlowId : triggerFlowId,
+        triggerAlert === undefined ? current.triggerAlert : triggerAlert,
         id);
     recordAudit("flow.updated", { actorId, subjectId: id, details: { name: name ?? current.name } });
     return getFlow(id);

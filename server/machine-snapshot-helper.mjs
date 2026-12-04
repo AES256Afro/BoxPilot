@@ -14,6 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { assertArchiveFits, freeBytesOf as freeBytesOnDisk } from "./archive-expansion.mjs";
+import { readPending } from "./tasks/restore-config.mjs";
 import path from "node:path";
 import { copyFileExclusively, mkdirWithoutFollowing, readFileWithoutFollowing, replaceFileWithoutFollowing, syncDirectory } from "./durable-file.mjs";
 import { fixedRun } from "./exec.mjs";
@@ -270,6 +271,8 @@ export function createMachineSnapshotHelper({
   // Free space a restore must leave on the filesystem it unpacks into (the live database's).
   restoreReserveBytes = 1024 ** 3,
   freeBytesOf = freeBytesOnDisk,
+  // Restored settings applied and not yet kept (tasks/restore-config.mjs), for the Restore tab.
+  pendingChange = () => readPending(),
 } = {}) {
   const resolvedSnapshotRoot = path.resolve(snapshotRoot);
   const resolvedMountRoot = path.resolve(mountRoot);
@@ -1231,7 +1234,8 @@ export function createMachineSnapshotHelper({
       }
       restores.push({ name, stagedAt: base, files });
     }
-    return { restores };
+    // Settings applied from one of them and not yet kept (M64): the tab offers Keep until they are.
+    return { restores, pending: await pendingChange() };
   }
 
   /**

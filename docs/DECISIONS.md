@@ -1362,7 +1362,7 @@ sign-in with a captured device cookie.
 
 ## ADR-018: an app's backups deduplicate against each other instead of a full archive a night
 
-**Date:** 2026-10-24 · **Status:** Proposed (needs the owner's decision)
+**Date:** 2026-10-24 · **Status:** Accepted 2026-12-04, for large apps only (see Decision)
 
 ### Context
 
@@ -1432,6 +1432,27 @@ taken, and the catalog says so in Backrest's own description.
 Accept 1–5, or accept it only for apps whose data passes a size threshold (the eighteen small apps
 gain nothing and would carry the key risk for no reason), or keep tarballs and answer only the
 off-box growth with a lifecycle rule at the destination.
+
+### Decision (2026-12-04)
+
+The owner accepted the threshold variant, as recommended in M64:
+
+- **Only an app whose last archive was over 256 MB** moves to a restic repository. On the server
+  measured above that is five apps and 99% of the bytes; the eighteen small apps keep tarballs and
+  carry no key risk. The test is made at each backup, so an app that grows past it moves then, and
+  one that shrinks stays where it is (moving back gains nothing).
+- **The newest backup of every app stays a plain tarball** beside the repository, so one copy of
+  each app always needs only `tar`. A repository app's older backups are its snapshots.
+- **The key** is generated once into `/etc/boxpilot/secrets` (root, 0600), is one more line in the
+  printable recovery kit (M61), and is never in BoxPilot's database or a machine snapshot. A server
+  restored without the kit restores every app from its newest tarball and says the older snapshots
+  need the kit.
+- **`restic check` runs weekly** under the restore rehearsal's schedule (M20.3), and a failed check
+  is a health alert, as a failed rehearsal is.
+- Points 3 to 5 of the proposal stand as written. Existing archives are not migrated.
+
+The work is its own milestone (listed under "Later" in ROADMAP-V2.md), since it changes the backup,
+restore, verify, single-path restore and retention paths together and each needs its own tests.
 
 ## ADR-019: private apps come from a catalog on the server, and pull with a root-only registry sign-in
 

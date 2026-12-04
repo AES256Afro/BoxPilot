@@ -22,6 +22,7 @@ import { mayStillBeRunning } from "./timeouts.mjs";
 import { restartsBoxPilot } from "./ops/services.mjs";
 import { logged } from "./logged-loop.mjs";
 import { approvalModeOf } from "./ops/risk.mjs";
+import { alertTriggers } from "./alert-triggers.mjs";
 
 const nameLimit = 80;
 const stepLimit = 10;
@@ -64,6 +65,9 @@ export function validateFlow({ name, steps } = {}, registry = defaultRegistry) {
     const operation = registry.get?.(step.operationId);
     if (!operation) return `${label}: ${step.operationId} is not a registered operation`;
     if (operation.internal) return `${label}: ${internalRefusal(operation)}`;
+    // A read is never staged as a job (jobs.createOperationJob), so such a step saved and then
+    // failed at its first run; the palette already left reads out.
+    if (operation.readOnly) return `${label}: ${operation.title} only reads, and a flow's steps are changes`;
     if (operation.risk === "high") return `${label}: ${operation.title} is high risk and cannot be part of a flow (ADR-002)`;
     // A typed confirmation is a person promising they meant it, at approval; a flow approves its
     // steps itself, so such a step would be refused there on every run.
@@ -89,25 +93,28 @@ export function validateFlow({ name, steps } = {}, registry = defaultRegistry) {
       if (!namesSoFar.has(reference.step)) return `${label} reads steps.${reference.step}, which is not the name of an earlier step`;
     }
     if (typeof step.name === "string") namesSoFar.add(step.name);
-    // A value read from an earlier step does not exist yet, so its field sits out save-time
-    // validation: the field is treated as optional and its value withheld, everything else checked
-    // as usual. The resolved parameters go through the registry again when the job is staged.
-    const placeholderFields = Object.keys(parameters).filter((key) => holdsPlaceholder(parameters[key]));
-    if (placeholderFields.length === 0) {
-      const problem = registry.validate?.(step.operationId, parameters);
-      if (problem) return `${label}: ${problem}`;
-    } else {
-      const spec = operation.parameters ?? { fields: {} };
-      for (const key of placeholderFields) {
-        if (spec.exact !== false && !Object.hasOwn(spec.fields ?? {}, key)) return `${label}: ${operation.title} does not accept parameter "${key}"`;
-      }
-      const relaxed = { ...spec, fields: Object.fromEntries(Object.entries(spec.fields ?? {}).map(([key, field]) => [key, placeholderFields.includes(key) ? { ...field, optional: true } : field])) };
-      const checkable = Object.fromEntries(Object.entries(parameters).filter(([key]) => !placeholderFields.includes(key)));
-      const problem = validateParameters(relaxed, checkable, operation.title);
-      if (problem) return `${label}: ${problem}`;
-    }
+    const problem = stepParameterProblem(operation, step.operationId, parameters, registry);
+    if (problem) return `${label}: ${problem}`;
   }
   return null;
+}
+
+/**
+ * What a step's parameters get wrong, or null. A value read from an earlier step does not exist yet,
+ * so its field sits out save-time validation: the field is treated as optional and its value
+ * withheld, everything else checked as usual. The resolved parameters go through the registry again
+ * when the job is staged.
+ */
+function stepParameterProblem(operation, operationId, parameters, registry) {
+  const placeholderFields = Object.keys(parameters).filter((key) => holdsPlaceholder(parameters[key]));
+  if (placeholderFields.length === 0) return registry.validate?.(operationId, parameters) ?? null;
+  const spec = operation.parameters ?? { fields: {} };
+  for (const key of placeholderFields) {
+    if (spec.exact !== false && !Object.hasOwn(spec.fields ?? {}, key)) return `${operation.title} does not accept parameter "${key}"`;
+  }
+  const relaxed = { ...spec, fields: Object.fromEntries(Object.entries(spec.fields ?? {}).map(([key, field]) => [key, placeholderFields.includes(key) ? { ...field, optional: true } : field])) };
+  const checkable = Object.fromEntries(Object.entries(parameters).filter(([key]) => !placeholderFields.includes(key)));
+  return validateParameters(relaxed, checkable, operation.title);
 }
 
 /**
@@ -324,6 +331,13 @@ export function createFlowService({ store, jobs, secretEnvNamesFor = async () =>
    * one the job layer raises to high for its subject (installing an app whose manifest says so)
    * needs the job layer's answer, and would otherwise stop the flow at that step on every run.
    */
+  /** A health condition a flow may be armed for (M64), or why not. Null clears it. */
+  function checkAlertTrigger(triggerAlert) {
+    if (triggerAlert === null || triggerAlert === undefined) return null;
+    if (typeof triggerAlert !== "string" || !Object.hasOwn(alertTriggers, triggerAlert)) return "choose a condition from the list of ones an automation can react to";
+    return null;
+  }
+
   async function refuseStoredSteps(steps, prefix = "") {
     const problem = await flowSecretProblem(steps, { registry, secretEnvNamesFor });
     if (problem) throw new Error(`${prefix}${problem}`);
@@ -334,14 +348,15 @@ export function createFlowService({ store, jobs, secretEnvNamesFor = async () =>
     }
   }
 
-  async function create({ name, steps, createdBy, role = "owner", cadence = null, triggerFlowId = null, triggerDrive = null }) {
+  async function create({ name, steps, createdBy, role = "owner", cadence = null, triggerFlowId = null, triggerDrive = null, triggerAlert = null }) {
     const problem = validateFlow({ name, steps }, registry);
     if (problem) throw new Error(problem);
     const authored = authorSteps(steps, role);
     await refuseStoredSteps(steps);
-    const triggerProblem = checkTrigger(triggerFlowId) ?? checkDriveTrigger(triggerDrive);
+    const triggerProblem = checkTrigger(triggerFlowId) ?? checkDriveTrigger(triggerDrive) ?? checkAlertTrigger(triggerAlert);
     if (triggerProblem) throw new Error(triggerProblem);
-    return withoutHash(store.createFlow({ name: name.trim(), steps: authored, createdBy, triggerFlowId, ...(triggerDrive ? { triggerDrive } : {}), ...cadenceFields(cadence) }));
+    if (triggerDrive && triggerAlert) throw new Error("a flow that reconnects a drive runs only when that drive drops");
+    return withoutHash(store.createFlow({ name: name.trim(), steps: authored, createdBy, triggerFlowId, ...(triggerDrive ? { triggerDrive } : {}), ...(triggerAlert ? { triggerAlert } : {}), ...cadenceFields(cadence) }));
   }
 
   /**
@@ -358,16 +373,16 @@ export function createFlowService({ store, jobs, secretEnvNamesFor = async () =>
     return Promise.all(store.listFlows().map(async (flow) => ({ ...withoutHash(flow), steps: await Promise.all((flow.steps ?? []).map(masked)), risk: flowRisk(flow.steps, registry), running: running.has(flow.id), ownerToKeep: stepsToKeep(flow) })));
   }
 
-  async function update(id, { name, steps, cadence, enabled, triggerFlowId, keepStep }, actorId, { role = "owner" } = {}) {
+  async function update(id, { name, steps, cadence, enabled, triggerFlowId, triggerAlert, keepStep }, actorId, { role = "owner" } = {}) {
     const flow = store.getFlow(id);
     assertMayManage(flow, actorId, role);
-    if (keepStep !== undefined) return keepOwnersStep(flow, keepStep, { actorId, role, alone: [name, steps, cadence, enabled, triggerFlowId].every((value) => value === undefined) });
+    if (keepStep !== undefined) return keepOwnersStep(flow, keepStep, { actorId, role, alone: [name, steps, cadence, enabled, triggerFlowId, triggerAlert].every((value) => value === undefined) });
     // A drive-armed flow runs unattended the moment its drive drops, so what it runs was fixed when the
     // drive was armed (M26.5): it can be renamed, paused or resumed, and anything else means disarming
     // and arming again. The same steps sent back by an edit form are not a change.
     if (flow.triggerDrive) {
       const stepsChanged = steps !== undefined && JSON.stringify(normalizeSteps(steps)) !== JSON.stringify(normalizeSteps(flow.steps));
-      if (stepsChanged || cadence !== undefined || triggerFlowId !== undefined) throw new Error(`${flow.name} reconnects ${mountpointFor(flow.triggerDrive)} when it drops; to change what it does, stop reconnecting automatically and arm the drive again`);
+      if (stepsChanged || cadence !== undefined || triggerFlowId !== undefined || triggerAlert !== undefined) throw new Error(`${flow.name} reconnects ${mountpointFor(flow.triggerDrive)} when it drops; to change what it does, stop reconnecting automatically and arm the drive again`);
     }
     const problem = validateFlow({ name: name ?? flow.name, steps: steps ?? flow.steps }, registry);
     if (problem) throw new Error(problem);
@@ -379,7 +394,9 @@ export function createFlowService({ store, jobs, secretEnvNamesFor = async () =>
       const triggerProblem = checkTrigger(triggerFlowId, id);
       if (triggerProblem) throw new Error(triggerProblem);
     }
-    const changes = { name: name?.trim(), steps: authored, enabled, triggerFlowId };
+    const alertProblem = checkAlertTrigger(triggerAlert);
+    if (alertProblem) throw new Error(alertProblem);
+    const changes = { name: name?.trim(), steps: authored, enabled, triggerFlowId, triggerAlert };
     if (cadence !== undefined) Object.assign(changes, cadenceFields(cadence));
     // Re-enabling a scheduled flow computes the next due time afresh, so a flow paused for a
     // month does not fire the moment it is switched back on to make up for missed Sundays.
@@ -721,6 +738,98 @@ export function createFlowService({ store, jobs, secretEnvNamesFor = async () =>
   }
 
   /**
+   * Run a flow because the health condition it is armed for turned bad (M64; alert-triggers.mjs
+   * decides when). The same door as a scheduled run: its creator's stored authority and refusals,
+   * a refusal recorded on the flow and told to the owner. "started" or "busy" (it was running).
+   * @param {string} id
+   * @param {string} words what turned bad, as the flow's record says it
+   */
+  function fireForAlert(id, words) {
+    const flow = store.getFlow(id);
+    if (!flow || flow.enabled === false || !flow.triggerAlert) return "not-found";
+    if (running.has(id)) return "busy";
+    store.recordAudit("flow.alert-fired", { actorId: flow.createdBy, subjectId: id, details: { condition: flow.triggerAlert } });
+    void runUnderCreator(flow, `was due to run because ${words} but did not run`).catch(() => {});
+    return "started";
+  }
+
+  /**
+   * A trigger fired and the flow did not run, for a reason that is not a refusal of the run itself
+   * (a cooldown, a day's cap). Recorded once per reason; told to the owner once when it waits for
+   * them or for tomorrow.
+   * @param {string} id
+   * @param {string} reason
+   * @param {{ tell?: boolean }} [options]
+   */
+  function noteSkip(id, reason, { tell = false } = {}) {
+    const recorded = recordSkip(id, reason);
+    const flow = store.getFlow(id);
+    if (recorded && tell && flow) announce(flow, "Automation held", `${flow.name} did not run: ${reason}.`, flow.createdBy);
+    return recorded;
+  }
+
+  /**
+   * What a run would do, without doing any of it (M64): each step's operation, the tier it would be
+   * staged at, whether the person asking may stage it, what it reads from earlier steps and when it
+   * is skipped, and everything that would refuse the run before it starts. Nothing is staged, no job
+   * is created and the helper is not asked. A value read from an earlier step is not known until
+   * that step has run, so its field is named as filled in then. A step only the owner may run says
+   * only that to anyone else: its own problem could quote its settings, which they are not shown.
+   * @param {{ id?: string, name?: unknown, steps?: unknown }} subject a saved flow's id, or unsaved steps
+   * @param {{ role?: string }} [options]
+   */
+  async function dryRun(subject, { role = "owner" } = {}) {
+    const saved = typeof subject?.id === "string" ? store.getFlow(subject.id) : null;
+    if (typeof subject?.id === "string" && !saved) throw new Error("Flow not found");
+    const name = saved?.name ?? (typeof subject?.name === "string" && subject.name.trim() ? subject.name.trim().slice(0, nameLimit) : "This automation");
+    const steps = saved ? saved.steps : subject?.steps;
+    if (!Array.isArray(steps) || steps.length < 1 || steps.length > stepLimit) return { name, wouldRun: false, refusals: [`steps must list 1 to ${stepLimit} operations`], steps: [] };
+    const refusals = [];
+    if (["viewer", "disabled"].includes(role)) refusals.push("Viewers cannot run flows");
+    if (saved && running.has(saved.id)) refusals.push(`${saved.name} is already running`);
+    const unkept = saved ? unvouchedStep(saved) : null;
+    if (unkept) refusals.push(unkept);
+    if (approvalModeOf(store) === "always-password") refusals.push("Approval mode is set to always ask, so flows cannot run: each step would need its own password");
+    const secret = await flowSecretProblem(steps, { registry, secretEnvNamesFor });
+    if (secret) refusals.push(secret);
+    const named = new Set();
+    const report = [];
+    for (const [index, step] of steps.entries()) {
+      const operation = typeof step?.operationId === "string" ? registry.get?.(step.operationId) ?? null : null;
+      const parameters = step?.parameters && typeof step.parameters === "object" && !Array.isArray(step.parameters) ? step.parameters : {};
+      const entry = {
+        step: index + 1,
+        operationId: operation ? step.operationId : null,
+        title: operation?.title ?? "An operation this server does not have",
+        risk: null,
+        fillsIn: Object.keys(parameters).filter((key) => holdsPlaceholder(parameters[key])),
+        reads: [...new Set(namesRead(step))],
+        condition: step?.when && typeof step.when.value === "string" ? { value: step.when.value, ...(step.when.equals !== undefined ? { equals: step.when.equals } : {}) } : null,
+        onFailure: step?.onFailure === "continue" ? "continue" : "stop",
+        retry: Number.isInteger(step?.retry) ? step.retry : 0,
+        problem: null,
+      };
+      const hidden = operation?.minimumRole === "owner" && role !== "owner";
+      const problem = !operation ? "it is not a registered operation"
+        : operation.internal ? internalRefusal(operation)
+          : operation.risk === "high" ? "it is high risk, and a flow cannot hold a high-risk step"
+            : typeof operation.confirm === "function" ? "it asks for a typed confirmation each time"
+              : operation.readOnly ? "it only reads, and a flow's steps are changes"
+                : hidden ? "only the owner may run it"
+                  : entry.reads.find((read) => !named.has(read)) ? `it reads steps.${entry.reads.find((read) => !named.has(read))}, which is not an earlier step's name`
+                    : stepParameterProblem(operation, step.operationId, parameters, registry);
+      entry.problem = problem;
+      if (!problem && entry.fillsIn.length === 0 && typeof jobs?.effectiveRisk === "function") {
+        try { entry.risk = await jobs.effectiveRisk(step.operationId, parameters); } catch { entry.risk = null; }
+        if (entry.risk === "high") entry.problem = "it is high risk with these settings, and a flow cannot hold a high-risk step";
+      } else if (operation && !hidden) entry.risk = operation.risk;
+      if (typeof step?.name === "string") named.add(step.name);
+      report.push(entry);
+    }
+    return { name, wouldRun: refusals.length === 0 && report.every((entry) => !entry.problem), refusals, steps: report };
+  }
+
+  /**
    * Run a flow because the drive it is armed for went dead or read-only (M26.5). The same door as
    * every other trigger - its creator's stored authority, a scheduled run's refusals - and, like the
    * webhook, the trigger chooses only when: nothing about the drive reaches a step that the creator
@@ -946,7 +1055,7 @@ export function createFlowService({ store, jobs, secretEnvNamesFor = async () =>
    */
   /** Ready-made automations shipped as files; the shelf reads these rather than a hardcoded list. */
   function shelf() {
-    return library.map((entry) => ({ slug: entry.slug, name: entry.name, description: entry.description, steps: entry.steps }));
+    return library.map((entry) => ({ slug: entry.slug, name: entry.name, description: entry.description, steps: entry.steps, ...(entry.reactsTo ? { reactsTo: entry.reactsTo } : {}) }));
   }
 
   function stepPalette() {
@@ -969,5 +1078,5 @@ export function createFlowService({ store, jobs, secretEnvNamesFor = async () =>
       }));
   }
 
-  return { create, list, update, remove, run, launch, tick, start, recover, resumed: () => Promise.all(resumed), stepPalette, shelf, mintWebhook, clearWebhook, fireWebhook, owns, runForDrive, recordSkip };
+  return { create, list, update, remove, run, launch, tick, start, recover, resumed: () => Promise.all(resumed), stepPalette, shelf, mintWebhook, clearWebhook, fireWebhook, owns, runForDrive, recordSkip, fireForAlert, noteSkip, dryRun };
 }

@@ -208,6 +208,34 @@ function unreadableBefore(before, device) {
  * @param {string} output smartctl's JSON
  * @param {{ before?: any }} [options] this disk's entry in the evidence the scan replaces
  */
+/**
+ * The disk's latest self-test (M64), from the log smartctl --all reads: SATA's standard log or
+ * NVMe's, whichever the drive keeps, and whether one is running now. `result` is passed, failed or
+ * interrupted (aborted, or cut short by a reset or the drive's power going). `hours` is the
+ * drive's power-on hours when it ran, all either log records of when.
+ */
+function parseSelfTest(parsed) {
+  const kindOf = (text) => (/short/i.test(text) ? "short" : /extended|long/i.test(text) ? "long" : "other");
+  const ata = parsed?.ata_smart_self_test_log?.standard?.table?.[0];
+  const nvme = parsed?.nvme_self_test_log?.table?.[0];
+  let latest = null;
+  if (ata && typeof ata === "object") {
+    const passed = ata.status?.passed;
+    latest = { kind: kindOf(String(ata.type?.string ?? "")), result: passed === true ? "passed" : passed === false ? "failed" : "interrupted", hours: safeNumber(ata.lifetime_hours) };
+  } else if (nvme && typeof nvme === "object") {
+    // NVMe result codes: 0 completed without error; 1 to 4 and 8 aborted; 5 to 7 failed; 15 unused.
+    const code = safeNumber(nvme.self_test_result?.value);
+    if (code !== null && code !== 15) latest = { kind: kindOf(String(nvme.self_test_code?.string ?? "")), result: code === 0 ? "passed" : [5, 6, 7].includes(code) ? "failed" : "interrupted", hours: safeNumber(nvme.power_on_hours) };
+  }
+  // SATA says a test in progress as status 241 to 249 with the share still to read; NVMe as a
+  // current operation other than 0, with a completion percentage.
+  const ataNow = parsed?.ata_smart_data?.self_test?.status;
+  const ataRunning = safeNumber(ataNow?.value) !== null && ataNow.value >= 241 && ataNow.value <= 249;
+  const nvmeRunning = (safeNumber(parsed?.nvme_self_test_log?.current_self_test_operation?.value) ?? 0) > 0;
+  const remaining = ataRunning ? safeNumber(ataNow.remaining_percent) : nvmeRunning ? (() => { const done = safeNumber(parsed.nvme_self_test_log.current_self_test_completion_percent); return done === null ? null : 100 - done; })() : null;
+  return { latest, running: ataRunning || nvmeRunning ? { remainingPercent: remaining } : null };
+}
+
 export function parseSmartctlEvidence(device, output, { before = null } = {}) {
   let parsed;
   try { parsed = JSON.parse(output); } catch {
@@ -235,7 +263,10 @@ export function parseSmartctlEvidence(device, output, { before = null } = {}) {
   // on their own a failure, since plenty of old disks carry a few for years: those count when they
   // climb, through the trend (server/smart-trends.mjs).
   const unreadable = unreadableSectors(ataErrors) > 0 && unreadableBefore(before, device);
-  const critical = passed === false || (criticalWarning !== null && criticalWarning > 0) || (nvmeMediaErrors !== null && nvmeMediaErrors > 0) || unreadable;
+  // A drive whose own latest self-test failed has found a place it cannot read: that is the drive
+  // saying it is failing, earlier than the overall pass/fail does.
+  const selfTest = parseSelfTest(parsed);
+  const critical = passed === false || (criticalWarning !== null && criticalWarning > 0) || (nvmeMediaErrors !== null && nvmeMediaErrors > 0) || unreadable || selfTest.latest?.result === "failed";
   const warning = (temperatureCelsius !== null && temperatureCelsius >= 70) || (percentageUsed !== null && percentageUsed >= 90);
   const readable = passed !== null || [temperatureCelsius, powerOnHours, percentageUsed, criticalWarning, mediaErrors, unsafeShutdowns].some((item) => item !== null);
   return {
@@ -249,6 +280,7 @@ export function parseSmartctlEvidence(device, output, { before = null } = {}) {
     mediaErrors,
     ataErrors,
     unsafeShutdowns,
+    selfTest,
     reason: readable ? "ok" : "unsupported-device",
   };
 }

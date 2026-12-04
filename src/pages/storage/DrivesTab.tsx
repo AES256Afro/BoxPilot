@@ -10,6 +10,7 @@ import { DriveHealthPanel } from "./DriveHealthPanel";
 import { DriveLossPanel } from "./DriveLossPanel";
 import { ReconnectSwitch, UsageMeter } from "./parts";
 import { checkableFs, diskOfMount, gib, healthChip, managedMounts, nameValid, percentUsed, permissionlessFs, slug, type DeviceRow, type DriveHealth, type MountRow, type StorageReport } from "./types";
+import { SelfTestPanel } from "./SelfTestPanel";
 import { WeeklyWakePanel } from "./WeeklyWakePanel";
 
 /*
@@ -295,6 +296,13 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
       </Panel>
 
       <WeeklyWakePanel csrfToken={csrfToken} role={role} />
+
+      <SelfTestPanel csrfToken={csrfToken} role={role} disks={driveHealth} onRun={(kind) => start({
+        operationId: "storage.smart.selftest",
+        title: `Run a ${kind} self-test on every disk`,
+        parameters: { device: "all", kind },
+        preview: <span>{kind === "short" ? "Each disk reads a sample of itself in its own firmware, for about two minutes." : "Each disk reads the whole of itself in its own firmware, which can take hours on a large disk."} The disks keep working meanwhile, a little slower, and nothing on them is changed. The result shows here after the next health check.</span>,
+      })} />
 
       <Panel
         title="Disks and partitions"

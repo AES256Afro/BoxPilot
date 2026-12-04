@@ -176,7 +176,7 @@ Grouped by phase; each has a "done when". Phases 0–3 are the pivot; 4+ are gro
 - ◐ **M6.1** Catalog apps back up generically: `app.backup` archives the compose project + backup-flagged volumes (stop → tar → restart, sha256 meta, keep-N pruning), with list/restore/delete ops and UI on each card; restore checksums the archive and saves a safety copy first. **Schedules** exist: a `schedules` table + `server/scheduler.mjs` runs any low/medium registered op hourly/daily/weekly, approved as the schedule's creator (skipped and recorded under Always-ask mode); System-page panel offers app backups, apt refresh/upgrade, and Docker cleanup. Remaining: restic destinations for catalog-app backups, DB-dump hooks, prune policy for restic repos.
 - ✅ (v1) **M6.2** Destinations. Two today: (a) **off-box mirror to a backup drive**. `backup.sync` copies the local backup roots onto the independent backup mount with per-file hash verification and no deletes (USB/NFS/SMB arrive by mounting them there); (b) **off-box mirror over SSH**. `backup.remote.setup` generates an ed25519 key under `/etc/boxpilot/secrets` (the owner authorizes its public half on the destination; no password stored), `backup.remote.test` connects, creates the path, and pins the host key, and `backup.remote.sync` rsyncs the controller backups, application backups, and machine snapshots there with checksums and never deletes. All through the `boxpilot-run@` task runner since the helper has no network. Both are schedulable. ✅ (v2) (c) **cloud destination through rclone** (`server/backup-cloud.mjs`, `server/tasks/backup-cloud.mjs`, ops `backup.cloud.inspect/setup/test/sync`, `src/CloudBackupPanel.tsx`): Backblaze B2, S3-compatible, WebDAV, and Google Drive/OneDrive/Dropbox (token pasted from `rclone authorize`); keys and tokens are secret job parameters written only into root-only `/etc/boxpilot/secrets/rclone.conf`, the non-secret description is a setting that prepare hooks pin into test/sync jobs, `rclone copy --checksum` never deletes, and the sync is schedulable. Remaining: restic remote repositories.
 - ◐ **M6.3** **Machine snapshot** v1: `host.snapshot.create` builds one root-only `machine-snapshot-*.tar.gz`. A fresh verified controller DB backup (also recorded as a normal backup row), every installed app's compose project (settings + secrets; data volumes stay in app backups), app-backup references, netplan/ufw/fstab, and each VM's domain XML, with a per-file sha256 manifest, keep-3 retention, and a Backups-page panel. The Backups table says how many of a snapshot's apps would come back **with their data**, because the archive holds settings and secrets and not the data itself, so "12 apps" otherwise reads as twelve apps protected when it can mean twelve that come back installed and empty. Remaining: optional age encryption; users/cron capture.
-- ◐ **M6.4** **Redeploy wizard**: ✅ **finding the snapshot**. `host.snapshot.discover` scans every mounted filesystem for machine snapshots, including ones BoxPilot never wrote, and `describe`/`restore` accept a discovered location. This is the step that made a rebuild possible at all: a reinstalled server has no snapshots of its own and no off-box destination configured, because what described the destination was on the disk that died, so mount the drive or share from the Storage page and the snapshot on it is offered. A path from the browser is never trusted: `resolveDiscovered` re-runs discovery and accepts only a location and artifact this process can find again itself. Verified against the real host: `findmnt --real` lists the CIFS shares and discovery finds exactly the snapshots on the backup drive and nothing else. ⬜ **the rest**. New Ubuntu + BoxPilot → restore → progress view. ◐ as of v1.31.0: the rebuild is discoverable and its review is real. A fresh box with a snapshot-bearing drive mounted opens with "Rebuilding this server?" and the snapshots it found; `host.snapshot.restores` lists what a restore staged (netplan, ufw, fstab, VM definitions, the database copy) with contents inline, guidance per area, and a discard, which replaces the root-only directory nothing displayed. Discovery reads the full mount table rather than `findmnt --real`: BoxPilot's own shares use `x-systemd.automount`, an idle share is only an autofs door, and `--real` hides those, so discovery could not see the drives the product itself mounts. A mounted drive that fails to answer is reported apart from a drive with nothing on it. Proven on a live idle CIFS share end to end in 1.2 s. Still open: applying staged network/firewall config with rollback rather than reviewing it, and the timed sub-30-minute full rebuild, which cannot be rehearsed on a machine whose twelve live apps share the container namespace a rehearsal would trample.
+- ◐ **M6.4** **Redeploy wizard**: ✅ **finding the snapshot**. `host.snapshot.discover` scans every mounted filesystem for machine snapshots, including ones BoxPilot never wrote, and `describe`/`restore` accept a discovered location. This is the step that made a rebuild possible at all: a reinstalled server has no snapshots of its own and no off-box destination configured, because what described the destination was on the disk that died, so mount the drive or share from the Storage page and the snapshot on it is offered. A path from the browser is never trusted: `resolveDiscovered` re-runs discovery and accepts only a location and artifact this process can find again itself. Verified against the real host: `findmnt --real` lists the CIFS shares and discovery finds exactly the snapshots on the backup drive and nothing else. ⬜ **the rest**. New Ubuntu + BoxPilot → restore → progress view. ◐ as of v1.31.0: the rebuild is discoverable and its review is real. A fresh box with a snapshot-bearing drive mounted opens with "Rebuilding this server?" and the snapshots it found; `host.snapshot.restores` lists what a restore staged (netplan, ufw, fstab, VM definitions, the database copy) with contents inline, guidance per area, and a discard, which replaces the root-only directory nothing displayed. Discovery reads the full mount table rather than `findmnt --real`: BoxPilot's own shares use `x-systemd.automount`, an idle share is only an autofs door, and `--real` hides those, so discovery could not see the drives the product itself mounts. A mounted drive that fails to answer is reported apart from a drive with nothing on it. Proven on a live idle CIFS share end to end in 1.2 s. ✅ Applying staged network/firewall config with a timed rollback (M64, `host.snapshot.restores.apply`). Still open: the timed sub-30-minute full rebuild, which cannot be rehearsed on a machine whose twelve live apps share the container namespace a rehearsal would trample.
 - ✅ (v1) **M6.5** Restore UX: machine-snapshot restore (apps with settings, secrets, and newest data), whole-app restore from any backup with a safety copy, VM recovery as a stopped clone, and now **single-file restore**. *Browse* any app backup (`app.backup.files`), filter, and *Restore this file* (`app.backup.restore-path`: checksum, checkpoint, brief stop, restore only that path). Remaining: in-place VM restore; restoring a single file from a machine snapshot.
 - ✅ **M6.6** Backup health on dashboard: a Backups tile (last DB backup, last off-box mirror) and needs-attention entries when either is missing or older than a week.
 - ✅ **M6.7** Pre-change checkpoints: `app.update`, `app.reconfigure`, and `app.compose.edit` take an ordinary app backup first (managed backup-flagged volumes only, keep-5), report it as `checkpoint` in the job result, and the card's Restore undoes the change. `checkpoint: false` opts out per job.
@@ -763,16 +763,15 @@ front door as strong as the rest of the product, and does it in a way that works
 M6 shipped the mechanics: off-box mirror, machine snapshots, restore drills, pre-change checkpoints.
 This arc turns them into a policy the owner sets once and a disaster they have already rehearsed.
 
-- ◐ **M20.1** (v1.68.0) **A backup that quietly stopped is loud.** ✅ **The behind detector.** The
+- ✅ **M20.1** (v1.68.0) **A backup that quietly stopped is loud.** ✅ **The behind detector.** The
   scheduler advances a schedule's next-due time every time it runs it, so a healthy schedule's next
   run is always in the future; if it slips more than a whole cycle into the past, the scheduler skipped
   an entire interval — the box was off for a long time, or the task stopped — and that is now a health
   alert through the same notification target as everything else (`server/schedule-freshness.mjs`, wired
   into `server/health-alerts.mjs`), covering both operation schedules (how BoxPilot's nightly backups
   run) and scheduled flows. The Backups page shows a banner naming any overdue backup schedule, and the
-  schedules API carries an `overdue` flag. **Remaining:** the full one-page policy view (what/how
-  often/how many/where/last-ran in one place); this slice makes the failure loud, not the policy
-  visible.
+  schedules API carries an `overdue` flag. ✅ **The policy view** (M64): Backups → Policy lists
+  what is backed up, how often, how many are kept, where and when it last ran, in one table.
 - **M20.2** **Encrypted cloud destinations, first-class.** B2, S3, and any rclone remote as a
   managed target with its own key, not a hand-edited rclone.conf.
 - ◐ **M20.3** (v1.90.0) **Restore rehearsals with a verdict.** ✅ **The rehearsal.** Per app,
@@ -4152,12 +4151,30 @@ feature sweeps, in the order they earn their place. Sizes are a person-week unle
   dock and top bar until their row fits, since media queries do not see zoom. Stronger contrast and
   the colour-blind palette (good in blue through `light-dark()`, E-Ink left alone) are `!important`
   token overrides in `src/looks/access.css`, checked over every look for cycles and coverage.
-- **M64: Data moves, and automations that react** (3 weeks). Health alerts as a flow trigger and a
-  dry run of a flow; six library flows from existing operations; move an app's data to another
-  drive; SMART self-tests on a schedule; the backup policy page (M20.1); finish the rebuild (M6.4,
-  M20.4); read-only API tokens, a documented read API and `/metrics`; the decision ADR-018 waits on.
+- ✅ **M64: Data moves, and automations that react** (done 2026-12-04). Flows gain
+  `trigger_alert`: `server/alert-triggers.mjs` names 13 health families a flow may react to and runs
+  an armed flow when a round finds its family newly active, within a 60-minute cooldown and six runs
+  a day per flow; library flows may say `reactsTo`, and six new ones do. `flows.dryRun` checks a
+  saved flow or a draft step by step (what each fills in, reads, when it is skipped, what it does on
+  failure, and the refusal that would stop it) and stages nothing. `app.data.move` (medium, 3 h with
+  up to 12 h): the helper stops the app, a root task (`server/tasks/app-data-move.mjs`) copies with
+  `cp -a` onto a mounted managed drive that is not the backup drive or a share, counts files and
+  bytes on both sides, and stops itself inside its budget so a timed-out copy is removed; the app is
+  reconfigured onto the copy, or restarted where it was. `storage.smart.selftest` (low) starts a
+  short or long test on one disk or all; the scan reads the self-test log and a failed latest test
+  makes the disk critical; the weekly run is an ordinary schedule. Backups → Policy (M20.1, below)
+  is a pure `backupPolicy()` over what the page already reads, saying "not read" for what it could
+  not. `host.snapshot.restores.apply` (high, owner) puts a restore's netplan and ufw files in place
+  the way `netplan try` does: validated in scratch first, the current files saved, a
+  `systemd-run --on-active 180` revert armed before the change, and an immediate revert when there is
+  no default route afterwards; `host.snapshot.restores.keep` stops the timer (M6.4). Read API
+  (`docs/READ-API.md`): owner-made tokens, only the SHA-256 kept, `/api/v1/read/{status,apps,storage}`
+  and Prometheus `/metrics` before the session wall, a token opening nothing else. ADR-018 accepted
+  for apps over 256 MB. Left: the timed sub-30-minute rebuild (M20.4) still cannot be rehearsed on the
+  owner's live server; restic for large apps is under Later.
 - **Later, each a month:** names without ports (M3.8); adopt a compose file (M22.1); prepare a
-  replacement server.
+  replacement server; large apps' backups into a restic repository (ADR-018, accepted 2026-12-04:
+  over 256 MB, newest kept as a tarball, key in the recovery kit).
 
 ## M65: Agents with room
 

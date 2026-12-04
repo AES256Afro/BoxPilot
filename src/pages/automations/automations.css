@@ -66,3 +66,13 @@
   .automations-actions-cell { width: auto; }
   .automations-flow__facts.ui-kv--columns { gap: 4px 12px; }
 }
+
+/* A dry run (M64): what a run would do, with nothing staged. */
+.automations-dry { display: grid; gap: 10px; min-width: 0; }
+.automations-dry__verdict { margin: 0; color: var(--text-strong); font-size: 15px; font-weight: 600; }
+.automations-dry__refusals { margin: 0; padding-left: 18px; }
+.automations-dry__steps { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.automations-dry__step { display: grid; gap: 4px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); }
+.automations-dry__head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; color: var(--text-strong); }
+.automations-dry__problem { margin: 0; color: var(--status-danger-text); font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.automations-dry__line { margin: 0; color: var(--text-muted); font-size: 13.5px; overflow-wrap: anywhere; }

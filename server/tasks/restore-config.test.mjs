@@ -1,0 +1,160 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { onWindows } from "../../test/platform.mjs";
+import { readPending, restoreConfigApply, restoreConfigKeep } from "./restore-config.mjs";
+import { registry } from "../ops/index.mjs";
+
+/*
+ * Applying a restore's network and firewall settings with a way back (M64). The review name comes
+ * from the browser and the staged files from an old machine's snapshot: both are hostile here.
+ * Everything runs against a temporary tree standing in for /etc and the snapshot root; the commands
+ * are injected, so each case shows what root would have run and in what order.
+ */
+
+const directories = [];
+afterEach(async () => { await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))); });
+const name = "20261204T020000Z";
+const rules = "*filter\n:ufw-user-input - [0:0]\n-A ufw-user-input -p tcp --dport 22 -j ACCEPT\nCOMMIT\n";
+
+async function tree({ staged = { netplan: { "50-cloud-init.yaml": "network:\n  version: 2\n" }, ufw: { "user.rules": rules, "user6.rules": rules, "ufw.conf": "ENABLED=yes\n" } } } = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "boxpilot-restore-config-")); directories.push(root);
+  const paths = { snapshotRoot: path.join(root, "snapshots"), rollbackRoot: path.join(root, "rollback"), netplan: path.join(root, "etc", "netplan"), ufw: path.join(root, "etc", "ufw") };
+  await mkdir(paths.netplan, { recursive: true }); await mkdir(paths.ufw, { recursive: true });
+  await writeFile(path.join(paths.netplan, "00-installer-config.yaml"), "network: {version: 2, ethernets: {eth0: {dhcp4: true}}}\n");
+  await writeFile(path.join(paths.ufw, "user.rules"), "*filter\nCOMMIT\n");
+  await writeFile(path.join(paths.ufw, "ufw.conf"), "ENABLED=no\n");
+  for (const [area, files] of Object.entries(staged)) {
+    const folder = path.join(paths.snapshotRoot, "restored", name, "system", area);
+    await mkdir(folder, { recursive: true });
+    for (const [file, text] of Object.entries(files)) await writeFile(path.join(folder, file), text);
+  }
+  return { root, paths };
+}
+
+function commands({ timerActive = false, generate = { ok: true }, apply = { ok: true }, routes = [{ dst: "default", gateway: "192.0.2.1" }], ufw = { ok: true }, scheduled = { ok: true } } = {}) {
+  const calls = [];
+  const run = vi.fn(async (binary, args) => {
+    calls.push([path.basename(binary), ...args]);
+    const tool = path.basename(binary);
+    if (tool === "systemctl" && args[0] === "is-active") return { ok: timerActive, stdout: timerActive ? "active\n" : "inactive\n", stderr: "" };
+    if (tool === "systemctl") return { ok: true, stdout: "", stderr: "" };
+    if (tool === "netplan" && args[0] === "generate") return { stdout: "", stderr: "", ...generate };
+    if (tool === "netplan") return { stdout: "", stderr: "", ...apply };
+    if (tool === "ip") return { ok: true, stdout: JSON.stringify(routes), stderr: "" };
+    if (tool === "ufw") return { stdout: "", stderr: "", ...ufw };
+    if (tool === "systemd-run") return { stdout: "", stderr: "", ...scheduled };
+    if (tool === "sh") return { ok: true, stdout: "", stderr: "" };
+    return { ok: false, stdout: "", stderr: "unexpected" };
+  });
+  return { run, calls };
+}
+const at = () => new Date("2026-12-04T03:00:00.000Z");
+const apply = (parameters, { paths }, server) => restoreConfigApply(parameters, { run: server.run, paths, now: at, settle: async () => {} });
+
+describe("applying a restore's network and firewall settings", () => {
+  it("saves what is there, schedules the way back, then applies, and says when it comes back", async () => {
+    const host = await tree();
+    const server = commands();
+    const result = await apply({ name, network: true, firewall: true }, host, server);
+    expect(result).toEqual({ applied: true, name, network: true, firewall: true, revertAt: "2026-12-04T03:03:00.000Z", rollback: "20261204T030000Z" });
+    const order = server.calls.map((call) => call.slice(0, 2).join(" "));
+    // The way back is scheduled before anything live is written or applied.
+    expect(order.indexOf("systemd-run --quiet")).toBeLessThan(order.indexOf("netplan apply"));
+    expect(order.indexOf("netplan generate")).toBeLessThan(order.indexOf("systemd-run --quiet"));
+    expect(server.calls.find((call) => call[0] === "systemd-run")).toEqual(["systemd-run", "--quiet", "--on-active", "180", "--unit", "boxpilot-config-revert", "/bin/sh", path.join(host.paths.rollbackRoot, "20261204T030000Z", "revert.sh")]);
+    expect(await readdir(host.paths.netplan)).toEqual(["50-cloud-init.yaml"]);
+    expect(await readFile(path.join(host.paths.rollbackRoot, "20261204T030000Z", "netplan", "00-installer-config.yaml"), "utf8")).toContain("dhcp4");
+    expect(await readFile(path.join(host.paths.ufw, "user.rules"), "utf8")).toBe(rules);
+    expect(server.calls).toContainEqual(["ufw", "--force", "enable"]);
+    expect(await readPending(undefined, host.paths)).toEqual({ name, stamp: "20261204T030000Z", network: true, firewall: true, revertAt: "2026-12-04T03:03:00.000Z" });
+    const script = await readFile(path.join(host.paths.rollbackRoot, "20261204T030000Z", "revert.sh"), "utf8");
+    expect(script).toContain("netplan apply");
+    expect(script).toContain("ufw disable");
+  });
+
+  it("refuses settings netplan refuses, before anything live changes or a way back is scheduled", async () => {
+    const host = await tree();
+    const server = commands({ generate: { ok: false, stderr: "Error in network definition: unknown key 'ethernetz'" } });
+    await expect(apply({ name, network: true }, host, server)).rejects.toThrow("netplan refuses the restored settings, so nothing was applied: Error in network definition");
+    expect(await readdir(host.paths.netplan)).toEqual(["00-installer-config.yaml"]);
+    expect(server.calls.some((call) => call[0] === "systemd-run")).toBe(false);
+    expect(await readdir(host.paths.rollbackRoot)).toEqual([]);
+  });
+
+  it("puts the old settings back at once when the server has no default route afterwards", async () => {
+    const host = await tree();
+    const server = commands({ routes: [] });
+    await expect(apply({ name, network: true }, host, server)).rejects.toThrow("no default route. The settings from before were put back");
+    const tail = server.calls.slice(-2).map((call) => call.slice(0, 2).join(" "));
+    expect(tail).toEqual(["systemctl stop", `sh ${path.join(host.paths.rollbackRoot, "20261204T030000Z", "revert.sh")}`]);
+  });
+
+  it("puts them back at once when netplan apply or ufw fails", async () => {
+    await expect(apply({ name, network: true }, await tree(), commands({ apply: { ok: false, stderr: "boom" } }))).rejects.toThrow("netplan apply failed: boom. The settings from before were put back");
+    await expect(apply({ name, firewall: true }, await tree(), commands({ ufw: { ok: false, stderr: "bad rule" } }))).rejects.toThrow("ufw refused the restored rules: bad rule. The settings from before were put back");
+  });
+
+  it("applies nothing when the way back cannot be scheduled", async () => {
+    const host = await tree();
+    await expect(apply({ name, network: true }, host, commands({ scheduled: { ok: false, stderr: "no bus" } }))).rejects.toThrow("The way back could not be scheduled, so nothing was applied");
+    expect(await readdir(host.paths.netplan)).toEqual(["00-installer-config.yaml"]);
+  });
+
+  it("refuses a second change while one is still waiting to be kept", async () => {
+    await expect(apply({ name, network: true }, await tree(), commands({ timerActive: true }))).rejects.toThrow("still waiting to be kept or put back");
+  });
+
+  it("refuses a review name that is not one, and asking for nothing", async () => {
+    for (const bad of ["../../etc", "20261204T020000Z/..", "", 7, "20261204T020000Z\n"]) await expect(apply({ name: bad, network: true }, await tree(), commands())).rejects.toThrow("not a restore review");
+    await expect(apply({ name }, await tree(), commands())).rejects.toThrow("Choose the network settings");
+  });
+
+  it("refuses staged files a restore does not write, and rules ufw did not write", async () => {
+    const odd = await tree({ staged: { netplan: { "evil.sh": "rm -rf /" } } });
+    await expect(apply({ name, network: true }, odd, commands())).rejects.toThrow("is not a file a restore stages here");
+    const rogue = await tree({ staged: { ufw: { "user.rules": "#!/bin/sh\nreboot\n", "ufw.conf": "ENABLED=yes\n" } } });
+    await expect(apply({ name, firewall: true }, rogue, commands())).rejects.toThrow("is not a firewall rules file ufw wrote");
+    const empty = await tree({ staged: {} });
+    await expect(apply({ name, network: true }, empty, commands())).rejects.toThrow("staged no network settings");
+  });
+
+  // POSIX: plants a file symlink, which needs a privilege on Windows.
+  it.skipIf(onWindows)("refuses a staged file that is a link, so root never reads what it points at", async () => {
+    const host = await tree({ staged: { netplan: {} } });
+    await symlink("/etc/shadow", path.join(host.paths.snapshotRoot, "restored", name, "system", "netplan", "01-x.yaml"));
+    await expect(apply({ name, network: true }, host, commands())).rejects.toThrow("is not a plain file");
+  });
+});
+
+describe("keeping applied settings", () => {
+  it("stops the way back and forgets the change", async () => {
+    const host = await tree();
+    await apply({ name, network: true }, host, commands());
+    const server = commands({ timerActive: true });
+    expect(await restoreConfigKeep({}, { run: server.run, paths: host.paths })).toEqual({ kept: true, name, network: true, firewall: false });
+    expect(server.calls).toContainEqual(["systemctl", "stop", "boxpilot-config-revert.timer"]);
+    expect(await readPending(undefined, host.paths)).toBeNull();
+  });
+
+  it("says too late once the old settings came back, and nothing waits when nothing was applied", async () => {
+    const host = await tree();
+    await expect(restoreConfigKeep({}, { run: commands().run, paths: host.paths })).rejects.toThrow("No applied settings are waiting");
+    await apply({ name, network: true }, host, commands());
+    await expect(restoreConfigKeep({}, { run: commands({ timerActive: false }).run, paths: host.paths })).rejects.toThrow("Too late");
+  });
+});
+
+describe("the operations (host.snapshot.restores.apply, .keep)", () => {
+  it("is high, the owner's and typed to apply, and medium to keep", async () => {
+    const operation = registry.get("host.snapshot.restores.apply");
+    expect(operation).toMatchObject({ risk: "high", minimumRole: "owner" });
+    expect(operation.confirm({})).toBe("apply settings");
+    expect(registry.get("host.snapshot.restores.keep")).toMatchObject({ risk: "medium", minimumRole: "owner" });
+    const runTask = vi.fn(async () => ({}));
+    await operation.run({ name, network: true, firewall: "yes" }, { runUnit: { runTask }, jobLog: { path: null } });
+    expect(runTask).toHaveBeenCalledWith("host.restore-config-apply", { name, network: true, firewall: false }, expect.objectContaining({ timeoutMs: 240_000 }));
+    expect(registry.validate("host.snapshot.restores.apply", { name: "../x", network: true })).toBeTruthy();
+  });
+});

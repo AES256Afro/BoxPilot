@@ -2,6 +2,7 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { defineOperation } from "./registry.mjs";
 import { devicePattern, driveDeviceTimeout, labelPattern, logicalVolumePattern, mountNamePattern, parseManagedFstab, uuidPattern } from "../tasks/storage.mjs";
 import { fsSnapshotsInspect, snapshotKinds, snapshotNamePattern as fsSnapshotNamePattern } from "../tasks/fs-snapshots.mjs";
+import { selfTestDevicePattern } from "../tasks/smart-selftest.mjs";
 
 /** The LV name the Storage page shows for a snapshot path (device-mapper escapes "-" as "--"). */
 function snapshotNameFromPath(devicePath) {
@@ -266,6 +267,17 @@ export function storageOperations() {
       id: "storage.volumes.state", title: "Read how each drive was last unmounted", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: minutes(2),
       description: "What each drive BoxPilot mounted says about itself: exFAT's not-properly-unmounted mark from its boot sector, an ext4 filesystem's state from its superblock, and when its current mount began. Read-only; nothing is unmounted or written.",
       run: (_parameters, { runUnit, jobLog }) => runUnit.runTask("storage.volume-state", {}, { timeoutMs: minutes(1), logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
+      // M64. Low: it starts a test inside the drive's firmware, which only reads, and the drive keeps
+      // serving. "all" is what a weekly schedule names, since a /dev/sdX name moves between boots.
+      id: "storage.smart.selftest", title: "Run a disk self-test", risk: "low", timeoutMs: minutes(3),
+      description: "Asks a disk, or every disk, to test itself. A short test takes about two minutes; a long one reads the whole disk and can take hours. The disk keeps working meanwhile, a little slower, and nothing on it is changed. The result shows under Storage → Drives after the next health check.",
+      parameters: { fields: {
+        device: { type: "string", maxLength: 24, pattern: new RegExp(`^(?:all|${selfTestDevicePattern.source.slice(1, -1)})$`) },
+        kind: { type: "string", enum: ["short", "long"] },
+      } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("storage.smart-selftest", { device: parameters.device, kind: parameters.kind }, { timeoutMs: minutes(2), logPath: jobLog?.path ?? null }),
     }),
     defineOperation({
       id: "storage.check", title: "Check a drive", risk: "medium", timeoutMs: minutes(35),

@@ -13,6 +13,9 @@ import { clearBootPartitionMark } from "./boot-partition.mjs";
 import { storageWritable } from "./drive-writable.mjs";
 import { shareMount, shareReconnect, shareUnmount } from "./shares.mjs";
 import { moveBackupMount } from "./backup-mount-move.mjs";
+import { appDataMove } from "./app-data-move.mjs";
+import { smartSelfTest } from "./smart-selftest.mjs";
+import { restoreConfigApply, restoreConfigKeep } from "./restore-config.mjs";
 import { housekeepingRemoveTrees } from "./housekeeping.mjs";
 import { aptClean, journalVacuum } from "./space.mjs";
 import { routerConnect, routerInspect, routerLeases } from "./router.mjs";
@@ -83,6 +86,10 @@ export const tasks = Object.freeze({
   "storage.docker-order": storageDockerOrder,
   "storage.volume-state": storageVolumeState,
   "storage.backup-relocate": moveBackupMount,
+  "app.data-move": appDataMove,
+  "storage.smart-selftest": smartSelfTest,
+  "host.restore-config-apply": restoreConfigApply,
+  "host.restore-config-keep": restoreConfigKeep,
   "storage.format": storageFormat,
   "storage.swapfile": swapFileSet,
   "storage.lvm-extend": storageLvmExtend,

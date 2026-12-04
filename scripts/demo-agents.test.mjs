@@ -91,7 +91,14 @@ describe("the demo's agents", { timeout: 60_000 }, () => {
     for (const [template, question, tool, output] of cases) {
       const created = await post("/agents", { template, ...(template === "media-librarian" ? { params: { app: "jellyfin", drive: "/mnt/media" } } : {}) });
       expect(created.status, `${template}: ${JSON.stringify(created.body)}`).toBe(201);
-      const started = await post(`/agents/${created.body.id}/ask`, { question });
+      // The busy rule counts every active run of this person's. Under a full check's load a 429 still
+      // came after the last run read as finished (2026-12-04); that rule is tested in
+      // server/agents/limits.test.mjs, so here the ask waits it out.
+      let started = await post(`/agents/${created.body.id}/ask`, { question });
+      for (const until = Date.now() + 30_000; started.status === 429 && started.body.code === "agent_busy" && Date.now() < until;) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        started = await post(`/agents/${created.body.id}/ask`, { question });
+      }
       expect(started.status, `${template}: ${JSON.stringify(started.body)}`).toBe(202);
       let run;
       const deadline = Date.now() + 30_000;
