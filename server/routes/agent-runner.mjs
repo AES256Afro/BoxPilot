@@ -49,7 +49,7 @@ export function createAgentRunnerRouter({ agents, limit = null }) {
 
   router.post("/agent-runner/runs/:runId/heartbeat", auth, handle((request) => agents.runnerHeartbeat(request.params.runId, lease(request), { usage: request.body?.usage ?? null, runnerId: request.agentRunner.runnerId })));
   router.post("/agent-runner/runs/:runId/steps", auth, handle((request) => agents.runnerSteps(request.params.runId, lease(request), request.body?.steps)));
-  // A memory search's query comes with its embedding, made where the model is.
+  // A search's query comes with its embedding, made where the model is (memory.search, help.where).
   router.post("/agent-runner/runs/:runId/tools", auth, handle((request) => agents.runnerTool(request.params.runId, lease(request), request.body?.name, request.body?.input ?? "{}", { vector: request.body?.vector ?? null })));
   // An index run's embeddings, for memory search by meaning.
   router.post("/agent-runner/runs/:runId/vectors", auth, handle((request) => agents.runnerVectors(request.params.runId, lease(request), request.body?.entries)));

@@ -2,7 +2,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createCatalogService } from "../catalog/index.mjs";
 import { createRegistry, defineOperation, registry as realRegistry } from "../ops/index.mjs";
-import { chunkMarkdown, createBm25, createEmbeddingCache, createKnowledgeIndex, embeddingCacheLimits, fuseRankings, operationChunks, repositoryRoot, tokenize } from "./knowledge.mjs";
+import { readFileSync } from "node:fs";
+import { productVersion } from "../version.mjs";
+import { chunkMarkdown, createBm25, createEmbeddingCache, createKnowledgeIndex, embeddingCacheLimits, fuseRankings, operationChunks, releaseChunks, releaseNotesPath, repositoryRoot, tokenize } from "./knowledge.mjs";
 
 const run = () => ({});
 const smallRegistry = createRegistry([[
@@ -198,6 +200,58 @@ describe("the embedding cache", () => {
     for (let index = 0; index < 3000; index += 1) cache.set(`model-${index % 5}`, `hash-${index}`, vector(4096, index));
     expect(cache.bytes).toBeLessThanOrEqual(embeddingCacheLimits.maxBytes);
     expect(cache.size).toBeLessThanOrEqual(embeddingCacheLimits.maxEntries);
+  });
+});
+
+describe("the release notes (M68)", () => {
+  const notes = [
+    "# Release notes", "", "Intro.", "",
+    "## Unreleased", "", "- Agents know the pages.", "",
+    "## 2.1.0 (2027-01-10)", "", "- Something not out where this copy runs.", "",
+    "## 2.0.0 (2027-01-02)", "", "- The version installed here.", "",
+    "## 1.9.10", "", "- An older one, with no date.", "",
+    "## Not a version", "", "- Left out.", "",
+    "## 1.9.9 (2026-12-20)", "",
+  ].join("\n");
+
+  it("are one chunk per version, newer ones than the installed copy left out, the installed one named", () => {
+    const chunks = releaseChunks("docs/RELEASE-NOTES.md", notes, "2.0.0");
+    expect(chunks.map((chunk) => chunk.id)).toEqual(["release:unreleased", "release:2.0.0", "release:1.9.10"]);
+    expect(chunks.map((chunk) => chunk.title)).toEqual([
+      "Release notes › changes in this copy since 2.0.0, not yet in a release",
+      "Release notes › BoxPilot 2.0.0, released 2027-01-02, the version installed here",
+      "Release notes › BoxPilot 1.9.10",
+    ]);
+    expect(chunks.every((chunk) => chunk.kind === "release" && chunk.ref.path === "docs/RELEASE-NOTES.md")).toBe(true);
+    expect(JSON.stringify(chunks)).not.toContain("not out where this copy runs");
+    // Compared as numbers, not as text: 1.9.10 is newer than 1.9.9 and older than 2.0.0.
+    expect(releaseChunks("x", notes, "1.9.9").map((chunk) => chunk.id)).toEqual(["release:unreleased"]);
+  });
+
+  it("are read from the file by the index, in place of its headings as a document", async () => {
+    const index = createKnowledgeIndex({
+      registry: smallRegistry, catalog: null, root: "/repo", version: "2.0.0",
+      readDirectory: async () => ["RELEASE-NOTES.md"],
+      readText: async (file) => (file.endsWith("RELEASE-NOTES.md") ? notes : Promise.reject(Object.assign(new Error("missing"), { code: "ENOENT" }))),
+    });
+    const stats = await index.ensure();
+    expect(stats.releases).toBe(3);
+    expect(index.search("what changed in the installed version", { kinds: ["release"] })[0].chunk.id).toBe("release:2.0.0");
+    expect(index.chunks().filter((chunk) => chunk.kind === "doc" && chunk.ref.path === releaseNotesPath)).toEqual([]);
+  });
+
+  it("in this repository name package.json's version first, newest first after Unreleased", () => {
+    const headings = readFileSync(path.join(repositoryRoot, releaseNotesPath), "utf8").split("\n").filter((line) => line.startsWith("## ")).map((line) => line.slice(3));
+    expect(headings[0]).toBe("Unreleased");
+    const versions = headings.slice(1).map((heading) => /^(\d+\.\d+\.\d+) \(\d{4}-\d{2}-\d{2}\)$/.exec(heading)?.[1]);
+    expect(versions.every(Boolean), "each heading is a version and its date").toBe(true);
+    // npm version names the Unreleased section (scripts/sync-version.mjs).
+    expect(versions[0]).toBe(productVersion);
+    const parts = (version) => version.split(".").map(Number);
+    for (let index = 1; index < versions.length; index += 1) {
+      const [a, b] = [parts(versions[index - 1]), parts(versions[index])];
+      expect(a[0] - b[0] || a[1] - b[1] || a[2] - b[2], `${versions[index - 1]} before ${versions[index]}`).toBeGreaterThan(0);
+    }
   });
 });
 

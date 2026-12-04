@@ -6,6 +6,7 @@ import { viewCopy } from "./pageCopy";
 import { dockAreas } from "./shell/ShellNav";
 import { connectionLabel } from "./appLinks";
 import { reloadLookChoice } from "./looks/useLook";
+import { holdUnsaved } from "./shell/unsaved";
 
 /** Chooses a look as Settings → Appearance keeps it, before App reads it. */
 function chooseLook(entries: Record<string, string>) {
@@ -138,6 +139,51 @@ describe("BoxPilot console", () => {
     window.history.back();
     expect(await screen.findByRole("heading", { level: 1, name: greeting })).toBeTruthy();
     expect(window.location.search).toBe("");
+  });
+
+  // M111 (audit usability 2.1): a page changes in-app, so the browser never asked; edits went silently.
+  it("asks before another page, or Back, drops changes a page holds, and goes on only when they are dropped", async () => {
+    chooseLook({ "boxpilot-look": "console", "boxpilot-look-scope": "not-home" });
+    vi.stubGlobal("fetch", vi.fn(authenticatedFetch));
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: greeting })).toBeTruthy();
+    fireEvent.click(within(dock()).getByRole("button", { name: "Backups" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Backups" })).toBeTruthy();
+    let release = holdUnsaved("Your changes on the Build tab are not saved.");
+    try {
+      fireEvent.click(within(dock()).getByRole("button", { name: "Firewall" }));
+      const sheet = await screen.findByRole("dialog", { name: "Leave this page?" });
+      expect(sheet.textContent).toContain("Your changes on the Build tab are not saved.");
+      fireEvent.click(within(sheet).getByRole("button", { name: "Keep editing" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByRole("heading", { level: 1, name: "Backups" })).toBeTruthy();
+      expect(window.location.search).toBe("?view=backups");
+
+      // Back has moved the address already: it is put back, and the page stays until the changes are dropped.
+      window.history.back();
+      const back = await screen.findByRole("dialog", { name: "Leave this page?" });
+      expect(window.location.search).toBe("?view=backups");
+      expect(screen.getByRole("heading", { level: 1, name: "Backups" })).toBeTruthy();
+      fireEvent.click(within(back).getByRole("button", { name: "Drop the changes" }));
+      release();
+      expect(await screen.findByRole("heading", { level: 1, name: greeting })).toBeTruthy();
+      expect(window.location.search).toBe("");
+
+      // From the dock, dropping them opens the page asked for.
+      fireEvent.click(within(dock()).getByRole("button", { name: "Backups" }));
+      await screen.findByRole("heading", { level: 1, name: "Backups" });
+      release = holdUnsaved("The settings you changed are not saved.");
+      fireEvent.click(within(dock()).getByRole("button", { name: "Firewall" }));
+      fireEvent.click(within(await screen.findByRole("dialog", { name: "Leave this page?" })).getByRole("button", { name: "Drop the changes" }));
+      expect(await screen.findByRole("heading", { level: 1, name: "Firewall" })).toBeTruthy();
+      expect(window.location.search).toBe("?view=firewall");
+    } finally {
+      release();
+    }
+    // Nothing held: no question.
+    fireEvent.click(within(dock()).getByRole("button", { name: "Backups" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Backups" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   // Settings chosen again from Appearance dropped the section from the address but left Appearance on

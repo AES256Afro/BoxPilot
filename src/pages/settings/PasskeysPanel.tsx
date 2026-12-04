@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openView } from "../../activityEvents";
 import { deletePasskey, fetchPasskeyStatus, generateRecoveryCodes, passkeysSupported, registerPasskey, renamePasskey, type PasskeyInfo } from "../../passkey";
-import { Button, CodeBlock, EmptyState, Facts, Field, Notice, Panel, SecretInput, TextInput } from "../../ui";
+import { Button, CodeBlock, EmptyState, Facts, Field, Notice, Panel, SecretInput, TextInput, saveFile } from "../../ui";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString();
 
@@ -73,11 +73,7 @@ export default function PasskeysPanel({ csrfToken }: { csrfToken: string }) {
 
   const downloadCodes = () => {
     if (!freshCodes) return;
-    const blob = new Blob([`BoxPilot recovery codes for ${host}\nSaved ${new Date().toISOString()}\nEach code signs you in once.\n\n${freshCodes.join("\n")}\n`], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url; anchor.download = "boxpilot-recovery-codes.txt"; anchor.click();
-    URL.revokeObjectURL(url);
+    saveFile("boxpilot-recovery-codes.txt", `BoxPilot recovery codes for ${host}\nSaved ${new Date().toISOString()}\nEach code signs you in once.\n\n${freshCodes.join("\n")}\n`);
   };
 
   const keys = status?.passkeys ?? [];

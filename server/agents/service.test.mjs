@@ -9,7 +9,8 @@ import { createAgentsHarness } from "../../test/agents-harness.mjs";
 import { ownerLikeStorage } from "../../test/fixtures/agents-storage.mjs";
 import { onWindows } from "../../test/platform.mjs";
 import { testedUnslothVersion } from "./models.mjs";
-import { agentsRuntimeKey, defaultRuntimeSettings, gradeFact, normalizeRuntimeSettings } from "./service.mjs";
+import { gradeFact } from "./grade.mjs";
+import { agentsRuntimeKey, defaultRuntimeSettings, normalizeRuntimeSettings } from "./service.mjs";
 
 let h;
 beforeEach(async () => { h = await createAgentsHarness(); });
@@ -130,10 +131,11 @@ describe("asking an agent", () => {
     expect(plan.output).toMatch(/^1\. Read where\.runs \(where\.runs\)\n2\. Read pihole\.stats \(pihole\.stats\)\n3\. Answer with citations$/);
     expect(understanding.messages[1].content).toMatch(/Tools made for requests worded like this: where_runs \(Where does it run\?\)\./);
     // The harness's clock is 10:00 in the machine's own time zone, so the hour in UTC is the machine's to say.
-    expect(first.messages.at(-1).content).toMatch(/<\/question>\n\nNow: 2026-09-29T\d\d:00Z\n\nYour plan:\n1\. Read where\.runs \(where_runs\)/);
+    expect(first.messages.at(-1).content).toMatch(/<\/question>\n\nNow: 2026-09-29T\d\d:00Z\. Today here: \w+ 2026-09-(28|29|30)\.\n\nYour plan:\n1\. Read where\.runs \(where_runs\)/);
     expect(first.messages[0].content).toMatch(/^You are an agent on a home server managed by BoxPilot/);
-    // Only the tools the plan named, and the always-on ones this run was offered, in the catalog's order.
-    expect(first.tools.map((tool) => tool.function.name)).toEqual(["memory_search", "plan_propose", "notify_owner", "where_runs", "pihole_stats"]);
+    // The agent's set for a question (M66.2), in the catalog's order: the always-on tools this run was
+    // offered, the tools its steps name, and the plan's two, which took the place of the cheap reads.
+    expect(first.tools.map((tool) => tool.function.name)).toEqual(["memory_search", "plan_propose", "notify_owner", "server_facts", "apps_list", "storage_health", "alerts_active", "where_runs", "pihole_stats", "baselinewatch_digest"]);
     expect(first.stream).toBe(true);
     expect(first).toMatchObject({ cache_prompt: true, tool_choice: "auto" });
     expect(JSON.stringify(second.messages)).toContain('<tool_output id=\\"T1\\" tool=\\"where_runs\\" trust=\\"untrusted\\">');
@@ -156,9 +158,9 @@ describe("asking an agent", () => {
     // found more spend the quota and sit throttled), and an hour before the idle model server stops.
     expect(claim.runtime).toMatchObject({ driver: "unsloth", model: "unsloth/Qwen3.5-4B-GGUF:UD-Q4_K_XL", requestModel: "unsloth/Qwen3.5-4B-GGUF", threads: 8, cpu: { processors: 8, threads: 8, waiting: true }, contextTokens: 16384, endpoint: null, idleStopMs: 3_600_000, extra: { enable_thinking: false }, speed: null });
     // What the planner reads about the agent.
-    expect(claim.agent).toMatchObject({ name: "IT Support helper", job: "Answer how-to questions about this server and BoxPilot in plain words.", steps: expect.arrayContaining(["Answer how-to questions from docs.search."]) });
-    expect(claim.limits).toMatchObject({ steps: 6, tokens: 16000, runSeconds: 300, toolCallsPerStep: 3, maxToolCalls: 18 });
-    expect(Date.parse(claim.run.deadlineAt) - Date.parse(claim.run.startedAt)).toBe(300_000);
+    expect(claim.agent).toMatchObject({ name: "Tech Support", job: "Troubleshoot one problem at a time: say what is wrong from what the tools show, then give steps to fix it and who may make the change.", steps: expect.arrayContaining(["Say the cause the tools show, or that they show nothing wrong."]) });
+    expect(claim.limits).toMatchObject({ steps: 8, tokens: 24000, runSeconds: 420, toolCallsPerStep: 3, maxToolCalls: 24 });
+    expect(Date.parse(claim.run.deadlineAt) - Date.parse(claim.run.startedAt)).toBe(420_000);
   });
 
   it("records who asked, how long and how it ended in the audit trail, never the question or the answer", async () => {
@@ -180,7 +182,7 @@ describe("asking an agent", () => {
     ask(helper, "viewer", "What do the logs say?");
     const claim = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
     expect(claim.run.readRole).toBe("viewer");
-    expect(claim.tools.every((tool) => ["server.facts", "apps.list", "services.status", "storage.health", "docs.search", "document.read", "alerts.active", "where.runs", "firewall.status", "updates.status", "repair.findings", "protection.status", "apps.usage", "calc", "time.calc", "units.convert"].includes(tool.id))).toBe(true);
+    expect(claim.tools.every((tool) => ["server.facts", "apps.list", "services.status", "storage.health", "docs.search", "help.where", "document.read", "alerts.active", "where.runs", "firewall.status", "updates.status", "repair.findings", "protection.status", "apps.usage", "jobs.recent", "backups.status", "memory.search", "calc", "time.calc", "units.convert"].includes(tool.id))).toBe(true);
     await h.runner.execute(claim);
     const run = h.service.getRun(h.caller("viewer"), claim.run.id);
     expect(toolSteps(run)[0]).toMatchObject({ name: "logs.query", state: "refused" });
@@ -369,6 +371,26 @@ describe("schedules, events and quiet hours", () => {
     expect(h.service.glance(h.caller("owner"))).toMatchObject({ queued: 0 });
   });
 
+  it("names the agents that write a digest, and says when the kill switch stopped them (audit 2026-12-03)", async () => {
+    h.enable();
+    make("server-keeper");
+    expect(h.service.glance(h.caller("operator"))).toMatchObject({ killedAt: null, digestWriters: ["Server Keeper"] });
+  });
+
+  it("counts each agent's runs this week by how they ended, for staff only (audit Q3.1)", async () => {
+    h.enable();
+    const keeper = make("server-keeper");
+    ask(keeper, "owner", "Is anything failing?");
+    const run = await h.runNext();
+    const row = (role) => h.service.overview(h.caller(role)).agents.find((agent) => agent.id === keeper.id);
+    expect(run.state).toBe("completed");
+    expect(row("operator").week).toEqual({ answered: 1, factsOnly: 0, failed: 0 });
+    expect(row("viewer")?.week).toBeUndefined();
+    // A run from more than seven days ago is not this week's.
+    h.setTime(new Date(h.now().getTime() + 8 * 86_400_000));
+    expect(row("owner").week).toEqual({ answered: 0, factsOnly: 0, failed: 0 });
+  });
+
   it("holds a heavy scheduled run until quiet hours, while a question goes at once", async () => {
     h.enable();
     const keeper = make("server-keeper");
@@ -407,11 +429,12 @@ describe("evaluation", () => {
     h.snapshot.storage = ownerLikeStorage();
     const helper = make("it-support");
     const evaluation = h.service.getEvaluation(h.caller("owner"), helper.id);
-    // The built-in questions its own tools answer (M40), then its template's.
-    expect(evaluation.builtIn.map((question) => question.id)).toEqual(["builtin-drives", "builtin-root", "builtin-pihole", "builtin-stopped", "builtin-os"]);
-    expect(evaluation.questions.map((question) => question.id)).toEqual(["hostname", "restore-howto"]);
+    // The built-in questions its own tools answer (M40), and its template's, asked first (M109).
+    expect(evaluation.builtIn.map((question) => question.id)).toEqual(["builtin-drives", "builtin-root", "builtin-stopped", "builtin-os"]);
+    expect(evaluation.questions.map((question) => question.id)).toEqual(["hostname", "restore-howto", "where-timezone"]);
     const route = [
-      [/restore/, "docs_search", { query: "restore backup" }, "Open the app's card and pick a backup [T1]."],
+      [/restore/, "docs_search", { query: "restore backup" }, "Open the app's Backups tab in Apps and pick a backup [T1]."],
+      [/time zone/, "help_where", { task: "change the time zone" }, "Open the System page and type Time zone and language in the search bar [T1]."],
       [/drives/, "storage_health", {}, "Two drives: /dev/nvme0n1, an NVMe SSD and the system disk, and /dev/sda, a USB drive [T1]."],
       [/root filesystem/, "storage_health", {}, "The root filesystem is 31% full [T1]."],
       [/Pi-hole/, "where_runs", { name: "pihole" }, "Pi-hole runs as a BoxPilot app, in the container bp-pi-hole [T1]."],
@@ -426,13 +449,13 @@ describe("evaluation", () => {
     };
     const started = await h.service.runEvaluation(h.caller("owner"), helper.id);
     expect(started.results.map((result) => [result.questionId, result.expected])).toEqual([
+      ["hostname", { fact: "hostname", value: "testbox" }],
+      ["restore-howto", { includes: ["Backups tab"] }],
+      ["where-timezone", { includes: ["System"] }],
       ["builtin-drives", { fact: "drives", value: [{ device: "/dev/nvme0n1", transport: "nvme", system: true, sizeBytes: 1_024.2e9, mounts: ["/", "/boot", "/boot/efi"] }, { device: "/dev/sda", transport: "usb", system: false, sizeBytes: 16_000.9e9, mounts: ["/mnt/archive"] }] }],
       ["builtin-root", { fact: "rootDiskPercent", value: 31 }],
-      ["builtin-pihole", { fact: "piholePlacement", value: "boxpilot-app" }],
       ["builtin-stopped", { fact: "stoppedApps", value: [] }],
       ["builtin-os", { fact: "operatingSystem", value: "Ubuntu 24.04.3 LTS" }],
-      ["hostname", { fact: "hostname", value: "testbox" }],
-      ["restore-howto", { includes: ["backup"] }],
     ]);
     for (let asked = 0; asked < 7; asked += 1) await h.runNext();
     const after = h.service.getEvaluation(h.caller("owner"), helper.id);
@@ -518,5 +541,21 @@ describe("the runner's key, issued twice at once", () => {
     expect([first.issued, second.issued].sort()).toEqual([false, true]);
     const token = (await readFile(first.path, "utf8")).trim();
     expect(h.service.verifyRunnerToken(token)).toBe(true);
+  });
+});
+
+describe("background work that fails is said, not swallowed (M114, code audit 6.1)", () => {
+  it("says a card that could not be settled when its job ended, and the migration that threw at start, by name", async () => {
+    await h.close();
+    const said = [];
+    h = await createAgentsHarness({ serviceOptions: { loopLog: (name) => (error) => said.push(`${name}: ${error?.message ?? error}`) } });
+    h.store.listOpenProposalsForJob = () => { throw new Error("database is locked"); };
+    h.service.onJob({ id: "job-1", state: "completed", type: "op:app.backup" });
+    expect(said).toContain("agents.cards: database is locked");
+    // A migration that throws at start is said by its key; the service still starts.
+    h.store.listAgents = () => { throw new Error("agents table is gone"); };
+    const stop = h.service.start();
+    stop();
+    expect(said).toContain("agents.migrations.runSeconds: agents table is gone");
   });
 });

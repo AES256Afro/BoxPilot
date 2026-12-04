@@ -22,10 +22,24 @@ describe("the time in what a run is told", () => {
 
   it("is the last line, to the minute, under the same label", () => {
     const task = taskMessage({ kind: "ask", question: "How full is /srv?", notes: wrapped, memories: ["<memory>m</memory>"], findings: ["<finding>f</finding>"], now: new Date("2026-10-12T10:07:41.123Z") });
-    expect(task.split("\n").at(-1)).toBe("Now: 2026-10-12T10:07Z");
+    const line = /^Now: 2026-10-12T10:07Z\. Today here: (Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day 2026-10-1[123]\.$/;
+    expect(task.split("\n").at(-1)).toMatch(line);
     expect(task.match(/Now: /g)).toHaveLength(1);
     expect(task).toMatch(/^A person asked you the question below\. Answer it\.\n/);
-    expect(plannerTaskMessage({ kind: "ask", question: "How full is /srv?", now: new Date("2026-10-12T10:07:41.123Z") }).split("\n").at(-1)).toBe("Now: 2026-10-12T10:07Z");
+    expect(plannerTaskMessage({ kind: "ask", question: "How full is /srv?", now: new Date("2026-10-12T10:07:41.123Z") }).split("\n").at(-1)).toMatch(line);
+  });
+
+  it("says the server's own day beside the UTC time, which east of UTC is the next day (M110, audit bugs 3.2)", () => {
+    const zone = process.env.TZ;
+    try {
+      // The Documentation Writer's Saturday 03:10 run on a server in Tokyo: Friday in UTC.
+      process.env.TZ = "Asia/Tokyo";
+      expect(taskMessage({ kind: "schedule", trigger: { title: "Its schedule" }, now: new Date("2026-12-04T18:10:00Z") }).split("\n").at(-1)).toBe("Now: 2026-12-04T18:10Z. Today here: Saturday 2026-12-05.");
+      process.env.TZ = "America/Los_Angeles";
+      expect(plannerTaskMessage({ kind: "ask", question: "What changed today?", now: new Date("2026-12-05T03:00:00Z") }).split("\n").at(-1)).toBe("Now: 2026-12-05T03:00Z. Today here: Friday 2026-12-04.");
+    } finally {
+      if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+    }
   });
 
   it("leaves two runs in the same minute the same message, and two in different minutes the same until the last line", () => {

@@ -37,8 +37,8 @@ describe("the longest run's default", () => {
     expect(moved.spec.budget.runSeconds).toBe(900);
     expect(moved.versions[0]).toMatchObject({ version: 3, note: "BoxPilot raised the time limit to the new 15-minute default", createdBy: null });
     expect(h.service.versionDetail(h.caller("owner"), steve.id, 3).changes.map((change) => change.field)).toEqual(["budget.runSeconds"]);
-    // The others keep what they were saved with: the helper's 5 minutes, the owner's 20.
-    expect(h.service.getAgent(h.caller("owner"), greg.id)).toMatchObject({ version: 1, spec: { budget: { runSeconds: 300 } } });
+    // The others keep what they were saved with: the helper's 7 minutes, the owner's 20.
+    expect(h.service.getAgent(h.caller("owner"), greg.id)).toMatchObject({ version: 1, spec: { budget: { runSeconds: 420 } } });
     expect(h.service.getAgent(h.caller("owner"), slow.id)).toMatchObject({ version: 2, spec: { budget: { runSeconds: 1_200 } } });
     expect(h.state.getSetting(agentsMigrationsKey)).toMatchObject({ runSeconds: { raised: 1 } });
     expect(h.state.listAudit(50).find((event) => event.type === "agents.updated" && event.details?.by === "boxpilot")).toMatchObject({ subjectId: steve.id, details: { fields: ["budget.runSeconds"] } });
@@ -91,6 +91,48 @@ describe("the longest run's default", () => {
     expect(rules.some((rule) => oldRules.includes(rule))).toBe(false);
     expect(h.store.getAgent(own.id).spec.prompt.steps).toContain("Search my memory my own way.");
     expect(h.service.getAgent(owner, keeper.id).versions[0]).toMatchObject({ note: "BoxPilot reworded its steps and rules for what it is already shown and what its tools read", createdBy: null });
+    expect(h.service.migrateDefaults()).toBe(0);
+  });
+
+  it("makes an IT Support helper still in the old words Tech Support, once, and leaves one its maker rewrote (2026-12-03)", async () => {
+    h = await createAgentsHarness();
+    const owner = h.caller("owner");
+    const old = h.service.createAgent(owner, { template: "it-support" });
+    const rewritten = h.service.createAgent(owner, { template: "it-support" });
+    const ownPurpose = h.service.createAgent(owner, { template: "it-support" });
+    const oldPrompt = {
+      rules: ["You help people who may not run this server: explain in plain words.", "Never tell anyone how to get around a permission."],
+      steps: ["Answer how-to questions from docs.search.", "Say what state things are in from the other tools.", "Name the page to open, and who can make a change."],
+      output: { format: "text", style: "Short steps a person can follow." }, escalate: [],
+    };
+    const asSaved = (id, prompt) => {
+      const spec = h.store.getAgent(id).spec;
+      const tools = { ...spec.tools, "jobs.recent": "off", "backups.status": "off", "protection.status": "off", "memory.search": "off" };
+      h.service.updateAgent(owner, id, { spec: { ...spec, name: "IT Support helper", prompt, tools, budget: { ...spec.budget, stepsPerRun: 6, tokensPerRun: 16_000, runSeconds: 300 }, memory: { ...spec.memory, enabled: false } } });
+    };
+    asSaved(old.id, oldPrompt);
+    asSaved(rewritten.id, { ...oldPrompt, rules: [...oldPrompt.rules, "Answer in French."] });
+    asSaved(ownPurpose.id, { ...oldPrompt, output: { format: "text", style: "One sentence." } });
+    h.service.updateAgent(owner, ownPurpose.id, { spec: { ...h.store.getAgent(ownPurpose.id).spec, purpose: "Helps the kids with the TV." } });
+    h.state.setSetting(agentsMigrationsKey, { runSeconds: {}, sharing: {}, examples: {}, eyes: {}, surveyWide: {}, eyesMore: {}, headroom: {}, wording: {} }, { updatedBy: null });
+    expect(h.service.migrateDefaults()).toBeGreaterThanOrEqual(1);
+    const made = h.store.getAgent(old.id).spec;
+    const template = templateById("it-support").spec;
+    expect(made.prompt).toEqual(template.prompt);
+    expect(made.name).toBe("IT Support helper");
+    expect(made.memory.enabled).toBe(true);
+    expect(made.budget).toMatchObject({ stepsPerRun: 8, tokensPerRun: 24_000, runSeconds: 420 });
+    for (const tool of ["jobs.recent", "backups.status", "protection.status", "memory.search"]) expect(made.tools[tool], tool).toBe("auto");
+    expect(h.service.getAgent(owner, old.id).versions[0]).toMatchObject({ note: expect.stringContaining("Tech Support"), createdBy: null });
+    // The maker's own rules stay theirs.
+    expect(h.store.getAgent(rewritten.id).spec.prompt.rules).toContain("Answer in French.");
+    // Its rules and steps were the template's, so they change; the purpose and answer style its maker wrote stay.
+    const kept = h.store.getAgent(ownPurpose.id).spec;
+    expect(kept.prompt.steps).toEqual(template.prompt.steps);
+    expect(kept.purpose).toBe("Helps the kids with the TV.");
+    expect(kept.prompt.output.style).toBe("One sentence.");
+    expect(kept.job).toBe(template.job);
+    expect(h.state.getSetting(agentsMigrationsKey)).toMatchObject({ techSupport: { rewritten: 2 } });
     expect(h.service.migrateDefaults()).toBe(0);
   });
 

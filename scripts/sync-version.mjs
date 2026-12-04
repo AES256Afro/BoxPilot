@@ -2,8 +2,9 @@
  * Keep the files that repeat the product version in step with package.json.
  *
  * `package.json` is the single source (CLAUDE.md), but a couple of files have to spell the version
- * out because nothing interpolates them. This runs from the npm `version` lifecycle, so bumping
- * with `npm version` cannot leave a stale copy behind — a mistake that has shipped a red build.
+ * out because nothing interpolates them, and the release notes name each version. This runs from
+ * the npm `version` lifecycle, so bumping with `npm version` cannot leave a stale copy behind — a
+ * mistake that has shipped a red build.
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { productVersion } from "../server/version.mjs";
@@ -61,6 +62,25 @@ function appTable(all) {
   const rows = [...byCategory].sort(([a, left], [b, right]) => right.length - left.length || a.localeCompare(b))
     .map(([category, names]) => `| ${labels[category] ?? category} (${names.length}) | ${names.sort((a, b) => a.localeCompare(b, "en", { numeric: true })).join(", ")} |`);
   return ["| Category | Apps |", "| --- | --- |", ...rows].join("\n");
+}
+
+// The release notes' Unreleased section becomes this version's, so a release ships notes that name
+// it: the agents read them by version (server/assistant/knowledge.mjs), and a release whose notes
+// still said Unreleased would leave them reading its changes as not yet released.
+const notesPath = "docs/RELEASE-NOTES.md";
+let notes = null;
+try {
+  notes = await readFile(notesPath, "utf8");
+} catch (error) {
+  if (/** @type {NodeJS.ErrnoException} */ (error).code !== "ENOENT") throw error;
+  process.stdout.write(`no ${notesPath} to sync\n`);
+}
+if (notes !== null && !new RegExp(`^## v?${productVersion.replaceAll(".", "\\.")}\\b`, "m").test(notes)) {
+  if (!/^## Unreleased[ \t]*$/m.test(notes)) throw new Error(`${notesPath} has no "## Unreleased" section to name ${productVersion}`);
+  const released = new Date().toISOString().slice(0, 10);
+  await writeFile(notesPath, notes.replace(/^## Unreleased[ \t]*$/m, `## Unreleased\n\n## ${productVersion} (${released})`));
+  changed += 1;
+  process.stdout.write(`synced ${notesPath}: Unreleased is now ${productVersion}\n`);
 }
 
 if (!changed) process.stdout.write(`every version reference already reads ${productVersion}\n`);
