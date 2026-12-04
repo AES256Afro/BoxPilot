@@ -92,3 +92,18 @@ export const DENSITIES = [
   { id: "compact", label: "Compact" },
 ] as const;
 export type Density = (typeof DENSITIES)[number]["id"];
+
+/** Text size, drawn by zooming the whole page (src/looks/access.css), since the looks size text in px. */
+export const TEXT_SIZES = [
+  { id: "normal", label: "Normal", zoom: 1 },
+  { id: "large", label: "Large", zoom: 1.125 },
+  { id: "larger", label: "Larger", zoom: 1.25 },
+] as const;
+export type TextSize = (typeof TEXT_SIZES)[number]["id"];
+
+/** Status colours: each look's own, or blue for good in place of green, for red-green colour blindness. */
+export const STATUS_PALETTES = [
+  { id: "standard", label: "Standard" },
+  { id: "cb", label: "Colour-blind safe" },
+] as const;
+export type StatusPalette = (typeof STATUS_PALETTES)[number]["id"];

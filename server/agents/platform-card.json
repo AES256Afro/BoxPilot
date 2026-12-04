@@ -711,6 +711,16 @@
           "words": "roles invite add user operator viewer owner disable account people"
         },
         {
+          "label": "Who uses which app",
+          "tab": "people",
+          "words": "access per app launcher home tiles allowed people sign in rule restrict hide"
+        },
+        {
+          "label": "Family status page",
+          "tab": "people",
+          "words": "family house household status uptime share link is it down everything up kids"
+        },
+        {
           "label": "Single sign-on",
           "tab": "sso",
           "words": "sso oidc sign in with boxpilot apps login"

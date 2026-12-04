@@ -13,7 +13,7 @@
 :root[data-look="quest"] {
   color-scheme: dark;
 
-  --qs-em: clamp(12px, calc(100vw / 74), 22px);
+  --qs-em: clamp(12px, calc(100 * var(--viewport-w) / 74), 22px);
   --qs-top: 40px;
   --qs-rail: 44px;
   /* A key in the menu, and where it stands in it. */
@@ -157,7 +157,7 @@
 :root[data-look="quest"] .command-trigger { color: var(--qs-dim); background: var(--qs-deep); }
 :root[data-look="quest"] .command-trigger__keys { border: 0; border-radius: 0; color: var(--qs-dim); background: var(--qs-pn); font-family: var(--font-sans); }
 :root[data-look="quest"] :is(.connection-pill, .bar-label) { border-color: var(--qs-dim); border-radius: 0; color: var(--qs-dim); font-family: var(--font-sans); }
-:root[data-look="quest"] .connection-pill::before { border-radius: 0; background: #5ee27d; }
+:root[data-look="quest"] .connection-pill::before { border-radius: 0; background: var(--cc-green); }
 :root[data-look="quest"] .signed-in-user { color: var(--qs-dim); font-family: var(--font-sans); }
 :root[data-look="quest"] .signed-in-user__avatar { border-radius: 0; color: var(--qs-deep); background: var(--qs-gold); box-shadow: 2px 2px 0 var(--qs-deep); }
 
@@ -299,7 +299,7 @@
 :root[data-look="quest"] .ui-metric__value { color: var(--qs-tx); font-family: var(--font-sans); font-weight: 600; letter-spacing: 0; }
 :root[data-look="quest"] .ui-metric__bar { height: 10px; border: 2px solid var(--qs-bd); border-radius: 0; background: var(--qs-deep); }
 :root[data-look="quest"] .ui-metric__bar > i,
-:root[data-look="quest"] .ui-metric[data-status="good"] .ui-metric__bar > i { border-radius: 0; background: #5ee27d; }
+:root[data-look="quest"] .ui-metric[data-status="good"] .ui-metric__bar > i { border-radius: 0; background: var(--cc-green); }
 :root[data-look="quest"] .ui-metric[data-status="warning"] .ui-metric__bar > i { background: #ffcc4d; }
 :root[data-look="quest"] .ui-metric[data-status="danger"] .ui-metric__bar > i { background: #ff7a8f; }
 :root[data-look="quest"] .ui-spark__line { stroke: #62a8ff; }

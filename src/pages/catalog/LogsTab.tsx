@@ -101,7 +101,7 @@ export function LogsTab({ entry, ctx }: { entry: Entry; ctx: CatalogContext }) {
             </div>
           )
           : (
-            <CodeBlock label={label} meta={lines ? `last ${count(lines.length)} lines` : undefined} follow empty={lines === null ? "Reading…" : "(no output)"} maxHeight="calc(100vh - 360px)">
+            <CodeBlock label={label} meta={lines ? `last ${count(lines.length)} lines` : undefined} follow empty={lines === null ? "Reading…" : "(no output)"} maxHeight="calc(100 * var(--viewport-h) - 360px)">
               {(lines ?? []).join("\n")}
             </CodeBlock>
           )}

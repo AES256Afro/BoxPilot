@@ -1,6 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
 import { defineOperation } from "./registry.mjs";
-import { accessFacts, githubUserPattern, keyAdmins, keyOnlyRefusal, matchedByAddress, parseEffectiveSshd, sshdForEach, usernamePattern } from "../tasks/users.mjs";
+import { accessFacts, fingerprintPattern, githubUserPattern, keyAdmins, keyOnlyRefusal, matchedByAddress, parseEffectiveSshd, sshdForEach, usernamePattern } from "../tasks/users.mjs";
 
 const systemctl = process.env.BOXPILOT_SYSTEMCTL_BINARY ?? "/usr/bin/systemctl";
 const minutes = (value) => value * 60_000;
@@ -90,6 +90,19 @@ export function userOperations() {
       description: "Adds public keys to the user's authorized_keys, from github.com/<user>.keys or pasted text. Existing keys are kept.",
       parameters: { fields: { username: usernameField, githubUser: githubUserField, keys: { type: "string", optional: true, nullable: true, maxLength: 65536 } } },
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("users.keys-import", { username: parameters.username, githubUser: parameters.githubUser ?? null, keys: parameters.keys ?? null }, { timeoutMs: minutes(2), logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
+      // operator (ADR-003): another account's authorized_keys, which a viewer cannot open.
+      id: "users.keys.inspect", title: "List a user's SSH keys", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: 60_000,
+      description: "Each key the account accepts, by type, fingerprint and comment, read as the account itself.",
+      parameters: { fields: { username: usernameField } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("users.keys-list", { username: parameters.username }, { timeoutMs: 30_000, logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
+      id: "users.keys.remove", title: "Remove an SSH key", risk: "high", timeoutMs: minutes(3),
+      description: "Takes one key out of the user's authorized_keys, found by its fingerprint; every other line stays as it was. Taking an administrator's last key is refused when nobody, that administrator included, could still sign in and use sudo. Sessions already open with the key stay until they end.",
+      parameters: { fields: { username: usernameField, fingerprint: { type: "string", maxLength: 51, pattern: fingerprintPattern } } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("users.keys-remove", { username: parameters.username, fingerprint: parameters.fingerprint }, { timeoutMs: minutes(2), logPath: jobLog?.path ?? null }),
     }),
     defineOperation({
       id: "users.sudo.set", title: "Change administrator rights", risk: "high", timeoutMs: minutes(3),

@@ -6,7 +6,12 @@ import { alertDestination } from "../../home/alertDestination";
 import { passwordAsked, passwordAskedWords, useOwnerPassword } from "../../ownerPassword";
 import { tooShort } from "../../passwordRule";
 
-interface NotificationState { configured: boolean; kind: "ntfy" | "gotify" | "webhook" | null; url: string | null; topic: string | null; hasToken: boolean }
+type Kind = "ntfy" | "gotify" | "webhook" | "discord" | "telegram" | "matrix";
+type Slot = "first" | "second";
+/** One target as the server describes it (server/notifications.mjs): never its token. */
+interface TargetView { configured: boolean; kind: Kind | null; url: string | null; topic: string | null; chatId?: string | null; room?: string | null; hasToken: boolean }
+/** The first target, with the second beside it (M63); a server from before then sends no second. */
+interface NotificationState extends TargetView { second?: TargetView }
 interface WatchCondition { key: string; label: string; active: boolean; details: Array<{ title: string; since: string | null; muted?: boolean }>; enabled?: boolean; snoozedUntil?: string | null }
 
 /** The snoozes the server takes (server/alert-mutes.mjs). */
@@ -16,8 +21,25 @@ interface WatchStatus { targetConfigured: boolean; activeCount: number; conditio
 interface QuietHoursState { enabled: boolean; start: string; end: string; holdHigh: boolean; held: number; quietNow: boolean }
 interface WeeklyReportStatus { enabled: boolean; cadence: string; nextDueAt: string | null; lastSentAt: string | null; lastResult: "sent" | "not-announced" | "missed" | null; targetConfigured: boolean }
 
-const services = [{ value: "ntfy", label: "ntfy" }, { value: "gotify", label: "Gotify" }, { value: "webhook", label: "Webhook" }];
+const services: Array<{ value: Kind; label: string }> = [
+  { value: "ntfy", label: "ntfy" }, { value: "gotify", label: "Gotify" }, { value: "webhook", label: "Webhook" },
+  { value: "discord", label: "Discord" }, { value: "telegram", label: "Telegram" }, { value: "matrix", label: "Matrix" },
+];
 const serviceLabel = (kind: string | null) => services.find((service) => service.value === kind)?.label ?? kind ?? "";
+const telegramApi = "https://api.telegram.org";
+
+/** What each service's form asks for (M63); the server checks each again (validateTarget). */
+const urlLabel = (kind: Kind) => (kind === "discord" ? "Webhook URL" : kind === "telegram" ? "Bot API URL" : kind === "matrix" ? "Homeserver URL" : "Server URL");
+const urlPlaceholder = (kind: Kind) => (kind === "webhook" ? "https://example.net/hook" : kind === "discord" ? "https://discord.com/api/webhooks/…" : kind === "telegram" ? telegramApi : kind === "matrix" ? "https://matrix.example.org" : "http://127.0.0.1:8093");
+const urlHint = (kind: Kind) => (kind === "discord" ? "In Discord: the channel's settings, Integrations, Webhooks, Copy Webhook URL. Whoever has it can post there."
+  : kind === "telegram" ? "Telegram's own, unless you run a Bot API server."
+    : kind === "matrix" ? "Where the sending account lives." : undefined);
+const tokenLabel = (kind: Kind) => (kind === "telegram" ? "Bot token" : kind === "matrix" ? "Access token" : "Token");
+const tokenHint = (kind: Kind) => (kind === "gotify" ? "The application token." : kind === "ntfy" ? "An access token, if the topic needs one."
+  : kind === "telegram" ? "From @BotFather, after /newbot."
+    : kind === "matrix" ? "The sending account's. An account of its own for BoxPilot, invited to the room, is best." : "A bearer token, if the webhook needs one.");
+/** A Discord address is its own key: the facts show where it goes, not the key. */
+const shownUrl = (view: TargetView) => (view.kind === "discord" ? (view.url ?? "").replace(/\/[^/]+$/, "/…") : view.url ?? "");
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : null);
 
 /**
@@ -187,16 +209,20 @@ function QuietHours({ csrfToken }: { csrfToken: string }) {
 }
 
 /**
- * Settings → Notifications: where alerts and the weekly report go (ntfy, Gotify or a webhook; ntfy
- * and Gotify are both in Apps, so the target can live on this very server), what BoxPilot
- * watches for, and the weekly report. Owner-only (ADR-003): the target and its token are the box's.
+ * Settings → Notifications: where alerts and the weekly report go (ntfy, Gotify, a webhook, or
+ * Discord, Telegram or Matrix; ntfy and Gotify are both in Apps, so the target can live on this very
+ * server), a second target that gets every push too (M63), what BoxPilot watches for, and the
+ * weekly report. Owner-only (ADR-003): the target and its token are the box's.
  */
 export default function NotificationsPanel({ csrfToken, decides = true, onChange }: { csrfToken: string; /** The owner: only they decide what anyone is told (M60). */ decides?: boolean; /** The target changed: the page reads its facts again. */ onChange?: () => void }) {
   const [current, setCurrent] = useState<NotificationState | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [kind, setKind] = useState<"ntfy" | "gotify" | "webhook">("ntfy");
+  // One form at a time: the first target's or the second's (M63).
+  const [editing, setEditing] = useState<Slot | null>(null);
+  const [kind, setKind] = useState<Kind>("ntfy");
   const [url, setUrl] = useState("");
   const [topic, setTopic] = useState(newTopic);
+  const [chatId, setChatId] = useState("");
+  const [room, setRoom] = useState("");
   const [token, setToken] = useState("");
   const [password, setPassword] = useState("");
   // Inside the window a password already opened, none is asked for (ownerPassword.tsx).
@@ -268,7 +294,7 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
 
   const pickLocalServer = () => {
     if (!localServer) return;
-    setEditing(true);
+    setEditing("first");
     setKind(localServer.kind);
     setUrl(localServer.sendUrl);
     // The topic already in the field stays (a saved one, or the random one it started with).
@@ -276,19 +302,34 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
     setMessage(null); setError(null);
   };
 
-  const save = async (target: { kind: string; url: string; topic?: string; token?: string } | null) => {
+  const startEdit = (slot: Slot, view: TargetView | null | undefined) => {
+    setEditing(slot);
+    setKind(view?.kind ?? "ntfy");
+    setUrl(view?.url ?? "");
+    setTopic(view?.topic || newTopic());
+    setChatId(view?.chatId ?? "");
+    setRoom(view?.room ?? "");
+    setToken("");
+    setMessage(null); setError(null);
+  };
+
+  const save = async (target: { kind: string; url: string; topic?: string; chatId?: string; room?: string; token?: string } | null, slot: Slot) => {
     setBusy(true); setError(null); setMessage(null);
     try {
-      const response = await fetch("/api/v1/settings/notifications", { method: "PUT", headers: { "Content-Type": "application/json", "X-BoxPilot-CSRF": csrfToken }, body: JSON.stringify({ target, ...(owner.free ? {} : { password }) }) });
+      const response = await fetch("/api/v1/settings/notifications", { method: "PUT", headers: { "Content-Type": "application/json", "X-BoxPilot-CSRF": csrfToken }, body: JSON.stringify({ target, ...(slot === "second" ? { slot } : {}), ...(owner.free ? {} : { password }) }) });
       const body = (await response.json()) as NotificationState & { error?: string; code?: string };
       // Sent without the password, inside a window that has since ended: the field shows, to send it again.
       if (owner.free && passwordAsked(response, body)) { owner.refused(); return; }
       if (!response.ok) throw new Error(body.error ?? "Could not save the notification target");
-      setCurrent(body); setEditing(false); setPassword(""); setToken("");
+      setCurrent(body); setEditing(null); setPassword(""); setToken("");
       onChange?.();
-      if (!target) { setMessage("Notifications are off."); return; }
+      if (!target) {
+        // Turning the first off with a second set moves the second up (server/notifications.mjs).
+        setMessage(slot === "second" ? "The second target is off." : body.configured ? `The first target is off; ${serviceLabel(body.kind)} takes its place.` : "Notifications are off.");
+        return;
+      }
       // A saved target nobody has tried is a guess: the test goes at once, and its refusal is said.
-      const refusal = await sendTest();
+      const refusal = await sendTest(slot);
       if (refusal) { setMessage("Saved."); setError(`The test did not go: ${refusal}`); }
       else setMessage("Saved, and a test was sent. Check your device.");
     } catch (requestError) {
@@ -298,50 +339,114 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
     }
   };
 
-  /** Sends the test; null when it went, else why it did not. */
-  const sendTest = async (): Promise<string | null> => {
+  /** Sends the test to one target; null when it went, else why it did not. */
+  const sendTest = async (slot: Slot): Promise<string | null> => {
     try {
-      const response = await fetch("/api/v1/settings/notifications/test", { method: "POST", headers: { "X-BoxPilot-CSRF": csrfToken } });
+      const response = await fetch("/api/v1/settings/notifications/test", { method: "POST", headers: { "Content-Type": "application/json", "X-BoxPilot-CSRF": csrfToken }, body: JSON.stringify({ slot }) });
       const body = (await response.json().catch(() => ({}))) as { error?: string };
       return response.ok ? null : body.error ?? "The test notification failed";
     } catch (requestError) {
       return requestError instanceof Error ? requestError.message : "The test notification failed";
     }
   };
-  const test = async () => {
+  const test = async (slot: Slot) => {
     setBusy(true); setError(null); setMessage(null);
-    const refusal = await sendTest();
+    const refusal = await sendTest(slot);
     if (refusal) setError(refusal); else setMessage("Test sent. Check your device.");
     setBusy(false);
   };
 
   const configured = current?.configured === true;
-  const form = !configured || editing;
+  const second = current?.second?.configured ? current.second : null;
+  const form = !configured || editing === "first";
   const offerLocal = Boolean(localServer && form && url !== localServer.sendUrl);
   // The server keeps the saved token when none is sent for the same service.
-  const keepsToken = Boolean(configured && current?.hasToken && current.kind === kind);
+  const editedView = editing === "second" ? second : configured ? current : null;
+  const keepsToken = Boolean(editedView?.hasToken && editedView.kind === kind);
+  const tokenReady = Boolean(token) || keepsToken;
+  const fieldsReady = Boolean(url) && (kind !== "gotify" || tokenReady)
+    && (kind !== "telegram" || (Boolean(chatId) && tokenReady))
+    && (kind !== "matrix" || (Boolean(room) && tokenReady));
+  const targetInput = () => ({
+    kind, url,
+    ...(kind === "ntfy" ? { topic } : {}),
+    ...(kind === "telegram" ? { chatId } : {}),
+    ...(kind === "matrix" ? { room } : {}),
+    ...(token && kind !== "discord" ? { token } : {}),
+  });
+  const facts = (view: TargetView) => [
+    { id: "kind", label: "Service", value: serviceLabel(view.kind) },
+    { id: "url", label: "Sends to", value: shownUrl(view), mono: true },
+    ...(view.kind === "ntfy" && view.topic ? [{ id: "topic", label: "Topic", value: view.topic, mono: true }] : []),
+    ...(view.kind === "telegram" && view.chatId ? [{ id: "chat", label: "Chat", value: view.chatId, mono: true }] : []),
+    ...(view.kind === "matrix" && view.room ? [{ id: "room", label: "Room", value: view.room, mono: true }] : []),
+    ...(view.kind === "discord" ? [] : [{ id: "token", label: "Token", value: view.hasToken ? "kept on this server" : "none" }]),
+  ];
+
+  const renderForm = (slot: Slot) => (
+    <form className="settings-form" onSubmit={(event) => { event.preventDefault(); if (passwordReady && fieldsReady) void save(targetInput(), slot); }}>
+      <div className="settings-grid-form">
+        <Field label="Notification service">
+          <Select options={services} value={kind} onValueChange={(value) => { const next = value as Kind; setKind(next); if (next === "telegram" && !url) setUrl(telegramApi); }} />
+        </Field>
+        <Field label={urlLabel(kind)} hint={urlHint(kind)}>
+          <TextInput mono placeholder={urlPlaceholder(kind)} value={url} onValueChange={(value) => setUrl(value.trim())} autoComplete="off" spellCheck={false} />
+        </Field>
+        {kind === "ntfy" && (
+          <Field label="Topic" hint={url && !privateServer(url) && topic.length < guessableTopic ? "Anyone who knows this topic can read it on a public server" : undefined}>
+            <TextInput mono placeholder="topic" value={topic} onValueChange={(value) => setTopic(value.trim())} autoComplete="off" spellCheck={false} />
+          </Field>
+        )}
+        {kind === "telegram" && (
+          <Field label="Chat ID" hint="Your chat's number, or a channel's @name with the bot added as an admin.">
+            <TextInput mono placeholder="-1001234567890" value={chatId} onValueChange={(value) => setChatId(value.trim())} autoComplete="off" spellCheck={false} />
+          </Field>
+        )}
+        {kind === "matrix" && (
+          <Field label="Room ID" hint="In the room's settings, Advanced; it starts with !.">
+            <TextInput mono placeholder="!abc123:example.org" value={room} onValueChange={(value) => setRoom(value.trim())} autoComplete="off" spellCheck={false} />
+          </Field>
+        )}
+        {kind !== "discord" && (
+          <Field label={tokenLabel(kind)} optional={kind === "ntfy" || kind === "webhook"} hint={`${tokenHint(kind)}${keepsToken ? " Leave empty to keep the saved token." : ""}`}>
+            <SecretInput value={token} onValueChange={setToken} />
+          </Field>
+        )}
+      </div>
+      <p className="settings-quiet">The address and any token are kept on this server so alerts can be sent while you are away, and they are included in BoxPilot's own database backups. Use a token scoped to sending notifications rather than one that can do more.</p>
+      <div className="settings-form settings-form--row">
+        {!owner.free && (
+          <Field label="Owner password" hint={owner.asked ? passwordAskedWords : "Changing where alerts go asks for it."}>
+            <SecretInput autoComplete="current-password" value={password} onValueChange={setPassword} />
+          </Field>
+        )}
+        <div className="settings-actions">
+          <Button variant="primary" type="submit" disabled={busy || !passwordReady || !fieldsReady}>{busy ? "Saving…" : "Save"}</Button>
+          {(slot === "first" ? configured : Boolean(second)) && <Button disabled={busy || !passwordReady} onClick={() => void save(null, slot)}>Turn off</Button>}
+          {editing === slot && <Button variant="ghost" onClick={() => { setEditing(null); setPassword(""); }}>Cancel</Button>}
+        </div>
+      </div>
+      {/* Not greyed buttons with no reason: say what they wait for. */}
+      {owner.free ? <p className="settings-quiet">{owner.note}</p> : !busy && tooShort(password) && <p className="settings-quiet">Type your password to save.</p>}
+    </form>
+  );
 
   return (
     <>
       <div className="settings-column">
         <Panel
           title="Where alerts go"
-          count={current ? { status: configured ? "good" : "neutral", label: configured ? `On · ${serviceLabel(current.kind)}` : "Off" } : undefined}
+          count={current ? { status: configured ? "good" : "neutral", label: configured ? `On · ${serviceLabel(current.kind)}${second ? ` and ${serviceLabel(second.kind)}` : ""}` : "Off" } : undefined}
           padded
           className="settings-panel"
           footer="A push for a failed job, a new BoxPilot release, a sign-in from a new address, a watched condition turning bad and clearing, and the weekly report."
         >
-          {configured && !editing && current && (
+          {configured && editing !== "first" && current && (
             <>
-              <KeyValue layout="rows" items={[
-                { id: "kind", label: "Service", value: serviceLabel(current.kind) },
-                { id: "url", label: "Sends to", value: current.url ?? "", mono: true },
-                ...(current.kind === "ntfy" && current.topic ? [{ id: "topic", label: "Topic", value: current.topic, mono: true }] : []),
-                { id: "token", label: "Token", value: current.hasToken ? "kept on this server" : "none" },
-              ]} />
+              <KeyValue layout="rows" items={facts(current)} />
               <div className="settings-actions">
-                <Button disabled={busy} onClick={() => void test()}>Send a test</Button>
-                <Button variant="ghost" onClick={() => { setEditing(true); setKind(current.kind ?? "ntfy"); setUrl(current.url ?? ""); setTopic(current.topic || newTopic()); }}>Change</Button>
+                <Button disabled={busy} onClick={() => void test("first")}>Send a test</Button>
+                <Button variant="ghost" onClick={() => startEdit("first", current)}>Change</Button>
               </div>
             </>
           )}
@@ -360,40 +465,25 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
               Install ntfy on this server, or use an ntfy server you already have.
             </Notice>
           )}
-          {form && current && (
-            <form className="settings-form" onSubmit={(event) => { event.preventDefault(); if (passwordReady && url) void save({ kind, url, ...(kind === "ntfy" ? { topic } : {}), ...(token ? { token } : {}) }); }}>
-              <div className="settings-grid-form">
-                <Field label="Notification service">
-                  <Select options={services} value={kind} onValueChange={(value) => setKind(value as typeof kind)} />
-                </Field>
-                <Field label="Server URL">
-                  <TextInput mono placeholder={kind === "webhook" ? "https://example.net/hook" : "http://127.0.0.1:8093"} value={url} onValueChange={(value) => setUrl(value.trim())} autoComplete="off" spellCheck={false} />
-                </Field>
-                {kind === "ntfy" && (
-                  <Field label="Topic" hint={url && !privateServer(url) && topic.length < guessableTopic ? "Anyone who knows this topic can read it on a public server" : undefined}>
-                    <TextInput mono placeholder="topic" value={topic} onValueChange={(value) => setTopic(value.trim())} autoComplete="off" spellCheck={false} />
-                  </Field>
-                )}
-                <Field label="Token" optional hint={`${kind === "gotify" ? "The application token." : kind === "ntfy" ? "An access token, if the topic needs one." : "A bearer token, if the webhook needs one."}${keepsToken ? " Leave empty to keep the saved token." : ""}`}>
-                  <SecretInput value={token} onValueChange={setToken} />
-                </Field>
-              </div>
-              <p className="settings-quiet">The address and any token are kept on this server so alerts can be sent while you are away, and they are included in BoxPilot's own database backups. Use a token scoped to sending notifications rather than one that can do more.</p>
-              <div className="settings-form settings-form--row">
-                {!owner.free && (
-                  <Field label="Owner password" hint={owner.asked ? passwordAskedWords : "Changing where alerts go asks for it."}>
-                    <SecretInput autoComplete="current-password" value={password} onValueChange={setPassword} />
-                  </Field>
-                )}
+          {form && current && renderForm("first")}
+          {configured && editing !== "first" && current && (
+            <section className="settings-sub" aria-labelledby="settings-second-target-title">
+              <h3 id="settings-second-target-title" className="settings-sub__title">Also send to</h3>
+              {second && editing !== "second" ? (
+                <>
+                  <KeyValue layout="rows" items={facts(second)} />
+                  <div className="settings-actions">
+                    <Button disabled={busy} onClick={() => void test("second")} aria-label="Send a test to the second target">Send a test</Button>
+                    <Button variant="ghost" onClick={() => startEdit("second", second)} aria-label="Change the second target">Change</Button>
+                  </div>
+                </>
+              ) : editing === "second" ? renderForm("second") : (
                 <div className="settings-actions">
-                  <Button variant="primary" type="submit" disabled={busy || !passwordReady || !url}>{busy ? "Saving…" : "Save"}</Button>
-                  {configured && <Button disabled={busy || !passwordReady} onClick={() => void save(null)}>Turn off</Button>}
-                  {editing && <Button variant="ghost" onClick={() => { setEditing(false); setPassword(""); }}>Cancel</Button>}
+                  <Button variant="ghost" onClick={() => startEdit("second", null)}>Add a second target…</Button>
+                  <span className="settings-quiet">Every push goes to both: your phone and a family chat, say.</span>
                 </div>
-              </div>
-              {/* Not greyed buttons with no reason: say what they wait for. */}
-              {owner.free ? <p className="settings-quiet">{owner.note}</p> : !busy && tooShort(password) && <p className="settings-quiet">Type your password to save.</p>}
-            </form>
+              )}
+            </section>
           )}
           {message && <Notice tone="success" live>{message}</Notice>}
           {error && <Notice tone="danger" live>{error}</Notice>}

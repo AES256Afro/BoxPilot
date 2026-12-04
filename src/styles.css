@@ -104,6 +104,11 @@
    greys to a deeper blue-slate that sits beside Home's wallpaper), then Home's and Ops' own ── */
 :root {
   color-scheme: dark;
+  /* 1% of the window as the page draws it. Text size (src/looks/access.css) zooms the page, which
+     scales vh and vw too, so every viewport length goes through these and divides it back out. */
+  --viewport-h: calc(1vh / var(--page-zoom, 1));
+  --viewport-dh: calc(1dvh / var(--page-zoom, 1));
+  --viewport-w: calc(1vw / var(--page-zoom, 1));
 
   /* Canvas */
   --canvas: #0b1117;
@@ -884,7 +889,7 @@ html {
 
 body {
   min-width: 320px;
-  min-height: 100vh;
+  min-height: calc(100 * var(--viewport-h));
   margin: 0;
 }
 
@@ -917,7 +922,7 @@ summary:focus-visible {
 /* ── The shell (M33.2, ADR-004): a top bar with the Home / Ops switch, the command bar and the
    theme, and the admin areas in a dock at the bottom, where the sidebar used to be. ── */
 .app-shell {
-  min-height: 100vh;
+  min-height: calc(100 * var(--viewport-h));
   /* Nothing in the shell may drag the page sideways under the fixed rail (audit 2026-12-03 V2.1):
      a page's wide table scrolls in its own wrap. clip, not hidden, so sticky bars keep working. */
   overflow-x: clip;
@@ -993,7 +998,7 @@ main:focus {
   align-items: center;
   gap: 12px 20px;
   min-height: 64px;
-  padding: 10px clamp(16px, 3vw, 32px);
+  padding: 10px clamp(16px, 3 * var(--viewport-w), 32px);
   border-bottom: 1px solid var(--border-subtle);
   background: var(--topbar-bg);
   backdrop-filter: blur(18px);
@@ -1140,7 +1145,7 @@ main:focus {
 .content {
   width: min(1180px, 100%);
   margin: 0 auto;
-  padding: 32px clamp(16px, 3vw, 36px) calc(var(--shell-bottom-inset, 0px) + 120px);
+  padding: 32px clamp(16px, 3 * var(--viewport-w), 36px) calc(var(--shell-bottom-inset, 0px) + 120px);
 }
 
 .content--wide {
@@ -1195,6 +1200,15 @@ main:focus {
   }
 }
 
+/* What the dock measured it could not fit (Dock's fit), whatever the width says: a look's own
+   spacing, or text zoomed larger, which media queries do not see. */
+.shell-dock[data-fit] [data-priority="3"] { display: none; }
+.shell-dock[data-fit] [data-priority="overflow"] { display: block; }
+.shell-dock[data-fit="1"] [data-priority="2"] { display: none; }
+/* Still too wide at that step (a phone with larger text): each area gives up some of its width. */
+.shell-dock[data-fit="1"] li { flex: 0 1 auto; min-width: 0; }
+.shell-dock[data-fit="1"] .ui-dock__item { max-width: 100%; }
+
 @media (max-width: 759px) {
   .shell-dock [data-priority="2"] {
     display: none;
@@ -1233,9 +1247,8 @@ main:focus {
   display: flex;
   flex-direction: column;
   width: min(640px, 100%);
-  max-height: min(580px, calc(100vh - 32px));
-  /* dvh shrinks for a phone's keyboard, so the last row (Ask) stays in view; vh above is for a browser without it. */
-  max-height: min(580px, calc(100dvh - 32px));
+  /* dvh shrinks for a phone's keyboard, so the last row (Ask) stays in view. */
+  max-height: min(580px, calc(100 * var(--viewport-dh) - 32px));
   overflow: hidden;
   border: 1px solid var(--border-bright);
   border-radius: 14px;
@@ -1505,6 +1518,15 @@ main:focus {
 @media (min-width: 621px) and (max-width: 1000px) {
   .topbar :is(.ui-theme-switch, .bar-activity, .bar-sign-out) { display: none; }
 }
+/* The same, wherever the bar measured that it ran out (App.tsx): a wider window with text zoomed
+   larger, which media queries do not see. If that is not enough, the phone's bar (below). */
+.topbar[data-fit] :is(.ui-theme-switch, .bar-activity, .bar-sign-out) { display: none; }
+.topbar[data-fit="narrow"] { flex-wrap: wrap; gap: 8px 10px; }
+.topbar[data-fit="narrow"] :is(.connection-pill, .command-trigger__keys, .brand div) { display: none; }
+.topbar[data-fit="narrow"] .command-trigger { flex: 0 0 36px; justify-content: center; width: 36px; min-width: 36px; padding: 0; }
+.topbar[data-fit="narrow"] .command-trigger__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.topbar[data-fit="narrow"] .topbar-right { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.topbar[data-fit="narrow"] .signed-in-user { max-width: 10ch; }
 
 @media (max-width: 620px) {
   .topbar {
@@ -2679,7 +2701,7 @@ body {
   color: var(--lx-ink);
 }
 .lx-hello { display: grid; grid-area: hello; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 4px 16px; padding-top: 4px; }
-.lx-hello h1 { grid-column: 1; margin: 0; color: var(--lx-ink); font-size: clamp(30px, 3.2vw, 40px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.05; }
+.lx-hello h1 { grid-column: 1; margin: 0; color: var(--lx-ink); font-size: clamp(30px, 3.2 * var(--viewport-w), 40px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.05; }
 .lx-verdict { display: flex; flex-wrap: wrap; grid-column: 1; align-items: center; gap: 6px 10px; margin: 6px 0 0; color: var(--lx-ink-muted); font-size: 15px; line-height: 1.4; }
 .lx-again { grid-column: 2; grid-row: 1 / span 2; }
 .lx-hello > .check-again__said { grid-column: 2; justify-self: end; }
@@ -3048,7 +3070,7 @@ body {
 :root[data-shell="console"] body { background: var(--cc-canvas); }
 
 .app-shell[data-shell="console"] {
-  min-height: 100vh;
+  min-height: calc(100 * var(--viewport-h));
   color: var(--cc-text);
   background: var(--cc-canvas);
   font-family: var(--font-condensed);
@@ -3538,7 +3560,7 @@ body {
 .ui-sheet { display: flex; flex-direction: column; min-width: 0; max-height: 100%; overflow: hidden; border: 1px solid var(--border-strong); color: var(--text); background: var(--surface); box-shadow: var(--elevation-3); }
 .ui-sheet:focus { outline: none; }
 .ui-sheet--right { width: min(36rem, 100%); height: 100%; border-width: 0 0 0 1px; }
-.ui-sheet--center { width: min(36rem, 100%); max-height: calc(100vh - 40px); border-radius: 6px; }
+.ui-sheet--center { width: min(36rem, 100%); max-height: calc(100 * var(--viewport-h) - 40px); border-radius: 6px; }
 .ui-sheet--sm { width: min(26rem, 100%); }
 .ui-sheet--lg { width: min(52rem, 100%); }
 .ui-sheet__head { display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
@@ -3556,9 +3578,9 @@ body {
 .ui-sheet__form { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; margin: 0; }
 @media (max-width: 640px) {
   .ui-sheet-backdrop--right, .ui-sheet-backdrop--center { align-items: flex-end; justify-content: stretch; padding: 0; }
-  .ui-sheet--right, .ui-sheet--center, .ui-sheet--sm, .ui-sheet--lg { width: 100%; height: auto; max-height: 92vh; border-width: 1px 0 0; border-radius: 8px 8px 0 0; }
-  /* The part of the screen that can be seen (iOS Safari's bars, a keyboard), so the title and Close stay on it; vh above is for a browser without dvh. */
-  .ui-sheet--right, .ui-sheet--center, .ui-sheet--sm, .ui-sheet--lg { max-height: min(92dvh, 100%); }
+  .ui-sheet--right, .ui-sheet--center, .ui-sheet--sm, .ui-sheet--lg { width: 100%; height: auto; border-width: 1px 0 0; border-radius: 8px 8px 0 0; }
+  /* The part of the screen that can be seen (iOS Safari's bars, a keyboard), so the title and Close stay on it. */
+  .ui-sheet--right, .ui-sheet--center, .ui-sheet--sm, .ui-sheet--lg { max-height: min(92 * var(--viewport-dh), 100%); }
 }
 
 /* ── CodeBlock: text shown exactly, with a bar that names it ── */
@@ -3572,7 +3594,7 @@ body {
 .ui-code__copy + .ui-code__copy { margin-left: 0; }
 .ui-code__copy:disabled { cursor: default; opacity: 0.5; }
 .ui-code__note { margin: 0; padding: 6px 11px; border-bottom: 1px solid var(--border); color: var(--status-warning-text); font-size: 12.5px; }
-.ui-code__text { max-height: 60vh; margin: 0; padding: 10px 12px; overflow: auto; color: var(--text-code); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.ui-code__text { max-height: calc(60 * var(--viewport-h)); margin: 0; padding: 10px 12px; overflow: auto; color: var(--text-code); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
 .ui-code--nowrap .ui-code__text { white-space: pre; overflow-wrap: normal; }
 .ui-code__empty { color: var(--text-muted); font-family: var(--font-condensed); font-size: 13px; }
 

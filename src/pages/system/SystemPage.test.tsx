@@ -791,13 +791,27 @@ describe("power", () => {
   it("restarts the server from the Power tab, through the approval, saying what stops and what comes back", () => {
     const start = vi.fn<(operation: PendingOperation) => void>();
     render(<SystemPower {...props({ start, overview })} />);
-    const panel = screen.getByRole("region", { name: "Restart the server" });
+    const panel = screen.getByRole("region", { name: "Restart or power off the server" });
     expect(panel.textContent).toContain("The apps come back by themselves");
     fireEvent.click(within(panel).getByRole("button", { name: /Restart the server/ }));
     expect(start).toHaveBeenCalledWith(expect.objectContaining({ operationId: "system.reboot", title: "Restart the server", parameters: {} }));
     cleanup();
     render(<SystemPower {...props({ role: "viewer", hardware: null, overview })} />);
-    expect(screen.queryByRole("region", { name: "Restart the server" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Restart or power off the server" })).toBeNull();
+  });
+
+  it("powers the server off beside Restart, saying nothing starts it again without a person (M63)", () => {
+    const start = vi.fn<(operation: PendingOperation) => void>();
+    render(<SystemPower {...props({ start, overview })} />);
+    const panel = screen.getByRole("region", { name: "Restart or power off the server" });
+    fireEvent.click(within(panel).getByRole("button", { name: /Power off/ }));
+    const staged = start.mock.calls[0][0];
+    expect(staged).toMatchObject({ operationId: "system.poweroff", title: "Power off the server", parameters: {} });
+    render(<>{staged.preview}</>);
+    expect(screen.getByText(/this page cannot start the server again/)).toBeTruthy();
+    cleanup();
+    render(<SystemPower {...props({ role: "operator", hardware: null, overview })} />);
+    expect(screen.queryByRole("button", { name: /Power off/ })).toBeNull();
   });
 
   it("keeps the root reads from a viewer and offers them nothing to start", () => {

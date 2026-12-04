@@ -6,7 +6,7 @@
 .launcher-stack { display: grid; align-content: start; gap: 17px; min-width: 0; }
 /* On the first screen the glance is all there is, as drawn: the tabs start below it, clear of the dock. */
 @media (min-width: 761px) {
-  .launcher-lead { min-height: calc(100dvh - 180px); }
+  .launcher-lead { min-height: calc(100 * var(--viewport-dh) - 180px); }
 }
 
 /* A glass panel: a heading in small capitals with its icon, a count at the right. */

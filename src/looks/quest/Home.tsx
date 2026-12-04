@@ -2,7 +2,7 @@ import { useId, useMemo, useState } from "react";
 import { openActivity, openNotifications } from "../../activityEvents";
 import { useOperation } from "../../shell/ApproveDialog";
 import { AppSheet } from "../../home/AppSheet";
-import { useFacts, valuesOf, type AppFact } from "../../home/facts";
+import { appsForYou, useFacts, valuesOf, type AppFact } from "../../home/facts";
 import { greeting, size } from "../../home/format";
 import type { HomeProps } from "../../home/Home";
 import { actionsOf, appHealth, backupOperation, buildNeeds, runs, verdictFor, verdictSources, type Need, type NeedAction } from "../../home/needs";
@@ -113,7 +113,7 @@ export default function QuestHome({ csrfToken, role, onNavigate, now = Date.now 
   const open = (need: Need) => (need.jobId ? openActivity(need.jobId) : need.id === "unannounced" ? openNotifications() : onNavigate(need.view, need.appId && need.view === "catalog" ? { app: need.appId } : undefined));
 
   const catalog = values.catalog;
-  const apps = catalog?.apps ?? [];
+  const apps = appsForYou(catalog?.apps);
   const appName = (id: string) => apps.find((app) => app.id === id)?.name ?? id;
   const protectionById = new Map((values.protection ?? []).map((entry) => [entry.id, entry]));
   const stats = new Map((performance.value?.statsAvailable ? performance.value.apps : []).map((entry) => [entry.id, entry]));

@@ -511,7 +511,7 @@ export default function CatalogPage({ csrfToken, focusApp, role = "owner" }: Cat
         <Sheet kicker="Logs" title={foreignLogs.name} size="lg" focusFirstField={false} onClose={() => setForeignLogs(null)} footer={<Button onClick={() => void showForeignLogs(foreignLogs.name)} busy={foreignLogs.lines === null && !foreignLogs.error}>Check again</Button>}>
           {foreignLogs.error
             ? <Notice tone="danger" live title="The logs could not be read">{foreignLogs.error}</Notice>
-            : <CodeBlock label={`Logs for ${foreignLogs.name}`} meta={foreignLogs.lines ? `last ${foreignLogs.lines.length} lines` : undefined} follow empty={foreignLogs.lines === null ? "Reading…" : "(no output)"} maxHeight="calc(100vh - 220px)">{(foreignLogs.lines ?? []).join("\n")}</CodeBlock>}
+            : <CodeBlock label={`Logs for ${foreignLogs.name}`} meta={foreignLogs.lines ? `last ${foreignLogs.lines.length} lines` : undefined} follow empty={foreignLogs.lines === null ? "Reading…" : "(no output)"} maxHeight="calc(100 * var(--viewport-h) - 220px)">{(foreignLogs.lines ?? []).join("\n")}</CodeBlock>}
         </Sheet>
       )}
     </div>

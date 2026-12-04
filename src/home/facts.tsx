@@ -53,6 +53,8 @@ export interface AppFact {
   drill: { verified: boolean; checkedAt: string | null } | null;
   /** Stopped from BoxPilot by the owner (app.action stop), so a choice rather than a fault. */
   stoppedOnPurpose: boolean;
+  /** Whether the owner's rule gives this app to the person looking (M63); false keeps it off their Home. Absent is theirs. */
+  forYou?: boolean;
 }
 
 export interface CatalogFacts {
@@ -211,6 +213,7 @@ const number = (value: unknown): number | null => (typeof value === "number" && 
 
 type RawLive = {
   installed?: boolean;
+  forYou?: boolean;
   container?: { running?: boolean; status?: string; health?: string };
   sidecars?: Array<{ id?: string; running?: boolean; status?: string }>;
   updateAvailable?: boolean;
@@ -228,6 +231,14 @@ type RawCatalog = {
   host?: { lanAddress?: string | null };
 };
 type ServeAnswer = { available?: boolean; serves?: TailnetServe[] };
+
+/**
+ * The apps a Home draws (M63): the ones the owner's rule gives the person looking, so each person's
+ * launcher holds their own. Ops, Apps and the needs keep every app, for whoever looks after them.
+ */
+export function appsForYou(apps: readonly AppFact[] | undefined): AppFact[] {
+  return (apps ?? []).filter((app) => app.forYou !== false);
+}
 
 export function appFactsFrom(body: RawCatalog, serves: TailnetServe[]): CatalogFacts {
   if (!Array.isArray(body?.applications)) throw new Error("The catalog's answer had no list of apps");
@@ -257,6 +268,7 @@ export function appFactsFrom(body: RawCatalog, serves: TailnetServe[]): CatalogF
       folderProblems: list(live.folderProblems).length,
       vpnLeaked: Boolean(live.killSwitchDrill?.leaked),
       stoppedOnPurpose: Boolean(live.stoppedOnPurpose),
+      forYou: live.forYou !== false,
       url: web ? appUrl(web, { lanAddress, serves }) : null,
       port: web ? web.host : null,
       exposure: web ? web.exposure : null,

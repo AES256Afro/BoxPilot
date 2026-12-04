@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { hostView, managedDriveEntries, mountUnitName, parseContainers, parseExtState, parseSystemdUtcTimestamp, parseVerifySummary, planDockerOrder, prepareDrivesForReboot, resumeAfterCancelledReboot, stopSignalOf, storageDockerOrder, storageVolumeState, verificationAllows } from "./drive-shutdown.mjs";
-import { afterResume, systemReboot } from "./system.mjs";
+import { afterResume, systemPowerOff, systemReboot } from "./system.mjs";
 import { exfatVolumeFlags, withDockerOrder } from "./storage.mjs";
 import { buildShareEntry } from "./shares.mjs";
 import { laggingSystemd } from "../../test/lagging-systemd.mjs";
@@ -489,6 +489,23 @@ describe("the reboot itself", () => {
     const result = await systemReboot({ delaySeconds: 5 }, { run, prepare });
     expect(order).toEqual(["prepare", "systemd-run"]);
     expect(result).toEqual({ scheduled: true, inSeconds: 5, drives: [{ mountpoint: "/mnt/the-dump", state: "unmounted", holders: [], volumeDirty: false }], containers: { stopped: ["bp-plex"], signalled: [], killed: [], stillRunning: [] } });
+  });
+
+  it("powers off the same way, through its own unit, and says so in the log (M63)", async () => {
+    const calls = [];
+    const run = vi.fn(async (binary, args) => { calls.push([binary, ...args]); return { ok: true, stdout: "", stderr: "" }; });
+    const log = vi.fn();
+    const prepare = vi.fn(async () => ({ drives: [], containers: null, dockerStopped: false }));
+    await expect(systemPowerOff({ delaySeconds: 9, onlyIfRequired: true }, { run, log, prepare })).resolves.toMatchObject({ scheduled: true, inSeconds: 9 });
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(calls).toEqual([["/usr/bin/systemd-run", "--quiet", "--on-active", "9", "--unit", "boxpilot-poweroff", "/usr/bin/systemctl", "poweroff"]]);
+    expect(log).toHaveBeenCalledWith("Scheduling power-off in 9s", "stdout");
+    // A delay out of range is the default, never a command-line word of its own.
+    calls.length = 0;
+    await systemPowerOff({ delaySeconds: "1; reboot" }, { run, prepare });
+    expect(calls[0]).toContain("5");
+    const failing = vi.fn(async () => ({ ok: false, stdout: "", stderr: "Failed to connect to bus" }));
+    await expect(systemPowerOff({}, { run: failing, prepare: async () => null })).rejects.toThrow("Could not schedule the power-off: Failed to connect to bus");
   });
 
   it("reboots anyway when getting the drives ready fails", async () => {

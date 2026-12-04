@@ -367,8 +367,9 @@ describe("actions in the command bar", () => {
   it("offers each role only what it could start, and a viewer nothing", () => {
     const apps = [{ id: "plex", name: "Plex", running: true, paused: false, updateAvailable: false, backup: true }];
     const labels = (role: string | null) => actionCommands(apps, role).map((command) => command.label);
-    expect(labels("owner")).toEqual(["Check for updates", "Install all updates", "Back up BoxPilot's database", "Restart the server", "Back up Plex", "Restart Plex", "Stop Plex"]);
+    expect(labels("owner")).toEqual(["Check for updates", "Install all updates", "Back up BoxPilot's database", "Restart the server", "Power off the server", "Back up Plex", "Restart Plex", "Stop Plex"]);
     expect(labels("operator")).not.toContain("Restart the server");
+    expect(labels("operator")).not.toContain("Power off the server");
     expect(labels("viewer")).toEqual([]);
     expect(labels(null)).toEqual([]);
     expect(actionCommands(apps, "owner").find((command) => command.label === "Restart the server")?.action?.risk).toBe("high");

@@ -81,6 +81,11 @@ export function createOidcRouter({ oidc, auth, store, limits = null }) {
     } catch (error) {
       return renderAuthorizationError(response, error);
     }
+    // Per-app sign-in (M63): someone the app's rule leaves out is told so here rather than shown an
+    // Approve that would only fail.
+    if (!oidc.allows(validated.client.id, session.owner)) {
+      return response.status(403).type("html").send(simplePage("Not for this account", `${session.owner.username} may not sign in to ${validated.client.name}. The BoxPilot owner chooses who may, under Settings, People.`));
+    }
     // form-action names the client's origin as well as our own. Approving posts to /oidc/authorize,
     // which answers with a redirect to the client's redirect_uri - and Chrome checks form-action
     // against the redirect target, not only the form's action. With 'self' alone, Chrome and Edge

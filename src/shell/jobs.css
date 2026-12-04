@@ -64,7 +64,7 @@
 .jobs-step__state { color: var(--text-muted); font-family: var(--font-mono); font-size: 12px; }
 .jobs-step[data-status="danger"] .jobs-step__state { color: var(--status-danger-text); }
 .jobs-step__detail { min-width: 0; color: var(--text); overflow-wrap: anywhere; }
-.jobs-output .ui-code__text { max-height: 40vh; }
+.jobs-output .ui-code__text { max-height: calc(40 * var(--viewport-h)); }
 
 /* Why a job failed (M60): the step, the lines that read like the cause, what to do next. */
 .jobs-why { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-left: 3px solid var(--status-danger-text); border-radius: 4px; background: var(--surface); }

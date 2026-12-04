@@ -350,4 +350,92 @@ describe("Notification settings", () => {
     expect(within(theirs).queryByLabelText(/^Snooze /)).toBeNull();
     expect(within(theirs).getByText("not pushed")).toBeTruthy();
   });
+
+  it("asks Telegram for its bot token and chat, and keeps Telegram's own address unless changed (M63)", async () => {
+    let saved: string | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.endsWith("/settings/notifications") && init?.method === "PUT") { saved = init.body as string; return json({ configured: true, kind: "telegram", url: "https://api.telegram.org", topic: null, chatId: "-1001234567890", hasToken: true, second: { configured: false, kind: null, url: null, topic: null, hasToken: false } }); }
+      if (url.endsWith("/settings/notifications")) return json({ configured: false, kind: null, url: null, topic: null, hasToken: false, second: { configured: false, kind: null, url: null, topic: null, hasToken: false } });
+      if (url.endsWith("/settings/notifications/test")) return json({ sent: true, kind: "telegram" });
+      return json({ applications: [], host: {} });
+    }));
+    render(<NotificationSettings csrfToken="csrf-token" />);
+    fireEvent.change(await screen.findByLabelText("Notification service"), { target: { value: "telegram" } });
+    expect((screen.getByLabelText("Bot API URL") as HTMLInputElement).value).toBe("https://api.telegram.org");
+    expect(screen.queryByLabelText("Topic")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Owner password"), { target: { value: "correct horse battery" } });
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    // No chat and no bot token yet: nothing a push could reach.
+    expect(save.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Chat ID"), { target: { value: "-1001234567890" } });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Bot token"), { target: { value: "123456789:AAH-example_token_example_token_00" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    expect(await screen.findByText("Saved, and a test was sent. Check your device.")).toBeTruthy();
+    expect(JSON.parse(saved ?? "{}")).toEqual({ target: { kind: "telegram", url: "https://api.telegram.org", chatId: "-1001234567890", token: "123456789:AAH-example_token_example_token_00" }, password: "correct horse battery" });
+    expect(screen.getByText("On · Telegram")).toBeTruthy();
+    expect(screen.getByText("-1001234567890")).toBeTruthy();
+  });
+
+  it("adds a second target beside the first, tests each on its own, and never shows a Discord key (M63)", async () => {
+    const calls: Array<{ url: string; method: string; body: unknown }> = [];
+    const none = { configured: false, kind: null, url: null, topic: null, hasToken: false };
+    const first = { configured: true, kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot-Abc_123-xyz0", hasToken: false };
+    const discord = { configured: true, kind: "discord", url: "https://discord.com/api/webhooks/123456789012345678/SecretKey-abc_123", topic: null, hasToken: false };
+    let state: Record<string, unknown> = { ...first, second: none };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      const method = init?.method ?? "GET";
+      if (url.includes("/settings/notifications")) calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (url.endsWith("/settings/notifications") && method === "PUT") { state = { ...first, second: discord }; return json(state); }
+      if (url.endsWith("/settings/notifications")) return json(state);
+      if (url.endsWith("/settings/notifications/test")) return json({ sent: true, kind: "discord" });
+      return json({ applications: [], host: {} });
+    }));
+    render(<NotificationSettings csrfToken="csrf-token" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add a second target…" }));
+    const section = screen.getByRole("region", { name: "Also send to" });
+    fireEvent.change(within(section).getByLabelText("Notification service"), { target: { value: "discord" } });
+    // A Discord address carries its own key: no token field.
+    expect(within(section).queryByLabelText(/Token/)).toBeNull();
+    fireEvent.change(within(section).getByLabelText("Webhook URL"), { target: { value: discord.url } });
+    fireEvent.change(within(section).getByLabelText("Owner password"), { target: { value: "correct horse battery" } });
+    fireEvent.click(within(section).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved, and a test was sent. Check your device.")).toBeTruthy();
+    expect(calls.find((call) => call.method === "PUT")?.body).toEqual({ target: { kind: "discord", url: discord.url }, slot: "second", password: "correct horse battery" });
+    expect(calls.filter((call) => call.url.endsWith("/test")).map((call) => call.body)).toEqual([{ slot: "second" }]);
+    expect(screen.getByText("On · ntfy and Discord")).toBeTruthy();
+    const shown = screen.getByRole("region", { name: "Also send to" });
+    expect(within(shown).getByText("https://discord.com/api/webhooks/123456789012345678/…")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("SecretKey-abc_123");
+    // Each target's test goes to it alone.
+    fireEvent.click(screen.getByRole("button", { name: "Send a test" }));
+    await screen.findByText("Test sent. Check your device.");
+    fireEvent.click(within(shown).getByRole("button", { name: "Send a test to the second target" }));
+    await vi.waitFor(() => expect(calls.filter((call) => call.url.endsWith("/test")).map((call) => call.body)).toEqual([{ slot: "second" }, { slot: "first" }, { slot: "second" }]));
+  });
+
+  it("says the second takes the first's place when the first is turned off (M63)", async () => {
+    const discord = { configured: true, kind: "discord", url: "https://discord.com/api/webhooks/1/k", topic: null, hasToken: false };
+    const none = { configured: false, kind: null, url: null, topic: null, hasToken: false };
+    let saved: unknown;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.endsWith("/settings/notifications") && init?.method === "PUT") { saved = JSON.parse(String(init.body)); return json({ ...discord, second: none }); }
+      if (url.endsWith("/settings/notifications")) return json({ configured: true, kind: "gotify", url: "http://127.0.0.1:8091", topic: null, hasToken: true, second: discord });
+      return json({ applications: [], host: {} });
+    }));
+    render(<NotificationSettings csrfToken="csrf-token" />);
+    expect(await screen.findByText("On · Gotify and Discord")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    // Only one form at a time: the second's section steps aside while the first is changed.
+    expect(screen.queryByRole("region", { name: "Also send to" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Owner password"), { target: { value: "correct horse battery" } });
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    expect(await screen.findByText("The first target is off; Discord takes its place.")).toBeTruthy();
+    expect(saved).toEqual({ target: null, password: "correct horse battery" });
+    expect(screen.getByText("On · Discord")).toBeTruthy();
+  });
 });

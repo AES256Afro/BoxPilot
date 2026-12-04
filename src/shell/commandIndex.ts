@@ -76,15 +76,16 @@ const tierHint: Record<RiskTier, string> = { low: "Runs at once", medium: "Previ
  */
 export function actionCommands(apps: AppActionFacts[], role: string | null | undefined): Command[] {
   const commands: Command[] = [];
-  const offer = (id: string, label: string, operationId: string, title: string, parameters: Record<string, unknown>, preview: string, keywords = "") => {
+  const offer = (id: string, label: string, operationId: string, title: string, parameters: Record<string, unknown>, preview: string, keywords = "", exactly?: string[]) => {
     if (!mayStart(role, operationId)) return;
     const risk = riskOf(operationId);
-    commands.push({ id: `action:${id}`, group: "Actions", label, hint: tierHint[risk], keywords, action: { operationId, title, parameters, preview, risk } });
+    commands.push({ id: `action:${id}`, group: "Actions", label, hint: tierHint[risk], keywords, action: { operationId, title, parameters, preview, risk }, ...(exactly ? { exactly } : {}) });
   };
   offer("updates.check", "Check for updates", "apt.refresh", "Check for updates", {}, "Refreshes the package lists (apt-get update), so Updates shows what can be installed. Nothing is installed.", "refresh package lists apt upgrades available");
   offer("updates.install", "Install all updates", "apt.upgrade", "Install all updates", {}, "Refreshes the package lists, then upgrades every package with apt-get upgrade --with-new-pkgs.", "upgrade packages apt security");
   offer("database.backup", "Back up BoxPilot's database", "controller.backup.create", "Back up BoxPilot's database", {}, "Copies BoxPilot's database while it runs, then opens the copy to prove it reads.", "controller sqlite snapshot boxpilot");
   offer("reboot", "Restart the server", "system.reboot", "Restart the server", {}, "First stops the apps using BoxPilot's drives and unmounts the drives, then restarts the server 5 seconds later. Running VMs and containers stop and the apps start again by themselves.", "reboot restart machine power");
+  offer("poweroff", "Power off the server", "system.poweroff", "Power off the server", {}, "First stops the apps using BoxPilot's drives and unmounts the drives, then powers the server off 5 seconds later. Nothing starts it again until someone presses its power button.", "power off halt turn off switch off", ["power off the server", "power off server"]);
   for (const app of apps) {
     const words = `${app.id} ${app.name}`;
     if (app.backup) offer(`backup:${app.id}`, `Back up ${app.name}`, "app.backup", `Back up ${app.name}`, { id: app.id }, `Stops ${app.name} briefly, archives its data and configuration, restarts it, and keeps the newest 5 copies.`, `${words} backup save copy`);

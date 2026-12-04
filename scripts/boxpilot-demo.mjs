@@ -286,6 +286,18 @@ function demoSpaceInspect() {
   };
 }
 
+/** The keys one account accepts (M63), as userKeysList answers; the counts match users.inspect's. */
+function demoAccountKeys(username) {
+  const keys = {
+    [host.owner]: [
+      { type: "ssh-ed25519", fingerprint: "SHA256:ExampleLaptopKeyExampleLaptopKeyExampleLapt", comment: `${host.owner}@laptop`, options: false },
+      { type: "ecdsa-sha2-nistp256", fingerprint: "SHA256:ExamplePhoneKey0ExamplePhoneKey0ExamplePhon", comment: "phone", options: true },
+    ],
+    sam: [{ type: "ssh-ed25519", fingerprint: "SHA256:ExampleSamDesk00ExampleSamDesk00ExampleSamD", comment: "sam@desk", options: false }],
+  };
+  return { username, keys: keys[username] ?? [], otherLines: 0 };
+}
+
 /** The preview for the bounds asked for, as space.cleanup.preview answers; bounds it would refuse fall back to the defaults. */
 function demoSpacePlan(parameters = {}) {
   const asked = validateParameters(cleanupParameters, parameters, "Disk-space cleanup") ? { categories: ["journal", "job-logs", "apt-cache"], journalMaxAgeDays: 30 } : parameters;
@@ -767,7 +779,7 @@ api.get("/controller-backup-protection", (_request, response) => json(response, 
 api.get("/controller-backup-retention", (_request, response) => json(response, { policy: { minimumCopies: 3, minimumAgeDays: 30 }, candidates: [] }));
 api.get("/settings/backup-destination", (_request, response) => json(response, { destination: { host: "nas.local", port: 22, user: "backup", path: "/volume1/boxpilot" }, lastSync: { completedAt: ago(26), filesTransferred: 3, bytesTransferred: 58 * 1024 ** 2, destination: "backup@nas.local:/volume1/boxpilot" } }));
 api.get("/settings/cloud-destination", (_request, response) => json(response, { destination: { provider: "b2", account: "001a2b3c4d5e", bucket: "homebox-backups", path: "homebox" }, lastSync: { completedAt: ago(26), filesTransferred: 3, bytesTransferred: "58.1 MiB", destination: "boxpilot:homebox-backups/homebox", errors: 0 } }));
-api.get("/settings/notifications", (_request, response) => json(response, { configured: true, kind: "ntfy", url: "http://127.0.0.1:8093", topic: "homebox", hasToken: false }));
+api.get("/settings/notifications", (_request, response) => json(response, { configured: true, kind: "ntfy", url: "http://127.0.0.1:8093", topic: "homebox", hasToken: false, second: { configured: false, kind: null, url: null, topic: null, hasToken: false } }));
 api.get("/settings/watch", (_request, response) => json(response, { targetConfigured: true, activeCount: 0, conditions: [
   ["storage.root.full", "Root disk nearly full"], ["storage.mount.full", "A mounted filesystem is nearly full"], ["storage.forecast", "A filesystem is on track to fill soon"],
   ["storage.smart", "A disk reports SMART problems"], ["smart.errors", "A disk's error count is climbing"], ["smart.wear", "An SSD is nearing its write-endurance limit"],
@@ -827,6 +839,39 @@ api.get("/settings/approval-mode", (_request, response) => json(response, { appr
 let demoStorageWake = false;
 api.get("/settings/storage-wake", (_request, response) => json(response, { enabled: demoStorageWake }));
 api.put("/settings/storage-wake", (request, response) => { demoStorageWake = request.body?.enabled === true; json(response, { enabled: demoStorageWake }); });
+// The family status page (M63): a fixed week of looks, and the one link the demo hands out and opens.
+const demoFamilyKey = "demoFamilyStatusLinkKey00000000000000000000";
+let demoFamily = { link: { createdAt: ago(26) }, title: "Home server", apps: null };
+const demoFamilyApps = [
+  { id: "jellyfin", name: "Jellyfin", state: "up", uptime: { day: 100, week: 99.6 } },
+  { id: "pi-hole", name: "Pi-hole", state: "up", uptime: { day: 100, week: 100 } },
+  { id: "immich", name: "Immich", state: "trouble", uptime: { day: 92.4, week: 98.1 } },
+  { id: "homeassistant", name: "Home Assistant", state: "up", uptime: { day: 100, week: 99.9 } },
+  { id: "open-webui", name: "Open WebUI", state: "off", uptime: { day: null, week: 71.4 } },
+];
+const demoFamilyPage = () => ({ title: demoFamily.title, checkedAt: ago(0), read: true, apps: demoFamilyApps.filter((entry) => !demoFamily.apps || demoFamily.apps.includes(entry.id)).map(({ name, state, uptime }) => ({ name, state, uptime })) });
+const demoFamilyOwner = () => ({ ...demoFamily, installed: demoFamilyApps.map(({ id, name }) => ({ id, name })), preview: demoFamilyPage() });
+api.get("/family-status", (request, response) => (demoFamily.link && request.get("x-boxpilot-status-key") === demoFamilyKey ? json(response, demoFamilyPage()) : response.status(404).json({ error: "Not found" })));
+api.get("/settings/family-status", (_request, response) => json(response, demoFamilyOwner()));
+api.put("/settings/family-status", (request, response) => { demoFamily = { ...demoFamily, title: String(request.body?.title ?? "").trim() || "Home server", apps: Array.isArray(request.body?.apps) ? request.body.apps : null }; json(response, demoFamilyOwner()); });
+api.post("/settings/family-status/link", (_request, response) => { demoFamily = { ...demoFamily, link: { createdAt: now().toISOString() } }; response.status(201).json({ key: demoFamilyKey, ...demoFamilyOwner() }); });
+api.delete("/settings/family-status/link", (_request, response) => { demoFamily = { ...demoFamily, link: null }; json(response, demoFamilyOwner()); });
+// Who uses which app (M63): Immich is the owner's and sam's, and signs in through its client;
+// Vaultwarden is the owner's alone.
+let demoAccess = { immich: { people: ["p2"], clients: ["immich-9f8e7d6c5b4a"] }, vaultwarden: { people: [], clients: [] } };
+api.get("/settings/app-access", (_request, response) => json(response, {
+  rules: demoAccess,
+  people: [{ id: "owner-demo", username: host.owner, role: "owner" }, { id: "p2", username: "sam", role: "viewer" }],
+  clients: [{ id: "grafana-a1b2c3d4e5f6", name: "Grafana" }, { id: "immich-9f8e7d6c5b4a", name: "Immich" }],
+}));
+api.put("/settings/app-access", (request, response) => {
+  const { appId, people = null, clients = [] } = request.body ?? {};
+  if (typeof appId !== "string") return response.status(400).json({ error: "Say which app, by its id." });
+  const next = Object.fromEntries(Object.entries(demoAccess).map(([id, rule]) => [id, { ...rule, clients: rule.clients.filter((client) => !clients.includes(client)) }]));
+  next[appId] = { people: Array.isArray(people) ? people : null, clients: Array.isArray(clients) ? clients : [] };
+  demoAccess = Object.fromEntries(Object.entries(next).filter(([, rule]) => rule.people !== null || rule.clients.length));
+  return json(response, { rules: demoAccess });
+});
 api.get("/settings/vpn-profile", (_request, response) => json(response, {
   profile: { configured: true, provider: "mullvad", type: "wireguard", wireguardAddresses: "10.64.222.21/32", countries: "Sweden, Netherlands", portForwarding: "off", dot: "on", blockMalicious: "on", blockAds: "on", blockSurveillance: "off", dnsAddress: "", outboundSubnets: "192.168.0.0/16, 10.0.0.0/8", healthTargetAddress: "", hasWireguardKey: true, hasOpenvpnPassword: false, updatedAt: ago(48) },
   providers: ["mullvad", "protonvpn", "nordvpn", "surfshark", "private internet access", "airvpn", "windscribe", "ivpn", "custom"],
@@ -1579,9 +1624,10 @@ api.get("/operations/:id/inspect", (request, response) => {
 // reads through /run (which is how it passes parameters) behaves here too.
 api.post("/operations/:id/run", (request, response) => {
   const fixture = fixturesFor(scenarioOf(request.get("referer")))[request.params.id];
-  // The reads whose answer depends on what they are asked: the database-copy rule (M36) and the
-  // disk-space cleanup's bounds (M30.8).
-  const result = request.params.id === "housekeeping.database-copies.inspect" && fixture?.copies?.length ? demoDatabaseCopies(request.body?.parameters ?? {})
+  // The reads whose answer depends on what they are asked: an account's keys (M63), the
+  // database-copy rule (M36) and the disk-space cleanup's bounds (M30.8).
+  const result = request.params.id === "users.keys.inspect" ? demoAccountKeys(String(request.body?.parameters?.username ?? ""))
+    : request.params.id === "housekeeping.database-copies.inspect" && fixture?.copies?.length ? demoDatabaseCopies(request.body?.parameters ?? {})
     : request.params.id === "space.cleanup.preview" && fixture?.categories?.length ? demoSpacePlan(request.body?.parameters ?? {}) : fixture ?? {};
   return json(response, { operation: request.params.id, result });
 });

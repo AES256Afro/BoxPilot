@@ -93,11 +93,11 @@ describe("on a touch screen", () => {
     expect(grows(look, ".ui-page-header__actions .ui-info-toggle", ["width", "height"]), "Blend's info toggle in a page's header").toBe(true);
   });
 
-  it("sizes what opens over the page by the screen that can be seen, with vh first for a browser without dvh", () => {
-    const after = (css: string, first: string, second: string) => css.includes(first) && css.indexOf(second, css.indexOf(first)) > css.indexOf(first);
-    expect(after(shared, "max-height: min(580px, calc(100vh - 32px))", "max-height: min(580px, calc(100dvh - 32px))"), "the command bar").toBe(true);
-    expect(after(shared, "max-height: 92vh", "max-height: min(92dvh, 100%)"), "a sheet").toBe(true);
-    expect(after(strip(sheets["./approve.css"]), "max-height: 94vh", "max-height: min(92dvh, 100%)"), "the approval dialog").toBe(true);
+  // dvh through --viewport-dh, which divides out the zoom of a larger text size (M63).
+  it("sizes what opens over the page by the screen that can be seen, at any text size", () => {
+    expect(shared, "the command bar").toContain("max-height: min(580px, calc(100 * var(--viewport-dh) - 32px))");
+    expect(shared, "a sheet").toContain("max-height: min(92 * var(--viewport-dh), 100%)");
+    expect(strip(sheets["./approve.css"]), "the approval dialog").toContain("max-height: min(92 * var(--viewport-dh), 100%)");
   });
 
   it("holds the session notice under the bar, and stacks it with the offline banner in one box", () => {

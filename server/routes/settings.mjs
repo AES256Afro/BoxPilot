@@ -16,9 +16,9 @@ import { alertMutesSetting, muteChangeProblem, muteOf, mutesWith } from "../aler
 import { awaySheetFrom } from "../recovery-kit.mjs";
 
 /**
- * @param {{ state: any, notifications: any, notificationHistory?: any, weeklyReport?: any, healthAlerts?: { checkNow: () => Promise<{ checkedAt: string | null, fresh: boolean }> } | null, auth: any }} options
+ * @param {{ state: any, notifications: any, notificationHistory?: any, weeklyReport?: any, healthAlerts?: { checkNow: () => Promise<{ checkedAt: string | null, fresh: boolean }> } | null, familyStatus?: ReturnType<typeof import("../family-status.mjs").createFamilyStatus> | null, appAccess?: ReturnType<typeof import("../app-access.mjs").createAppAccess> | null, auth: any }} options
  */
-export function createSettingsRouter({ state, notifications, notificationHistory = createNotificationHistory({ store: state }), weeklyReport = null, healthAlerts = null, auth }) {
+export function createSettingsRouter({ state, notifications, notificationHistory = createNotificationHistory({ store: state }), weeklyReport = null, healthAlerts = null, familyStatus = null, appAccess = null, auth }) {
   const router = Router();
   // Twelve sends a minute per account (M50): each is a request to the owner's notification target.
   const sendLimit = createRateLimit({ count: 12, perMs: 60_000 });
@@ -52,13 +52,61 @@ export function createSettingsRouter({ state, notifications, notificationHistory
     return owner;
   }
 
+  // The family status page (M63): the owner's, as every box-level setting is (ADR-003). What the
+  // page shows changes with one click; making a link asks for the password, as a notification target
+  // does, because it opens a page that needs no sign-in. Turning it off asks for nothing.
+  if (familyStatus) {
+    router.get("/settings/family-status", auth.requireRole("owner"), async (_request, response) => {
+      response.json(await familyStatus.ownerView());
+    });
+    router.put("/settings/family-status", async (request, response) => {
+      try {
+        familyStatus.configure({ title: request.body?.title, apps: request.body?.apps }, request.boxpilotSession.owner.id);
+      } catch (error) {
+        return response.status(error?.status === 400 ? 400 : 500).json({ error: error?.message ?? String(error) });
+      }
+      response.json(await familyStatus.ownerView());
+    });
+    router.post("/settings/family-status/link", async (request, response) => {
+      const owner = await ownerWithPassword(request, response, "Making the family link needs your password");
+      if (!owner) return;
+      const { key } = familyStatus.makeLink(owner.id);
+      response.status(201).json({ key, ...(await familyStatus.ownerView()) });
+    });
+    router.delete("/settings/family-status/link", async (request, response) => {
+      familyStatus.removeLink(request.boxpilotSession.owner.id);
+      response.json(await familyStatus.ownerView());
+    });
+  }
+
+  // Who uses which app (M63): the owner's, with the people and sign-in clients to choose from. Which
+  // apps are installed the page reads from the catalog, as every page does.
+  if (appAccess) {
+    router.get("/settings/app-access", auth.requireRole("owner"), (_request, response) => {
+      response.json({
+        rules: appAccess.rules(),
+        people: state.listOwners().map((person) => ({ id: person.id, username: person.username, role: person.role })),
+        clients: state.listOidcClients().map((client) => ({ id: client.id, name: client.name })),
+      });
+    });
+    router.put("/settings/app-access", (request, response) => {
+      try {
+        response.json({ rules: appAccess.set({ appId: request.body?.appId, people: request.body?.people, clients: request.body?.clients }, request.boxpilotSession.owner.id) });
+      } catch (error) {
+        response.status(error?.status === 400 ? 400 : 500).json({ error: error?.message ?? String(error) });
+      }
+    });
+  }
+
   // Failed-job push notifications (M8.4): where alerts go.
   router.get("/settings/notifications", (request, response) => {
     const described = notifications.describe();
     // Where alerts go is the owner's to see (M29.4): an ntfy topic on a shared server, or a webhook
     // URL, works like a password - whoever knows it can read the alerts or send fake ones. Everyone
-    // else learns whether a target is set, and of what kind, which is all the Overview needs.
-    if ((request.boxpilotSession?.owner?.role ?? "disabled") !== "owner") return response.json({ ...described, url: null, topic: null });
+    // else learns whether a target is set, and of what kind, which is all the Overview needs. A
+    // Telegram chat or Matrix room (M63) is where too, and so is the second target.
+    const unseen = (view) => ({ ...view, url: null, topic: null, ...("chatId" in view ? { chatId: null } : {}), ...("room" in view ? { room: null } : {}) });
+    if ((request.boxpilotSession?.owner?.role ?? "disabled") !== "owner") return response.json({ ...unseen(described), ...(described.second ? { second: unseen(described.second) } : {}) });
     response.json(described);
   });
 
@@ -182,16 +230,19 @@ export function createSettingsRouter({ state, notifications, notificationHistory
     const owner = await ownerWithPassword(request, response, "Owner password required to change the notification target");
     if (!owner) return;
     try {
-      notifications.setTarget(request.body?.target ?? null, { updatedBy: owner.id });
+      notifications.setTarget(request.body?.target ?? null, { updatedBy: owner.id, slot: request.body?.slot ?? "first" });
       response.json(notifications.describe());
     } catch (error) {
       response.status(400).json({ error: error.message, code: "invalid_setting" });
     }
   });
 
-  router.post("/settings/notifications/test", auth.requireCsrf, rateLimited(sendLimit, "notification-test", { message: "Several test notifications went out just now; wait a minute" }), async (_request, response) => {
+  // A test names the target it is for (M63); without one it goes to every target.
+  router.post("/settings/notifications/test", auth.requireCsrf, rateLimited(sendLimit, "notification-test", { message: "Several test notifications went out just now; wait a minute" }), async (request, response) => {
+    const slot = request.body?.slot ?? null;
+    if (slot !== null && slot !== "first" && slot !== "second") return response.status(400).json({ error: "slot must be first or second", code: "invalid_setting" });
     try {
-      response.json(await notifications.send({ title: "BoxPilot test notification", message: "Notifications are working. Failed jobs, new releases, health alerts (disk space, SMART, UPS, failed services) and the weekly report arrive like this." }, { immediate: true }));
+      response.json(await notifications.send({ title: "BoxPilot test notification", message: "Notifications are working. Failed jobs, new releases, health alerts (disk space, SMART, UPS, failed services) and the weekly report arrive like this." }, { immediate: true, slot }));
     } catch (error) {
       response.status(502).json({ error: error.message, code: "notification_test_failed" });
     }

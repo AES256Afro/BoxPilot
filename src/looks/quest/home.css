@@ -18,7 +18,7 @@
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   gap: 1em;
-  height: calc(100vh - var(--qs-top, 40px) - var(--shell-bottom-inset, 0px) - 2.4em - 0.4em);
+  height: calc(100 * var(--viewport-h) - var(--qs-top, 40px) - var(--shell-bottom-inset, 0px) - 2.4em - 0.4em);
   min-height: 30em;
   color: var(--qs-tx);
   font-family: "Pixelify Sans", ui-monospace, monospace;
@@ -188,7 +188,7 @@
 
 /* A narrower screen: the windows stacked; a phone, at its own size. */
 @media (max-width: 1100px) {
-  .quest-home { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; font-size: clamp(15px, 1.9vw, 19px); }
+  .quest-home { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; font-size: clamp(15px, 1.9 * var(--viewport-w), 19px); }
   .quest-say { grid-column: auto; grid-row: 1; }
   .quest-members { overflow: visible; }
   .quest-right { overflow: visible; }

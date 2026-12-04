@@ -42,7 +42,26 @@ export async function rebootRequired({ exists = (file) => access(file).then(() =
  * @param {{ delaySeconds?: number, onlyIfRequired?: boolean }} [parameters] onlyIfRequired (M59): the
  *   reboot night, which restarts only when an update asks for it and otherwise touches nothing.
  */
-export async function systemReboot({ delaySeconds = 5, onlyIfRequired = false } = {}, { run = fixedRun, log = null, prepare = prepareDrivesForReboot, resume = resumeAfterCancelledReboot, required = rebootRequired } = {}) {
+export function systemReboot(parameters = {}, dependencies = {}) {
+  return stopTheServer("reboot", parameters, dependencies);
+}
+
+/**
+ * Power the server off (M63), getting the drives ready exactly as a restart does. Nothing brings it
+ * back but a person at the power button, Wake-on-LAN or the board's own power-on setting.
+ * @param {{ delaySeconds?: number }} [parameters]
+ */
+export function systemPowerOff({ delaySeconds = 5 } = {}, dependencies = {}) {
+  return stopTheServer("poweroff", { delaySeconds }, dependencies);
+}
+
+/**
+ * @param {"reboot" | "poweroff"} verb
+ * @param {{ delaySeconds?: number, onlyIfRequired?: boolean }} parameters
+ * @param {{ run?: typeof fixedRun, log?: ((line: string, stream: string) => void) | null, prepare?: typeof prepareDrivesForReboot, resume?: typeof resumeAfterCancelledReboot, required?: typeof rebootRequired }} dependencies
+ */
+async function stopTheServer(verb, { delaySeconds = 5, onlyIfRequired = false }, { run = fixedRun, log = null, prepare = prepareDrivesForReboot, resume = resumeAfterCancelledReboot, required = rebootRequired }) {
+  const noun = verb === "poweroff" ? "power-off" : "reboot";
   const delay = Number.isInteger(delaySeconds) && delaySeconds >= 2 && delaySeconds <= 300 ? delaySeconds : 5;
   let asked = null;
   if (onlyIfRequired === true) {
@@ -58,13 +77,13 @@ export async function systemReboot({ delaySeconds = 5, onlyIfRequired = false } 
   try {
     prepared = await prepare({}, { run, log });
   } catch (error) {
-    log?.(`Could not get the drives ready (${error.message}); rebooting anyway, which unmounts them as it always has`, "stderr");
+    log?.(`Could not get the drives ready (${error.message}); ${verb === "poweroff" ? "powering off" : "rebooting"} anyway, which unmounts them as it always has`, "stderr");
   }
-  log?.(`Scheduling reboot in ${delay}s`, "stdout");
-  const result = await run("/usr/bin/systemd-run", ["--quiet", "--on-active", String(delay), "--unit", "boxpilot-reboot", "/usr/bin/systemctl", "reboot"], { timeout: 30_000 });
+  log?.(`Scheduling ${noun} in ${delay}s`, "stdout");
+  const result = await run("/usr/bin/systemd-run", ["--quiet", "--on-active", String(delay), "--unit", `boxpilot-${verb}`, "/usr/bin/systemctl", verb], { timeout: 30_000 });
   if (!result.ok) {
     const resumed = prepared ? await resume(prepared, { run, log }).catch((error) => ({ error })) : null;
-    throw new Error(`Could not schedule the reboot: ${result.stderr.split("\n").slice(-2).join(" ")}${afterResume(resumed)}`);
+    throw new Error(`Could not schedule the ${noun}: ${result.stderr.split("\n").slice(-2).join(" ")}${afterResume(resumed)}`);
   }
   return {
     scheduled: true,

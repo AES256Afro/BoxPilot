@@ -44,6 +44,15 @@ Upkeep:
 - Old database copies can be removed after every update by a rule the owner sets (System, Housekeeping).
 - One rule for how long a password may be, 12 to 256 characters, everywhere a password is set or typed; a password longer than 128 characters no longer fails at sign-in.
 
+People and the house:
+
+- A family status page: one link the owner makes in Settings, People, that anyone can open without signing in to see whether each chosen app is working and how much of the last week it was. It shows no addresses, versions or settings. The key is after `#` in the link, so it is in no server or proxy log, and the server keeps only its digest; a new link stops the old one working.
+- Who uses which app (Settings, People): each person's Home shows the apps that are theirs. An app that signs in with BoxPilot turns away anyone its rule leaves out, at the consent screen, the token exchange and userinfo. Owners use every app.
+- Users & SSH lists each account's SSH keys and removes one, keeping at least one way in for an administrator.
+- System, Power has "Power off" beside restart, with a typed confirmation.
+- A second notification target, and presets for Discord, Telegram and Matrix. An alert goes to both targets; one that refuses does not stop the other.
+- Settings, Appearance has larger text (two steps), stronger contrast (also when the device asks for it) and a colour-blind-safe status palette (good in blue), over every look. The dock and top bar drop what does not fit rather than running off the edge.
+
 Agents:
 
 - The morning digest is two sentences from the agent and a line for each thing it checked. A morning it did not finish shows the last one it wrote, and says why.
