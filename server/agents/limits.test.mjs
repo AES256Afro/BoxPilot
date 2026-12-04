@@ -99,6 +99,44 @@ describe("budgets a day", () => {
     expect(ask(agent, "owner").state).toBe("queued");
   });
 
+  // M113 (security F2): one viewer asking Tech Support all day refused every account until midnight.
+  it("gives each person who cannot change the agent a third of its day, all of them two thirds, and keeps the rest for the owner", async () => {
+    await setup();
+    const support = withBudget(make("it-support"), { runsPerDay: 6 });
+    const person = (username, role) => { const account = h.state.createOwnerAccount({ username, passwordHash: "x", role, createdBy: h.accounts.owner.id }); return { id: account.id, role }; };
+    const rosa = person("rosa", "viewer");
+    const sam = person("sam", "viewer");
+    const askAs = async (caller) => { h.service.startRun(caller, support.id, { kind: "ask", question: "How do I reset my password?" }); await h.runNext(); };
+    await askAs(h.caller("viewer"));
+    await askAs(h.caller("viewer"));
+    expect(thrown(() => h.service.startRun(h.caller("viewer"), support.id, { kind: "ask", question: "And again?" }))).toMatchObject({ status: 429, code: "agent_share", message: expect.stringMatching(/your share/) });
+    // Another viewer still has theirs.
+    await askAs(rosa);
+    // An operator who did not make the agent is one of the others too.
+    await askAs(h.caller("operator"));
+    // Four of six asked by others: the last third is the owner's and the maker's.
+    expect(thrown(() => h.service.startRun(sam, support.id, { kind: "ask", question: "Me too?" }))).toMatchObject({ status: 429, code: "agent_share", message: expect.stringMatching(/other people/) });
+    await askAs(h.caller("owner"));
+    await askAs(h.caller("owner"));
+    expect(thrown(() => ask(support, "owner"))).toMatchObject({ status: 429, code: "agent_budget" });
+    // A new day, a new share.
+    h.advance(24 * 3600_000);
+    expect(h.service.startRun(h.caller("viewer"), support.id, { kind: "ask", question: "Tomorrow?" }).state).toBe("queued");
+  });
+
+  it("counts a person's model time against their share, and an operator's own agent is theirs to use", async () => {
+    await setup();
+    const support = withBudget(make("it-support"), { modelSecondsPerDay: 30 });
+    h.service.startRun(h.caller("viewer"), support.id, { kind: "ask", question: "A long one" });
+    const claim = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    await h.service.runnerFinish(claim.run.id, claim.lease, { outcome: "completed", answer: "ok", usage: { modelMs: 10_500 } });
+    expect(thrown(() => h.service.startRun(h.caller("viewer"), support.id, { kind: "ask", question: "Another" }))).toMatchObject({ code: "agent_share" });
+    // The operator's own agent: they are its maker, held only by its whole day.
+    const theirs = withBudget(h.service.createAgent(h.caller("operator"), { template: "it-support" }), { runsPerDay: 3 });
+    for (let index = 0; index < 3; index += 1) { h.service.startRun(h.caller("operator"), theirs.id, { kind: "ask", question: `Question ${index}` }); await h.runNext(); }
+    expect(thrown(() => h.service.startRun(h.caller("operator"), theirs.id, { kind: "ask", question: "One more" }))).toMatchObject({ code: "agent_budget" });
+  });
+
   it("records an unattended run it refused, once an hour at most, rather than running it", async () => {
     await setup();
     const auditor = withBudget(make("backup-auditor"), { runsPerDay: 1 });

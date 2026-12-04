@@ -94,7 +94,7 @@ describe("an agent's spec", () => {
     const warnings = scopeWarnings(wide);
     expect(warnings.join(" ")).toMatch(/do everything/);
     expect(warnings.join(" ")).toMatch(/several things/);
-    expect(warnings.join(" ")).toMatch(/tools on/);
+    expect(warnings.join(" ")).toMatch(/It has 12 tools a plan chooses between/);
   });
 
   it("compares by what it says, not by key order", () => {
@@ -125,9 +125,18 @@ describe("versions", () => {
   });
 });
 
+describe("notes for everyone", () => {
+  it("is off unless asked for, and needs every tool it uses to be a viewer's", () => {
+    expect(normalizeSpec(agentTemplates.find((template) => template.id === "blank").spec).memory.forEveryone).toBe(false);
+    const writer = agentTemplates.find((template) => template.id === "doc-writer").spec;
+    expect(writer.memory.forEveryone).toBe(true);
+    expect(() => normalizeSpec({ ...writer, tools: { ...writer.tools, "logs.query": "ask" } })).toThrow(/turn off Logs \(bounded\)/);
+  });
+});
+
 describe("templates", () => {
   it("are all valid specs, and the named ones exist", () => {
-    expect(agentTemplates.map((template) => template.id)).toEqual(["server-keeper", "environment-scout", "pihole-watcher", "spyware-watch", "backup-auditor", "app-doctor", "storage-watch", "update-planner", "it-support", "security-reviewer", "resource-watch", "house-guide", "blank"]);
+    expect(agentTemplates.map((template) => template.id)).toEqual(["server-keeper", "environment-scout", "pihole-watcher", "spyware-watch", "backup-auditor", "app-doctor", "storage-watch", "update-planner", "it-support", "doc-writer", "security-reviewer", "resource-watch", "house-guide", "restore-prover", "first-hour-guide", "change-narrator", "vm-keeper", "dns-resilience-watch", "media-librarian", "docker-tidy", "shares-helper", "blank"]);
     for (const template of agentTemplates) expect(normalizeSpec(template.spec)).toEqual(template.spec);
   });
 

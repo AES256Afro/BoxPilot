@@ -814,13 +814,14 @@ api.get("/setup", async (request, response) => {
   });
   json(response, { firstRun: Object.keys(present).length === 0, installedApps: Object.keys(present).length, appsKnown: true, profiles });
 });
-api.get("/setup/checklist", (request, response) => {
+api.get("/setup/checklist", (request, response) => json(response, checklistFor(scenarioOf(request.get("referer")))));
+function checklistFor(world) {
   // A brand new server has done none of this; that list is the whole point of the page.
-  const bare = scenarioOf(request.get("referer")) === "fresh";
-  json(response, buildChecklist(bare
+  const bare = world === "fresh";
+  return buildChecklist(bare
     ? { tailscale: { connected: false }, firewall: { active: false }, firewallProfile: null, unattended: { enabled: false }, notifications: { configured: false }, cloudDestination: null, installedApps: [], samba: { configured: false }, nfs: { configured: false }, ups: { configured: false }, driveChecks: assessDriveChecks({ tools: { smartctl: false, fsckExfat: false }, storage: { devices, fstab, mounts } }) }
-    : { tailscale: { connected: true, dnsName: host.tailnet }, firewall: firewallReport, firewallProfile, unattended: { enabled: true }, notifications: { configured: true, kind: "ntfy" }, cloudDestination: { provider: "b2" }, installedApps: Object.keys(installed), samba: { configured: true }, nfs: { configured: false }, ups: { configured: true }, driveChecks: assessDriveChecks({ tools: { smartctl: true, fsckExfat: true }, storage: { devices, fstab, mounts }, smart: inventory().storage.smart }) }));
-});
+    : { tailscale: { connected: true, dnsName: host.tailnet }, firewall: firewallReport, firewallProfile, unattended: { enabled: true }, notifications: { configured: true, kind: "ntfy" }, cloudDestination: { provider: "b2" }, installedApps: Object.keys(installed), samba: { configured: true }, nfs: { configured: false }, ups: { configured: true }, driveChecks: assessDriveChecks({ tools: { smartctl: true, fsckExfat: true }, storage: { devices, fstab, mounts }, smart: inventory().storage.smart }) });
+}
 // The whole Virtual Machines page used to answer "not part of the demo", so nobody could look at
 // it before it reached a server. These mirror the real route shapes in server/routes/virtualization.mjs.
 const demoDomain = (name, state, vcpus, memoryGiB, extra = {}) => ({
@@ -832,14 +833,15 @@ const demoDomain = (name, state, vcpus, memoryGiB, extra = {}) => ({
   snapshots: state === "running" ? [{ name: "before-upgrade", manageable: true, current: true, state: "running", location: "internal", parent: null, createdAt: ago(52) }] : [],
   ...extra,
 });
-api.get("/virtualization/domains", (_request, response) => json(response, {
+api.get("/virtualization/domains", (_request, response) => json(response, demoDomains()));
+const demoDomains = () => ({
   connected: true, error: null,
   // libvirt says "shut off"; libvirt.mjs reports it as "stopped", which is what the page acts on.
   domains: [demoDomain("dev-lab", "running", 4, 8), demoDomain("win11-test", "stopped", 2, 4, {
     snapshotCount: 1, snapshots: [{ name: "fresh-install", manageable: true, current: true, state: "stopped", location: "internal", parent: null, createdAt: ago(24 * 9) }],
     guestAgent: null,
   })],
-}));
+});
 api.get("/virtualization/status", (_request, response) => json(response, {
   platform: "linux", architecture: "x86_64", connectionUri: "qemu:///system", ready: true,
   checks: [
@@ -1575,7 +1577,11 @@ api.post("/assistant/ask", (_request, response) => json(response, {
  * static bundle carries them; everything else under /agents reaches the same world.
  */
 // The agents see every installed app, the Cloudflare Tunnel app with no port of its own among them.
-export const agentsDemo = createAgentsDemo({ inventory, apps: { ...installed, ...Object.fromEntries([...installedWithoutPorts].map((id) => [id, null])) }, services:Object.fromEntries(scenarioNames.map((name) => [name, fixturesFor(name)["service.list"]])), scenarioOf });
+export const agentsDemo = createAgentsDemo({
+  inventory, apps: { ...installed, ...Object.fromEntries([...installedWithoutPorts].map((id) => [id, null])) }, services: Object.fromEntries(scenarioNames.map((name) => [name, fixturesFor(name)["service.list"]])), scenarioOf,
+  // The agents' readers (M69) answer from the same fixtures the pages show.
+  reads: (name) => ({ ...fixturesFor(name), "virtualization.inventory.inspect": demoDomains() }), checklistFor, resilienceFor,
+});
 api.get("/agents", agentsDemo.handle);
 api.get("/agents/catalog", agentsDemo.handle);
 api.get("/agents/usage", agentsDemo.handle);

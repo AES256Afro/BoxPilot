@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentsGlance } from "./AgentsGlance";
+import { AgentsGlance, digestWait } from "./AgentsGlance";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -66,5 +66,19 @@ describe("Agents at a glance on Home and Ops", () => {
     const { container } = render(<AgentsGlance variant="home" role="owner" onOpen={() => undefined} />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(container.textContent).toBe("");
+  });
+
+  it("says who writes a digest while there is none yet, or that no agent does", async () => {
+    expect(digestWait([])).toBe("No agent writes a digest.");
+    expect(digestWait(["Server Keeper"])).toBe("No digest to show you yet. Server Keeper writes one.");
+    vi.stubGlobal("fetch", vi.fn(async () => json({ ...glance, digest: null, digestWriters: ["Server Keeper"] })));
+    render(<AgentsGlance variant="home" role="owner" onOpen={() => undefined} now={() => Date.parse("2026-09-29T09:31:00Z")} />);
+    expect(await screen.findByText("No digest to show you yet. Server Keeper writes one.")).toBeTruthy();
+  });
+
+  it("says Stopped after the kill switch, not Paused", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ ...glance, paused: true, killedAt: "2026-09-29T09:00:00Z" })));
+    render(<AgentsGlance variant="home" role="owner" onOpen={() => undefined} now={() => Date.parse("2026-09-29T09:31:00Z")} />);
+    expect(await screen.findByText("Stopped")).toBeTruthy();
   });
 });

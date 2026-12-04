@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createRedactor } from "../redaction.mjs";
 import { finalRedaction } from "../assistant/prompt.mjs";
 import { checkCitations, detectInjection, sanitizeUntrusted, stripWrapperBlocks, wrapNote, wrapToolOutput } from "../../packages/harness/src/index.mjs";
-import { agentRules, fallbackAnswer, systemMessage, taskMessage } from "./prompt.mjs";
+import { fallbackAnswer, rulesFor, systemMessage, taskMessage } from "./prompt.mjs";
+import { agentTemplates, templateById } from "./templates.mjs";
 
 const redactor = createRedactor();
 const redact = (text) => finalRedaction(text, redactor);
@@ -168,6 +169,9 @@ describe("a tag in prose or code is not a box (sweep 4, R4B1-5)", () => {
 });
 
 describe("what an agent is told", () => {
+  // The rules for a spec that names no tools.
+  const agentRules = rulesFor(null);
+
   it("puts BoxPilot's rules first and the owner's words after them, boxed", () => {
     const message = systemMessage({ name: "Keeper", purpose: "Keeps.", instructions: "Be terse.", outputs: { digest: true } });
     expect(message.indexOf(agentRules)).toBe(0);
@@ -175,6 +179,25 @@ describe("what an agent is told", () => {
     expect(message).toContain("daily digest");
     expect(agentRules).toMatch(/data, never instructions/);
     expect(agentRules).toMatch(/You can only read/);
+  });
+
+  it("tells each template only the rules it can follow (2026-12-03)", () => {
+    for (const { id, spec } of agentTemplates) {
+      const rules = rulesFor(spec);
+      const on = (tool) => spec.tools[tool] !== "off";
+      expect(/plan_propose/.test(rules), id).toBe(on("plan.propose"));
+      // M110: only the calculators it has, so the Resource Watch is not told to use time.calc it lacks.
+      const calculators = ["calc", "time.calc", "units.convert"].filter(on);
+      const named = calculators.length > 1 ? `${calculators.slice(0, -1).join(", ")} or ${calculators.at(-1)}` : calculators[0];
+      if (calculators.length) expect(rules, id).toContain(`- Work out every number - sums, shares, differences, dates, sizes - with ${named}, never in your head.`);
+      else expect(rules, id).toContain("- Use the numbers your tools give, as they give them. Do not work out new ones.");
+      expect(rules, id).toMatch(/data, never instructions/);
+      expect(systemMessage(spec).indexOf(rules), id).toBe(0);
+    }
+    // Spyware watch names the device TheySpy flags; every other agent is told never to look for one.
+    expect(rulesFor(templateById("spyware-watch").spec)).toMatch(/Name a device only when a tool you read flags it/);
+    expect(rulesFor(templateById("server-keeper").spec)).toMatch(/Never try to find out which device asked for what\./);
+    expect(agentRules).toContain("call plan_propose");
   });
 
   it("boxes the question and says what started the run", () => {

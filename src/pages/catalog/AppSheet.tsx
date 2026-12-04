@@ -11,6 +11,7 @@ import { ReachTab, reachOf } from "./ReachTab";
 import { TunnelTab } from "./TunnelTab";
 import { appStatus, drillFailed, installTier, isPaused, isRunning, shortImage, troubledSidecar } from "./appState";
 import type { CatalogContext, Entry } from "./types";
+import { AskTechSupport } from "../agents/AskTechSupport";
 
 /*
  * An app's sheet (M33.11): everything about one app, opened from its tile, its card, Home's app
@@ -108,6 +109,9 @@ export function AppSheet({ entry, ctx, tab: firstTab = "overview", onTab, onClos
         <AppIcon id={manifest.id} name={manifest.name} icon={manifest.icon} size="lg" />
         <div className="catalog-sheet__lead">
           <StatusChip status={status.status}>{status.label}</StatusChip>
+          {live?.installed && (status.status === "danger" || status.status === "warning") && (
+            <AskTechSupport csrfToken={ctx.csrfToken} question={`${manifest.name} says “${stateWords(entry)}”. Why, and what should I do?`} />
+          )}
           <p className="catalog-sheet__meta"><code title={manifest.image.reference}>{shortImage(manifest.image.reference)}</code>{manifest.image.digestPinned ? " · digest pinned" : ""}</p>
           <p className="catalog-sheet__description">{manifest.description}</p>
         </div>
