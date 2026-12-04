@@ -6,23 +6,13 @@ import { jobOutputText } from "./jobOutputText";
 import { JobWarnings } from "./JobWarnings";
 import { JobTimeoutNotice, errorIsTheTimeout } from "./JobTimeout";
 import { ranAgain } from "./jobStatus";
+import { stepWords, stateWords } from "./jobStepWords";
+import { JobFailure } from "./JobFailure";
 import { Button } from "./ui/Button";
 import { CodeBlock } from "./ui/CodeBlock";
 import { Notice } from "./ui/Notice";
 import type { Status } from "./ui/types";
 import "./shell/jobs.css";
-
-/**
- * A job's steps in words (M50): the server names them for itself ("preflight", "checkpoint",
- * "rerun"), and Activity showed those names with "completed" beside each.
- */
-const stepNames: Record<string, string> = {
-  preflight: "Checked the request", checkpoint: "Risk", rerun: "Ran again", retry: "More time", agent: "Asked by an agent", budget: "Time allowed",
-  run: "Ran", verify: "Checked the result", approval: "Approval", rollback: "Rolled back", undo: "Undone",
-};
-export const stepWords = (name: string): string => stepNames[name] ?? name.replace(/[_-]+/g, " ");
-const stateNames: Record<string, string> = { completed: "done", running: "running", failed: "failed", pending: "waiting", skipped: "skipped", cancelled: "cancelled", awaiting_approval: "waiting for approval" };
-export const stateWords = (state: string): string => stateNames[state] ?? state.replace(/[_-]+/g, " ");
 
 /** How a step ended, as a mark: done, failed, needs the owner, or still going. */
 function stepStatus(step: JobStep): Status {
@@ -43,7 +33,11 @@ function stepStatus(step: JobStep): Status {
  * give it a job, or just a job id and it fetches the rest. Running jobs stream; finished ones show
  * what was recorded; a job that has aged out of the history says so instead of showing nothing.
  */
-export function JobLogView({ job: given, jobId, title, onMoreTime }: { job?: Job; jobId?: string; title?: string; onMoreTime?: (job: Job) => void }) {
+/**
+ * `fixOffered`: the caller shows the button to where the fix is itself (the approval dialog does,
+ * under its error), so the "Why it failed" panel names the place without a second button.
+ */
+export function JobLogView({ job: given, jobId, title, onMoreTime, fixOffered = false }: { job?: Job; jobId?: string; title?: string; onMoreTime?: (job: Job) => void; fixOffered?: boolean }) {
   const [fetched, setFetched] = useState<Job | null>(null);
   const [goneId, setGoneId] = useState<string | null>(null);
   const [jobError, setJobError] = useState<string | null>(null);
@@ -165,6 +159,7 @@ export function JobLogView({ job: given, jobId, title, onMoreTime }: { job?: Job
         ? <Notice tone="info" live>A BoxPilot restart cut this run off, so BoxPilot ran it again by itself. The newer entry for it in Activity says how that went.</Notice>
         : job.error && !errorIsTheTimeout(job) && <Notice tone="danger" live>{job.error}</Notice>}
       {job.recovery?.rerunOf && <p className="jobs-quiet">BoxPilot ran this again by itself after a restart cut the first run off.</p>}
+      {job.state === "failed" && !ranAgain(job) && !errorIsTheTimeout(job) && <JobFailure job={job} output={output} offerPlace={!fixOffered} />}
       <JobTimeoutNotice job={job} onMoreTime={onMoreTime ? () => onMoreTime(job) : undefined} />
       <JobWarnings result={job.result} />
       {outputError && <Notice tone="danger" live action={retryButton}>{outputError}</Notice>}

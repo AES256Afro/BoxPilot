@@ -69,6 +69,19 @@ export function defaultHelperAnswers() {
       { type: "Local Volumes", total: 7, active: 7, size: "3.4GB", reclaimable: "0B (0%)" },
       { type: "Build Cache", total: 0, active: 0, size: "0B", reclaimable: "0B" },
     ], logging: { configured: false, logDriver: null, maxSize: null, liveRestore: false } }),
+    // M69: the reads behind the eight templates. A VM whose backup was never test-restored, a
+    // stack and a container started outside BoxPilot, the blocker answering, a share whose folder is gone.
+    "virtualization.inventory.inspect": () => ({ connected: true, error: null, domains: [
+      { name: "dev-lab", state: "running", vcpus: 4, memoryKiB: 8 * 1024 ** 2, autostart: true, snapshotCount: 1, snapshots: [{ name: "before-upgrade", createdAt: "2026-09-20T08:00:00.000Z" }] },
+      { name: "win11", state: "shut off", vcpus: 2, memoryKiB: 4 * 1024 ** 2, autostart: false, snapshotCount: 0, snapshots: [] },
+    ] }),
+    "compose.projects.inspect": () => ({ available: true, projects: [{ name: "old-wordpress", status: "exited(2)", configFiles: ["/opt/wordpress/docker-compose.yml"] }] }),
+    "dns.blocker.verify": (parameters) => ({ address: parameters.address, answering: true, resolving: true, blocking: true, intercepted: false, control: { domain: "example.com" }, probe: { domain: "doubleclick.net" }, reason: null }),
+    "dns.names.inspect": () => ({ available: true, reason: null, platform: { id: "pi-hole", label: "Pi-hole", running: true }, records: [{ address: "192.168.1.20", name: "jellyfin.lan" }], apps: [] }),
+    "samba.diagnose": () => ({ ok: false, scope: "tailscale", checks: [
+      { id: "running", state: "ok", title: "The file server is running", detail: "smbd is active.", hint: null, share: null },
+      { id: "share.Media.path", state: "problem", title: "Media: the folder is missing", detail: "/mnt/media does not exist.", hint: "Mount the media drive, or point the share at another folder on the Storage page.", share: "Media" },
+    ] }),
     // M40: the runner's processors, set at each run as the root helper does (server/agents/cpu.mjs).
     "agents.runtime.cpu": (parameters) => ({ processors: parameters.processors, background: parameters.background, quotaPercent: parameters.processors * 100, perSecond: `${parameters.processors}s`, resetAt: parameters.processors > parameters.background ? "2026-09-29T10:30:00.000Z" : null }),
   };
@@ -102,7 +115,7 @@ export async function createAgentsHarness({ limits = {}, runnerOptions = {}, ser
     network: { addresses: [{ interface: "eth0", address: "192.168.1.20" }], tailscale: { installed: true, connected: true, dnsName: "testbox.example.ts.net" } },
     services: [{ unit: "docker.service", active: "active" }],
     storage: { root: { usedPercent: 42, freeBytes: 400e9, totalBytes: 700e9 }, filesystems: { available: true, mounts: [] }, smart: { available: true, status: "ok", summary: { healthy: 2 } } },
-    docker: { containers: [{ name: "portainer", image: "portainer/portainer-ce", state: "running", health: "none", app: null }] },
+    docker: { available: true, containers: [{ name: "portainer", image: "portainer/portainer-ce", state: "running", health: "none", app: null }, { name: "bp-jellyfin", image: "jellyfin/jellyfin", state: "running", health: "healthy", app: "jellyfin", composeProject: "bp-jellyfin" }] },
   };
   const inventory = { inspect: async () => snapshot };
   const told = [];
@@ -120,6 +133,12 @@ export async function createAgentsHarness({ limits = {}, runnerOptions = {}, ser
   const newerListing = { value: [] };
   const service = createAgentService({
     state, store, registry, helper, inventory, knowledge, healthAlerts, now,
+    // M69: the Overview's list on a server with Docker and the firewall done and nothing else.
+    setupChecklist: async () => ({ items: [
+      { id: "firewall", title: "Turn on the firewall with a profile", view: "firewall", optional: false, known: true, done: true, detail: "Profile home applied." },
+      { id: "updates", title: "Install security updates automatically", view: "updates", optional: false, known: true, done: false, detail: "One switch on the Updates page keeps the operating system patched without you." },
+      { id: "ups", title: "Protect against power cuts", view: "system", optional: true, known: true, done: false, detail: "Set up UPS monitoring." },
+    ] }),
     // M47: Repair's scan, as a server with nothing to fix answers it; an operator's reads only for a run that may make them.
     repairScan: async ({ operatorReads }) => ({ findings: [], dismissed: [], jobs: [], counts: { critical: 0, warning: 0, info: 0 }, checkedAt: now().toISOString(), sourceStatus: operatorReads ? "ready" : "partial", unavailableChecks: operatorReads ? [] : ["USB history (needs an operator)"] }),
     redactor: createRedactor({ additionalLiterals: ["SENTINEL-LITERAL-9"] }),

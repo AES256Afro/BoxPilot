@@ -6,24 +6,27 @@
  * Part of the agents service (service.mjs), which hands it what it uses.
  */
 import { sanitizeUntrusted } from "../../packages/harness/src/index.mjs";
-import { normalizeApprovalMode } from "../ops/risk.mjs";
+import { approvalModeOf } from "../ops/risk.mjs";
 import { startOfLocalDay } from "./budget.mjs";
 import { actLimits, grantNow, grantProblem, grantsOf, planLimits, readPlanSteps } from "./grants.mjs";
 import { finishedStates } from "./store.mjs";
 import { roleAtLeast, toolById } from "./tool-catalog.mjs";
+import { clip, refuse } from "./common.mjs";
+
+/** The states a job ends in: its outcome is known and nothing more will change. */
+export const terminalJobStates = new Set(["completed", "failed", "cancelled"]);
 
 /**
  * @param {{
- *   store: any, state: any, registry: any, jobs: any, now: () => Date,
- *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
- *   clip: (text: unknown, max: number) => string,
- *   refuse: (status: number, message: string, code?: string) => never, wake: () => void,
- *   personOf: (caller: any) => { id: string, role: string },
+ *   store: any, state: any, registry: any, jobs: any, now: BoxPilot.Agents.Now,
+ *   audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
+ *   wake: () => void,
+ *   personOf: BoxPilot.Agents.PersonOf,
  *   canSeeRun: (caller: any, run: any, agent?: any) => boolean, moduleSettings: () => any,
  *   modulePaused: (settings?: any) => boolean, agentPaused: (agent: any) => boolean,
  * }} deps
  */
-export function createAgentActing({ store, state, registry, jobs, now, audit, redact, clip, refuse, wake, personOf, canSeeRun, moduleSettings, modulePaused, agentPaused }) {
+export function createAgentActing({ store, state, registry, jobs, now, audit, redact, wake, personOf, canSeeRun, moduleSettings, modulePaused, agentPaused }) {
   /**
    * The runs that may act: a person's question or console run, or the agent's own schedule or a
    * server event. Not a webhook's: its caller chooses when a run starts, never what it does (ADR-002),
@@ -53,16 +56,20 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     return { ...tool, brief: `${tool.brief} Yours: ${named}.`, params: { ...tool.params, operationId: { ...tool.params.operationId, enum: list.map((entry) => entry.operationId) } } };
   }
 
-  const approvalModeNow = () => normalizeApprovalMode(state.getSetting?.("approvalMode", null) ?? process.env.BOXPILOT_APPROVAL_MODE ?? "tiered");
-
   /**
-   * operations.run: one operation the agent has leave to carry out, staged as a job in its maker's
-   * name. Every fence is checked here, whatever the runner sent: the run may act, it read nothing
-   * that looked like an instruction, the operation is granted and still may be, the run read live
-   * facts first, the limits hold, and the maker may still change the server. Run starts the job at
-   * once under the maker's delegated consent, as a schedule does; Ask leaves it for a person. The
-   * run is told to end; a follow-up run reads what became of the job and checks its effect.
+   * plan.propose as this agent's runs see it (2026-12-03): each operation on its list with the
+   * parameters it takes, so a small model need not guess them. It was told only "as docs.search
+   * shows", which four templates do not have, and two wrong guesses ended its proposing.
    */
+  function proposeTool(tool, spec) {
+    const allowed = spec?.allow?.operations;
+    if (!Array.isArray(allowed) || !allowed.length) return tool;
+    const signatures = allowed.map((operationId) => registry.get(operationId)).filter(Boolean).map(operationSignature);
+    return signatures.length ? { ...tool, brief: `${tool.brief} Yours, with their parameters: ${signatures.join("; ")}.` } : tool;
+  }
+
+  const approvalModeNow = () => approvalModeOf(state);
+
   /** A run that read trusted words reading like an instruction carries out nothing (M45.7); the run view says so. */
   const holdFromActing = (runId) => { try { if (!store.getRun(runId)?.flags?.actHeld) store.mergeRunFlags(runId, { actHeld: true }); } catch { /* the run goes on; acting is refused by the fence anyway */ } };
 
@@ -78,7 +85,8 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     const flags = store.getRun(run.id)?.flags ?? {};
     if (flags.injection) return { text: "This run read something that looked like an instruction, so it changes nothing. Propose it instead: a person will look.", flags: { tainted: true } };
     if (flags.actHeld) return { text: "This run read words in your notes or the owner's documents that read like an instruction, so it carries out nothing on them. Propose it instead.", flags: { held: true } };
-    const readLive = store.listSteps(run.id).some((step) => step.kind === "tool" && step.state === "done" && liveCategories.has(toolById(step.name)?.category));
+    // A read carried from the run before a follow-up was made before its jobs ran: not a read of now.
+    const readLive = store.listSteps(run.id).some((step) => step.kind === "tool" && step.state === "done" && !step.flags?.carried && liveCategories.has(toolById(step.name)?.category));
     if (!readLive) return { text: "Read the live facts this changes with one of your tools first, then carry it out." };
     return null;
   }
@@ -161,7 +169,6 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     return `${head} Job ${job.id}, ${job.risk} risk.${result}`;
   }
 
-  const terminalJobStates = new Set(["completed", "failed", "cancelled"]);
   /** Whether every job a run staged has ended. */
   const actsSettled = (runId) => store.actionSteps(runId).every((step) => terminalJobStates.has(state.getJob?.(step.flags.jobId)?.state ?? "cancelled"));
 
@@ -229,10 +236,9 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     const agent = store.getAgent(plan.agentId);
     const origin = store.getRun(plan.runId);
     if (report && agent && origin && !moduleSettings().killedAt) {
-      store.enqueueRun({
+      store.enqueueFollowUp(origin, {
         agentId: agent.id, version: agent.version, kind: "continue", question: origin.question,
         trigger: { title: endState === "done" ? `The plan "${plan.title}" finished` : `The plan "${plan.title}" stopped`, plan: { id: plan.id, purpose: "report" } },
-        requestedBy: origin.requestedBy, readRole: origin.readRole, readAs: origin.readAs, parentRunId: origin.id, rootRunId: origin.rootRunId ?? origin.id, depth: origin.depth ?? 0,
       });
       wake();
     }
@@ -282,10 +288,9 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     if (!step.runId) {
       const origin = store.getRun(plan.runId);
       if (!origin) return fail("The run that made the plan is gone");
-      const checking = store.enqueueRun({
+      const checking = store.enqueueFollowUp(origin, {
         agentId: agent.id, version: agent.version, kind: "continue", question: origin.question,
         trigger: { title: `Checking ${stepWords(plan, index)}`, plan: { id: plan.id, purpose: "check", step: index, check: step.check } },
-        requestedBy: origin.requestedBy, readRole: origin.readRole, readAs: origin.readAs, parentRunId: origin.id, rootRunId: origin.rootRunId ?? origin.id, depth: origin.depth ?? 0,
       });
       Object.assign(step, { runId: checking.id, state: "checking", tries: (step.tries ?? 0) + 1, startedAt: now().toISOString() });
       checkpoint({ state: "waiting" });
@@ -361,5 +366,14 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     };
   }
 
-  return { mayAct, actable, actTool, holdFromActing, actFor, jobOutcome, actsSettled, dropUnapprovedActs, planFor, finishPlan, advancePlan, planRunEnded, planOutputs, cancelPlan, presentPlan };
+  return { mayAct, actable, actTool, proposeTool, holdFromActing, actFor, jobOutcome, actsSettled, dropUnapprovedActs, planFor, finishPlan, advancePlan, planRunEnded, planOutputs, cancelPlan, presentPlan };
+}
+
+/** An operation as a line a model can copy: `app.action(id: string, action: start|stop|restart)`, `?` for optional. */
+function operationSignature(operation) {
+  const fields = Object.entries(operation?.parameters?.fields ?? {}).map(([name, field]) => {
+    const type = Array.isArray(field.enum) && field.enum.length ? field.enum.join("|") : field.type ?? "string";
+    return `${name}${field.optional ? "?" : ""}: ${type}${field.nullable ? " or null" : ""}`;
+  });
+  return `${operation.id}(${fields.join(", ")})`;
 }

@@ -21,6 +21,7 @@ import { createRedactor, loadRedactionPolicy } from "../redaction.mjs";
 import { seesEveryAccount } from "../routes/access.mjs";
 import { asRequest, gatherFacts } from "./facts.mjs";
 import { createKnowledgeIndex, tokenize } from "./knowledge.mjs";
+import { platformChunks } from "../agents/platform.mjs";
 import { createOllamaAdapter, createOpenAiClient, modelProviders } from "./model-client.mjs";
 import { isEmbeddingModel, normalizeEndpoint, ollamaApiPort } from "./ollama.mjs";
 import { extractPlan, planFence, validatePlan } from "./plan.mjs";
@@ -173,7 +174,8 @@ export function createAssistantService({
   const limits = { ...defaultLimits, ...overrides };
   const clients = { ollama: createOllamaAdapter(ollama ? { client: ollama } : {}), openai: openai ?? createOpenAiClient() };
   const clientFor = (provider) => clients[provider] ?? clients.openai;
-  const index = knowledge ?? createKnowledgeIndex({ registry, catalog, now });
+  // The platform card's pages and areas of operations (M68) sit beside the documents and the registry.
+  const index = knowledge ?? createKnowledgeIndex({ registry, catalog, now, extraChunks: () => platformChunks(registry) });
   // One answer at a time per account, a few across the server: a CPU model serves one well.
   const budget = generations ?? createStreamBudget({ perAccount: limits.perAccount, total: limits.total });
   const audit = recordAudit ?? ((type, entry) => state.recordAudit?.(type, entry));

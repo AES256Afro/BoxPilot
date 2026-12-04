@@ -80,7 +80,7 @@ export default function SettingsPage({ csrfToken, role = "owner" }: { csrfToken:
 
   const section = (current: TabId) => {
     if (current === "people") return <div className="settings-grid"><PeoplePanel csrfToken={csrfToken} /></div>;
-    if (current === "notifications") return <div className="settings-grid"><NotificationsPanel csrfToken={csrfToken} onChange={() => void readSummary()} /></div>;
+    if (current === "notifications") return <div className="settings-grid"><NotificationsPanel csrfToken={csrfToken} decides={owner} onChange={() => void readSummary()} /></div>;
     if (current === "approvals") return <div className="settings-grid"><ApprovalsPanel csrfToken={csrfToken} onChange={() => void readSummary()} /></div>;
     if (current === "sso") return <div className="settings-grid"><SingleSignOnPanel csrfToken={csrfToken} /></div>;
     if (current === "credentials") return <div className="settings-grid"><CredentialsPanel csrfToken={csrfToken} /></div>;

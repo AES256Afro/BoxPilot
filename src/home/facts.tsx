@@ -41,6 +41,8 @@ export interface AppFact {
   /** A helper container that is down or restarting, which makes the app broken however alive it looks. */
   troubledSidecar: { id: string; status: string } | null;
   updateAvailable: boolean;
+  /** Why no update is offered though the catalog has a newer version (M59): held at its version, or that version skipped. */
+  updatePassed?: { held: boolean; skipped: string | null } | null;
   folderProblems: number;
   vpnLeaked: boolean;
   url: string | null;
@@ -211,6 +213,8 @@ type RawLive = {
   container?: { running?: boolean; status?: string; health?: string };
   sidecars?: Array<{ id?: string; running?: boolean; status?: string }>;
   updateAvailable?: boolean;
+  updateHold?: { at?: string } | null;
+  skippedVersion?: { version?: string | null } | null;
   folderProblems?: unknown[];
   killSwitchDrill?: { leaked?: boolean } | null;
   stoppedOnPurpose?: { at?: string | null } | null;
@@ -248,6 +252,7 @@ export function appFactsFrom(body: RawCatalog, serves: TailnetServe[]): CatalogF
       health: text(live.container?.health, "none"),
       troubledSidecar: troubled ? { id: text(troubled.id, "a helper"), status: text(troubled.status, "down") } : null,
       updateAvailable: Boolean(live.updateAvailable),
+      updatePassed: live.updateHold || live.skippedVersion ? { held: Boolean(live.updateHold), skipped: live.skippedVersion ? text(live.skippedVersion.version, "a version") : null } : null,
       folderProblems: list(live.folderProblems).length,
       vpnLeaked: Boolean(live.killSwitchDrill?.leaked),
       stoppedOnPurpose: Boolean(live.stoppedOnPurpose),

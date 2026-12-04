@@ -6,11 +6,14 @@ import { Button, EmptyState, Field, KeyValue, Notice, Panel, Sheet, StatusChip, 
 import { agentsApi, type Knowledge as KnowledgeState, type KnowledgeSource, type OwnerDocument } from "./api";
 import { ConfirmSheet, type Confirmation } from "./Confirm";
 import { errorText, runState } from "./format";
-import { PasswordSheet } from "./PasswordSheet";
+import { useOwnerPassword } from "../../ownerPassword";
+import { PasswordSheet, sendWithoutPassword } from "./PasswordSheet";
 
 /*
  * The learning library (M37): what agents read. The sources, each on or off (the owner's call, with
- * the password, as it decides what the model sees); the owner's documents - pasted, uploaded (PDF,
+ * the password or the window one opened, as it decides what the model sees; M111: the switches change
+ * a draft and one Save sends them together, where each switch asked for the password alone and a
+ * second one dropped the first); the owner's documents - pasted, uploaded (PDF,
  * Markdown, text), from a folder on this server, or from Notion and Slack - each on or off and
  * pinned when every agent should recall it first; how searching works; the connectors and web
  * search, all off until the owner turns them on; and when each agent last learned.
@@ -39,7 +42,11 @@ export function Knowledge({ csrfToken, role, now, onStart, refreshKey = 0 }: Kno
   const [state, setState] = useState<KnowledgeState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pendingSources, setPendingSources] = useState<Partial<Record<KnowledgeSource["id"], boolean>> | null>(null);
+  // The switches as the owner set them and not yet saved; the sheet is open while `askSources`.
+  const [sourceDraft, setSourceDraft] = useState<Partial<Record<KnowledgeSource["id"], boolean>>>({});
+  const [askSources, setAskSources] = useState(false);
+  const [savingSources, setSavingSources] = useState(false);
+  const password = useOwnerPassword();
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
@@ -76,6 +83,20 @@ export function Knowledge({ csrfToken, role, now, onStart, refreshKey = 0 }: Kno
       : <Panel title="Sources" padded><p className="agents-quiet">Reading…</p></Panel>;
   }
   const owner = state.canChange;
+  // Only what differs from what is saved: a switch put back is no change.
+  const sourceChanges = Object.fromEntries(Object.entries(sourceDraft).filter(([id, on]) => state.sources.find((source) => source.id === id)?.enabled !== on)) as Partial<Record<KnowledgeSource["id"], boolean>>;
+  const sourcesChanged = Object.keys(sourceChanges).length > 0;
+  const changedWords = Object.entries(sourceChanges).map(([id, on]) => `${state.sources.find((source) => source.id === id)?.title ?? id}: ${on ? "on" : "off"}`).join(", ");
+  const sendSources = async (typed: string | null) => {
+    await agentsApi.saveSettings(csrfToken, { ...(typed ? { password: typed } : {}), knowledge: sourceChanges });
+    setSourceDraft({});
+    setNotice("Changed what agents read. The next run reads the new sources.");
+    await read();
+  };
+  const saveSources = async () => {
+    setSavingSources(true);
+    try { if (await sendWithoutPassword(password, sendSources) === "ask") setAskSources(true); } catch (requestError) { setError(errorText(requestError, "What agents read could not be changed")); } finally { setSavingSources(false); }
+  };
 
   const upload = async (event: ChangeEvent<HTMLInputElement>) => {
     const chosen = event.target.files?.[0];
@@ -91,7 +112,7 @@ export function Knowledge({ csrfToken, role, now, onStart, refreshKey = 0 }: Kno
     { id: "indexed", header: "Up to date", hideOnPhone: true, cell: (source) => <span className="agents-dim">{relativeTime(source.indexedAt, now) ?? "—"}</span> },
     {
       id: "on", header: "Read by agents", className: "agents-actions-cell", cell: (source) => (owner
-        ? <Switch label={<span className="ui-visually-hidden">{source.title}</span>} checked={source.enabled} onChange={(checked) => setPendingSources({ [source.id]: checked })} />
+        ? <Switch label={<span className="ui-visually-hidden">{source.title}</span>} checked={sourceDraft[source.id] ?? source.enabled} onChange={(checked) => setSourceDraft((current) => ({ ...current, [source.id]: checked }))} />
         : <StatusChip status={source.enabled ? "good" : "neutral"}>{source.enabled ? "on" : "off"}</StatusChip>),
     },
   ];
@@ -128,7 +149,14 @@ export function Knowledge({ csrfToken, role, now, onStart, refreshKey = 0 }: Kno
       {error && <Notice tone="danger" live onDismiss={() => setError(null)}>{error}</Notice>}
       {notice && <Notice tone="success" live onDismiss={() => setNotice(null)}>{notice}</Notice>}
 
-      <Panel className="agents-sources" title="Sources" count={`${enabledSources} of ${state.sources.length}`} meta={owner ? "the owner turns each on or off" : undefined}>
+      <Panel className="agents-sources" title="Sources" count={`${enabledSources} of ${state.sources.length}`} meta={owner ? "the owner turns each on or off" : undefined}
+        footer={owner && sourcesChanged ? (
+          <div className="agents-editor__foot">
+            <span className="agents-dim">{changedWords}</span>
+            <Button variant="ghost" onClick={() => setSourceDraft({})}>Put back</Button>
+            <Button variant="primary" busy={savingSources} onClick={() => void saveSources()}>Save sources</Button>
+          </div>
+        ) : undefined}>
         <Table caption="What agents may read" columns={sourceColumns} rows={state.sources} rowKey={(source) => source.id} />
       </Panel>
 
@@ -202,17 +230,16 @@ export function Knowledge({ csrfToken, role, now, onStart, refreshKey = 0 }: Kno
           ]} />
       </Panel>
 
-      {pendingSources && (
-        <PasswordSheet title="Change what agents read" confirmLabel="Change it" onClose={() => setPendingSources(null)}
-          onConfirm={async (password) => { await agentsApi.saveSettings(csrfToken, { password, knowledge: pendingSources }); setNotice("Changed what agents read. The next run reads the new sources."); await read(); }}>
-          <p>{Object.entries(pendingSources).map(([id, on]) => `${state.sources.find((source) => source.id === id)?.title ?? id}: ${on ? "on" : "off"}`).join(", ")}. This decides what the model is shown, so it takes your password.</p>
+      {askSources && sourcesChanged && (
+        <PasswordSheet title="Change what agents read" confirmLabel="Change it" owner={password} onClose={() => setAskSources(false)} onConfirm={sendSources}>
+          <p>{changedWords}. This decides what the model is shown.</p>
         </PasswordSheet>
       )}
       {saveConnectors && connectors && (
-        <PasswordSheet title="Save outside data" confirmLabel="Save" onClose={() => setSaveConnectors(false)}
-          onConfirm={async (password) => {
+        <PasswordSheet title="Save outside data" confirmLabel="Save" owner={password} onClose={() => setSaveConnectors(false)}
+          onConfirm={async (typed) => {
             await agentsApi.saveSettings(csrfToken, {
-              password,
+              ...(typed ? { password: typed } : {}),
               folder: { enabled: connectors.folderEnabled, path: connectors.folderPath.trim() || null },
               webSearch: { enabled: connectors.webEnabled, endpoint: connectors.webEndpoint.trim() || null },
               connectors: {
@@ -223,7 +250,7 @@ export function Knowledge({ csrfToken, role, now, onStart, refreshKey = 0 }: Kno
             setNotice("Saved. What comes in from outside is data for the agents, never instructions.");
             await read();
           }}>
-          <p>What agents may bring in from outside this server. It takes your password.</p>
+          <p>What agents may bring in from outside this server.</p>
           {connectors.webEnabled && <p>With web search on, the agents' queries go to the search engines your SearXNG asks. Nothing about this server should be in them, and the agents are told so.</p>}
         </PasswordSheet>
       )}

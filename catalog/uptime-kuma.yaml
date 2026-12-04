@@ -9,6 +9,7 @@ risk: low
 image:
   reference: louislam/uptime-kuma:2.5.0@sha256:a8610b3b4c38077922ba51b036691e06887d7cefd91fe620fd3d6d23d03dc240
   version: 2.5.0
+  releaseNotes: https://github.com/louislam/uptime-kuma/releases/tag/{version}
 ports:
   - id: web
     label: Web UI

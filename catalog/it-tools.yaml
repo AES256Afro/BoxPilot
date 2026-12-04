@@ -16,7 +16,9 @@ ports:
     host: 8134
     exposure: lan
 health:
-  kind: running
+  kind: http
+  port: web
+  path: /
   stableSeconds: 15
   timeoutSeconds: 300
 notes: "Static page; nothing is stored."

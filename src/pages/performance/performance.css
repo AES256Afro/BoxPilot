@@ -21,6 +21,13 @@
 .performance-actions .ui-button { min-height: 26px; padding-right: 8px; padding-left: 8px; font-size: 12.5px; }
 .performance-note { margin: 8px 12px; }
 
+/* Why is it slow (M60): what holds work up, worst first, then the processes doing it. */
+.performance-slow__intro { margin: 10px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.45; }
+.performance-slow__body { display: grid; gap: 10px; padding: 10px 12px 12px; }
+.performance-slow__lines { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.performance-slow__line { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: baseline; gap: 8px; color: var(--text); font-size: 13.5px; line-height: 1.45; }
+.performance-slow__who small { margin-left: 4px; color: var(--text-muted); font-size: 12px; }
+
 @media (max-width: 640px) {
   .performance-actions { flex-wrap: wrap; justify-content: flex-start; padding-top: 4px; }
   .performance-actions-cell { width: auto; }

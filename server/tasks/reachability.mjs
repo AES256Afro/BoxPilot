@@ -52,3 +52,40 @@ export async function probeAddresses({ probes } = {}, { timeoutMs = 4000 } = {})
   }));
   return { results };
 }
+
+/** What the last try met, in words for the job's log. */
+function answerWords(last) {
+  if (!last) return "it was not asked";
+  if (last.outcome === "answered") return `it answered with HTTP ${last.status}`;
+  if (last.outcome === "refused") return "nothing was listening there";
+  if (last.outcome === "timeout") return "it did not answer in time";
+  return `the connection failed (${String(last.error ?? "unknown").slice(0, 80)})`;
+}
+
+const ipLiteral = /^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[[0-9a-fA-F:.]+\])$/;
+
+/**
+ * An app's health check over HTTP (M59): its web port asked every two seconds until it answers under
+ * 500 or the time runs out. One task for the whole wait, since each task is a unit started for it.
+ * The helper builds the address from the app's manifest and deployed compose file; it is held here
+ * to plain http on an address literal, so no name is ever looked up.
+ *
+ * @param {{ url?: string, timeoutSeconds?: number }} [parameters]
+ * @param {{ probe?: (url: string, timeoutMs: number) => Promise<any>, sleep?: (ms: number) => Promise<void>, clock?: () => number }} [dependencies]
+ */
+export async function waitForAnswer({ url, timeoutSeconds } = {}, { probe = probeOne, sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), clock = Date.now } = {}) {
+  let target;
+  try { target = new URL(String(url ?? "")); } catch { throw new Error("not a valid address"); }
+  if (target.protocol !== "http:" || !ipLiteral.test(target.hostname) || target.username || target.password) throw new Error("only plain http to an address is checked");
+  if (!(Number.isInteger(timeoutSeconds) && timeoutSeconds >= 1 && timeoutSeconds <= 900)) throw new Error("timeoutSeconds must be a whole number from 1 to 900");
+  const deadline = clock() + timeoutSeconds * 1000;
+  let attempts = 0;
+  let last = null;
+  for (;;) {
+    attempts += 1;
+    last = await probe(target.href, Math.min(5000, Math.max(1000, deadline - clock())));
+    if (last?.outcome === "answered" && Number.isInteger(last.status) && last.status < 500) return { answered: true, status: last.status, attempts };
+    if (clock() + 2000 >= deadline) return { answered: false, attempts, last: answerWords(last) };
+    await sleep(2000);
+  }
+}

@@ -1,5 +1,5 @@
 import { access, readFile } from "node:fs/promises";
-import { writeFileDurably as writeFile } from "../durable-file.mjs";
+import { writeManagedFile as writeFile } from "../managed-files.mjs";
 import { fixedRun } from "../exec.mjs";
 import { prepareDrivesForReboot, resumeAfterCancelledReboot } from "./drive-shutdown.mjs";
 
@@ -23,8 +23,37 @@ const sysctlDropInPath = "/etc/sysctl.d/99-boxpilot.conf";
  * held on to any that did not. That does not depend on fstab having the Docker ordering yet, and a
  * failure in it never stops the reboot: the shutdown unmounts whatever is left, as it always has.
  */
-export async function systemReboot({ delaySeconds = 5 } = {}, { run = fixedRun, log = null, prepare = prepareDrivesForReboot, resume = resumeAfterCancelledReboot } = {}) {
+const rebootRequiredPath = "/run/reboot-required";
+
+/**
+ * Whether an installed update asks for a restart (M59), as Ubuntu says it: the flag file, and beside
+ * it the packages that set it, one name a line. Null when the flag could not be read at all.
+ * @param {{ exists?: (file: string) => Promise<boolean | null>, readText?: (file: string) => Promise<string> }} [dependencies]
+ */
+export async function rebootRequired({ exists = (file) => access(file).then(() => true, (error) => (error?.code === "ENOENT" ? false : null)), readText = (file) => readFile(file, "utf8") } = {}) {
+  const required = await exists(rebootRequiredPath);
+  if (required !== true) return { required };
+  const listed = await readText(`${rebootRequiredPath}.pkgs`).catch(() => "");
+  const packages = [...new Set(String(listed).split("\n").map((line) => line.trim()).filter((line) => /^[a-z0-9][a-z0-9+.-]{0,99}$/.test(line)))].slice(0, 40);
+  return { required: true, packages };
+}
+
+/**
+ * @param {{ delaySeconds?: number, onlyIfRequired?: boolean }} [parameters] onlyIfRequired (M59): the
+ *   reboot night, which restarts only when an update asks for it and otherwise touches nothing.
+ */
+export async function systemReboot({ delaySeconds = 5, onlyIfRequired = false } = {}, { run = fixedRun, log = null, prepare = prepareDrivesForReboot, resume = resumeAfterCancelledReboot, required = rebootRequired } = {}) {
   const delay = Number.isInteger(delaySeconds) && delaySeconds >= 2 && delaySeconds <= 300 ? delaySeconds : 5;
+  let asked = null;
+  if (onlyIfRequired === true) {
+    asked = await required();
+    if (asked.required === null) throw new Error("Could not read whether an update asks for a restart, so the server was left running");
+    if (!asked.required) {
+      log?.("No installed update asks for a restart, so the server was left running.", "stdout");
+      return { scheduled: false, required: false };
+    }
+    log?.(`An update asks for a restart${asked.packages?.length ? `: ${asked.packages.join(", ")}` : ""}.`, "stdout");
+  }
   let prepared = null;
   try {
     prepared = await prepare({}, { run, log });
@@ -40,6 +69,7 @@ export async function systemReboot({ delaySeconds = 5 } = {}, { run = fixedRun, 
   return {
     scheduled: true,
     inSeconds: delay,
+    ...(asked ? { required: true, packages: asked.packages ?? [] } : {}),
     drives: (prepared?.drives ?? []).map(({ mountpoint, state, holders, volumeDirty }) => ({ mountpoint, state, holders, volumeDirty })),
     containers: prepared?.containers ?? null,
   };

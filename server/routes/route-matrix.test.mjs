@@ -36,7 +36,6 @@ import { createHealthAlerts } from "../health-alerts.mjs";
 import { createRecoveryKitService } from "../recovery-kit.mjs";
 import { createActionCenterService } from "../action-center.mjs";
 import { createSupportBundleService } from "../support-bundle.mjs";
-import { createAuditLog } from "../audit.mjs";
 import { createSetupService } from "../setup-profiles.mjs";
 import { createControllerProtectionService } from "../controller-protection.mjs";
 import { createControllerRetentionService } from "../controller-retention.mjs";
@@ -203,6 +202,8 @@ const selfRoutes = [
   "POST /api/v1/auth/identity/tailscale", "DELETE /api/v1/auth/identity/tailscale", "POST /api/v1/auth/identity/github/start", "DELETE /api/v1/auth/identity/github",
   // M36: the notification centre's "mark seen", which only moves the caller's own marker.
   "POST /api/v1/notifications/seen",
+  // M60: Today's "since you last looked", which only moves the caller's own look.
+  "POST /api/v1/changes/look",
 ];
 
 /** Registered operations: the registry decides (minimumRole, ADR-003, elevation). Tested below and in authorization.test.mjs. */
@@ -228,15 +229,17 @@ const changeRoutes = [
   "PUT /api/v1/settings/weekly-report", "POST /api/v1/settings/weekly-report/send", "PUT /api/v1/settings/notifications", "POST /api/v1/settings/notifications/test", "PUT /api/v1/settings/quiet-hours",
   "PUT /api/v1/settings/approval-mode", "PUT /api/v1/settings/backup-destination", "PUT /api/v1/settings/github-client-id", "PUT /api/v1/settings/assistant",
   "PUT /api/v1/settings/storage-wake",
+  // M60: a watched condition snoozed or switched off, for everyone's push.
+  "PUT /api/v1/settings/watch/:key",
   // M42.2: the owner's cadence for the hosted-domains checks, and names added or removed by hand.
   "PUT /api/v1/hosted-domains/settings", "POST /api/v1/hosted-domains/manual", "DELETE /api/v1/hosted-domains/manual/:hostname",
   "POST /api/v1/storage/shares/list", "POST /api/v1/virtualization/media/uploads", "POST /api/v1/virtualization/plans",
   // Agents (M37): making, changing, running, pausing and stopping them, their cards, notes, library
   // and evaluations, and the owner's switch. None stages or runs an operation.
-  "POST /api/v1/agents", "PUT /api/v1/agents/:id", "DELETE /api/v1/agents/:id", "POST /api/v1/agents/:id/rollback",
+  "POST /api/v1/agents", "PUT /api/v1/agents/:id", "DELETE /api/v1/agents/:id", "POST /api/v1/agents/:id/rollback", "POST /api/v1/agents/:id/template",
   "POST /api/v1/agents/:id/pause", "POST /api/v1/agents/:id/resume", "POST /api/v1/agents/:id/runs",
   "DELETE /api/v1/agents/:id/notes/:noteId", "PUT /api/v1/agents/:id/evaluation", "POST /api/v1/agents/:id/evaluation/run",
-  "POST /api/v1/agents/proposals/:proposalId/decide", "POST /api/v1/agents/proposals/:proposalId/steps/:step/job", "POST /api/v1/agents/runs/:runId/cancel", "POST /api/v1/agents/plans/:planId/cancel",
+  "POST /api/v1/agents/proposals/:proposalId/decide", "POST /api/v1/agents/proposals/:proposalId/raise", "POST /api/v1/agents/proposals/:proposalId/steps/:step/job", "POST /api/v1/agents/plans/:planId/cancel",
   "POST /api/v1/agents/module/pause", "POST /api/v1/agents/module/resume", "POST /api/v1/agents/module/kill",
   "POST /api/v1/agents/knowledge/documents", "PUT /api/v1/agents/knowledge/documents/:documentId", "DELETE /api/v1/agents/knowledge/documents/:documentId", "POST /api/v1/agents/knowledge/relearn",
   "PUT /api/v1/agents/knowledge/documents/:documentId/pin", "POST /api/v1/agents/knowledge/upload", "POST /api/v1/agents/knowledge/folder/sync", "POST /api/v1/agents/knowledge/reindex",
@@ -269,9 +272,10 @@ const runnerRoutes = [
 const agentAskRoutes = ["POST /api/v1/agents/:id/ask"];
 /**
  * A person's own with an agent (M37): whether an answer was right, and forgetting the conversation
- * with them. Open to viewers by the role policy; the service allows each only on the caller's own.
+ * with them; stopping their own question and sending its answer to the owner (M107). Open to viewers
+ * by the role policy; the service allows each only on the caller's own.
  */
-const agentOwnRoutes = ["POST /api/v1/agents/runs/:runId/feedback", "DELETE /api/v1/agents/:id/memory/thread"];
+const agentOwnRoutes = ["POST /api/v1/agents/runs/:runId/feedback", "POST /api/v1/agents/runs/:runId/cancel", "POST /api/v1/agents/runs/:runId/send", "DELETE /api/v1/agents/:id/memory/thread"];
 const ownerOnlyChange = /^\/api\/v1\/(settings|people|oidc\/clients)(\/|$)/;
 
 /**
@@ -452,6 +456,8 @@ const dataRoutes = {
       expect(live.killSwitchDrill, role).toMatchObject({ held: true, by: who });
     },
   }],
+  // M59: an app's release notes are its project's public text; the stub's manifest names none.
+  "GET /api/v1/catalog/:id/release-notes": [{ ...open, params: () => ({ id: "jellyfin" }), check: ({ role, body }) => expect(body.url, role).toBeNull() }],
   // Apps Today reads (M51): every role, as the apps' own reading is open; none of the stub's apps has a reader.
   "GET /api/v1/apps/glances": [{ ...open, check: ({ role, body }) => expect(body, role).toEqual({ glances: [], liveKnown: true }) }],
   "GET /api/v1/ssh-keys/github/:user": [{ viewer: 403, operator: 400, owner: 400, params: () => ({ user: "-not-a-user-" }) }],
@@ -463,7 +469,7 @@ const dataRoutes = {
       const operatorReads = role !== "viewer";
       expect(calls.includes("samba.inspect") && calls.includes("storage.usb.events") && calls.includes("storage.unclean.events") && calls.includes("storage.volumes.state"), role).toBe(operatorReads);
       expect(body.findings.some((finding) => finding.id === "flaky-drive:2-1"), role).toBe(operatorReads);
-      expect(body.unavailableChecks, role).toEqual(operatorReads ? [] : ["File sharing (needs an operator)", "USB history (needs an operator)", "Unclean unmounts (needs an operator)", "Drive filesystems (needs an operator)", "Signed releases (needs an operator)"]);
+      expect(body.unavailableChecks, role).toEqual(operatorReads ? [] : ["File sharing (needs an operator)", "USB history (needs an operator)", "Unclean unmounts (needs an operator)", "Drive filesystems (needs an operator)", "Signed releases (needs an operator)", "Files BoxPilot writes (needs an operator)"]);
     },
   }],
   "GET /api/v1/tls/ca.crt": [open],
@@ -495,7 +501,8 @@ const dataRoutes = {
   }],
   "GET /api/v1/controller-backup-protection": [{ ...open, check: ({ role, body }) => expect(body.protections.length, role).toBe(2) }],
   "GET /api/v1/controller-backup-retention": [{ ...open, check: ({ role, body }) => expect(body.retentionRuns.length, role).toBe(1) }],
-  "GET /api/v1/audit": [{ ...open, check: ({ role, body }) => expect(body.events.length, role).toBe({ viewer: 0, operator: 1, owner: 2 }[role]) }],
+  "GET /api/v1/audit": [{ ...open, check: ({ role, body }) => expect(body.events.filter((event) => event.type === "vm.plan.created").map((event) => event.details.domain).sort(), role).toEqual({ viewer: [], operator: ["operator-marker-vm"], owner: ["operator-marker-vm", "owner-marker-vm"] }[role]) }],
+  "GET /api/v1/changes": [{ ...open, check: ({ role, body }) => expect(body.everyone, role).toBe(role === "owner") }],
   "GET /api/v1/oidc/clients": [ownerOnly],
   // The server runbook (M34.4). Generating it needs an operator (ADR-003): it lays out private
   // paths and is built from operator reads. The full download, which names where every second copy
@@ -536,11 +543,11 @@ const dataRoutes = {
     ...open,
     check: ({ role, body }) => {
       expect(body.module.enabled, role).toBe(true);
-      expect(body.agents.map((agent) => agent.name).sort(), role).toEqual(role === "viewer" ? ["IT Support helper"] : ["IT Support helper", "Server Keeper"]);
+      expect(body.agents.map((agent) => agent.name).sort(), role).toEqual(role === "viewer" ? ["Tech Support"] : ["Server Keeper", "Tech Support"]);
       expect(body.cardsWaiting, role).toBe(role === "owner" ? 1 : 0);
     },
   }],
-  "GET /api/v1/agents/catalog": [{ ...open, check: ({ role, body }) => expect(body.templates.length, role).toBe(13) }],
+  "GET /api/v1/agents/catalog": [{ ...open, check: ({ role, body }) => expect(body.templates.length, role).toBe(22) }],
   "GET /api/v1/agents/usage": [{ ...open, check: ({ role, body }) => expect(body.caps.cpuQuotaPercent, role).toBe(400) }],
   // M45.3: Claude's state is everyone's to read; it never holds the key.
   "GET /api/v1/agents/cloud": [{ ...open, check: ({ role, body }) => { expect(body.connected, role).toBe(false); expect(JSON.stringify(body)).not.toMatch(/sk-ant-/); } }],
@@ -552,6 +559,8 @@ const dataRoutes = {
     },
   }],
   "GET /api/v1/agents/glance": [operatorUp],
+  // M115: the for-everyone agents' pages are every signed-in role's to read.
+  "GET /api/v1/agents/docs": [{ ...open, check: ({ role, body }) => { expect(Array.isArray(body.pages), role).toBe(true); expect(typeof body.held, role).toBe("number"); } }],
   "GET /api/v1/agents/proposals": [{ ...open, check: ({ role, body }) => expect(body.proposals.length, role).toBe(role === "owner" ? 1 : 0) }],
   // One card, read again as its step's dialog closes: the owner's card is the owner's to see.
   "GET /api/v1/agents/proposals/:proposalId": [{ viewer: 404, operator: 404, owner: 200, params: () => ({ proposalId: fixtures.ownerCard }), check: ({ body }) => expect(body.steps.map((step) => step.status)).toEqual(["ready"]) }],
@@ -579,6 +588,19 @@ const dataRoutes = {
     viewer: 404, operator: 200, owner: 200,
     params: () => ({ id: fixtures.keeper.id }),
     check: ({ role, body }) => expect(body.runs.map((run) => run.id), role).toEqual(role === "owner" ? [fixtures.ownerRun] : []),
+  }],
+  // M107: a person's own conversation with an agent, and never anyone else's.
+  "GET /api/v1/agents/:id/conversation": [{
+    ...open,
+    params: () => ({ id: fixtures.helper.id }),
+    check: ({ role, body }) => {
+      expect(JSON.stringify(body), role).not.toContain("owner-marker");
+      if (role !== "operator") expect(body.thread, role).toBeNull();
+    },
+  }, {
+    viewer: 404, operator: 200, owner: 200,
+    params: () => ({ id: fixtures.keeper.id }),
+    check: ({ role, body }) => expect(JSON.stringify(body.thread ?? null).includes("owner-marker"), role).toBe(role === "owner"),
   }],
   "GET /api/v1/agents/:id/notes": [{ viewer: 404, operator: 403, owner: 200, params: () => ({ id: fixtures.keeper.id }), check: ({ role, body }) => expect(body.notes.length, role).toBe(1) }],
   "GET /api/v1/agents/:id/evaluation": [{ viewer: 403, operator: 200, owner: 200, params: () => ({ id: fixtures.helper.id }) }],
@@ -618,8 +640,7 @@ beforeAll(async () => {
   const libvirt = { getStatus: async () => ({ connected: true }), listDomains: async () => ({ connected: true, domains: [] }), listResources: async () => ({ connected: true }), getConsoleGuidance: async () => ({}) };
   const recoveryKit = createRecoveryKitService({ store: state, prerequisites, helper, libvirt });
   const actionCenter = createActionCenterService({ recoveryKit, inventory, listJobs: (createdBy) => state.listJobs(100, { createdBy }) });
-  const audit = createAuditLog({ stateDirectory: directory });
-  const supportBundle = createSupportBundleService({ inventory, prerequisites, actionCenter, audit, helper, store: state, loadPolicy: async () => { throw new Error("no policy file in a test"); } });
+  const supportBundle = createSupportBundleService({ inventory, prerequisites, actionCenter, helper, store: state, loadPolicy: async () => { throw new Error("no policy file in a test"); } });
   const manifest = { id: "jellyfin", name: "Jellyfin", category: "media", description: "Media server", ports: [], volumes: [] };
   const catalogService = { all: async () => ({ manifests: [manifest], problems: [] }), get: async (id) => (id === manifest.id ? manifest : null) };
   const oidc = { status: () => ({ available: true }), listClients: () => [] };
@@ -632,7 +653,7 @@ beforeAll(async () => {
   routers.createVirtualizationRouter = createVirtualizationRouter({
     auth,
     libvirt, libvirtFoundation: { inspect: async () => ({ connectionReady: true }) }, vmPlanner: { getOptions: async () => ({}) }, vmMedia: { inspect: async () => ({ media: [] }) }, vmCreation: { preview: async () => ({ ok: false, errors: [] }) },
-    vmExports: createVmExportService({ store: state, libvirt, helper }), vmProtection: createVmProtectionService({ store: state, helper }), vmRetention: createVmRetentionService({ store: state, helper }), vmRecoveries: createVmRecoveryService({ store: state, helper }), audit,
+    vmExports: createVmExportService({ store: state, libvirt, helper }), vmProtection: createVmProtectionService({ store: state, helper }), vmRetention: createVmRetentionService({ store: state, helper }), vmRecoveries: createVmRecoveryService({ store: state, helper }), recordAudit: (type, entry) => state.recordAudit(type, entry),
   });
   const healthAlerts = createHealthAlerts({ inventory, notifications, store: state });
   routers.createSettingsRouter = createSettingsRouter({ state, notifications, weeklyReport, healthAlerts, auth });
@@ -649,7 +670,7 @@ beforeAll(async () => {
     dnsResilience: { check: async () => ({ state: "unknown", status: "unknown", headline: "Not known what your router hands out", detail: "", source: "none", servers: [] }) },
     controllerProtection: createControllerProtectionService({ store: state, helper }), controllerRetention: createControllerRetentionService({ store: state, helper }),
     githubProvenance: { inspect: async () => ({ repositories: [] }) }, releaseUpdates: { inspect: async () => ({ current: "0.0.0" }) },
-    setup: createSetupService({ helper, scheduler }), supportBundle, audit, auth, identity, tlsDir,
+    setup: createSetupService({ helper, scheduler }), supportBundle, auth, identity, tlsDir,
     collect: async () => ({ devices: [], mounts: [], fstab: [] }), inspectNames: async () => null,
   });
   routers.createOidcAdminRouter = createOidcAdminRouter({ oidc, auth });
@@ -766,8 +787,8 @@ beforeAll(async () => {
     { id: "n3", key: `job.failed:${fixtures.ownerJob.id}`, kind: "job", title: "Refresh package lists (owner-marker) failed", message: "owner-marker error", at: new Date(Date.now() - 2 * 60_000).toISOString(), delivered: true, deliveredAt: checkedAt },
     { id: "n4", key: `job.failed:${fixtures.operatorJob.id}`, kind: "job", title: "Refresh package lists (operator-marker) failed", message: "operator-marker error", at: new Date(Date.now() - 60_000).toISOString(), delivered: true, deliveredAt: checkedAt },
   ]);
-  await audit.record("vm.plan.created", { actorId: owner.id, domain: "owner-marker-vm" });
-  await audit.record("vm.plan.created", { actorId: operator.id, domain: "operator-marker-vm" });
+  state.recordAudit("vm.plan.created", { actorId: owner.id, details: { domain: "owner-marker-vm" } });
+  state.recordAudit("vm.plan.created", { actorId: operator.id, details: { domain: "operator-marker-vm" } });
 
   // Agents (M37): the owner's Server Keeper (not borrowable) with a run, a card and a note that
   // carry the owner's marker, and the IT helper (anyone may ask it) with the operator's question.
@@ -1049,5 +1070,23 @@ describe("asking an agent (M37), for every role, as written, in upper case and w
     for (const variant of variantsOf("/api/v1/agents/:id/memory/thread", { id: fixtures.keeper.id })) {
       expect((await call("DELETE", variant.url, sessions.viewer)).status, `viewer ${variant.url}`).toBe(404);
     }
+  });
+
+  it("lets a person stop their own question and send its answer to the owner, once, and nothing of anyone else's (M107)", async () => {
+    const [first, ...others] = variantsOf("/api/v1/agents/runs/:runId/send", { runId: fixtures.operatorRun });
+    for (const variant of [first, ...others]) expect((await call("POST", variant.url, sessions.viewer)).status, `viewer ${variant.url}`).toBe(404);
+    const sent = await call("POST", first.url, sessions.operator);
+    expect(sent.status).toBe(201);
+    expect(sent.body.card).toMatchObject({ kind: "escalation", source: "person", forRole: "owner", title: `${accounts.operator.username} sent you ${sent.body.card.agentName}'s answer` });
+    expect(sent.body.card.reason).toContain("operator-marker question");
+    expect(sent.body.card.reason).not.toContain("operator-marker answer");
+    for (const variant of others) expect((await call("POST", variant.url, sessions.operator)).status, `again ${variant.url}`).toBe(409);
+    // The owner's own answers are on the owner's page already.
+    expect((await call("POST", variantsOf("/api/v1/agents/runs/:runId/send", { runId: fixtures.ownerRun })[0].url, sessions.owner)).status).toBe(409);
+    for (const variant of variantsOf("/api/v1/agents/runs/:runId/cancel", { runId: fixtures.ownerRun })) {
+      for (const role of ["viewer", "operator"]) expect((await call("POST", variant.url, sessions[role])).status, `${role} ${variant.url}`).toBe(404);
+    }
+    // Its own, finished: refused as finished, not as forbidden.
+    expect((await call("POST", variantsOf("/api/v1/agents/runs/:runId/cancel", { runId: fixtures.operatorRun })[0].url, sessions.operator)).status).toBe(409);
   });
 });

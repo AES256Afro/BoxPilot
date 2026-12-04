@@ -62,7 +62,10 @@ export const networkModeChoices = Object.freeze(["bridge", "host"]);
  *                LAN binding whatever the app-level choice is, because moving it breaks the house.
  */
 export const portTailnetModes = Object.freeze(["serve", "address", "unchanged"]);
-export const healthKinds = Object.freeze(["running", "healthcheck"]);
+// http (M59): steady like "running", then an answer from the app's own web port, for the images
+// that ship no health check of their own. Any answer under 500 counts: a sign-in page's 401 or a
+// redirect is the app up, a 502 from a proxy in front of a dead backend is not.
+export const healthKinds = Object.freeze(["running", "healthcheck", "http"]);
 export const envTypes = Object.freeze(["string", "password", "number", "boolean", "timezone", "path"]);
 
 /**
@@ -228,7 +231,10 @@ export function validateManifest(raw) {
   // image
   if (!isObject(raw.image)) fail(errors, "manifest.image", "must be a mapping");
   else {
-    checkKeys(errors, "manifest.image", raw.image, ["reference", "version", "formerRepositories"], ["reference"]);
+    checkKeys(errors, "manifest.image", raw.image, ["reference", "version", "formerRepositories", "releaseNotes"], ["reference"]);
+    // M59: where this version's release notes are, {version} standing for image.version. Shown in
+    // the update preview, and read there when it is a GitHub release page.
+    if (raw.image.releaseNotes !== undefined && !(typeof raw.image.releaseNotes === "string" && raw.image.releaseNotes.length <= 300 && /^https:\/\/[^\s"'<>]+$/.test(raw.image.releaseNotes) && (!raw.image.releaseNotes.includes("{version}") || typeof raw.image.version === "string"))) fail(errors, "manifest.image.releaseNotes", "must be an https URL, with {version} only when image.version is given");
     if (typeof raw.image.reference !== "string" || !imagePattern.test(raw.image.reference)) fail(errors, "manifest.image.reference", "must be a valid image reference (repo[:tag][@sha256:digest])");
     if (raw.image.version !== undefined && typeof raw.image.version !== "string") fail(errors, "manifest.image.version", "must be a string");
     // Where the app's image used to come from: a backup or rollback taken before it moved names the
@@ -406,8 +412,12 @@ export function validateManifest(raw) {
   if (raw.health !== undefined) {
     if (!isObject(raw.health)) fail(errors, "manifest.health", "must be a mapping");
     else {
-      checkKeys(errors, "manifest.health", raw.health, ["kind", "stableSeconds", "timeoutSeconds"]);
+      checkKeys(errors, "manifest.health", raw.health, ["kind", "stableSeconds", "timeoutSeconds", "port", "path"]);
       if (raw.health.kind !== undefined && !healthKinds.includes(raw.health.kind)) fail(errors, "manifest.health.kind", `must be one of ${healthKinds.join(", ")}`);
+      if (raw.health.kind === "http") {
+        if (!ports.some((port) => isObject(port) && port.id === raw.health.port && (port.protocol ?? "tcp") === "tcp")) fail(errors, "manifest.health.port", "must name one of the app's TCP ports");
+        if (raw.health.path !== undefined && !(typeof raw.health.path === "string" && raw.health.path.length <= 200 && /^\/(?!\/)[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*$/.test(raw.health.path))) fail(errors, "manifest.health.path", "must be an absolute path like /health");
+      } else if (raw.health.port !== undefined || raw.health.path !== undefined) fail(errors, "manifest.health.port", "port and path are for kind: http");
       for (const field of ["stableSeconds", "timeoutSeconds"]) if (raw.health[field] !== undefined && (!Number.isInteger(raw.health[field]) || raw.health[field] < 1 || raw.health[field] > 900)) fail(errors, `manifest.health.${field}`, "must be 1-900");
     }
   }
@@ -531,14 +541,14 @@ export function validateManifest(raw) {
     defaultExposure: raw.defaultExposure ?? "lan",
     actions: (Array.isArray(raw.actions) ? raw.actions : []).map((action) => ({ id: action.id, label: action.label.trim(), description: action.description ?? null, operation: action.operation })),
     connections: (Array.isArray(raw.connections) ? raw.connections : []).map((connection) => ({ app: connection.app, role: connection.role, where: connection.where, note: connection.note ?? null })),
-    image: { reference: raw.image.reference, version: raw.image.version ?? null, digestPinned: raw.image.reference.includes("@sha256:"), formerRepositories: raw.image.formerRepositories ?? [] },
+    image: { reference: raw.image.reference, version: raw.image.version ?? null, digestPinned: raw.image.reference.includes("@sha256:"), formerRepositories: raw.image.formerRepositories ?? [], releaseNotes: typeof raw.image.releaseNotes === "string" ? raw.image.releaseNotes.replaceAll("{version}", raw.image.version ?? "") : null },
     // A TCP port is assumed to be the app's web interface unless the manifest says otherwise; a
     // UDP one never can be, so it keeps its LAN binding rather than vanishing.
     ports: ports.map((port) => ({ id: port.id, label: port.label ?? port.id, container: port.container, host: port.host ?? port.container, protocol: port.protocol ?? "tcp", exposure: port.exposure ?? "lan", fixed: port.fixed ?? false, tailnet: port.tailnet ?? ((port.protocol ?? "tcp") === "udp" ? "unchanged" : "serve"), containerFollowsHost: port.containerFollowsHost ?? false })),
     volumes: volumes.map((volume) => ({ id: volume.id, label: volume.label ?? volume.id, container: volume.container, path: volume.path ?? null, hostPath: volume.hostPath ?? null, readOnly: volume.readOnly ?? false, backup: volume.backup ?? (volume.path !== undefined), configurable: volume.configurable ?? false, description: volume.description ?? null, subdirectories: volume.subdirectories ?? [] })),
     files: files.map((file) => ({ path: file.path, container: file.container, content: file.content, readOnly: file.readOnly ?? true })),
     env: env.map((entry) => ({ name: entry.name, label: entry.label ?? entry.name, description: entry.description ?? null, type: entry.type ?? "string", default: entry.default ?? null, required: entry.required ?? false, secret: entry.type === "password" || entry.secret === true, generate: entry.generate ?? false, options: entry.options ? entry.options.map(optionValue) : null, optionLabels: optionLabelsOf(entry.options), optionsFrom: entry.optionsFrom ?? null, fixed: entry.fixed ?? false, fromVpnProfile: entry.fromVpnProfile ?? false })),
-    health: { kind: raw.health?.kind ?? "running", stableSeconds: raw.health?.stableSeconds ?? 10, timeoutSeconds: raw.health?.timeoutSeconds ?? 180 },
+    health: { kind: raw.health?.kind ?? "running", stableSeconds: raw.health?.stableSeconds ?? 10, timeoutSeconds: raw.health?.timeoutSeconds ?? 180, ...(raw.health?.kind === "http" ? { port: raw.health.port, path: raw.health.path ?? "/" } : {}) },
     capabilities: raw.capabilities ?? [],
     devices: raw.devices ?? [],
     optionalDevices: raw.optionalDevices ?? [],

@@ -38,20 +38,39 @@ describe("the tools catalog", () => {
 describe("the tools a call that acts carries", () => {
   const keeper = ["calc", "time.calc", "units.convert", "server.facts", "apps.list", "services.status", "logs.query", "storage.health", "docs.search", "document.read", "memory.search", "notes.read", "notes.write", "jobs.recent", "records.query", "alerts.active", "backups.status", "pihole.stats", "where.runs", "plan.propose", "notify.owner", "agents.handoff"];
 
-  it("are the always-on ones offered, then the plan's, each group in the catalog's order whatever order the plan gave", () => {
-    expect(actToolIds(keeper, { planned: ["storage.health", "alerts_active", "apps-list"] })).toEqual(["memory.search", "plan.propose", "notify.owner", "agents.handoff", "apps.list", "storage.health", "alerts.active"]);
-    // The same plan in another order is the same tools, byte for byte.
-    expect(actToolIds(keeper, { planned: ["apps.list", "alerts.active", "storage.health"] })).toEqual(actToolIds(keeper, { planned: ["storage.health", "alerts_active", "apps-list"] }));
-    // Only what was offered: an agent without memory or hand-offs gets neither.
-    expect(actToolIds(["server.facts", "alerts.active", "docs.search"], { planned: ["alerts.active", "shell.run"] })).toEqual(["alerts.active"]);
+  // M66.2: what the next run of the same agent can reuse is the prompt's head, and the tools are its first part.
+  const steps = ["storage.health", "alerts.active", "apps.list"];
+  const fixedForAsk = ["memory.search", "plan.propose", "notify.owner", "agents.handoff", "server.facts", "apps.list", "services.status", "storage.health", "alerts.active", "where.runs"];
+
+  it("are one set per agent and run kind: the always-on ones, its steps' tools, then the cheap reads, whatever the plan named inside it", () => {
+    expect(actToolIds(keeper, { named: steps, kind: "ask" })).toEqual(fixedForAsk);
+    for (const planned of [null, [], ["storage.health"], ["apps-list", "alerts_active"], ["where.runs", "server.facts", "storage.health"]]) {
+      expect(actToolIds(keeper, { named: steps, planned, kind: "ask" }), JSON.stringify(planned)).toEqual(fixedForAsk);
+    }
+    // The words' hint, inside the set, changes nothing either.
+    expect(actToolIds(keeper, { named: steps, hinted: ["where.runs"], kind: "ask" })).toEqual(fixedForAsk);
+    // A learning run keeps its notes whatever it planned: a set of its own kind.
+    expect(actToolIds(keeper, { named: steps, planned: ["server.facts"], kind: "learn" })).toEqual(["memory.search", "notes.read", "notes.write", "plan.propose", "notify.owner", "agents.handoff", "server.facts", "apps.list", "storage.health", "alerts.active"]);
   });
 
-  it("are capped at ten, and without a plan are the cheap reads first", () => {
+  it("take in a tool the plan or the words want that the set lacks, in place of the last cheap read and never of a steps' tool", () => {
+    const planned = actToolIds(keeper, { named: steps, planned: ["logs.query"], kind: "ask" });
+    expect(planned).toEqual(["memory.search", "plan.propose", "notify.owner", "agents.handoff", "server.facts", "apps.list", "services.status", "logs.query", "storage.health", "alerts.active"]);
+    // More wanted than there is room for: the words' first, then the plan's first steps; the steps' tools go last.
+    const many = actToolIds(keeper, { named: steps, hinted: ["pihole.stats"], planned: ["logs.query", "jobs.recent", "records.query", "backups.status", "docs.search", "notes.read"], kind: "ask" });
+    expect(many).toHaveLength(actToolLimit);
+    expect(many).toEqual(["memory.search", "plan.propose", "notify.owner", "agents.handoff", "logs.query", "backups.status", "jobs.recent", "records.query", "pihole.stats", "docs.search"]);
+    // The same wants in another order are the same tools, byte for byte.
+    expect(actToolIds(keeper, { named: steps, planned: ["records.query", "logs.query"], kind: "ask" })).toEqual(actToolIds(keeper, { named: steps, planned: ["logs.query", "records.query"], kind: "ask" }));
+  });
+
+  it("are only the steps' tools on a run its steps planned, and only what was offered", () => {
+    expect(actToolIds(keeper, { named: steps, fill: false, kind: "schedule" })).toEqual(["memory.search", "plan.propose", "notify.owner", "agents.handoff", "apps.list", "storage.health", "alerts.active"]);
+    // Names that are no tool, or one not offered, are dropped: an agent without memory or hand-offs gets neither.
+    expect(actToolIds(["server.facts", "alerts.active", "docs.search"], { named: ["alerts.active", "shell.run", "storage.health"], planned: ["shell_run", null, 42, "docs-search"], fill: false })).toEqual(["alerts.active", "docs.search"]);
+    expect(actToolIds([], { named: steps, planned: steps })).toEqual([]);
     expect(actToolIds(keeper, { planned: keeper })).toHaveLength(actToolLimit);
     expect(actToolIds(keeper, { planned: keeper }).slice(0, 4)).toEqual(["memory.search", "plan.propose", "notify.owner", "agents.handoff"]);
-    expect(actToolIds(keeper, { planned: null })).toEqual(["memory.search", "plan.propose", "notify.owner", "agents.handoff", "server.facts", "apps.list", "services.status", "storage.health", "alerts.active", "where.runs"]);
-    // A learning run keeps its notes whatever it planned.
-    expect(actToolIds(keeper, { planned: ["server.facts"], kind: "learn" })).toEqual(["memory.search", "notes.read", "notes.write", "plan.propose", "notify.owner", "agents.handoff", "server.facts"]);
   });
 
   it("describe themselves to the model in fewer words when they are sent every time, and in full to the Builder", () => {

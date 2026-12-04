@@ -43,8 +43,9 @@ export function apiRolePolicy() {
     // Asking the assistant, or an agent someone may borrow (M37): both only read, as the asker.
     const asking = request.method === "POST" && (pathname === "/assistant/ask" || /^\/agents\/[^/]+\/ask$/.test(pathname));
     // A person's own with an agent (M37): saying whether an answer was right, and making it forget
-    // the conversation with them. The service allows each only on the caller's own run or thread.
-    const ownWithAgent = (request.method === "POST" && /^\/agents\/runs\/[^/]+\/feedback$/.test(pathname)) || (request.method === "DELETE" && /^\/agents\/[^/]+\/memory\/thread$/.test(pathname));
+    // the conversation with them; stopping their own question and sending its answer to the owner
+    // (M107). The service allows each only on the caller's own run or thread.
+    const ownWithAgent = (request.method === "POST" && /^\/agents\/runs\/[^/]+\/(feedback|cancel|send)$/.test(pathname)) || (request.method === "DELETE" && /^\/agents\/[^/]+\/memory\/thread$/.test(pathname));
     // Marking the notification centre seen (M36) is the caller's own, like signing out.
     const selfService = pathname === "/auth/logout" || pathname === "/auth/elevate" || pathname === "/auth/password" || pathname === "/notifications/seen";
     // "Check again" on the watch list (M88) runs one health round now. It changes no setting, so an
@@ -107,6 +108,8 @@ const everyonesFamilies = new Set([
   "joblog.unreadable", "release.available", "drive.reconnected", "boxpilot.restart",
   // M42.2: a public name is the internet's to know; its state names no account's work.
   "hosted.down", "hosted.cert",
+  // M59: an app put back after its update, and how the reboot night went; apps and packages every role already sees.
+  "app.update.reverted", "reboot.night",
 ]);
 
 /**

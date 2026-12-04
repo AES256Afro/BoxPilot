@@ -9,6 +9,7 @@ import { registry } from "./index.mjs";
  * it needs neither. The reasons are the 2026-10 reviews' findings, kept short.
  */
 const reviewed = {
+  "managed-files.accept": "one of five fixed paths, and it writes only BoxPilot's own ledger: the server's files are not touched",
   "prerequisite.smartmontools.install": "installs one pinned package version the web side approved",
   "prerequisite.drive-tools.install": "installs a fixed package set, versions pinned",
   "prerequisite.restic.install": "installs one pinned package version",
@@ -23,6 +24,8 @@ const reviewed = {
   "compose.project.action": "strict project-name pattern, fixed actions",
   "app.serve.set": "refuses a tailnet port whose Serve entry is not this app's (servesThisApp)",
   "app.rollback": "the version comes from the app's own recorded history, limited to its catalog image",
+  "app.update.hold": "changes only whether updates may move that app; the app itself is not touched (M59)",
+  "app.update.skip": "skips only the catalog's current version of that app; the app itself is not touched (M59)",
   "homepage.sync": "host is a strict hostname pattern, and one that is not this server's own name or address is high (homepageHostRisk)",
   "app.backup.verify": "backup name pattern; reads an archive BoxPilot wrote",
   "app.backup.restore-path": "relative-path validation, staged extraction, links refused, compose and boxpilot.json reviewed",
