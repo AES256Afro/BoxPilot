@@ -25,13 +25,13 @@ export const timeOf = (at: string) => new Date(at).toLocaleTimeString([], { hour
 
 export function ChangeList({ entries, onOpen, showWho = true, label }: { entries: ChangeEntry[]; onOpen: (view: ViewName) => void; showWho?: boolean; label?: string }) {
   return (
-    <ul className="change-list" aria-label={label}>
+    <ul className="changes-list" aria-label={label}>
       {entries.map((entry) => (
-        <li key={entry.id} className={entry.routine ? "change-row change-row--routine" : "change-row"} data-status={entry.failed ? "danger" : undefined}>
-          <time className="change-row__time" dateTime={entry.at} title={new Date(entry.at).toLocaleString()}>{timeOf(entry.at)}</time>
-          <span className="change-row__words">{entry.words}</span>
+        <li key={entry.id} className={entry.routine ? "changes-row changes-row--routine" : "changes-row"} data-status={entry.failed ? "danger" : undefined}>
+          <time className="changes-row__time" dateTime={entry.at} title={new Date(entry.at).toLocaleString()}>{timeOf(entry.at)}</time>
+          <span className="changes-row__words">{entry.words}</span>
           {entry.failed && <StatusChip status="danger">failed</StatusChip>}
-          {showWho && entry.who && <span className="change-row__who">{entry.who}</span>}
+          {showWho && entry.who && <span className="changes-row__who">{entry.who}</span>}
           {entry.jobId
             ? <Button variant="ghost" aria-label={`Open the log of ${entry.words}`} onClick={() => openActivity(entry.jobId!)}>Log</Button>
             : entry.view ? <Button variant="ghost" aria-label={`Open ${entry.words}`} onClick={() => onOpen(entry.view!)}>Open</Button> : null}
