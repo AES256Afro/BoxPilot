@@ -9,6 +9,8 @@ import { CardGroup, groupCards } from "./CardGroup";
 import { ProposalCard } from "./ProposalCard";
 import { AnswerText } from "./Trace";
 import { PausedNotice, isHeld } from "./Paused";
+import { ConfirmSheet } from "./Confirm";
+import { RunStrip } from "./LimitUse";
 
 /*
  * The Agents tab (M37): every agent with what it is doing, how it starts, how its last run went and
@@ -41,9 +43,13 @@ export interface AgentListProps {
   focusCard?: string | null;
   /** The named card was shown, or said to be gone: the address stops naming it. */
   onFocusSeen?: () => void;
+  /** M67.2: a limit raised from a card, in words for the page to say. */
+  onRaised?: (words: string) => void;
+  /** M67.2: an agent never set up was deleted from its row. */
+  onDeleted?: (agent: AgentSummary) => void;
 }
 
-export function AgentList({ overview, proposals, glance, csrfToken, role, now, onOpen, onNew, onPause, onResume, onStage, onProposalDecided, onTurnOn, onUsage, runnerWait = null, focusCard = null, onFocusSeen }: AgentListProps) {
+export function AgentList({ overview, proposals, glance, csrfToken, role, now, onOpen, onNew, onPause, onResume, onStage, onProposalDecided, onTurnOn, onUsage, runnerWait = null, focusCard = null, onFocusSeen, onRaised, onDeleted }: AgentListProps) {
   const { agents, module, can } = overview;
   const waiting = overview.queue.queued;
   /** An agent's status, said as the runner being down when that is why it waits. */
@@ -68,6 +74,8 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
     setAsking(pick);
   };
   const closeAsk = () => { setAsking(null); setAbout(null); };
+  // M67.2: the agent never set up whose Delete was pressed: its dialog asks first.
+  const [deleting, setDeleting] = useState<AgentSummary | null>(null);
   // The newest three cards lead the tab; the rest wait behind one button (audit design 1.1).
   const [allCards, setAllCards] = useState(false);
 
@@ -100,8 +108,17 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
     // Each part kept whole, so a line breaks between them and never starts with "·" (audit V1.4).
     { id: "starts", header: "Starts", hideOnPhone: true, className: "agents-starts-cell", cell: (agent) => <Parts className="agents-dim" parts={[...triggerWords(agent).split(" · "), ...(agent.waitsForQuietHours ? ["quiet hours"] : [])]} /> },
     {
+      // The last run opens on a press (audit QoL 1.1), and its last fourteen runs of work sit under it (M67.2).
       id: "last", header: "Last run", sortValue: (agent) => agent.lastRun?.finishedAt ?? "", cell: (agent) => (agent.lastRun
-        ? <span className="agents-last"><StatusChip status={runState(agent.lastRun.state).status}>{runState(agent.lastRun.state).label}</StatusChip><span className="agents-dim">{relativeTime(agent.lastRun.finishedAt, now) ?? ""}</span></span>
+        ? (
+          <span className="agents-last agents-last--runs">
+            <button type="button" className="agents-chip-link" onClick={() => onOpen(agent.id, "test", agent.lastRun!.id)} aria-label={`Open ${agent.name}'s last run: ${runState(agent.lastRun.state).label}, ${relativeTime(agent.lastRun.finishedAt, now) ?? ""}`}>
+              <StatusChip status={runState(agent.lastRun.state).status}>{runState(agent.lastRun.state).label}</StatusChip>
+            </button>
+            <span className="agents-dim">{relativeTime(agent.lastRun.finishedAt, now) ?? ""}</span>
+            <RunStrip agent={agent} onOpen={() => onOpen(agent.id, "test")} />
+          </span>
+        )
         : <span className="agents-dim">never</span>),
     },
     {
@@ -118,6 +135,8 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
           {can.pause && (agent.paused
             ? <Button onClick={() => onResume(agent)} aria-label={`Resume ${agent.name}`}>Resume</Button>
             : <Button variant="ghost" onClick={() => setPausing(agent)} aria-haspopup="dialog" aria-label={`Pause ${agent.name}`}>Pause</Button>)}
+          {/* M67.2: made and never changed or run, so nothing of it is lost; the server sends this only to who may delete it. */}
+          {agent.neverSetUp && <Button variant="ghost" onClick={() => setDeleting(agent)} aria-haspopup="dialog" aria-label={`Delete ${agent.name}`}>Delete</Button>}
         </span>
       ),
     },
@@ -159,8 +178,8 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
               )}
               {/* Cards that say the same thing share one head; a plan is always its own card. */}
               {groups.slice(0, allCards ? groups.length : shownGroups).map((group) => (group.cards.length > 1
-                ? <CardGroup key={group.key} cards={group.cards} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAskAbout={askable.length ? askCard : undefined} onAllDone={setCardsRefused} focusId={focusCard} />
-                : <ProposalCard key={group.key} proposal={group.cards[0]} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAskAbout={askable.length ? askCard : undefined} focused={group.cards[0].id === focusCard} />))}
+                ? <CardGroup key={group.key} cards={group.cards} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAskAbout={askable.length ? askCard : undefined} onAllDone={setCardsRefused} focusId={focusCard} onRaised={onRaised} />
+                : <ProposalCard key={group.key} proposal={group.cards[0]} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAskAbout={askable.length ? askCard : undefined} focused={group.cards[0].id === focusCard} onRaised={onRaised} />))}
               {groups.length > shownGroups && (
                 <Button variant="ghost" aria-expanded={allCards} onClick={() => setAllCards(!allCards)}>
                   {allCards ? "Show the newest three" : `Show all ${open.length} cards`}
@@ -228,6 +247,15 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
         onResume={() => onResume(agents.find((agent) => agent.id === asking.id) ?? asking)}
         onConsole={(question) => { const id = asking.id; closeAsk(); onOpen(id, "test", undefined, question); }}
         onStarted={(runId, agentId) => { closeAsk(); onOpen(agentId, "test", runId); }} />}
+
+      {deleting && (
+        <ConfirmSheet failed="It could not be deleted" onClose={() => setDeleting(null)} confirmation={{
+          title: `Delete ${deleting.name}?`,
+          body: "It was made and never changed or run, so there is no work of its to lose. This cannot be undone.",
+          confirmLabel: "Delete",
+          onConfirm: async () => { await agentsApi.remove(csrfToken, deleting.id); onDeleted?.(deleting); },
+        }} />
+      )}
 
       {pausing && (
         <Sheet side="center" size="sm" kicker="Agents" title={`Pause ${pausing.name}`} onClose={() => setPausing(null)}

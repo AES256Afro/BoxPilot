@@ -3,6 +3,7 @@ import { Button, CopyButton, Facts, KeyValue, Notice, StatusChip, Tag, saveFile 
 import type { AgentPlan, AgentPlanStep, Run, RunCheck, RunStep, ToolInfo } from "./api";
 import { kindWords, runState, seconds, toolTitle, usd } from "./format";
 import { CiteContext, Prose, inline } from "./Prose";
+import { contextWords } from "./LimitUse";
 
 /*
  * A run's trace (M37): every step as it happened - how the request was understood (the intent)
@@ -313,6 +314,8 @@ export function RunView({ run, tools = null, onStopPlan, staff = true, actions =
       { id: "load", label: "Load", value: seconds(usage.loadMs ?? null), mono: true },
       { id: "tokens", label: "Tokens", value: String((usage.promptTokens ?? 0) + (usage.completionTokens ?? 0)), mono: true },
       { id: "tools", label: "Tools", value: String(usage.toolCalls ?? 0), mono: true },
+      // M67.2: how full the local model's context was at the run's largest prompt.
+      ...(contextWords(usage) ? [{ id: "context", label: "Context", value: contextWords(usage), mono: true }] : []),
       { id: "version", label: "Version", value: `v${run.version}`, mono: true },
     ]} />
     {hasTrace && <TraceView steps={run.steps ?? []} tools={tools} reveal={reveal} />}

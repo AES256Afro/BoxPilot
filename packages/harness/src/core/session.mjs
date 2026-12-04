@@ -32,7 +32,7 @@ const maxCharsPerToken = 12;
  *   note?: (name: string, detail: string, state?: string) => Promise<unknown>,
  *   providerOf?: (model: { provider?: import("../provider.mjs").Provider }) => import("../provider.mjs").Provider,
  *   fieldsFor?: (model: object) => { fields?: object, cancelId?: string | null },
- *   called?: (model: object) => void,
+ *   called?: (model: object, sizes: { promptTokens: number, completionTokens: number }) => void,
  *   recover?: (error: Error) => Promise<boolean>,
  * }} options
  *   `run` is the run's state, shared with the host: a call that cannot be made sets `degraded`.
@@ -125,7 +125,7 @@ export function createModelSession({
         speed.learn({ readTokens: cached !== null || !conversation.last ? read : 0, readMs: result.firstTokenMs, writtenTokens: Math.max(0, completionTokens - 1), writeMs: Math.max(0, (result.elapsedMs ?? took) - result.firstTokenMs), from: "runner" });
       }
       conversation.last = { chars, promptTokens, completionTokens, model: calling.model };
-      called(calling);
+      called(calling, { promptTokens, completionTokens });
       return { result, took, cached, read, maxTokens: tokens, model: calling };
     } catch (error) {
       used.modelMs += now() - started;

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { relativeTime } from "../../home/format";
 import { Button, Checkbox, CodeBlock, CopyButton, Facts, Field, Notice, Panel, Segmented, Select, Sheet, StatusChip, Switch, Table, Tag, TextInput, Textarea, saveFile, type TableColumn } from "../../ui";
-import { agentsApi, installedApps, type AgentDetail, type AppChoice, type AgentSpec, type AgentSummary, type AgentVersion, type Catalog, type ChatKind, type ChatOutput, type ChatOutputs, type GrantLevel, type ModelRoute, type OutputField, type Schedule, type SpecChange, type Template, type ToolInfo, type ToolPermission, type VersionDetail } from "./api";
+import { agentsApi, installedApps, type AgentDetail, type AgentUse, type AppChoice, type AgentSpec, type AgentSummary, type AgentVersion, type Catalog, type ChatKind, type ChatOutput, type ChatOutputs, type GrantLevel, type ModelRoute, type OutputField, type Schedule, type SpecChange, type Template, type ToolInfo, type ToolPermission, type VersionDetail } from "./api";
 import { ConfirmSheet } from "./Confirm";
-import { duration, errorText, fileStem, minutesOf, pagesWords, scheduleWords, secondsOf, triggerWords } from "./format";
+import { duration, errorText, fileStem, limitNames, minutesOf, pagesWords, scheduleWords, secondsOf, triggerWords } from "./format";
+import { ContextUse, PerRunUse, TodayUse } from "./LimitUse";
 
 /*
  * The Agent Builder (M37), in the order an agent is built:
@@ -73,9 +74,9 @@ const escalationWords: Record<keyof AgentSpec["escalation"], { label: string; de
  */
 type BudgetKey = keyof AgentSpec["budget"];
 const limitRows: ReadonlyArray<{ title: string; limits: ReadonlyArray<{ key: BudgetKey; label: string; unit: "runs" | "rounds" | "tokens" | "minutes" }> }> = [
-  { title: "Each day", limits: [{ key: "runsPerDay", label: "Runs", unit: "runs" }, { key: "modelSecondsPerDay", label: "Thinking time", unit: "minutes" }] },
-  { title: "Each run", limits: [{ key: "stepsPerRun", label: "Tool rounds", unit: "rounds" }, { key: "tokensPerRun", label: "Reading room", unit: "tokens" }, { key: "runSeconds", label: "Time limit", unit: "minutes" }] },
-];
+  { title: "Each day", keys: ["runsPerDay", "modelSecondsPerDay"] as const },
+  { title: "Each run", keys: ["stepsPerRun", "tokensPerRun", "runSeconds"] as const },
+].map(({ title, keys }) => ({ title, limits: keys.map((key) => ({ key, ...limitNames[key] })) }));
 /** What each model choice does, said under it (M45.3, M45.4). */
 const routeHints: Record<ModelRoute, string> = {
   local: "Every run stays on this server.",
@@ -200,6 +201,9 @@ interface FormProps {
   saved?: AgentSpec;
   /** The apps installed now, to pick from; null when the server could not say, and the ids are typed. */
   apps?: AppChoice[] | null;
+  /** M67.2: what its last runs used, and today's use, each limit is drawn against. */
+  use?: AgentUse | null;
+  today?: AgentSummary["budgetToday"] | null;
 }
 
 /**
@@ -256,8 +260,14 @@ function followControls(before: AgentSpec, after: AgentSpec): AgentSpec {
 function MinutesInput({ seconds, min, max, onSeconds }: { seconds: number; min: number; max: number; onSeconds: (seconds: number) => void }) {
   const [text, setText] = useState(() => minutesOf(seconds));
   // Discard changes, a roll back or another agent: the field shows the draft's number again. What is
-  // being typed stays as typed while it stands for the same seconds ("1." for a minute).
-  useEffect(() => { setText((current) => (secondsOf(current) === seconds ? current : minutesOf(seconds))); }, [seconds]);
+  // being typed stays as typed while it stands for the same seconds ("1." for a minute). Done in the
+  // render that sees the new seconds, not in an effect: an effect also ran once after mount, and a
+  // keystroke that landed before it was flushed was put back to the saved minutes.
+  const [shownFor, setShownFor] = useState(seconds);
+  if (shownFor !== seconds) {
+    setShownFor(seconds);
+    setText((current) => (secondsOf(current) === seconds ? current : minutesOf(seconds)));
+  }
   return (
     <TextInput mono type="number" step="any" min={minutesOf(min)} max={minutesOf(max)} value={text}
       onValueChange={(value) => { setText(value); const next = secondsOf(value); if (next !== null) onSeconds(next); }}
@@ -496,7 +506,7 @@ export function GrantFields({ draft, setDraft, catalog, disabled, canGrant }: Om
   );
 }
 
-function SpecForm({ draft, setDraft, catalog, disabled, others, canGrant = false, saved = draft, apps = null }: FormProps) {
+function SpecForm({ draft, setDraft, catalog, disabled, others, canGrant = false, saved = draft, apps = null, use = null, today = null }: FormProps) {
   const aboveViewer = catalog.tools.filter((tool) => (draft.tools[tool.id] ?? "off") !== "off" && tool.role && tool.role !== "viewer").map((tool) => tool.title);
   const limits = catalog.limits.budget;
   const sharing = sharingOf(draft);
@@ -587,16 +597,23 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, canGrant = false
                 const shown = (stored: number) => (unit === "minutes" ? minutesOf(stored) : String(stored));
                 const more = unit === "tokens" ? pagesWords(value) : unit === "minutes" && value >= 3600 ? duration(value) : null;
                 return (
-                  <Field key={key} label={label} hint={<><span>{shown(min)}–{shown(max)} {unit}{Number.isFinite(usual) ? `, ${shown(usual)} by default` : ""}</span>{more ? <> · {more}</> : null}</>}>
-                    {unit === "minutes"
-                      ? <MinutesInput seconds={value} min={min} max={max} onSeconds={set} />
-                      : <TextInput mono type="number" min={min} max={max} value={String(value)} onValueChange={(text) => set(numberOf(text, value))} />}
-                  </Field>
+                  <div key={key} className="agents-limit">
+                    <Field label={label} hint={<><span>{shown(min)}–{shown(max)} {unit}{Number.isFinite(usual) ? `, ${shown(usual)} by default` : ""}</span>{more ? <> · {more}</> : null}</>}>
+                      {unit === "minutes"
+                        ? <MinutesInput seconds={value} min={min} max={max} onSeconds={set} />
+                        : <TextInput mono type="number" min={min} max={max} value={String(value)} onValueChange={(text) => set(numberOf(text, value))} />}
+                    </Field>
+                    {/* Drawn against the figure in the field, so a change shows where the last runs would have stood. */}
+                    {key === "runsPerDay" || key === "modelSecondsPerDay"
+                      ? <TodayUse field={key} today={today} limit={value} />
+                      : <PerRunUse field={key} use={use?.[key]} limit={value} />}
+                  </div>
                 );
               })}
             </div>
           </div>
         ))}
+        <ContextUse use={use?.context} />
         <p className="agents-form__note">Runs and thinking time are what it may use in a day; in one run, tool rounds are how many times it may look something up, reading room is how much it can read, and the time limit is when the run is stopped.</p>
       </FormSection>
 
@@ -1057,7 +1074,7 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
           <nav className="agents-sections" aria-label="Sections of the form">
             <ol>{sectionLinks.map(([id, title], index) => <li key={id}><button type="button" className="agents-sections__link" onClick={() => goTo(id)}><span className="agents-form__step">{index + 1}</span>{title}</button></li>)}</ol>
           </nav>
-          <SpecForm draft={draft} setDraft={setDraft} catalog={catalog} disabled={!agent.canEdit} others={others} canGrant={canGrant} saved={agent.spec} apps={apps} />
+          <SpecForm draft={draft} setDraft={setDraft} catalog={catalog} disabled={!agent.canEdit} others={others} canGrant={canGrant} saved={agent.spec} apps={apps} use={agent.use ?? null} today={agent.budgetToday} />
         </>}
         {view === "versions" && <Versions agent={agent} csrfToken={csrfToken} now={now} onRolledBack={(next) => { setAgent(next); setDraftState(clone(next.spec)); setView("edit"); setSaved({ tone: "success", text: `Rolled back: version ${next.version} is the old one again.` }); onChanged(); }} />}
         {view === "prompt" && (

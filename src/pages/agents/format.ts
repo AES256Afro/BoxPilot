@@ -4,7 +4,7 @@
  * and Ops all say the same thing.
  */
 import type { Status } from "../../ui";
-import type { AgentStatus, AgentSummary, ModuleState, RunKind, RunState, Schedule } from "./api";
+import type { AgentStatus, AgentSummary, LimitField, ModuleState, RunKind, RunState, Schedule } from "./api";
 
 export const finishedRunStates: ReadonlySet<RunState> = new Set<RunState>(["completed", "degraded", "failed", "cancelled", "killed", "interrupted", "refused", "timeout"]);
 
@@ -187,6 +187,23 @@ export function minutesOf(value: number): string {
 export function secondsOf(minutes: string): number | null {
   const value = Number(minutes.trim() || Number.NaN);
   return Number.isFinite(value) && value >= 0 ? Math.round(value * 60) : null;
+}
+
+/** The five limits as the Builder names them (M67.1), and the unit each is typed in; a limit card's raise says them the same way (M67.2). */
+export const limitNames: Record<LimitField, { label: string; unit: "runs" | "rounds" | "tokens" | "minutes" }> = {
+  runsPerDay: { label: "Runs", unit: "runs" },
+  modelSecondsPerDay: { label: "Thinking time", unit: "minutes" },
+  stepsPerRun: { label: "Tool rounds", unit: "rounds" },
+  tokensPerRun: { label: "Reading room", unit: "tokens" },
+  runSeconds: { label: "Time limit", unit: "minutes" },
+};
+
+/** A limit's figure as a person reads it: "12", "36,000 tokens", "25 minutes". */
+export function limitAmount(field: LimitField, value: number): string {
+  const unit = limitNames[field]?.unit;
+  if (unit === "minutes") return `${minutesOf(value)} ${value === 60 ? "minute" : "minutes"}`;
+  if (unit === "tokens") return `${value.toLocaleString("en-US")} tokens`;
+  return String(value);
 }
 
 /** How much a run can read, as pages: about 500 tokens a page. "about 24 pages". */

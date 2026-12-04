@@ -167,6 +167,33 @@
 /* The limits, a row for the day and a row for one run, each named at its start. */
 .agents-limits { display: grid; grid-template-columns: 5rem minmax(0, 1fr); align-items: start; gap: 6px 12px; }
 .agents-limits__when { padding-top: 2px; color: var(--text-strong); font-size: 13px; font-weight: 600; }
+/* M67.2: each limit against what the last runs used. The bar is drawn to the most a run used, with
+   a mark at the typical, against the figure in the field; the words beside it say the same. */
+.agents-limit { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.agents-use { display: grid; gap: 4px; margin: 0; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
+.agents-use b { font-weight: 600; color: var(--status-danger-text); }
+.agents-use[data-status="warning"] b { color: var(--status-warning-text); }
+.agents-use__bar { position: relative; height: 6px; border-radius: 3px; background: var(--surface-muted); box-shadow: inset 0 0 0 1px var(--border-subtle); overflow: hidden; }
+.agents-use__most { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--status-good); }
+.agents-use__bar[data-status="warning"] .agents-use__most { background: var(--status-warning); }
+.agents-use__bar[data-status="danger"] .agents-use__most { background: var(--status-danger); }
+.agents-use__typical { position: absolute; top: -1px; bottom: -1px; width: 2px; margin-left: -1px; background: var(--text-strong); }
+/* The context is the server's, not one field's: its line spans the section, its bar no wider than a field's. */
+.agents-limits ~ .agents-use { margin-top: 4px; }
+.agents-limits ~ .agents-use .agents-use__bar { max-width: 24rem; }
+
+/* M67.2: an agent's last fourteen runs on its row, oldest first: one mark a run, by how it ended,
+   notched on top where it stopped at a limit. One button for all of them. */
+.agents-last--runs { row-gap: 6px; }
+.agents-strip { display: inline-flex; flex-basis: 100%; align-items: flex-end; gap: 2px; width: max-content; padding: 2px; border: 0; border-radius: 4px; background: none; cursor: pointer; }
+.agents-strip:hover { background: var(--surface-hover); }
+.agents-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agents-strip__run { position: relative; width: 6px; height: 14px; border-radius: 2px; background: var(--status-neutral); }
+.agents-strip__run[data-status="good"] { background: var(--status-good); }
+.agents-strip__run[data-status="warning"] { background: var(--status-warning); }
+.agents-strip__run[data-status="danger"] { background: var(--status-danger); }
+.agents-strip__run[data-status="unknown"] { background: transparent; box-shadow: inset 0 0 0 1px var(--status-unknown-border); }
+.agents-strip__run[data-stopped] { height: 10px; margin-top: 4px; box-shadow: 0 -3px 0 0 var(--status-warning); }
 .agents-tool { display: grid; gap: 2px; min-width: 0; padding-block: 5px; white-space: normal; }
 .agents-tool__name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .agents-tool__title { color: var(--text-strong); font-size: 13.5px; font-weight: 600; }
@@ -364,6 +391,7 @@
   .agents-question__remove.ui-button { min-height: 44px; }
   .agents-link,
   .agents-chip-link { padding-block: 15px; margin-block: -15px; }
+  .agents-strip { min-height: 44px; align-items: center; }
   .agents-answer__cite--link { position: relative; }
   .agents-answer__cite--link::after { content: ""; position: absolute; inset: -15px -4px; min-height: 44px; }
 }

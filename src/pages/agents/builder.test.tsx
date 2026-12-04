@@ -348,3 +348,39 @@ describe("the apps installed now, from the app catalog", () => {
     expect(await installedApps()).toBeNull();
   });
 });
+
+describe("each limit against what the last runs used (M67.2)", () => {
+  it("draws each per-run limit against its last runs and each day's against today, and moves as the figure is changed", async () => {
+    const agent: AgentDetail = { ...detail(2), use: {
+      runs: 14, stepsPerRun: { most: 6, typical: 3, stopped: 2, of: 14 }, tokensPerRun: { most: 9_100, typical: 4_000, stopped: 0, of: 14 },
+      runSeconds: { most: 240, typical: 90, stopped: 0, of: 14 }, context: { most: 12_000, typical: 8_000, stopped: 0, of: 14, size: 16_384 },
+    } };
+    serve(base({ [`GET /api/v1/agents/${keeperId}`]: agent }));
+    window.history.replaceState(null, "", `/?view=agents&tab=build&agent=${keeperId}`);
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const rounds = await screen.findByLabelText("Tool rounds");
+    const limits = document.getElementById("agents-form-limits")?.closest("section") as HTMLElement;
+    const lines = () => [...limits.querySelectorAll(".agents-use")].map((line) => [line.textContent?.replace(/\s+/g, " ").trim(), (line as HTMLElement).dataset.status]);
+    expect(lines()).toEqual([
+      ["Today: 3 of 24 runs.", "good"],
+      ["Today: 42 s of 30 min.", "good"],
+      ["Its last 14 runs: up to 6 rounds, usually 3 rounds; 2 stopped at this limit.", "danger"],
+      ["Its last 14 runs: up to 9,100 tokens, usually 4,000 tokens.", "good"],
+      ["Its last 14 runs: up to 4 min, usually 1 min 30 s.", "good"],
+      ["The model's context: its fullest run filled 12,000 of 16,384 tokens (73%), usually 49%. It is this server's, set on the Usage tab.", "good"],
+    ]);
+    // Lowered below what a run used, the line says so before it is saved.
+    fireEvent.change(screen.getByLabelText("Reading room"), { target: { value: "8000" } });
+    expect(lines()[3]).toEqual(["Its last 14 runs: up to 9,100 tokens, usually 4,000 tokens; more than this allows.", "danger"]);
+    expect((rounds as HTMLInputElement).value).toBe("6");
+  });
+
+  it("draws nothing beside a limit when no run reported it", async () => {
+    serve(base({ [`GET /api/v1/agents/${keeperId}`]: { ...detail(2), use: { runs: 0, stepsPerRun: null, tokensPerRun: null, runSeconds: null, context: null } } }));
+    window.history.replaceState(null, "", `/?view=agents&tab=build&agent=${keeperId}`);
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    await screen.findByLabelText("Tool rounds");
+    const limits = document.getElementById("agents-form-limits")?.closest("section") as HTMLElement;
+    expect([...limits.querySelectorAll(".agents-use")].map((line) => line.textContent?.split(":")[0])).toEqual(["Today", "Today"]);
+  });
+});

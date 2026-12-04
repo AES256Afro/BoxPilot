@@ -4126,9 +4126,19 @@ no faster than four on it (137 against 136 tokens a second read, 21.5 against 21
   owner's server); a row has two actions, Ask and Pause; touch sizes are 44 px on a phone; the Usage
   tab says processors and priority, not CPUQuota and CPUWeight. Looked at in the browser, which
   found the row's buttons pushed out of sight at 1,280 px.
-- **M67.2, left** (1 week). A limit card with the raise on it; each limit drawn against what the
-  last runs used; how full the context was on every run; fourteen runs as a strip on each agent's
-  row; Delete on the row of an agent never set up. Joins M58's rolling health card.
+- ✅ **M67.2 Limits you can see and raise** (done 2026-12-03). A card for a run that stopped at
+  tool rounds, reading room, its time limit or the day's thinking time carries one button, "Raise
+  tool rounds to 9": half as much again, rounded to a step a person would type, never past the
+  ceiling, saved as a new version with the note why, and the card is done; nothing is offered at
+  the ceiling, for the model's context (the server's, on the Usage tab), or when the module's own
+  daily budget was what ran out. Raising is an edit, so it takes the right to edit that agent, and
+  a card whose limit was raised since says so and changes nothing. The Build tab draws each limit
+  against the agent's last fourteen runs of work (up to, usually, and how many stopped there) and
+  today's runs and thinking time, and says how full the model's context got; a run's trace says it
+  too ("9,800 of 16,384 (60%)"), for local runs only. Each row shows its last fourteen runs as one
+  strip, oldest first, a notch where one stopped at a limit; evaluations are left out of both.
+  An agent never changed after it was made and never run has Delete on its row. M58's rolling
+  health card does not exist yet; when it does, the raise belongs on it.
 - **M68: It knows the house it lives in** (1 to 2 weeks). A platform card built at release from the
   pages, their features and the 247 operations with their tiers, searched by meaning; a `help.where`
   tool over the command bar's own index; a dismissed card is not proposed again for a while; release

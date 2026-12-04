@@ -71,6 +71,10 @@ export interface AgentSummary {
   createdAt: string;
   updatedAt: string;
   lastRun: { id: string; kind: RunKind; state: RunState; finishedAt: string | null } | null;
+  /** M67.2: its last fourteen runs of work, oldest first, and the limit any stopped at. */
+  recent?: RecentRun[];
+  /** M67.2: made and left as it was, one version and no work; sent only to whoever may delete it. */
+  neverSetUp?: boolean;
   nextRunAt: string | null;
   waitsForQuietHours: boolean;
   budgetToday: { runsUsed: number; runsPerDay: number; modelSecondsUsed: number; modelSecondsPerDay: number; tokensUsed: number };
@@ -83,8 +87,14 @@ export interface AgentSummary {
   accuracy?: { score: number; at: string; dropped: boolean };
 }
 
+/** The limits a run has, by the field that sets each; "context" is the model's, this server's setting. */
+export type LimitField = "runsPerDay" | "modelSecondsPerDay" | "stepsPerRun" | "tokensPerRun" | "runSeconds";
+export interface RecentRun { id: string; kind: RunKind; state: RunState; finishedAt: string | null; stoppedAt: LimitField | "context" | null }
+/** What its last runs used against a limit (M67.2): the most, the median, how many stopped there, of how many reported it. */
+export interface LimitUse { most: number; typical: number; stopped: number; of: number }
+export interface AgentUse { runs: number; stepsPerRun: LimitUse | null; tokensPerRun: LimitUse | null; runSeconds: LimitUse | null; context: (LimitUse & { size: number }) | null }
 export interface AgentVersion { version: number; note: string | null; createdBy: string | null; createdAt: string }
-export interface AgentDetail extends AgentSummary { spec: AgentSpec; versions: AgentVersion[]; createdBy: string | null; prompt: string; warnings: string[]; webhook: { enabled: boolean; minted: boolean }; specialists: Array<{ id: string; name: string }> }
+export interface AgentDetail extends AgentSummary { spec: AgentSpec; versions: AgentVersion[]; createdBy: string | null; prompt: string; warnings: string[]; use?: AgentUse; webhook: { enabled: boolean; minted: boolean }; specialists: Array<{ id: string; name: string }> }
 export type SpecChange = { field: string; before?: unknown; after?: unknown; lines?: Array<{ op: "keep" | "add" | "remove"; text: string }> };
 export interface VersionDetail { version: AgentVersion & { spec: AgentSpec }; changes: SpecChange[]; againstCurrent: SpecChange[] }
 
@@ -163,6 +173,8 @@ export interface Proposal {
   steps: PlanStep[];
   dropped: Array<{ index: number | null; operationId: string | null; reason: string }>;
   flags: { afterSuspiciousOutput?: boolean; sentBy?: string; sentByName?: string };
+  /** M67.2: the limit its run reached, raised in one press; only to whoever may edit the agent, while it still raises it. */
+  raise?: { field: LimitField; from: number; to: number } | null;
   state: "open" | "dismissed" | "staged" | "expired";
   forRole: string;
   createdAt: string;
@@ -177,6 +189,8 @@ export type ModelRoute = "local" | "claude" | "auto";
  */
 export interface RunUsage {
   modelMs?: number; loadMs?: number; promptTokens?: number; completionTokens?: number; modelCalls?: number; toolCalls?: number; wallMs?: number; checkMs?: number; correctionMs?: number; runsSaved?: number; findingsCited?: number;
+  /** M67.2: the tool rounds it took, and its largest prompt against the local model's context (none on Claude alone). */
+  rounds?: number; contextPeak?: number; contextTokens?: number;
   route?: "claude" | "both"; model?: string; costUsd?: number; cloudCalls?: number; standIns?: number | null; routeReason?: string;
 }
 /** M40: the check before answering - statements held to the tool output they cite. */
@@ -409,6 +423,8 @@ export const agentsApi = {
   saveEvaluation: (csrf: string, id: string, questions: Question[]) => send<Evaluation>("PUT", `/${encodeURIComponent(id)}/evaluation`, csrf, { questions }),
   runEvaluation: (csrf: string, id: string, compare = false) => send<EvalRun>("POST", `/${encodeURIComponent(id)}/evaluation/run`, csrf, compare ? { compare: true } : undefined),
   decide: (csrf: string, proposalId: string, decision: "dismissed" | "staged", jobIds: string[] = []) => send<Proposal>("POST", `/proposals/${encodeURIComponent(proposalId)}/decide`, csrf, { decision, jobIds }),
+  /** M67.2: the raise on a limit card, saved as a version of the agent; the card is done. */
+  raise: (csrf: string, proposalId: string) => send<{ raised: boolean; field: LimitField; from: number; to: number; card: Proposal }>("POST", `/proposals/${encodeURIComponent(proposalId)}/raise`, csrf),
   /** Which job a card's step was staged as; the server decides the card once every step's job is approved. */
   stageStep: (csrf: string, proposalId: string, step: number, jobId: string) => send<Proposal>("POST", `/proposals/${encodeURIComponent(proposalId)}/steps/${step}/job`, csrf, { jobId }),
   memory: (id: string) => get<Memory>(`/${encodeURIComponent(id)}/memory`),

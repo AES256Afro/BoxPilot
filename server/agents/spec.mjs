@@ -66,6 +66,24 @@ export const budgetCeilings = Object.freeze({
   runSeconds: { min: 30, max: 3_600, default: 900 },
 });
 
+// What a limit card raises a limit by (M67.2), in the steps a person would type: a tool round,
+// a thousand tokens, five minutes.
+const raiseSteps = Object.freeze({ runsPerDay: 1, modelSecondsPerDay: 300, stepsPerRun: 1, tokensPerRun: 1_000, runSeconds: 300 });
+
+/**
+ * The value a limit card offers to raise a limit to: half as much again, rounded up to a step, and
+ * never past the ceiling. Null when it is at the ceiling already or is no limit.
+ * @param {string} field
+ * @param {unknown} from
+ * @returns {number | null}
+ */
+export function budgetRaise(field, from) {
+  const ceiling = Object.hasOwn(budgetCeilings, field) ? budgetCeilings[field] : null;
+  const step = Object.hasOwn(raiseSteps, field) ? raiseSteps[field] : null;
+  if (!ceiling || !step || typeof from !== "number" || !Number.isFinite(from) || from < ceiling.min || from >= ceiling.max) return null;
+  return Math.min(ceiling.max, Math.max(from + step, Math.ceil((from * 1.5) / step) * step));
+}
+
 /** The longest run's default before 15 minutes: an agent saved with it is moved to the new one. */
 export const previousRunSecondsDefault = 600;
 
