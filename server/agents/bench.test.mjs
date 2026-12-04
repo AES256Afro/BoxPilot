@@ -28,9 +28,11 @@ describe("the owner's first question, at 20 tokens a second read and 4 written",
     expect(plan).toMatchObject({ call: "plan", tools: 0 });
     // M47: four more tool lines in the Keeper's planner list (about 100 tokens).
     // M47.6: three more (about 45 tokens). M51.1: one more, and a step to cite it (about 30 tokens).
-    expect(plan.promptTokens).toBeLessThan(1_200);
+    // M110: the server's own day beside the time (about 12 tokens).
+    expect(plan.promptTokens).toBeLessThan(1_220);
     expect(first.tools).toBe(8);
-    expect(first.promptTokens).toBeLessThan(2_400);
+    // M110: the day line, and what storage.health and backups.status return in their own descriptions (about 50 tokens).
+    expect(first.promptTokens).toBeLessThan(2_450);
     for (const call of later) {
       expect(call.tools).toBe(8);
       expect(call.readTokens, call.call).toBeLessThan(700);

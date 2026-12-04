@@ -57,8 +57,11 @@ describe("storage.health, on a server like the owner's", () => {
     expect(describeStorage({ storage })).toMatch(/SMART: spun down to save power, which is normal for an idle disk; its health was not read so as not to wake it\./);
     // Every disk asleep: the scan read none, and says why.
     expect(describeStorage({ storage: { ...ownerLikeStorage(), smart: { available: false, status: "unavailable", reason: "disks-asleep", summary: {}, disks: [] } } })).toMatch(/Drive health \(SMART\): not read, because every disk was spun down to save power, which is normal/);
-    // The agents that read drives are told the same in their rules.
-    for (const id of ["environment-scout", "storage-watch"]) expect(templateById(id).spec.prompt.rules.join("\n"), id).toMatch(/spun down to save power[^\n]*normal[^\n]*not a (problem|fault)/i);
+    // Every agent that reads drives is told the same in the tool's own description (M110), and the
+    // ones that rank problems say it in a rule too.
+    expect(toolById("storage.health").description).toMatch(/spun down to save power shows its last reading/);
+    expect(templateById("environment-scout").spec.prompt.rules.join("\n")).toMatch(/spun down is normal: list it under Fine/);
+    expect(templateById("storage-watch").spec.prompt.rules.join("\n")).toMatch(/spun down to save power[^\n]*normal[^\n]*not a (problem|fault)/i);
   });
 
   it("says where each other filesystem is, through what, its type, size, use and free space, on one line", () => {

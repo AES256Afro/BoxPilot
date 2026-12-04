@@ -37,6 +37,7 @@ export const agentEvents = Object.freeze({
   "health.alert": "A health alert is raised",
   "job.failed": "A BoxPilot job fails",
   "drive.dropped": "A drive drops out or goes read-only",
+  "server.changed": "An app, a drive, a share or the network is changed by a BoxPilot job",
 });
 
 export const scheduleCadences = Object.freeze(["hourly", "every-6-hours", "daily", "weekly"]);
@@ -215,6 +216,9 @@ export function normalizeSpec(input) {
     // A conversation per person: the last turns word for word, older ones as a running summary.
     threads: bool(rawMemory.threads, true),
     turns: integer(rawMemory.turns, { min: 1, max: 20, default: 6 }, "Turns kept word for word"),
+    // 2026-12-03: its notes are for everyone signed in. Every run reads only what a viewer may
+    // (store.enqueueRun), so what it writes is a viewer's to read, and a title is one note whoever asked.
+    forEveryone: bool(rawMemory.forEveryone, false),
   };
 
   // Findings (M44): a permission each way, on unless the owner turns it off. Sharing keeps what its
@@ -272,25 +276,53 @@ export function normalizeSpec(input) {
   if (!outputs.proposals) tools["plan.propose"] = "off";
   if (outputs.notify === "never") tools["notify.owner"] = "off";
   if (!orchestration.supervisor) tools["agents.handoff"] = "off";
+  if (memory.forEveryone) {
+    const above = Object.entries(tools).filter(([id, use]) => use !== "off" && toolById(id) && toolById(id).role !== "viewer").map(([id]) => id);
+    if (above.length) throw new SpecError(`Notes for everyone need tools a viewer may use; turn off ${above.map((id) => toolById(id).title ?? id).join(", ")}`);
+  }
   if (!triggers.ask && !triggers.schedule && !triggers.events.length && !triggers.webhook) throw new SpecError("An agent needs at least one way to start: asked, a schedule, an event or a webhook");
   return { name, purpose, job, successCriteria, prompt, instructions, audience: audiences.filter((role) => audience.includes(role)), knowledge, tools, triggers, budget, outputs, memory, sharing, escalation, allow, model, orchestration };
 }
 
+/** The calculators: a rule names them, a plan does not choose between them. */
+const calculators = new Set(["calc", "time.calc", "units.convert"]);
+/** Whether a step or rule names a tool by its id, as "apps.list" and not "apps.list's" part of another id. */
+const namesTool = (text, id) => new RegExp(`(?<![\\w.-])${id.replace(/\./g, "\\.")}(?![\\w-]|\\.[a-z0-9])`).test(String(text ?? ""));
+
 /**
- * What the Builder warns about ("define the scope"): an agent with one specific job does it better
- * on a small model than one asked to do everything. Warnings, never refusals.
+ * What the Builder says about a spec's scope ("define the scope": one specific job does better on a
+ * small model than everything) and about its parts that cannot work together. It warns, never
+ * refuses. The tool count is of the tools a plan chooses between (audit function 2.1): the
+ * always-on ones come with every call and the calculators are a rule's, so counting them made four
+ * shipped templates trip a warning that then meant nothing. The cross-checks (2.2) catch an edit
+ * that leaves a spec saying one thing and switched to another. Cards on with plan.propose off needs
+ * none: cards are on by default, so it would greet every new agent, and a step that says to propose
+ * is caught as a tool that is off. notify.owner with notices set to never is turned off by
+ * normalizeSpec.
  */
 export function scopeWarnings(spec) {
   const warnings = [];
   const job = String(spec?.job ?? "");
   if (/\b(everything|anything|whatever|all (?:tasks|things|of it)|any task)\b/i.test(job)) warnings.push("The job reads like \"do everything\". Give it one specific job, and make another agent for the next one.");
   if ((job.match(/\b(and|also|plus)\b/gi) ?? []).length >= 3) warnings.push("The job lists several things. One agent for each keeps a small model on track.");
-  const on = Object.values(spec?.tools ?? {}).filter((permission) => permission !== "off").length;
-  if (on > 10 && !spec?.orchestration?.supervisor) warnings.push(`It has ${on} tools on. An agent with one job needs a few; each extra tool is one more for a small model to choose between.`);
+  const tools = spec?.tools ?? {};
+  const permission = (id) => tools[id] ?? "off";
+  const chosen = Object.keys(tools).filter((id) => permission(id) !== "off" && !calculators.has(id) && !toolById(id)?.always).length;
+  if (chosen > 10 && !spec?.orchestration?.supervisor) warnings.push(`It has ${chosen} tools a plan chooses between. An agent with one job needs a few; each extra tool is one more for a small model to choose between.`);
   if (!(spec?.successCriteria ?? []).length) warnings.push("Say how you will know it did its job: its success criteria are what its evaluation checks.");
   if (spec?.prompt?.output?.format === "json" && spec?.outputs?.digest) warnings.push("A digest is read on Home and Ops; as JSON it will show as fields rather than sentences.");
+  const words = [...(spec?.prompt?.steps ?? []), ...(spec?.prompt?.rules ?? [])];
+  const named = toolCatalog.filter((tool) => words.some((text) => namesTool(text, tool.id)));
+  const off = named.filter((tool) => permission(tool.id) === "off").map((tool) => tool.id);
+  if (off.length) warnings.push(`Its steps or rules name ${listed(off)}, which ${off.length === 1 ? "is" : "are"} off: turn ${off.length === 1 ? "it" : "them"} on, or take ${off.length === 1 ? "it" : "them"} out of the steps.`);
+  // "ask" is for a person's question: a run its schedule or an event started cannot use it.
+  const unattended = Boolean(spec?.triggers?.schedule) || (spec?.triggers?.events ?? []).length > 0;
+  const asking = unattended ? named.filter((tool) => permission(tool.id) === "ask" && (spec?.prompt?.steps ?? []).some((step) => namesTool(step, tool.id))).map((tool) => tool.id) : [];
+  if (asking.length) warnings.push(`Its steps use ${listed(asking)}, set to ask: its scheduled and event runs cannot use ${asking.length === 1 ? "it" : "them"}. Set ${asking.length === 1 ? "it" : "them"} to auto, or say in the step it is for a person's question.`);
   return warnings;
 }
+
+const listed = (ids) => (ids.length > 1 ? `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}` : ids[0]);
 
 /** A stable text of a spec, so two versions compare equal when they say the same thing. */
 export function specText(spec) {

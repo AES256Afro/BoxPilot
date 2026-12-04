@@ -72,7 +72,7 @@ describe("validatePlan", () => {
     expect(dropped.map((entry) => entry.reason)).toEqual([
       'Restart an application parameter "id" has an invalid value',
       'Restart an application requires parameter "id"',
-      'Restart an application does not accept parameter "force"',
+      'Restart an application does not accept parameter "force"; it takes "id"',
       "Its parameters are not a set of named values",
     ]);
   });

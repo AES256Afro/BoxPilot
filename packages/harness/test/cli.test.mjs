@@ -214,7 +214,7 @@ describe("a run on a local model server", () => {
         requests.push(asked);
         const read = asked.messages.filter((message) => message.role === "tool").length;
         const message = read ? { role: "assistant", content: "There are two notes: a.md and b.md [T1]." } : { role: "assistant", content: "", tool_calls: [{ id: "call_1", type: "function", function: { name: "files_list", arguments: "{}" } }] };
-        response.end(JSON.stringify({ choices: [{ message, finish_reason: read ? "stop" : "tool_calls" }], usage: { prompt_tokens: 300, completion_tokens: 20 } }));
+        response.end(JSON.stringify({ choices: [{ message, finish_reason: read ? "stop" : "tool_calls" }], usage: { prompt_tokens: Math.ceil(body.length / 4), completion_tokens: 20 } }));
       });
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

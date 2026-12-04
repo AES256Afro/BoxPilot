@@ -125,11 +125,11 @@ describe("planning with examples", () => {
     expect(h.store.vectorsOf(["example"]).size).toBe(templateExamples["it-support"].length);
     expect(h.service.examplesOf(h.caller("owner"), helper.id).examples.every((example) => example.embedded)).toBe(true);
     h.fake.reset();
-    h.service.startRun(h.caller("owner"), helper.id, { kind: "ask", question: "Where does Pi-hole run on this server?" });
+    h.service.startRun(h.caller("owner"), helper.id, { kind: "ask", question: "It says the disk is full. What do I do?" });
     const again = await h.runNext();
     const intent = h.service.getRun(h.caller("owner"), again.id).steps.find((step) => step.kind === "intent");
     expect(intent.flags.examples.length).toBeGreaterThan(0);
-    expect(userText(plannerPrompt()).split(demonstrationsHeading)[1]).toContain('"Where does Pi-hole run on this server?" -> where_runs');
+    expect(userText(plannerPrompt()).split(demonstrationsHeading)[1]).toContain('"It says the disk is full. What do I do?" -> storage_health');
   });
 });
 

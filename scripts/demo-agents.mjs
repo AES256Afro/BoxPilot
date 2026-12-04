@@ -181,7 +181,7 @@ async function buildWorld(world, fixtures) {
   }
   const router = createAgentsRouter({
     agents: service, state, cloud,
-    auth: { requireCsrf: (_request, _response, next) => next(), requireRole: () => (_request, _response, next) => next(), checkPassword: async () => ({ ok: true }), rejectThrottled: (response) => response.status(429).end() },
+    auth: { requireCsrf: (_request, _response, next) => next(), requireRole: () => (_request, _response, next) => next(), checkPassword: async () => ({ ok: true }), checkPasswordOrElevation: async () => ({ ok: true }), rejectThrottled: (response) => response.status(429).end() },
   });
   return {
     handle: (request, response, next) => { request.boxpilotSession = { owner: { id: owner.id, role: "owner" } }; router(request, response, next); },
