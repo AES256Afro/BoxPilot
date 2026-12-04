@@ -30,7 +30,6 @@ export interface EvaluationProps {
   owner?: boolean;
   onResumeAll?: () => void;
   onResumeAgent?: (agent: AgentSummary) => void;
-  onSelectAgent: (agentId: string) => void;
   onOpenRun: (agentId: string, runId: string) => void;
   /** Whether any agent's questions are changed and not saved (M109): leaving the tab drops them, so the page asks first. */
   onDirty?: (dirty: boolean) => void;
@@ -114,7 +113,7 @@ function AccuracyChart({ history }: { history: AccuracyPoint[] }) {
   );
 }
 
-export function Evaluation({ agents, agentId, csrfToken, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, onSelectAgent, onOpenRun, onDirty }: EvaluationProps) {
+export function Evaluation({ agents, agentId, csrfToken, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, onOpenRun, onDirty }: EvaluationProps) {
   const usable = agents.filter((agent) => agent.canEdit);
   const agent = usable.find((entry) => entry.id === agentId) ?? usable[0] ?? null;
   const [state, setState] = useState<EvaluationState | null>(null);
@@ -262,7 +261,6 @@ export function Evaluation({ agents, agentId, csrfToken, now, module, tools = nu
       </Panel>
 
       <Panel className="agents-questions" title="Your questions" count={drafts.length}
-        actions={<Select aria-label="Which agent" value={agent.id} onValueChange={onSelectAgent} options={usable.map((entry) => ({ value: entry.id, label: entry.name }))} />}
         footer={state.canEdit ? (
           <div className="agents-editor__foot">
             <Button variant="ghost" disabled={drafts.length >= 10} onClick={() => setDrafts([...drafts, { id: freshId(drafts), question: "", kind: "includes", fact: "drives", includes: "" }])}>Add a question</Button>

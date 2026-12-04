@@ -250,7 +250,7 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "memory.search", title: "Search memory", category: "memory", role: "viewer", cost: "cheap", always: true,
-    description: "What this agent remembers, searched by meaning and by words together: facts it learned, facts other agents share, what past runs found, and knowledge the owner pinned. Each result says where it came from and how fresh it is.",
+    description: "What this agent remembers, searched by meaning and by words together: notes it keeps, notes other agents share, what past runs found, and knowledge the owner pinned. Each result says where it came from and how fresh it is.",
     brief: "What you and the other agents remember: facts, past runs and the owner's pinned knowledge, each with its source and age.",
     params: {
       query: { type: "string", maxLength: 300, required: true, description: "What to recall." },

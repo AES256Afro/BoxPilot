@@ -114,6 +114,31 @@ export interface Catalog {
   templates: Template[]; tools: ToolInfo[]; events: Array<{ id: string; title: string }>;
   limits: { budget: Record<keyof AgentSpec["budget"], { min: number; max: number; default: number }>; module: Record<"runsPerDay" | "modelSecondsPerDay", { min: number; max: number }> };
   categories: Record<string, string>; outputFormats: Array<"text" | "json">; memoryTiers: Record<string, string>;
+  /** M111: what a plan may propose, picked by name on the Build tab. Older servers send none, and the ids are typed. */
+  operations?: Array<{ id: string; title: string; risk: RiskTier }>;
+}
+
+export interface AppChoice { id: string; title: string }
+type CatalogSummary = { applications?: Array<{ manifest?: { id?: unknown; name?: unknown } | null; live?: { installed?: unknown } | null } | null> };
+
+/**
+ * The apps installed now, for the Build tab to pick from by name (M111, audit QoL 2.1); null when the
+ * server could not say, and the ids are typed. Read from the app catalog when the Builder opens, not
+ * with the agents' catalog, which is kept for the whole page load: an app installed since would be missing.
+ */
+export async function installedApps(): Promise<AppChoice[] | null> {
+  try {
+    const read = await readJson<CatalogSummary>(await fetch("/api/v1/catalog?view=summary"));
+    if (!Array.isArray(read.applications)) return null;
+    return read.applications.flatMap((app) => {
+      const id = app?.manifest?.id;
+      if (app?.live?.installed !== true || typeof id !== "string" || !id) return [];
+      const name = app.manifest?.name;
+      return [{ id, title: typeof name === "string" && name.trim() ? name : id }];
+    });
+  } catch {
+    return null;
+  }
 }
 
 export interface RunStep { seq: number; kind: "model" | "tool" | "proposal" | "note" | "notify" | "system" | "intent" | "plan" | "recall" | "memory" | "handoff" | "finding" | "action" | "prompt"; name: string | null; state: "done" | "failed" | "refused"; input: unknown; output: string | null; flags: Record<string, unknown>; startedAt: string; durationMs: number | null; tokensIn: number | null; tokensOut: number | null }
@@ -351,7 +376,7 @@ export const agentsApi = {
   cloud: () => get<CloudState>("/cloud"),
   zulipPoll: (csrf: string) => send<{ messages?: number; added?: number; skipped?: string; error?: string; asked?: { asked?: number; refused?: number; skipped?: string; error?: string } }>("POST", "/zulip/poll", csrf),
   /** M40.5: who in Zulip may ask, as which account; with the owner's password. */
-  zulipPeople: (csrf: string, body: { password: string; people: ZulipPerson[]; defaultAgentId: string | null; twoWay: boolean }) => send<ZulipState>("PUT", "/zulip/people", csrf, body),
+  zulipPeople: (csrf: string, body: { password?: string; people: ZulipPerson[]; defaultAgentId: string | null; twoWay: boolean }) => send<ZulipState>("PUT", "/zulip/people", csrf, body),
   agent: (id: string) => get<AgentDetail>(`/${encodeURIComponent(id)}`),
   version: (id: string, version: number) => get<VersionDetail>(`/${encodeURIComponent(id)}/versions/${version}`),
   /** M107: `before` pages back from a run; `kinds` and `q` narrow the list. */
@@ -414,9 +439,12 @@ export const agentsApi = {
   toggleDocument: (csrf: string, documentId: string, enabled: boolean) => send<{ enabled: boolean }>("PUT", `/knowledge/documents/${encodeURIComponent(documentId)}`, csrf, { enabled }),
   removeDocument: (csrf: string, documentId: string) => send<{ deleted: boolean }>("DELETE", `/knowledge/documents/${encodeURIComponent(documentId)}`, csrf),
   relearn: (csrf: string, agentId: string | null) => send<{ queued: number }>("POST", "/knowledge/relearn", csrf, { agentId }),
-  /** The owner's switch, quiet hours, sources and runtime; always with the owner's password. */
+  /**
+   * The owner's switch, quiet hours, sources and runtime: with the owner's password, or none inside
+   * the window one opened (M111). Turning Agents off takes none.
+   */
   saveSettings: (csrf: string, body: {
-    password: string; enabled?: boolean; quietHours?: { start: string; end: string }; notify?: boolean; knowledge?: Partial<Record<KnowledgeSource["id"], boolean>>; runtime?: Partial<RuntimeSettings>;
+    password?: string; enabled?: boolean; quietHours?: { start: string; end: string }; notify?: boolean; knowledge?: Partial<Record<KnowledgeSource["id"], boolean>>; runtime?: Partial<RuntimeSettings>;
     budget?: { runsPerDay?: number; modelSecondsPerDay?: number }; embeddings?: boolean; webSearch?: { enabled: boolean; endpoint: string | null }; folder?: { enabled: boolean; path: string | null };
     cores?: { waiting?: number; background?: number };
     evaluation?: { compareNightly: boolean };

@@ -43,7 +43,7 @@ describe("the question's example", () => {
     const otherId = "22222222-2222-4222-8222-222222222222";
     const renamed = { ...agent, name: "Ad blocker", template: "pihole-watcher" } as AgentSummary;
     const namesake = { ...agent, id: otherId, name: "Pi-hole Watcher", template: "server-keeper" } as AgentSummary;
-    const console_ = (id: string) => <Console agents={[renamed, namesake]} agentId={id} runId={null} csrfToken="csrf" role="owner" now={now} module={live} onSelectAgent={() => undefined} onStage={() => undefined} onRunFinished={() => undefined} />;
+    const console_ = (id: string) => <Console agents={[renamed, namesake]} agentId={id} runId={null} csrfToken="csrf" role="owner" now={now} module={live} onStage={() => undefined} onRunFinished={() => undefined} />;
     const view = render(console_(agentId));
     expect((await screen.findByLabelText("Question") as HTMLTextAreaElement).placeholder).toBe("Is Pi-hole blocking, and are its lists fresh?");
     view.rerender(console_(otherId));
@@ -58,7 +58,7 @@ describe("earlier runs", () => {
     const earlier = run("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "What runs on this server?", 40);
     let fail = true;
     mocked.runsFor = async () => { if (fail) throw new Error("no answer"); return { runs: [earlier] }; };
-    render(<Console agents={[agent]} agentId={agentId} runId={null} csrfToken="csrf" role="owner" now={now} module={live} onSelectAgent={() => undefined} onStage={() => undefined} onRunFinished={() => undefined} />);
+    render(<Console agents={[agent]} agentId={agentId} runId={null} csrfToken="csrf" role="owner" now={now} module={live} onStage={() => undefined} onRunFinished={() => undefined} />);
     const panel = await screen.findByRole("region", { name: "Earlier runs" });
     expect(await within(panel).findByText("The earlier runs could not be read")).toBeTruthy();
     expect(within(panel).queryByText("Reading the runs…")).toBeNull();
@@ -76,7 +76,7 @@ describe("earlier runs", () => {
     Element.prototype.scrollIntoView = scrolled;
     // The page opened the latest run itself (a card's "Open the run"), and hands a new callback on
     // every render, as AgentsPage does.
-    const props = { agents: [agent], agentId, runId: latest.id, csrfToken: "csrf", role: "owner", now, module: live, onSelectAgent: () => undefined, onStage: () => undefined };
+    const props = { agents: [agent], agentId, runId: latest.id, csrfToken: "csrf", role: "owner", now, module: live, onStage: () => undefined };
     const view = render(<Console {...props} onRunFinished={() => undefined} />);
     const table = await screen.findByRole("table", { name: "Runs of Steve" });
     await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(3));
@@ -110,7 +110,7 @@ describe("one request, several runs", () => {
       { id: delegated.id, parentRunId: supervisor.id, depth: 1, agentId: helperId, agentName: "Log Reader", kind: "ask", state: "completed", question: delegated.question, finishedAt: delegated.finishedAt },
     ] as Run["tree"];
     mocked.runs = [{ ...supervisor, tree }, { ...delegated, tree }];
-    const props = { agents: [agent], agentId, runId: null, csrfToken: "csrf", role: "owner", now, module: live, onSelectAgent: () => undefined, onStage: () => undefined, onRunFinished: () => undefined };
+    const props = { agents: [agent], agentId, runId: null, csrfToken: "csrf", role: "owner", now, module: live, onStage: () => undefined, onRunFinished: () => undefined };
     render(<Console {...props} />);
     const requestRuns = await screen.findByRole("navigation", { name: "This request's runs" });
     expect(mocked.followed).toEqual([supervisor.id]);
@@ -131,7 +131,7 @@ describe("one request, several runs", () => {
     mocked.runs = [{ ...asked, tree: before }, { ...followUp, tree: after }];
     let reads = 0;
     mocked.read = (id) => (id === asked.id ? { ...asked, tree: ++reads > 1 ? after : before } : mocked.runs.find((entry) => (entry as Run).id === id));
-    const props = { agents: [agent], agentId, runId: asked.id, csrfToken: "csrf", role: "owner", now, module: live, onSelectAgent: () => undefined, onStage: () => undefined, onRunFinished: () => undefined };
+    const props = { agents: [agent], agentId, runId: asked.id, csrfToken: "csrf", role: "owner", now, module: live, onStage: () => undefined, onRunFinished: () => undefined };
     render(<Console {...props} />);
     expect(await screen.findByText(/It asked the specialists/)).toBeTruthy();
     await waitFor(() => expect(mocked.followed).toContain(followUp.id), { timeout: 8_000 });
@@ -147,7 +147,7 @@ describe("one request, several runs", () => {
     mocked.runs = [steveLatest, watcherLatest];
     let answerSteve: (value: { runs: unknown[] }) => void = () => undefined;
     mocked.runsFor = (id) => (id === agentId ? new Promise((resolve) => { answerSteve = resolve; }) : Promise.resolve({ runs: [watcherLatest] }));
-    const props = { agents: [agent, other], runId: null, csrfToken: "csrf", role: "owner", now, module: live, onSelectAgent: () => undefined, onStage: () => undefined, onRunFinished: () => undefined };
+    const props = { agents: [agent, other], runId: null, csrfToken: "csrf", role: "owner", now, module: live, onStage: () => undefined, onRunFinished: () => undefined };
     const view = render(<Console {...props} agentId={agentId} />);
     // Chosen again before Steve's list came back; then Steve's arrives, late.
     view.rerender(<Console {...props} agentId={otherId} />);
@@ -162,7 +162,7 @@ describe("one request, several runs", () => {
 });
 
 describe("the run on show", () => {
-  const props = { agents: [agent], agentId, csrfToken: "csrf", role: "owner", now, module: live, onSelectAgent: () => undefined, onStage: () => undefined, onRunFinished: () => undefined };
+  const props = { agents: [agent], agentId, csrfToken: "csrf", role: "owner", now, module: live, onStage: () => undefined, onRunFinished: () => undefined };
 
   // The verdict form had no key: a "Wrong" opened on one run was still open, half-filled, on the next.
   it("starts each run's verdict afresh, without another run's open Wrong form", async () => {
@@ -208,7 +208,7 @@ describe("the question box", () => {
     mocked.runs = [started];
     const { agentsApi } = await import("./api");
     const ask = vi.spyOn(agentsApi, "ask").mockResolvedValue(started);
-    render(<Console agents={[agent]} agentId={agentId} runId={null} draft="Is the backup drive filling up?" csrfToken="csrf" role="owner" now={now} module={live} onSelectAgent={() => undefined} onStage={() => undefined} onRunFinished={() => undefined} />);
+    render(<Console agents={[agent]} agentId={agentId} runId={null} draft="Is the backup drive filling up?" csrfToken="csrf" role="owner" now={now} module={live} onStage={() => undefined} onRunFinished={() => undefined} />);
     const box = await screen.findByLabelText("Question") as HTMLTextAreaElement;
     expect(box.value).toBe("Is the backup drive filling up?");
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));

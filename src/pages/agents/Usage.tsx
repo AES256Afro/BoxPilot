@@ -4,7 +4,9 @@ import { relativeTime } from "../../home/format";
 import { Button, Field, KeyValue, MetricStrip, MetricTile, Notice, Panel, Progress, Select, StatusChip, Switch, Table, Tag, TextInput, mayStart, type KnownOperation, riskOf, type Status, type TableColumn } from "../../ui";
 import { agentsApi, type LibraryModel, type ModuleState, type RuntimeDriver, type RuntimeState, type Usage as UsageState } from "./api";
 import { bytes, duration, errorText, gibibytes, minutesOf, processorWords, secondsOf } from "./format";
-import { PasswordSheet } from "./PasswordSheet";
+import { useOwnerPassword } from "../../ownerPassword";
+import { ConfirmSheet } from "./Confirm";
+import { PasswordSheet, sendWithoutPassword } from "./PasswordSheet";
 import { SetupAction, chainSteps, downloadStep, enableStep, installStep, modelParameters, setupSteps, unitUp, type SetupStep, type SetupStepId } from "./setup";
 
 /*
@@ -56,6 +58,9 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
   // The settings as last read or saved, in the form's own shape: what the draft is held against.
   const [baseline, setBaseline] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<null | "settings" | "off">(null);
+  const [saving, setSaving] = useState(false);
+  // Inside the window a password opened, a save goes without the sheet (M111, audit QoL 6.1).
+  const password = useOwnerPassword();
   const [saved, setSaved] = useState<string | null>(null);
   const owner = role === "owner";
   // The runtime is read in the helper for staff only: a viewer's copy would say "not read" throughout (audit usability 6.1).
@@ -168,11 +173,11 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
     },
   ];
 
-  const saveSettings = async (password: string) => {
+  const saveSettings = async (typed: string | null) => {
     if (!draft) return;
     const runtimeChange = { driver: draft.driver, idleStopMinutes: Number.parseInt(draft.idleStopMinutes, 10), contextTokens: Number.parseInt(draft.contextTokens, 10), ...(draft.driver === "external" ? { endpoint: draft.endpoint.trim() } : {}) };
     await agentsApi.saveSettings(csrfToken, {
-      password, quietHours: { start: draft.quietStart, end: draft.quietEnd }, notify: draft.notify, runtime: runtimeChange, embeddings: draft.embeddings, evaluation: { compareNightly: draft.compareNightly },
+      ...(typed ? { password: typed } : {}), quietHours: { start: draft.quietStart, end: draft.quietEnd }, notify: draft.notify, runtime: runtimeChange, embeddings: draft.embeddings, evaluation: { compareNightly: draft.compareNightly },
       budget: { runsPerDay: Number.parseInt(draft.runsPerDay, 10), modelSecondsPerDay: secondsOf(draft.modelMinutesPerDay) ?? Number.NaN },
       ...(cores ? { cores: { waiting: Number.parseInt(draft.waiting, 10), background: Number.parseInt(draft.background, 10) } } : {}),
     });
@@ -180,6 +185,16 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
     setSaved("Saved. The next run uses these settings.");
     onModuleChanged();
     await read();
+  };
+  const save = async () => {
+    setSaving(true);
+    try {
+      if (await sendWithoutPassword(password, saveSettings) === "ask") setConfirm("settings");
+    } catch (requestError) {
+      setError(errorText(requestError, "The settings could not be saved"));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -293,7 +308,7 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
         <Panel className="agents-settings" title="Settings" padded
           footer={<div className="agents-editor__foot">
             {module.enabled && <Button onClick={() => setConfirm("off")}>Turn Agents off</Button>}
-            <Button variant="primary" onClick={() => setConfirm("settings")}>Save settings</Button>
+            <Button variant="primary" busy={saving} disabled={!dirty} onClick={() => void save()}>Save settings</Button>
           </div>}>
           {saved && <Notice tone="success" live onDismiss={() => setSaved(null)}>{saved}</Notice>}
           {(usage.context?.limitedRuns ?? 0) > 0 && (
@@ -341,15 +356,19 @@ export function Usage({ module, csrfToken, role, now, onStart, onModuleChanged, 
       )}
 
       {confirm === "settings" && (
-        <PasswordSheet title="Save the agents' settings" confirmLabel="Save" onClose={() => setConfirm(null)} onConfirm={saveSettings}>
-          <p>How agents run and where the server's facts go; it takes your password.</p>
+        <PasswordSheet title="Save the agents' settings" confirmLabel="Save" owner={password} onClose={() => setConfirm(null)} onConfirm={saveSettings}>
+          <p>How agents run and where the server's facts go.</p>
         </PasswordSheet>
       )}
+      {/* The safe direction, as Pause all and the kill switch are: no password (M111). */}
       {confirm === "off" && (
-        <PasswordSheet title="Turn Agents off" confirmLabel="Turn off" onClose={() => setConfirm(null)}
-          onConfirm={async (password) => { await agentsApi.saveSettings(csrfToken, { password, enabled: false }); onModuleChanged(); await read(); }}>
-          <p>Nothing runs until they are on again, and the runner stops its model. Agents, their versions and their notes are kept.</p>
-        </PasswordSheet>
+        <ConfirmSheet onClose={() => setConfirm(null)} failed="Agents could not be turned off" confirmation={{
+          title: "Turn Agents off?",
+          body: "Nothing runs until they are on again, and the runner stops its model. Agents, their versions and their notes are kept.",
+          confirmLabel: "Turn off",
+          cancelLabel: "Keep them on",
+          onConfirm: async () => { await agentsApi.saveSettings(csrfToken, { enabled: false }); onModuleChanged(); await read(); },
+        }} />
       )}
     </div>
   );
