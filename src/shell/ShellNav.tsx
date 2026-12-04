@@ -4,6 +4,7 @@ import { useOptionalFacts } from "../home/facts";
 import { Dock, Sheet, type DockItem } from "../ui";
 import { AreaIcon, MoreIcon } from "./areaIcons";
 import { useApprovalsWaiting } from "./approvalsWaiting";
+import { useCardsWaiting } from "./cardsWaiting";
 import "./look.css";
 
 /*
@@ -55,7 +56,9 @@ export function useAreaBadges() {
   const findings = (facts?.repairs.value?.findings ?? []).filter((finding) => finding.severity !== "info").length;
   // Activity's live count, not the facts': it is there on every page, so the badge always is (M25).
   const approvals = useApprovalsWaiting();
-  return (id: ViewName) => (id === "today" && approvals > 0 ? approvals : id === "updates" && updates > 0 ? updates : id === "repairs" && findings > 0 ? findings : undefined);
+  // Agents' cards as the glance or the Agents page last read them (M108).
+  const cards = useCardsWaiting();
+  return (id: ViewName) => (id === "today" && approvals > 0 ? approvals : id === "updates" && updates > 0 ? updates : id === "repairs" && findings > 0 ? findings : id === "agents" && cards > 0 ? cards : undefined);
 }
 
 /**
@@ -73,7 +76,7 @@ export function ShellDock({ view, onSelect, variant = "dock" }: { view: ViewName
     // On the rail a rule sets the areas apart from Ops, which leads them.
     id, short, priority, separatorBefore: separatorBefore || (rail && index === 0), label: viewLabel(id), icon: <AreaIcon view={id} />, current: view === id,
     badge: badgeOf(id),
-    badgeLabel: id === "repairs" ? "to fix" : id === "today" ? "to approve" : "waiting",
+    badgeLabel: id === "repairs" ? "to fix" : id === "today" ? "to approve" : id === "agents" ? "cards waiting" : "waiting",
   }));
   const more: DockItem = { id: "more", label: "All areas", short: "More", icon: <MoreIcon />, priority: "overflow" };
   const lead: DockItem[] = rail ? [{ id: "ops", label: viewLabel("ops"), icon: <AreaIcon view="ops" />, current: view === "ops", priority: 3 }] : [];

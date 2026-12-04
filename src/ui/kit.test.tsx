@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ShellHostProvider, TopBarSlotProvider } from "../shell/TopBarSlot";
 import {
   Button, Checkbox, CodeBlock, EmptyState, Field, JobProgress, KeyValue, Notice, PageHeader, Panel, Progress, SearchField, SecretInput, Segmented, Select, Sheet,
-  Switch, Table, Tabs, Tag, TextInput, Textarea, Toolbar, useUrlParam,
+  Switch, Table, Tabs, Tag, TextInput, Textarea, Toolbar, saveFile, useUrlParam,
 } from ".";
 
 /*
@@ -157,6 +157,28 @@ describe("Segmented", () => {
 });
 
 describe("Tabs", () => {
+  it("marks the strip while tabs sit past its right edge, and clears the mark once scrolled to the end (audit V2.3)", () => {
+    const width = (element: Element, client: number, scroll: number) => {
+      Object.defineProperty(element, "clientWidth", { configurable: true, value: client });
+      Object.defineProperty(element, "scrollWidth", { configurable: true, value: scroll });
+    };
+    const many = ["One", "Two", "Three", "Four", "Five"].map((label) => ({ id: label.toLowerCase(), label }));
+    const { rerender } = render(<Tabs label="Many" tabs={many}>{(id) => <p>{id}</p>}</Tabs>);
+    const list = screen.getByRole("tablist", { name: "Many" });
+    expect(list.hasAttribute("data-more")).toBe(false);
+    width(list, 300, 520);
+    fireEvent.scroll(list);
+    expect(list.hasAttribute("data-more")).toBe(true);
+    list.scrollLeft = 220;
+    fireEvent.scroll(list);
+    expect(list.hasAttribute("data-more")).toBe(false);
+    rerender(<Tabs label="Many" tabs={many.slice(0, 2)}>{(id) => <p>{id}</p>}</Tabs>);
+    width(list, 300, 300);
+    list.scrollLeft = 0;
+    fireEvent.scroll(list);
+    expect(list.hasAttribute("data-more")).toBe(false);
+  });
+
   const tabs = [{ id: "disks", label: "Disks", count: 3 }, { id: "shares", label: "Shares", status: "warning" as const, statusLabel: "1 needs a look" }, { id: "swap", label: "Swap" }];
 
   it("follows the ARIA tabs pattern: one tab stop, arrows and Home and End, a named panel", () => {
@@ -504,3 +526,25 @@ describe("Table, sorted", () => {
   });
 });
 
+describe("saveFile", () => {
+  it("downloads under the name given, and releases the blob only after the click has returned (code audit 8.1)", () => {
+    vi.useFakeTimers();
+    const created: Blob[] = [];
+    const revoked: string[] = [];
+    vi.stubGlobal("URL", Object.assign(Object.create(URL), { createObjectURL: (blob: Blob) => { created.push(blob); return "blob:one"; }, revokeObjectURL: (url: string) => revoked.push(url) }));
+    const clicked: Array<{ href: string; download: string }> = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { clicked.push({ href: this.getAttribute("href") ?? "", download: this.download }); });
+    try {
+      saveFile("notes.md", "# Notes", "text/markdown");
+      expect(clicked).toEqual([{ href: "blob:one", download: "notes.md" }]);
+      expect(created[0].type).toBe("text/markdown");
+      expect(revoked).toEqual([]);
+      vi.runAllTimers();
+      expect(revoked).toEqual(["blob:one"]);
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});

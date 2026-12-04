@@ -8,12 +8,13 @@ import { ApproveDialog, useOperation } from "./shell/ApproveDialog";
 import { onPageRefresh } from "./shell/refresh";
 import { openActivity } from "./activityEvents";
 import { JobActions } from "./JobActions";
+import { AskTechSupport } from "./pages/agents/AskTechSupport";
 import { useAutoReconnect } from "./AutoReconnect";
 import { inspectOperation, type Job as ActivityJob } from "./operations";
 import { stateWords, stepWords } from "./JobLogView";
 import { jobStatus } from "./jobStatus";
 import { countOf, type ViewName } from "./data";
-import { Button, Field, Notice, PageHeader, Panel, RiskTag, SecretInput, StatusChip, Table, TextInput, type RiskTier, type Status, type TableColumn } from "./ui";
+import { Button, Field, Notice, PageHeader, Panel, RiskTag, SecretInput, StatusChip, Table, TextInput, saveFile, type RiskTier, type Status, type TableColumn } from "./ui";
 import { mayStart, riskOf, type KnownOperation } from "./ui/operationRisk";
 import { DriveAutoReconnect } from "./repair/DriveAutoReconnect";
 import { FindingCard, severityStatus } from "./repair/FindingCard";
@@ -422,12 +423,7 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
   const downloadRecoveryKit = (format: "json" | "markdown") => {
     if (!recoveryKit) return;
     const contents = format === "json" ? `${JSON.stringify(recoveryKit, null, 2)}\n` : recoveryKit.runbookMarkdown;
-    const url = URL.createObjectURL(new Blob([contents], { type: format === "json" ? "application/json" : "text/markdown" }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = format === "json" ? "boxpilot-recovery-kit.json" : "boxpilot-recovery-runbook.md";
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    saveFile(format === "json" ? "boxpilot-recovery-kit.json" : "boxpilot-recovery-runbook.md", contents, format === "json" ? "application/json" : "text/markdown");
   };
 
   // The admin service not answering is the verdict, said once at the top with what to run (M89).
@@ -712,6 +708,7 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
                 <div className="rp-job__actions">
                   <JobActions job={job as unknown as ActivityJob} role={role} csrfToken={csrfToken} onReview={setReviewing} onRetry={setAgain} />
                   <Button variant="ghost" onClick={() => openActivity(job.id)}>Open in Activity</Button>
+                  {job.state === "failed" && <AskTechSupport csrfToken={csrfToken} about={{ jobId: job.id }} question={`Why did “${job.title}” fail, and what should I do?`} />}
                 </div>
               </details>
             ))}

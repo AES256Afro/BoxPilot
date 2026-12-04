@@ -5,7 +5,7 @@
  */
 import { Router } from "express";
 import { createRateLimit, rateLimited } from "../rate-limit.mjs";
-import { approvalModes, defaultApprovalMode, elevationTtlMs, normalizeApprovalMode } from "../ops/risk.mjs";
+import { approvalModeOf, approvalModes, elevationTtlMs } from "../ops/risk.mjs";
 import { normalizeDestination } from "../backup-destination.mjs";
 import { healthCheckedAtKey, healthConditions, isNotice, noticeKinds } from "../health-alerts.mjs";
 import { vpnProviders, vpnProtocols } from "../vpn-profile.mjs";
@@ -220,7 +220,7 @@ export function createSettingsRouter({ state, notifications, notificationHistory
   });
 
   router.get("/settings/approval-mode", (_request, response) => {
-    response.json({ approvalMode: normalizeApprovalMode(state.getSetting("approvalMode", null) ?? process.env.BOXPILOT_APPROVAL_MODE ?? defaultApprovalMode), modes: approvalModes, elevationTtlMs });
+    response.json({ approvalMode: approvalModeOf(state), modes: approvalModes, elevationTtlMs });
   });
 
   router.put("/settings/approval-mode", auth.requireCsrf, async (request, response) => {

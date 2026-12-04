@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import { Button, Facts, KeyValue, Notice, StatusChip, Tag } from "../../ui";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, CopyButton, Facts, KeyValue, Notice, StatusChip, Tag, saveFile } from "../../ui";
 import type { AgentPlan, AgentPlanStep, Run, RunCheck, RunStep, ToolInfo } from "./api";
 import { kindWords, runState, seconds, toolTitle, usd } from "./format";
 import { CiteContext, Prose, inline } from "./Prose";
@@ -47,6 +47,9 @@ function stepTitle(step: RunStep, tools: Tools): string {
   if (step.kind === "handoff" && step.flags?.reused) return `Used ${String((step.input as { agent?: string } | null)?.agent ?? "a specialist")}'s finding from ${ago(step.flags.age) ?? "earlier"} instead of running it again`;
   if (step.kind === "handoff") return `Handed to ${String((step.input as { agent?: string } | null)?.agent ?? "a specialist")}`;
   if (step.kind === "tool" && step.name === "agents.handoff") return `${String((step.input as { agent?: string } | null)?.agent ?? "A specialist")}${step.flags?.reused ? "'s finding" : " answered"}`;
+  // Audit 2026-12-03 function 3.2: a follow-up is given its first run's answer and reads.
+  if (step.kind === "tool" && step.flags?.firstAnswer) return "Its first answer";
+  if (step.kind === "tool" && step.flags?.carried && step.name) return `${toolTitle(tools, step.name)}, from its first run`;
   // M48.7: a tool by its title ("App usage"), its id beside it in the head.
   if (step.kind === "tool" && step.name) return toolTitle(tools, step.name);
   return step.name ?? stepKindWords[step.kind];
@@ -113,11 +116,18 @@ function citesOf(steps: RunStep[]): Map<string, number> {
 /** A citation to open (M48.7): pressed on [T1] in the answer; `nonce` so the same one opens twice. */
 export interface Reveal { id: string; nonce: number }
 
+/** Whether a step has more to show than its head line. */
+const expandableStep = (step: RunStep) => ["intent", "plan"].includes(step.kind) || (step.input !== null && step.input !== undefined && JSON.stringify(step.input) !== "{}") || (Boolean(step.output) && step.kind !== "system");
+const opensFirst = (step: RunStep) => step.kind === "intent" || step.kind === "plan";
+
 export function TraceView({ steps, tools = null, reveal = null }: { steps: RunStep[]; tools?: Tools; reveal?: Reveal | null }) {
   // The intent and the plan start open, as they arrive; everything else starts closed.
   const [toggled, setToggled] = useState<Set<number>>(new Set());
   const toggle = (seq: number) => setToggled((current) => { const next = new Set(current); if (next.has(seq)) next.delete(seq); else next.add(seq); return next; });
-  const isOpen = (step: RunStep) => (step.kind === "intent" || step.kind === "plan") !== toggled.has(step.seq);
+  const isOpen = (step: RunStep) => opensFirst(step) !== toggled.has(step.seq);
+  // Show all and Hide all (M107): a step is open when it starts open and is not toggled, or the other way round.
+  const expandable = steps.filter(expandableStep);
+  const setAll = (open: boolean) => setToggled(new Set(expandable.filter((step) => opensFirst(step) !== open).map((step) => step.seq)));
   // A citation pressed in the answer opens its step and scrolls to it. The steps are read through a
   // ref so a step arriving while a run is live does not open the same citation again.
   const latestSteps = useRef(steps);
@@ -139,6 +149,13 @@ export function TraceView({ steps, tools = null, reveal = null }: { steps: RunSt
   }, [reveal]);
   let toolIndex = 0;
   return (
+    <>
+    {expandable.length > 1 && (
+      <div className="agents-trace__all">
+        <Button variant="ghost" disabled={expandable.every(isOpen)} onClick={() => setAll(true)}>Show all</Button>
+        <Button variant="ghost" disabled={!expandable.some(isOpen)} onClick={() => setAll(false)}>Hide all</Button>
+      </div>
+    )}
     <ol className="agents-trace" aria-label="What the agent did">
       {steps.map((step) => {
         const numbered = citable.has(step.kind) && step.state === "done";
@@ -146,7 +163,7 @@ export function TraceView({ steps, tools = null, reveal = null }: { steps: RunSt
         // Another agent's finding is numbered F1, F2 in the order it was offered (M44).
         const findingId = step.kind === "finding" && typeof step.flags?.finding === "string" ? step.flags.finding : null;
         const cite = numbered ? `T${toolIndex}` : findingId;
-        const expandable = ["intent", "plan"].includes(step.kind) || (step.input !== null && step.input !== undefined && JSON.stringify(step.input) !== "{}") || (Boolean(step.output) && step.kind !== "system");
+        const opens = expandableStep(step);
         const status = step.state === "failed" ? "danger" : step.state === "refused" ? "warning" : "good";
         const title = stepTitle(step, tools);
         return (
@@ -164,7 +181,7 @@ export function TraceView({ steps, tools = null, reveal = null }: { steps: RunSt
                   {step.durationMs !== null && step.durationMs > 0 ? seconds(step.durationMs) : ""}
                   {step.tokensIn || step.tokensOut ? ` · ${step.tokensIn ?? 0} in / ${step.tokensOut ?? 0} out` : ""}
                 </Facts>
-                {expandable && <Button variant="ghost" className="agents-step__toggle" aria-expanded={isOpen(step)} onClick={() => toggle(step.seq)}>{isOpen(step) ? "Hide" : "Show"}</Button>}
+                {opens && <Button variant="ghost" className="agents-step__toggle" aria-expanded={isOpen(step)} onClick={() => toggle(step.seq)}>{isOpen(step) ? "Hide" : "Show"}</Button>}
               </span>
               {isOpen(step) && <StepDetail step={step} tools={tools} />}
             </span>
@@ -172,8 +189,19 @@ export function TraceView({ steps, tools = null, reveal = null }: { steps: RunSt
         );
       })}
     </ol>
+    </>
   );
 }
+
+/** The address that opens a run on the Agents page, for "Copy link" (M107). */
+const runLink = (run: Pick<Run, "id" | "agentId">) => {
+  const url = new URL(window.location.origin + window.location.pathname);
+  url.searchParams.set("view", "agents");
+  url.searchParams.set("tab", "test");
+  url.searchParams.set("agent", run.agentId);
+  url.searchParams.set("run", run.id);
+  return url.toString();
+};
 
 /**
  * The answer: its markdown drawn as safe prose (M44, Prose.tsx), [T1] and [F1] citations as marks;
@@ -199,6 +227,16 @@ export function AnswerText({ text }: { text: string }) {
  */
 function CheckLine({ check }: { check: RunCheck }) {
   const statements = (count: number) => `${count} ${count === 1 ? "statement" : "statements"}`;
+  // A check that found nothing to compare is not a pass: the green chip is the page's strongest
+  // trust signal (audit 2026-12-03 design 4.1).
+  if (!check.unsure && !check.corrected && !check.checked) {
+    return (
+      <p className="agents-run__check">
+        <StatusChip status="neutral">not checked</StatusChip>
+        <span>Nothing in the answer named a value its tools could confirm.</span>
+      </p>
+    );
+  }
   const [status, words] = check.unsure
     ? ["warning", `${statements(check.mismatches)} did not match what its tools said${check.corrected ? " even after a correction" : ""}; the answer says so under it.`] as const
     : check.corrected
@@ -247,13 +285,36 @@ export function PlanView({ plan, onStop }: { plan: AgentPlan; onStop?: (planId: 
   );
 }
 
-/** A run's outcome, its facts, its answer and its trace; `tools` names each tool by its title (M48.7). */
-export function RunView({ run, tools = null, onStopPlan }: { run: Run; tools?: Tools; onStopPlan?: (planId: string) => void }) {
+/**
+ * One run: its outcome, its answer, what it was about, how it found it; `tools` names each tool by
+ * its title (M48.7). `staff` see the facts and the trace as they are; anyone else finds them folded
+ * under "How it found this", below the answer (M107). `answerBack`, given, is drawn under a question
+ * the agent asked back: the reply goes to it with what was first asked (M108).
+ */
+export function RunView({ run, tools = null, onStopPlan, staff = true, actions = null, answerBack = null }: { run: Run; tools?: Tools; onStopPlan?: (planId: string) => void; staff?: boolean; actions?: ReactNode; answerBack?: ReactNode }) {
   const state = runState(run.state);
   const usage = run.usage ?? {};
   // A citation pressed in the answer: the trace opens that step (M48.7).
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const hasTrace = Boolean(run.steps && run.steps.length);
+  // Folded for anyone but staff; a citation pressed in the answer opens it, as it opens the step.
+  const [howOpen, setHowOpen] = useState(false);
+  const howItFound = <>
+    <KeyValue layout="strip" className="agents-run__facts" items={[
+      { id: "kind", label: "Started by", value: kindWords[run.kind] },
+      { id: "read", label: "Read as", value: run.readRole, mono: true },
+      ...(usage.route ? [
+        { id: "on", label: "Answered by", value: usage.route === "both" ? `local, then ${usage.model ?? "Claude"}` : usage.model ?? "Claude", mono: true },
+        { id: "cost", label: "Cost", value: usd(usage.costUsd ?? null), mono: true },
+      ] : []),
+      { id: "model", label: "Model", value: seconds(usage.modelMs ?? null), mono: true },
+      { id: "load", label: "Load", value: seconds(usage.loadMs ?? null), mono: true },
+      { id: "tokens", label: "Tokens", value: String((usage.promptTokens ?? 0) + (usage.completionTokens ?? 0)), mono: true },
+      { id: "tools", label: "Tools", value: String(usage.toolCalls ?? 0), mono: true },
+      { id: "version", label: "Version", value: `v${run.version}`, mono: true },
+    ]} />
+    {hasTrace && <TraceView steps={run.steps ?? []} tools={tools} reveal={reveal} />}
+  </>;
   return (
     <div className="agents-run">
       <div className="agents-run__head">
@@ -261,7 +322,8 @@ export function RunView({ run, tools = null, onStopPlan }: { run: Run; tools?: T
         <span className="agents-run__what">{run.question ?? run.trigger?.title ?? kindWords[run.kind]}</span>
         {run.trigger?.secondOpinionOf && <Tag tone="accent">second opinion</Tag>}
       </div>
-      {run.outputKind === "question" && <Notice tone="info" title="It asked rather than guess">Its question is below, and on a card on the Agents tab. Ask again with the answer.</Notice>}
+      {run.trigger?.about && <p className="agents-run__about">{run.trigger.about.kind === "question" ? "Answering" : "About"} {run.trigger.about.title}</p>}
+      {run.outputKind === "question" && <Notice tone="info" title="It asked rather than guess">{answerBack ? "Its question is below. Answer it there: your answer goes back with what you first asked." : "Its question is below. Ask again with the answer, and it picks up from here."}</Notice>}
       {run.flags?.degraded && (
         <Notice tone="warning" title="Facts only">
           {run.flags.degraded === "budget" ? "The agent had used its model time for today, so this is what its tools found, without the model's words."
@@ -274,29 +336,30 @@ export function RunView({ run, tools = null, onStopPlan }: { run: Run; tools?: T
       {run.flags?.actHeld && !run.flags?.injection && <Notice tone="info" title="It carried out nothing on what it read">Words in your notes or documents read like an instruction, so this run changed nothing, whatever leave the agent has. Reword them if they were only advice.</Notice>}
       {run.reason && run.state !== "completed" && !run.reason.startsWith("degraded:") && <p className="agents-run__reason">{run.reason}</p>}
       {run.answer && (
-        <CiteContext.Provider value={hasTrace ? (id) => setReveal({ id, nonce: Date.now() }) : null}>
+        <CiteContext.Provider value={hasTrace ? (id) => { setHowOpen(true); setReveal({ id, nonce: Date.now() }); } : null}>
           <AnswerText text={run.answer} />
         </CiteContext.Provider>
       )}
+      {run.outputKind === "question" && answerBack}
       {run.plan && <PlanView plan={run.plan} onStop={onStopPlan} />}
       {run.flags?.check && <CheckLine check={run.flags.check} />}
       {(run.flags?.citations?.unknown?.length ?? 0) > 0 && <p className="agents-run__reason">It cited {run.flags.citations?.unknown.join(", ")}, which it was never shown.</p>}
       {usage.routeReason && <p className="agents-run__reason">Moved to Claude: {usage.routeReason}.</p>}
       {run.flags?.secondOpinion && <Notice tone="info" title="Asked again on Claude">{run.flags.secondOpinion.reason}. Claude answers it as a run of its own, marked second opinion in the list.</Notice>}
-      <KeyValue layout="strip" className="agents-run__facts" items={[
-        { id: "kind", label: "Started by", value: kindWords[run.kind] },
-        { id: "read", label: "Read as", value: run.readRole, mono: true },
-        ...(usage.route ? [
-          { id: "on", label: "Answered by", value: usage.route === "both" ? `local, then ${usage.model ?? "Claude"}` : usage.model ?? "Claude", mono: true },
-          { id: "cost", label: "Cost", value: usd(usage.costUsd ?? null), mono: true },
-        ] : []),
-        { id: "model", label: "Model", value: seconds(usage.modelMs ?? null), mono: true },
-        { id: "load", label: "Load", value: seconds(usage.loadMs ?? null), mono: true },
-        { id: "tokens", label: "Tokens", value: String((usage.promptTokens ?? 0) + (usage.completionTokens ?? 0)), mono: true },
-        { id: "tools", label: "Tools", value: String(usage.toolCalls ?? 0), mono: true },
-        { id: "version", label: "Version", value: `v${run.version}`, mono: true },
-      ]} />
-      {run.steps && run.steps.length > 0 && <TraceView steps={run.steps} tools={tools} reveal={reveal} />}
+      {(Boolean(run.answer) || hasTrace) && (
+        <div className="agents-run__tools">
+          {run.answer && <CopyButton value={run.answer} label="Copy answer" />}
+          <CopyButton value={runLink(run)} label="Copy link" name="to this run" />
+          {hasTrace && <Button variant="ghost" onClick={() => saveFile(`run-${run.id}.json`, JSON.stringify({ ...run, proposals: undefined }, null, 2), "application/json")}>Download trace</Button>}
+          {actions}
+        </div>
+      )}
+      {staff ? howItFound : hasTrace && (
+        <details className="agents-run__how" open={howOpen} onToggle={(event) => setHowOpen(event.currentTarget.open)}>
+          <summary>How it found this</summary>
+          {howItFound}
+        </details>
+      )}
     </div>
   );
 }

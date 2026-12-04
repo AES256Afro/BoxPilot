@@ -6,15 +6,16 @@
  * hands it what it uses.
  */
 import { detectInjection, sanitizeUntrusted, wrapFinding } from "../../packages/harness/src/index.mjs";
-import { ageWords, compactFinding, findingAnswers, findingFreshMs, findingKind, findingReaderKinds, findingScore, wantsFresh } from "./findings.mjs";
+import { ageWords, compactFinding, findingAnswers, findingFreshMs, findingFreshness, findingKind, findingReaderKinds, findingScore, wantsFresh } from "./findings.mjs";
 import { cosine, readVector } from "./memory.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
+import { clip } from "./common.mjs";
 
 /**
  * @param {{
- *   store: any, state: any, limits: Record<string, number>, now: () => Date,
- *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
- *   clip: (text: unknown, max: number) => string, emit: (runId: string, event: string, data: any) => void,
+ *   store: any, state: any, limits: Record<string, number>, now: BoxPilot.Agents.Now,
+ *   audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
+ *   emit: (runId: string, event: string, data: any) => void,
  *   cloudRuns: Map<string, any>, heldRun: (runId: string, lease: string) => any,
  *   flagInjection: (runId: string, details?: { hop?: number | null, detail?: string | null, from?: string | null }) => any,
  *   makerOf: (agent: any) => any,
@@ -23,7 +24,7 @@ import { roleAtLeast } from "./tool-catalog.mjs";
  *   rememberExample: (run: any, signal: string) => any,
  * }} deps
  */
-export function createAgentFindings({ store, state, limits, now, audit, redact, clip, emit, cloudRuns, heldRun, flagInjection, makerOf, sharingFor, withVectors, embedModelName, rememberExample }) {
+export function createAgentFindings({ store, state, limits, now, audit, redact, emit, cloudRuns, heldRun, flagInjection, makerOf, sharingFor, withVectors, embedModelName, rememberExample }) {
   /**
    * Findings a run reading as `readRole` may use: fresh, learned by a run that read no more than it
    * may, from an agent that still exists and still shares. One agent's (`agentId`) or every other
@@ -40,6 +41,9 @@ export function createAgentFindings({ store, state, limits, now, audit, redact, 
     return store.listFindings({ agentId, exceptAgentId }).filter((finding) => {
       const writer = agents.get(finding.agentId);
       if (!writer || !sharingFor(writer).shareFindings || !finding.freshUntil || Date.parse(finding.freshUntil) <= at || !roleAtLeast(readRole, finding.readRole)) return false;
+      // A day at most, whatever the finder's cadence (audit function 7.1): a weekly agent's finding
+      // stood in for a read for a week, and the planner was told to plan no tool for it.
+      if (at - Date.parse(finding.updatedAt) > findingFreshness.none) return false;
       return !toCloud || (writer.spec?.model?.route ?? "local") !== "local";
     });
   }

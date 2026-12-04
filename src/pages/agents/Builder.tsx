@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { relativeTime } from "../../home/format";
-import { Button, Checkbox, CodeBlock, CopyButton, Facts, Field, Notice, Panel, Segmented, Select, Sheet, StatusChip, Switch, Table, Tag, TextInput, Textarea, type TableColumn } from "../../ui";
+import { Button, Checkbox, CodeBlock, CopyButton, Facts, Field, Notice, Panel, Segmented, Select, Sheet, StatusChip, Switch, Table, Tag, TextInput, Textarea, saveFile, type TableColumn } from "../../ui";
 import { agentsApi, type AgentDetail, type AgentSpec, type AgentSummary, type AgentVersion, type Catalog, type ChatKind, type ChatOutput, type ChatOutputs, type GrantLevel, type ModelRoute, type OutputField, type Schedule, type SpecChange, type Template, type ToolInfo, type ToolPermission, type VersionDetail } from "./api";
 import { ConfirmSheet } from "./Confirm";
-import { duration, errorText, minutesOf, pagesWords, scheduleWords, secondsOf, triggerWords } from "./format";
+import { duration, errorText, fileStem, minutesOf, pagesWords, scheduleWords, secondsOf, triggerWords } from "./format";
 
 /*
  * The Agent Builder (M37), in the order an agent is built:
@@ -32,7 +32,8 @@ export interface BuilderProps {
   canGrant?: boolean;
   csrfToken: string;
   now: number;
-  onCreated: (agentId: string) => void;
+  /** `template` is what it was made from: the Documentation Writer is offered its first pages at once. */
+  onCreated: (agentId: string, template?: string | null) => void;
   onChanged: () => void;
   onDeleted: () => void;
   onTest: (agentId: string) => void;
@@ -44,7 +45,7 @@ export interface BuilderProps {
 }
 
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-const knowledgeWords: Record<keyof AgentSpec["knowledge"], string> = { docs: "BoxPilot's documents", registry: "Registered operations", catalog: "The app catalog", notes: "Its own notes", documents: "Your documents" };
+const knowledgeWords: Record<keyof AgentSpec["knowledge"], string> = { docs: "BoxPilot's documents", registry: "Registered operations", catalog: "The app catalog", notes: "Its own notes, and pages kept for everyone", documents: "Your documents" };
 const outputWords = { notes: "Notes about the server", digest: "A daily digest on Home and Ops", proposals: "Cards with a plan to approve" } as const;
 
 /** Its team chat (M38): each kind on by default, to the connection's channel under its own name. */
@@ -60,7 +61,7 @@ const chatOf = (spec: AgentSpec): ChatOutputs => ({ ...defaultChat, ...(spec.out
 const escalationWords: Record<keyof AgentSpec["escalation"], { label: string; description: string }> = {
   lowConfidence: { label: "When it is unsure what was meant", description: "A card when it is less than half sure it understood." },
   limits: { label: "When it reaches a limit", description: "A card when it runs out of tool rounds, time or thinking time." },
-  actions: { label: "When something needs doing", description: "A plan to approve, never an action." },
+  actions: { label: "When something needs doing", description: "A plan you approve, unless an operation it uses has your leave to run." },
   risk: { label: "When something looks risky", description: "A card and a notification when what it read looked like an instruction." },
 };
 /**
@@ -89,7 +90,7 @@ const article = (word: string) => (/^[aeiou]/i.test(word) || /^IT\b/.test(word) 
  * left agents nobody had named. "Make it" makes it under this name; Cancel, Escape and Close make
  * nothing.
  */
-function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Template; csrfToken: string; onCreated: (agentId: string) => void; onClose: () => void }) {
+function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Template; csrfToken: string; onCreated: BuilderProps["onCreated"]; onClose: () => void }) {
   const blank = template.id === "blank";
   const [name, setName] = useState(blank ? "" : template.title);
   const [busy, setBusy] = useState(false);
@@ -103,7 +104,7 @@ function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Temp
       const { route: _route, ...model } = template.spec.model;
       const agent = await agentsApi.create(csrfToken, { template: template.id, spec: { ...template.spec, name: name.trim(), model } });
       onClose();
-      onCreated(agent.id);
+      onCreated(agent.id, agent.template);
     } catch (requestError) {
       setError(errorText(requestError, "The agent could not be made"));
       setBusy(false);
@@ -116,9 +117,16 @@ function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Temp
         <TextInput value={name} maxLength={60} onValueChange={setName} />
       </Field>
       <p className="agents-template__job"><span className="agents-dim">Its job:</span> {template.spec.job}</p>
+      <MissingApp template={template} />
       {error && <Notice tone="danger" live>{error}</Notice>}
     </Sheet>
   );
+}
+
+/** What a template's agent watches, when it is not on this server (M110): made anyway, its schedule waits. */
+function MissingApp({ template }: { template: Template }) {
+  if (template.needs?.present !== false) return null;
+  return <p className="agents-template__needs">{template.needs.title} is not on this server. Its schedule waits until {template.needs.title} is installed; you can still ask it.</p>;
 }
 
 function TemplatePicker({ catalog, canCreate, csrfToken, onCreated }: Pick<BuilderProps, "catalog" | "canCreate" | "csrfToken" | "onCreated">) {
@@ -135,7 +143,7 @@ function TemplatePicker({ catalog, canCreate, csrfToken, onCreated }: Pick<Build
     try {
       const agent = await agentsApi.importAgent(csrfToken, await chosen.text());
       setError(null);
-      onCreated(agent.id);
+      onCreated(agent.id, agent.template);
     } catch (requestError) {
       setError(errorText(requestError, "That file could not be imported"));
     } finally {
@@ -161,6 +169,7 @@ function TemplatePicker({ catalog, canCreate, csrfToken, onCreated }: Pick<Build
               <Facts>
                 <b>{tools}</b> {tools === 1 ? "tool" : "tools"} · {triggerWords({ triggers: template.spec.triggers })} · asked by {template.spec.audience.join(", ")}
               </Facts>
+              <MissingApp template={template} />
               {canCreate && <Button variant={template.id === "server-keeper" ? "primary" : "secondary"} onClick={() => setNaming(template)}>{template.id === "blank" ? "Start blank" : `Make ${article(template.title)} ${template.title}`}</Button>}
             </article>
           );
@@ -179,18 +188,16 @@ interface FormProps {
   catalog: Catalog;
   disabled: boolean;
   others: AgentSummary[];
-  /** The template it was made from: an agent saved before M44 shares findings as its template would. */
-  template?: string | null;
   /** M45.5: whether this person may give or raise a grant (the owner); anyone who edits may lower one. */
   canGrant?: boolean;
 }
 
-/** Its two findings switches (M44), as the server reads them for an agent saved before they existed. */
-function sharingOf(spec: AgentSpec, template: string | null = null): { shareFindings: boolean; useFindings: boolean } {
-  return {
-    shareFindings: typeof spec.sharing?.shareFindings === "boolean" ? spec.sharing.shareFindings : !["it-support", "house-guide"].includes(template ?? ""),
-    useFindings: typeof spec.sharing?.useFindings === "boolean" ? spec.sharing.useFindings : true,
-  };
+/**
+ * Its two findings switches (M44). A saved agent's spec comes with them resolved by the server and a
+ * template's carries its own, so the defaults here are only for a blank draft.
+ */
+function sharingOf(spec: AgentSpec): { shareFindings: boolean; useFindings: boolean } {
+  return { shareFindings: spec.sharing?.shareFindings ?? true, useFindings: spec.sharing?.useFindings ?? true };
 }
 
 function numberOf(text: string, fallback: number): number {
@@ -242,8 +249,9 @@ function ToolTable({ draft, setDraft, catalog, disabled }: FormProps) {
         <span className="agents-tool__tags">
           <Tag tone={tool.category === "web" ? "warning" : tool.category === "action" || tool.category === "orchestration" ? "accent" : "neutral"}>{tool.categoryTitle ?? tool.category}</Tag>
           {tool.role === "operator" ? <Tag tone="warning" title="An operator read: only for runs of the owner or an operator">operator</Tag> : null}
+          {tool.role === "owner" ? <Tag tone="warning" title="An owner read: only for runs of the owner">owner</Tag> : null}
           <Tag tone={tool.cost === "heavy" ? "warning" : "neutral"}>{tool.cost}</Tag>
-          {tool.writes && <Tag tone="info" title={`Writes ${tool.writes}; never anything on the server`}>writes {tool.writes}</Tag>}
+          {tool.writes && <Tag tone="info" title={tool.writes === "job" ? "Starts a job, only for an operation you gave it leave for: at once with leave to run, after a person approves with leave to ask" : `Writes ${tool.writes}; never anything on the server`}>writes {tool.writes}</Tag>}
           {tool.defaultOff && <Tag tone="warning" title="Also needs the owner to turn it on for the whole server">opt-in</Tag>}
         </span>
       ),
@@ -367,10 +375,11 @@ export function GrantFields({ draft, setDraft, catalog, disabled, canGrant }: Om
   );
 }
 
-function SpecForm({ draft, setDraft, catalog, disabled, others, template = null, canGrant = false }: FormProps) {
+function SpecForm({ draft, setDraft, catalog, disabled, others, canGrant = false }: FormProps) {
+  const aboveViewer = catalog.tools.filter((tool) => (draft.tools[tool.id] ?? "off") !== "off" && tool.role && tool.role !== "viewer").map((tool) => tool.title);
   const limits = catalog.limits.budget;
-  const sharing = sharingOf(draft, template);
-  const setSharing = (change: Partial<ReturnType<typeof sharingOf>>) => setDraft((current) => ({ ...current, sharing: { ...sharingOf(current, template), ...change } }));
+  const sharing = sharingOf(draft);
+  const setSharing = (change: Partial<ReturnType<typeof sharingOf>>) => setDraft((current) => ({ ...current, sharing: { ...sharingOf(current), ...change } }));
   const setPrompt = (key: "rules" | "steps" | "escalate", value: string) => setDraft((current) => ({ ...current, prompt: { ...current.prompt, [key]: linesOf(value) } }));
   const allow = draft.allow;
   const delegates = draft.orchestration.delegates;
@@ -394,7 +403,7 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, template = null,
       </FormSection>
 
       <FormSection id="prompt" title="What it is told" step={2}>
-        <p className="agents-form__note">Below BoxPilot's own rules, which it cannot change: read before answering, cite tool output, do sums with the exact tools, propose and never act.</p>
+        <p className="agents-form__note">Below BoxPilot's own rules, which it cannot change: read before answering, cite tool output, do sums with the exact tools, and change nothing except through an operation you gave it leave for.</p>
         <Field label="Rules" optional hint="One per line."><Textarea rows={3} value={draft.prompt.rules.join("\n")} onValueChange={(value) => setPrompt("rules", value)} /></Field>
         <Field label="How it works" optional hint="Its steps, one per line, in order."><Textarea rows={4} value={draft.prompt.steps.join("\n")} onValueChange={(value) => setPrompt("steps", value)} /></Field>
         <OutputFields draft={draft} setDraft={setDraft} disabled={disabled} />
@@ -502,7 +511,7 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, template = null,
             );
           })}
         </div>
-        <p className="agents-form__note">It hands the matter to you as a card, and never acts:</p>
+        <p className="agents-form__note">It hands the matter to you as a card:</p>
         <div className="agents-form__checks">
           {(Object.keys(escalationWords) as Array<keyof AgentSpec["escalation"]>).map((key) => (
             <Checkbox key={key} label={escalationWords[key].label} description={escalationWords[key].description} checked={draft.escalation[key]}
@@ -542,11 +551,15 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, template = null,
           <div className="agents-form__row">
             <Field label="A note stays fresh for" hint="days"><TextInput mono type="number" min={1} max={90} value={String(draft.memory.freshDays)} onValueChange={(value) => setDraft((current) => ({ ...current, memory: { ...current.memory, freshDays: numberOf(value, current.memory.freshDays) } }))} /></Field>
             <Field label="At most" hint="notes"><TextInput mono type="number" min={1} max={200} value={String(draft.memory.maxNotes)} onValueChange={(value) => setDraft((current) => ({ ...current, memory: { ...current.memory, maxNotes: numberOf(value, current.memory.maxNotes) } }))} /></Field>
-            <Checkbox className="agents-form__check" label="Other agents may read its notes" description="Each as far as its own runs may read." checked={draft.memory.share} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, share: checked } }))} />
+            <Checkbox className="agents-form__check" label="Other agents may read its notes" description={draft.memory.forEveryone ? "On while its notes are for everyone: that is how other agents' answers use them." : "Each as far as its own runs may read."} checked={draft.memory.share || draft.memory.forEveryone === true} disabled={disabled || draft.memory.forEveryone === true} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, share: checked } }))} />
+            {/* Said while ticking, not at Save: the tools a viewer may not use are named here by title. */}
+            <Checkbox className="agents-form__check" label="Its notes are for everyone signed in"
+              description={draft.memory.forEveryone && aboveViewer.length ? `Turn off first, as a viewer may not use them: ${aboveViewer.join(", ")}.` : "It reads only what a viewer may, whoever asks, so every note it writes is one viewers may read too."}
+              checked={draft.memory.forEveryone === true} disabled={disabled} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, forEveryone: checked, share: checked ? true : current.memory.share } }))} />
           </div>
         )}
         <div className="agents-form__row">
-          <Checkbox className="agents-form__check" label="Remembers the conversation with each person" checked={draft.memory.threads} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, threads: checked } }))} />
+          <Checkbox className="agents-form__check" label="Remembers the conversation with each person" checked={draft.memory.threads} disabled={disabled} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, threads: checked } }))} />
           {draft.memory.threads && <Field label="Turns kept word for word" hint="older ones are summarised"><TextInput mono type="number" min={1} max={20} value={String(draft.memory.turns)} onValueChange={(value) => setDraft((current) => ({ ...current, memory: { ...current.memory, turns: numberOf(value, current.memory.turns) } }))} /></Field>}
         </div>
       </FormSection>
@@ -766,11 +779,7 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
   const exportIt = async () => {
     try {
       const definition = await agentsApi.exportAgent(agent.id);
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([JSON.stringify(definition, null, 2)], { type: "application/json" }));
-      link.download = `${agent.name.replace(/[^A-Za-z0-9 _-]/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "agent"}.boxpilot-agent.json`;
-      link.click();
-      URL.revokeObjectURL(link.href);
+      saveFile(`${fileStem(agent.name)}.boxpilot-agent.json`, JSON.stringify(definition, null, 2), "application/json");
     } catch (requestError) {
       setError(errorText(requestError, "The agent could not be exported"));
     }
@@ -819,7 +828,7 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
           </Notice>
         )}
         {error && <Notice tone="danger" live>{error}</Notice>}
-        <SpecForm draft={draft} setDraft={setDraft} catalog={catalog} disabled={!agent.canEdit} others={others} template={agent.template} canGrant={canGrant} />
+        <SpecForm draft={draft} setDraft={setDraft} catalog={catalog} disabled={!agent.canEdit} others={others} canGrant={canGrant} />
       </Panel>
 
       <div className="agents-builder__side">
