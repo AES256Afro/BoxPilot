@@ -174,6 +174,8 @@ export function createPeopleStore({ database, now, timestamp, tokenBytes, record
       elevatedUntil: row.elevated_until ?? null,
       // The address it was signed in from: a session answers only to that one (security.mjs).
       address: row.client_address ?? null,
+      // How it began: a session started with a recovery code may set a password without the old one (M61).
+      method: row.method ?? null,
     };
   }
 

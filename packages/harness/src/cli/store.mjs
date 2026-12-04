@@ -125,7 +125,7 @@ export function openStore(file, { now = () => Date.now() } = {}) {
       const words = String(query).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1).slice(0, 8);
       const all = statements.notes.all(500);
       const hits = words.length ? all.filter((note) => { const text = `${note.title}\n${note.body}`.toLowerCase(); return words.every((word) => text.includes(word)); }) : all;
-      return hits.slice(0, limit).map((note) => ({ id: note.id, title: note.title, body: note.body, createdAt: note.created_at }));
+      return hits.slice(0, limit).map((note) => ({ id: note.id, title: String(note.title), body: String(note.body), createdAt: String(note.created_at) }));
     },
     /** What a model's speed was measured at, or null. */
     speedOf(model) {

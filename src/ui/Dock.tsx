@@ -1,5 +1,6 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useRef, type ReactNode } from "react";
 import { cx } from "./types";
+import { useFit } from "./useFit";
 
 export interface DockItem {
   id: string;
@@ -32,18 +33,30 @@ export interface DockProps {
   /** Drawn before the items, such as the rail's logo (M33.7). Decoration: give it aria-hidden. */
   lead?: ReactNode;
   className?: string;
+  /**
+   * A row that must never run out sideways: when it would, data-fit on the nav says "2" (hide the
+   * priority 3 items and show "overflow") and then "1" (hide priority 2 as well), for the page's
+   * stylesheet to apply.
+   */
+  fit?: boolean;
 }
+
+const fitLevels = ["2", "1"] as const;
+const noLevels = [] as const;
 
 /**
  * The admin areas as a row of buttons, as on the Launcher's home screen, each with its name under
  * its icon so none has to be guessed. Each button is read by its full name and its count. The
  * page's styles may stand it on its side as a rail (Ops), where the name shows on hover and focus.
  */
-export function Dock({ items, onSelect, label = "Admin areas", lead, className }: DockProps) {
+export function Dock({ items, onSelect, label = "Admin areas", lead, className, fit = false }: DockProps) {
+  const nav = useRef<HTMLElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  useFit(nav, list, fit ? fitLevels : noLevels, items.map((item) => `${item.id}:${item.badge ?? ""}`).join(" "));
   return (
-    <nav className={cx("ui-dock", className)} aria-label={label}>
+    <nav ref={nav} className={cx("ui-dock", className)} aria-label={label}>
       {lead}
-      <ul>
+      <ul ref={list}>
         {items.map((item) => {
           const counted = item.badge !== undefined && item.badge !== "";
           const name = counted ? `${item.label}, ${item.badge} ${item.badgeLabel ?? "waiting"}` : item.label;

@@ -164,3 +164,13 @@
 
 /* Why a disk is protected, on its own line under the device. */
 .storage-device__why { flex-basis: 100%; }
+
+/* If a disk died right now (M61): a block per disk, its verdict beside its name, a line per thing it takes. */
+.storage-loss__disks { display: grid; margin: 0; padding: 0; list-style: none; }
+.storage-loss__disk { display: grid; gap: 4px; padding: 10px 12px; border-top: 1px solid var(--border-subtle); }
+.storage-loss__disk:first-child { border-top: 0; }
+.storage-loss__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.storage-loss__head strong { color: var(--text-strong); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.storage-loss__lines { display: grid; gap: 3px; margin: 0; padding-left: 18px; color: var(--text); font-size: 13px; line-height: 1.45; }
+.storage-loss__lines li[data-lost] { color: var(--status-danger-text); }
+.storage-loss__disk .storage-dim { margin: 0; }

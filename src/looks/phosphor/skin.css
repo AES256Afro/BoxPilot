@@ -131,7 +131,7 @@
   border-bottom: 1px dashed var(--ph-faint);
   background: #031509;
   backdrop-filter: none;
-  font-size: clamp(17px, 1.62vw, 26px);
+  font-size: clamp(17px, 1.62 * var(--viewport-w), 26px);
   font-size-adjust: none;
   line-height: 1.12;
 }

@@ -1,0 +1,141 @@
+# Release notes
+
+One section per release, newest first. Changes merged since the last release go under Unreleased; `npm version` turns that section into the new version's (`scripts/sync-version.mjs`). The agents read this file by version: a section newer than the installed copy is left out of what they search (`server/assistant/knowledge.mjs`).
+
+## Unreleased
+
+Changes:
+
+- A Changes page lists what changed on the server and who changed it, a day at a time: each job when it ended, and each schedule, automation, setting and person added or changed.
+- Today opens with what changed since you last looked.
+- An alert can be snoozed for an hour, four hours, a day or a week, or switched off, from Settings. It still shows; it is not pushed.
+- A failed job's log says why it failed: the step, the lines of output that read like the cause, what to do next, and a button to ask the assistant about it.
+- An app's Logs tab can find text, show only errors and warnings, show the lines around a match, copy what is shown, and read the last 1,000 lines.
+- Metrics answers "Why is it slow?": what is holding the server up right now, and the processes doing it.
+- Repair says when a file BoxPilot writes (SSH settings, fail2ban, the sysctl and NFS settings) was changed outside BoxPilot, and can keep the change.
+
+Protection and sign-in:
+
+- Setup has "Protect this server in ten minutes": a copy kept off the server, the first app backups, a rehearsed restore, alerts on your phone and the recovery kit, in order, each opening the page where it is done. Home shows them as one row until they are done, and says when the owner has no recovery codes saved.
+- Storage, Drives says for each disk what would be lost if it died now, and where each piece would come back from.
+- The recovery kit can be printed, with a first page for when you are not around: who to call and what they should know.
+- A password sign-in can ask for a code from an authenticator app (Settings, Account & sign-in). Passkey and recovery-code sign-ins are not asked for it.
+- Signed in with a recovery code, a second recovery code sets a new password (Settings, Password).
+- The installer checks the machine first and says every problem at once, before it changes anything; `--check` runs only the check.
+- `boxpilot-owner.mjs remove-authenticator <user name>` removes a lost authenticator app from the server's console.
+
+Updates:
+
+- Hold an app at its version from its sheet: Update all and the nightly updates leave it alone until the hold is released.
+- A version that started and then failed its health check is skipped, so Update all stops pulling it every night. A version can also be skipped by hand, and offered again.
+- For a day after an update, an app that keeps restarting or stops is put back on its earlier version by itself, once, with a notice saying so.
+- The update preview links the new version's release notes, and shows them when they are a GitHub release.
+- Apps can be checked over HTTP after a start or an update (`health.kind: http`); Homepage, IT-Tools, FreshRSS, Navidrome, ntfy and Audiobookshelf use it.
+- "Restart the server if an update needs it" can run every night; afterwards a notice says which apps came back. The Updates page sets it up at 04:00.
+- An update to a release installs the tree the release workflow built and tested (`boxpilot-X.Y.Z.tar.gz` on the GitHub Release) instead of building it: no type-check and no development dependencies on the server. It is used only when it matches its checksum, the release and the commit the System page reviewed, and, on a server with a release key, carries that key's signature; otherwise the release is built from source as before.
+
+Upkeep:
+
+- The admin service's socket belongs to the web service's own account, mode 0600.
+- The agents runner's key is read as the web service's account and handed to the runner by root, so a link put in its place reaches nothing the web service could not already read.
+- Job logs hide the passwords, tokens and private keys a command prints, where they have a shape BoxPilot knows.
+- Pages are sent compressed with Brotli where the browser takes it.
+- A hosted domain's uptime keeps a week of checks as one entry an hour.
+- Old database copies can be removed after every update by a rule the owner sets (System, Housekeeping).
+- One rule for how long a password may be, 12 to 256 characters, everywhere a password is set or typed; a password longer than 128 characters no longer fails at sign-in.
+
+People and the house:
+
+- A family status page: one link the owner makes in Settings, People, that anyone can open without signing in to see whether each chosen app is working and how much of the last week it was. It shows no addresses, versions or settings. The key is after `#` in the link, so it is in no server or proxy log, and the server keeps only its digest; a new link stops the old one working.
+- Who uses which app (Settings, People): each person's Home shows the apps that are theirs. An app that signs in with BoxPilot turns away anyone its rule leaves out, at the consent screen, the token exchange and userinfo. Owners use every app.
+- Users & SSH lists each account's SSH keys and removes one, keeping at least one way in for an administrator.
+- System, Power has "Power off" beside restart, with a typed confirmation.
+- A second notification target, and presets for Discord, Telegram and Matrix. An alert goes to both targets; one that refuses does not stop the other.
+- Settings, Appearance has larger text (two steps), stronger contrast (also when the device asks for it) and a colour-blind-safe status palette (good in blue), over every look. The dock and top bar drop what does not fit rather than running off the edge.
+
+Agents:
+
+- The morning digest is two sentences from the agent and a line for each thing it checked. A morning it did not finish shows the last one it wrote, and says why.
+- An agent's limits and doubts are one card that keeps up with its latest run, with the fix on it, instead of a card a run.
+- The Usage tab sets how far BoxPilot may raise an agent's limits on its own when its scheduled work keeps running out.
+- Agents can read how fast each app's backups grow and what is open to whom on the network. The Evaluation tab shows an agent's last 30 days of work beside its questions.
+- Eight new templates: Restore Prover, First Hour Guide, Change Narrator, VM Keeper, DNS Resilience Watch, Media Librarian, Docker Tidy and Shares Helper. Media Librarian asks which media server and drive when it is made.
+- A change to a template reaches the agents made from it: what their makers left alone is brought in at start-up, and what both changed is shown on the agent's page under "Behind its template" to keep or take.
+- Agents can read the setup checklist, what changed since a given time, the virtual machines, DNS with this server off, an app's disk use, the Docker stacks BoxPilot did not start, and the file shares.
+- Agents know BoxPilot's own pages and operations. `help.where` answers "where do I..." with the page, the feature to type into the search bar, and the operation that matches with its tier; `docs.search` also finds each page, each area of operations, and these release notes up to the installed version.
+- A plan a person dismissed is not proposed again by the same agent for 14 days.
+- Each agent's limits are shown against its recent runs, and a limit can be raised from the card a run stopped on.
+- An agent's tools are fixed per kind of run, so the model server can reuse the start of the prompt; no planner step where the steps name the tools.
+- The Builder can be finished: every field it asks for can be saved and checked before the agent runs.
+- The templates hold to their own rules: each one's steps name only tools it is allowed to use.
+- Agents are graded on the job they do, not on how closely the answer echoes the question.
+- A card reaches a person once: the bell and the agent's page say who it waits for.
+- Answers can be found again, shared, and asked about.
+- A hand-off carries the question, and a follow-up starts from the first run's work.
+- Training uses only examples the gate does not grade, and an adapter is used only after it passes on three runs.
+- Agents are shared fairly between the people who ask them.
+- The Agents tab shows the agents first.
+- Server docs for every role, edits that are kept, page names in answers, the pages a change started from, and a disk space forecast.
+- Tech Support and Documentation Writer templates, and asking an agent from a row on a page.
+
+## 1.255.0 (2026-12-02)
+
+- Approvals are checked when they are given, and results say what happened.
+- Checks that hold the line against the recurring findings of the November audit.
+- Today, Home and the bell agree with what happened.
+- BoxPilot stays honest and useful on a bad day.
+- The network settings do what they say.
+- Every backup copy can be restored on the worst day.
+- Boundary gaps left open by the previous stack are closed.
+
+## 1.254.0 (2026-11-21)
+
+- FinancialAuthority pinned to 0.10.13.
+- SecurityX updated to 0.10.0, now named Porchlight.
+
+## 1.253.0 (2026-11-19)
+
+- SecurityX 0.6.0: scan history, notes and This Mac.
+- SecurityX 0.7.0: investigate a proven domain with a model.
+
+## 1.252.0 (2026-11-18)
+
+- SecurityX 0.4.0: fetch from GitHub and model analysis.
+
+## 1.251.0 (2026-11-18)
+
+- SecurityX 0.3.0, with its optional local model.
+
+## 1.250.0 (2026-11-17)
+
+- SecurityX image 0.2.2.
+
+## 1.249.0 (2026-11-17)
+
+- SecurityX image 0.2.1.
+
+## 1.248.0 (2026-11-17)
+
+- SecurityX added to the catalog.
+
+## 1.247.0 (2026-11-17)
+
+- Private apps: a catalog kept on the server, and a registry sign-in for their images.
+
+## 1.246.0 (2026-11-17)
+
+- BaselineWatch image 0.57.2.
+
+## 1.245.0 (2026-11-17)
+
+- BaselineWatch image 0.57.1.
+
+## 1.244.0 (2026-11-17)
+
+- BaselineWatch image 0.56.0.
+
+## 1.243.0 (2026-11-12)
+
+- A prompt that fits the model's context, and the Agents page in plain words.
+
+Earlier versions are listed on the GitHub releases page.

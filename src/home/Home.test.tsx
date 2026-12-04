@@ -87,6 +87,37 @@ describe("Home", () => {
     expect(onNavigate).toHaveBeenCalledWith("catalog", { app: "jellyfin" });
   });
 
+  it("says an app is held at its version, or that a version was skipped, rather than up to date (M59)", async () => {
+    const catalog = answers["/api/v1/catalog?view=summary"] as { applications: Array<{ manifest: unknown; live: Record<string, unknown> | null }> };
+    const [jellyfin, vaultwarden, mealie] = catalog.applications;
+    vi.stubGlobal("fetch", stubFetch({ "/api/v1/catalog?view=summary": { ...catalog, applications: [
+      { ...jellyfin, live: { ...jellyfin.live, updateAvailable: false, updateHold: { at: ago(30) } } },
+      { ...vaultwarden, live: { ...vaultwarden.live, skippedVersion: { version: "1.33.0" } } },
+      mealie,
+    ] } }));
+    renderHome();
+    const apps = await screen.findByRole("region", { name: /Apps/ });
+    fireEvent.click(await within(apps).findByRole("button", { name: /^Jellyfin, / }));
+    expect(within(screen.getByRole("dialog", { name: "Jellyfin" })).getByText("Held at its version")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(within(apps).getByRole("button", { name: /^Vaultwarden, / }));
+    expect(within(screen.getByRole("dialog", { name: "Vaultwarden" })).getByText("Skipped 1.33.0")).toBeTruthy();
+  });
+
+  it("draws only this person's apps, as the owner's rule gives them (M63)", async () => {
+    const catalog = answers["/api/v1/catalog?view=summary"] as { applications: Array<{ manifest: unknown; live: Record<string, unknown> | null }> };
+    const [jellyfin, vaultwarden, mealie] = catalog.applications;
+    vi.stubGlobal("fetch", stubFetch({ "/api/v1/catalog?view=summary": { ...catalog, applications: [
+      { ...jellyfin, live: { ...jellyfin.live, forYou: true } },
+      { ...vaultwarden, live: { ...vaultwarden.live, forYou: false } },
+      mealie,
+    ] } }));
+    renderHome();
+    const apps = await screen.findByRole("region", { name: /Apps/ });
+    expect(await within(apps).findByRole("button", { name: /^Jellyfin, / })).toBeTruthy();
+    expect(within(apps).queryByRole("button", { name: /^Vaultwarden, / })).toBeNull();
+  });
+
   it("tells the last week's power cuts as short news under the system figures (M39)", async () => {
     const inventory = answers["/api/v1/inventory"] as Record<string, unknown>;
     vi.stubGlobal("fetch", stubFetch({ "/api/v1/inventory": { ...inventory, power: { ups: { installed: true, configured: true, available: true, state: "online", batteryChargePercent: 100 }, events: [
@@ -295,5 +326,21 @@ describe("Home", () => {
     release();
     await waitFor(() => expect(posted[1]).toEqual({ url: `/api/v1/power/outages/${cut.id}/acknowledge`, csrf: "csrf" }));
     await waitFor(() => expect(within(needs).queryByRole("button", { name: /lost power/ })).toBeNull());
+  });
+});
+
+describe("Home's protect row (M61)", () => {
+  it("is read from the checklist's protect steps, which the loader keeps", async () => {
+    const step = (id: string, title: string, done: boolean) => ({ id, title, detail: "", done, optional: false, view: "backups", group: "protect" });
+    vi.stubGlobal("fetch", stubFetch({ "/api/v1/setup/checklist": {
+      done: 1, total: 3,
+      items: [step("backups", "Keep a copy of your backups off this box", true), step("first-backup", "Back up your apps", false), step("restore-drill", "Rehearse a restore", false)],
+      protect: { steps: ["backups", "first-backup", "restore-drill"], done: 1 },
+    } }));
+    renderHome();
+    expect(await screen.findByText(/Protect this server in ten minutes/)).toBeTruthy();
+    expect(screen.getByText("1 of 3 done. Next: back up your apps")).toBeTruthy();
+    // Folded: the steps are not rows of their own.
+    expect(screen.queryByText(/Rehearse a restore/)).toBeNull();
   });
 });

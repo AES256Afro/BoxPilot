@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pollGithubSignIn, type GithubFlow } from "../../auth";
 import { Button, Field, Notice, Panel, SecretInput, StatusChip, TextInput } from "../../ui";
+import { tooShort } from "../../passwordRule";
 
 interface Links {
   tailscaleLogins: string[];
@@ -95,7 +96,7 @@ export default function SignInMethodsPanel({ csrfToken }: { csrfToken: string })
     setFlow(null); setBusy(false); setError(null); setMessage("GitHub linking cancelled.");
   };
 
-  const passwordOk = password.length >= 12;
+  const passwordOk = !tooShort(password);
   // Why every button below waits, said with each of them as well as once above the lot.
   const needPassword = passwordOk ? undefined : "Type your password above first";
   const here = links?.currentTailscale ?? null;

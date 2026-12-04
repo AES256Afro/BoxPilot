@@ -6,8 +6,9 @@ import { Button, Field, Notice, Panel, StatusChip, Table, TextInput, mayStart, r
 /*
  * The database copies updates take (M36). Every update copies BoxPilot's database before it swaps
  * the code in (scripts/boxpilot-upgrade.sh), so the old version can be put back with the data it
- * wrote. Nothing ever removes them on its own: the owner sets a rule - keep the newest few and any
- * younger than some days - reads exactly which copies it lets go of, and approves that list.
+ * wrote. The owner sets a rule - keep the newest few and any younger than some days - reads exactly
+ * which copies it lets go of, and approves that list; or keeps the rule (M62), and the helper applies
+ * it each time an update restarts it.
  */
 
 interface DatabaseCopy {
@@ -32,7 +33,11 @@ export interface DatabaseCopiesReport {
   goesHumanBytes: string;
   totalHumanBytes: string;
   lastRestore?: LastRestore | null;
+  /** The rule kept for after every update (M62), or none. */
+  automatic?: Rule | null;
 }
+
+type Rule = { keep: number; keepDays: number };
 
 export interface LastRestore {
   at: string;
@@ -74,7 +79,8 @@ export function DatabaseCopies({ csrfToken, role }: { csrfToken: string; role: s
       if (!Array.isArray(result?.copies)) throw new Error("BoxPilot sent a list the page could not read");
       setReport(result);
       answered.current = `${result.rule.keep}/${result.rule.keepDays}`;
-      if (!rule) { setKeepText(String(result.rule.keep)); setDaysText(String(result.rule.keepDays)); }
+      // The page opens on the kept rule when there is one: it is the one that will be applied.
+      if (!rule) { setKeepText(String(result.automatic?.keep ?? result.rule.keep)); setDaysText(String(result.automatic?.keepDays ?? result.rule.keepDays)); }
       setProblem(null);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "The copies could not be listed");
@@ -124,6 +130,30 @@ export function DatabaseCopies({ csrfToken, role }: { csrfToken: string; role: s
     });
   };
 
+  const automatic = report?.automatic ?? null;
+  const keptAlready = Boolean(automatic && report && automatic.keep === report.rule.keep && automatic.keepDays === report.rule.keepDays);
+  const keepRule = () => {
+    if (!report || !current) return;
+    start({
+      operationId: "housekeeping.database-copies.automatic",
+      title: "Remove old database copies on their own",
+      parameters: { enabled: true, keep: report.rule.keep, keepDays: report.rule.keepDays },
+      preview: (
+        <div className="system-preview">
+          <p>Keeps this rule: the newest {report.rule.keep} copies and any younger than {plural(report.rule.keepDays, "day", "days")} stay, every other copy goes. It is applied now and each time an update restarts BoxPilot.</p>
+          {going.length > 0 ? <p>Now that is {plural(going.length, "copy", "copies")}, {report.goesHumanBytes}: {going.map((copy) => copy.name).join(", ")}. Deleted copies cannot be brought back.</p> : <p>Nothing goes now.</p>}
+        </div>
+      ),
+    });
+  };
+  const stopRule = () => start({
+    operationId: "housekeeping.database-copies.automatic",
+    title: "Stop removing database copies on their own",
+    parameters: { enabled: false },
+    preview: <div className="system-preview"><p>Updates go on taking a copy each; none is removed until you remove it here.</p></div>,
+  });
+  const mayKeep = mayStart(role, "housekeeping.database-copies.automatic");
+
   const putBack = (copy: DatabaseCopy) => start({
     operationId: "housekeeping.database-copies.restore",
     title: `Put back the database copy from ${copy.version}`,
@@ -155,7 +185,10 @@ export function DatabaseCopies({ csrfToken, role }: { csrfToken: string; role: s
               {report.lastRestore.outcome === "restored" && report.lastRestore.saved ? <>The database from before it is <code>{report.lastRestore.saved}</code>, below.</> : report.lastRestore.message}
             </Notice>
           )}
-          <p className="system-note system-pad">Each update copies the database before it swaps the code in, so the old version can be put back with the data it wrote. They are never removed on their own.</p>
+          <p className="system-note system-pad">
+            Each update copies the database before it swaps the code in, so the old version can be put back with the data it wrote.{" "}
+            {automatic ? `After every update, all but the newest ${automatic.keep} and any younger than ${plural(automatic.keepDays, "day", "days")} go on their own.` : "None is removed on its own unless you keep a rule for it below."}
+          </p>
           <fieldset className="system-rule">
             <legend>Which copies to keep</legend>
             <Field label="Keep the newest" error={keep === null ? `${report.limits.keep[0]} to ${report.limits.keep[1]}` : undefined}>
@@ -165,6 +198,12 @@ export function DatabaseCopies({ csrfToken, role }: { csrfToken: string; role: s
               <TextInput mono inputMode="numeric" type="number" min={report.limits.keepDays[0]} max={report.limits.keepDays[1]} value={daysText} onValueChange={setDaysText} />
             </Field>
             <span className="system-rule__answer" role="status">{!ruleValid ? "Choose numbers inside the limits." : !current || reading ? "Working out which go…" : `${plural(going.length, "goes", "go")}, ${plural(kept, "stays", "stay")}.`}</span>
+            {mayKeep && (
+              <span className="system-rule__standing">
+                {!keptAlready && <Button risk={riskOf("housekeeping.database-copies.automatic")} disabled={!current || reading} onClick={keepRule}>{automatic ? "Keep this rule instead" : "Apply after every update"}</Button>}
+                {automatic && <Button variant="ghost" risk={riskOf("housekeeping.database-copies.automatic")} onClick={stopRule}>Stop removing them on their own</Button>}
+              </span>
+            )}
           </fieldset>
           {oldSecrets > 0 && (
             <p className="system-hint">{plural(oldSecrets, "copy was", "copies were")} taken from a version before {report.secretScrubVersion}, which stopped keeping passwords in the database, so {oldSecrets === 1 ? "it" : "they"} may still hold some.</p>

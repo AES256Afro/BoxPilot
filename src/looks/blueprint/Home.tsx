@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { openActivity, openNotifications } from "../../activityEvents";
 import type { HomeProps } from "../../home/Home";
-import { useFacts, valuesOf, type AppFact, type MountFact } from "../../home/facts";
+import { appsForYou, useFacts, valuesOf, type AppFact, type MountFact } from "../../home/facts";
 import { greeting, size, uptime } from "../../home/format";
 import { actionsOf, appHealth, buildNeeds, runs, verdictFor, verdictSources, type Need } from "../../home/needs";
 import { usePerformance } from "../../home/Ops";
@@ -121,7 +121,7 @@ export default function BlueprintHome({ csrfToken, role, onNavigate, now = Date.
 
   // The notes: what needs a look first, then what can wait, numbered in that order.
   const notes = [...needs.filter((need) => need.severity !== "neutral"), ...needs.filter((need) => need.severity === "neutral")];
-  const apps = values.catalog?.apps ?? [];
+  const apps = appsForYou(values.catalog?.apps);
   const noteOf = new Map<string, number[]>();
   notes.forEach((need, index) => appsOfNeed(need, apps).forEach((id) => noteOf.set(id, [...(noteOf.get(id) ?? []), index + 1])));
   const protectionById = new Map((values.protection ?? []).map((entry) => [entry.id, entry]));

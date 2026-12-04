@@ -33,6 +33,8 @@ export class OidcError extends Error {
   }
 }
 
+const notAllowed = "This account may not sign in to this app. The BoxPilot owner chooses who may, under Settings, People.";
+
 /** A redirect URI must be an absolute http/https URL with no fragment (OIDC forbids a fragment). */
 export function isValidRedirectUri(value) {
   try {
@@ -42,12 +44,18 @@ export function isValidRedirectUri(value) {
   } catch { return false; }
 }
 
-/** @param {{ store?: any, keyDir?: string, now?: () => number, keys?: { privateKey?: import("node:crypto").KeyObject, publicKey?: import("node:crypto").KeyObject, kid?: string } | null }} [options] */
+/**
+ * `allows(clientId, account)` is the per-app sign-in rule (app-access.mjs, M63): asked when a code is
+ * issued, when it is exchanged and when userinfo is read, so a rule tightened after sign-in holds
+ * from the next request on.
+ * @param {{ store?: any, keyDir?: string, now?: () => number, keys?: { privateKey?: import("node:crypto").KeyObject, publicKey?: import("node:crypto").KeyObject, kid?: string } | null, allows?: (clientId: string, account: { id: string, role?: string }) => boolean }} [options]
+ */
 export function createOidcService({
   store,
   keyDir = process.env.BOXPILOT_OIDC_DIR ?? path.join(process.env.BOXPILOT_STATE_DIRECTORY ?? "/var/lib/boxpilot", "oidc"),
   now = () => Date.now(),
   keys = null,
+  allows = () => true,
 } = {}) {
   let signingKeys = keys;
   try { signingKeys ??= loadOidcSigningKeys(keyDir); } catch { /* Keep ordinary BoxPilot login and recovery available. */ }
@@ -144,6 +152,8 @@ export function createOidcService({
     let clientCodes = 0;
     for (const record of codes.values()) if (record.clientId === clientId) clientCodes += 1;
     if (codes.size >= MAX_CODES || clientCodes >= MAX_CLIENT_CODES) throw new OidcError("temporarily_unavailable", "Too many sign-in requests are waiting. Retry in one minute.");
+    const account = store.findOwnerById(ownerId);
+    if (!account || account.role === "disabled" || !allows(clientId, account)) throw new OidcError("access_denied", notAllowed);
     const code = randomBytes(32).toString("base64url");
     codes.set(code, { clientId, ownerId, redirectUri, codeChallenge, scope: validated.scope, nonce: nonce ?? null, expiresAt: now() + CODE_TTL_MS });
     scheduleExpiry();
@@ -166,11 +176,12 @@ export function createOidcService({
     if (challenge !== record.codeChallenge) throw new OidcError("invalid_grant", "PKCE verification failed.");
     const owner = store.findOwnerById(record.ownerId);
     if (!owner || owner.role === "disabled") throw new OidcError("invalid_grant", "That account can no longer sign in.");
+    if (!allows(clientId, owner)) throw new OidcError("invalid_grant", notAllowed);
     const nowSeconds = Math.floor(now() / 1000);
     const scopes = record.scope.split(/\s+/);
     const claims = claimsFor(owner, scopes);
     const idToken = signJwt({ iss: issuer, sub: owner.id, aud: clientId, ...(record.nonce ? { nonce: record.nonce } : {}), ...claims }, { privateKey, kid, now: nowSeconds, expiresInSeconds: ID_TTL_SECONDS });
-    const accessToken = signJwt({ iss: issuer, sub: owner.id, aud: `${issuer}/oidc/userinfo`, scope: record.scope, token_use: "access" }, { privateKey, kid, now: nowSeconds, expiresInSeconds: ACCESS_TTL_SECONDS });
+    const accessToken = signJwt({ iss: issuer, sub: owner.id, aud: `${issuer}/oidc/userinfo`, scope: record.scope, token_use: "access", client_id: clientId }, { privateKey, kid, now: nowSeconds, expiresInSeconds: ACCESS_TTL_SECONDS });
     return { access_token: accessToken, token_type: "Bearer", expires_in: ACCESS_TTL_SECONDS, id_token: idToken, scope: record.scope };
   }
 
@@ -181,6 +192,8 @@ export function createOidcService({
     if (payload.token_use !== "access" || payload.iss !== issuer || payload.aud !== `${issuer}/oidc/userinfo`) throw new OidcError("invalid_token", "Not an access token for this issuer.");
     const owner = store.findOwnerById(payload.sub);
     if (!owner || owner.role === "disabled") throw new OidcError("invalid_token", "That account can no longer sign in.");
+    // A token from before M63 names no client, and lives an hour at most: it is read as before.
+    if (typeof payload.client_id === "string" && !allows(payload.client_id, owner)) throw new OidcError("invalid_token", notAllowed);
     return { sub: owner.id, ...claimsFor(owner, String(payload.scope ?? "").split(/\s+/)) };
   }
 
@@ -192,5 +205,5 @@ export function createOidcService({
     };
   }
 
-  return { close, status, metadata, jwks, registerClient, listClients, removeClient, validateAuthorization, issueCode, exchangeCode, userinfo, internals: { kid, publicKey, pendingCodeCount: () => codes.size } };
+  return { close, status, metadata, jwks, allows, registerClient, listClients, removeClient, validateAuthorization, issueCode, exchangeCode, userinfo, internals: { kid, publicKey, pendingCodeCount: () => codes.size } };
 }

@@ -24,6 +24,7 @@
 import { cosineOf, coverExamples, createStandIns, wordOverlap } from "../../packages/harness/src/index.mjs";
 import { plannerSystem } from "./intent.mjs";
 import { toolById, toolCatalog } from "./tool-catalog.mjs";
+import { heldOutShare, isEvaluationRequest, splitOf } from "./training-split.mjs";
 
 /** The tools an agent's spec lets it use when a person asks, as the planner lists them: { fn, title, use }. */
 export function plannerToolsOf(spec) {
@@ -45,16 +46,25 @@ export function understandingOf(example) {
 }
 
 /**
+ * Whether an example is an evaluation question (M70): kept from an evaluation run, or asking one of
+ * `questions` in the same or most of the same words. It is never trained on.
+ */
+export const isEvaluationExample = (example, questions = []) => example.signal === "eval-passed" || isEvaluationRequest(example.request, questions);
+
+/**
  * Training records for one agent's examples. `agent` is { name, spec }, `examples` the book (with
  * vectors where the index made them, as `vector`), `names` the house's names for the stand-ins
  * ({ hosts, domains, users }), `cover` the size of a covering subset, or null for all.
+ * `evaluation` are the questions the agent is graded on, left out (M70); `split` keeps one side of
+ * the held-out split ("train" or "heldOut"), or both when null. Each record says its side in
+ * `meta.split`.
  */
-export function trainingRecords({ agent, examples, names = {}, cover = null, seeds = true }) {
+export function trainingRecords({ agent, examples, names = {}, cover = null, seeds = true, evaluation = [], split = null, share = heldOutShare }) {
   const standIns = createStandIns(names);
   const hide = (text) => standIns.hide(String(text ?? ""));
   const spec = agent.spec ?? {};
   const system = plannerSystemFor(agent, hide);
-  let chosen = examples.filter((example) => seeds || !example.seed);
+  let chosen = examples.filter((example) => (seeds || !example.seed) && !isEvaluationExample(example, evaluation) && (!split || splitOf(example.request, share) === split));
   if (cover && cover > 0 && cover < chosen.length) {
     const picked = new Set(coverExamples({ candidates: chosen.map((example) => ({ key: example.id, text: example.request, vector: example.vector ?? null })), limit: cover }).map((candidate) => candidate.key));
     chosen = chosen.filter((example) => picked.has(example.id));
@@ -69,7 +79,7 @@ export function trainingRecords({ agent, examples, names = {}, cover = null, see
         { role: "assistant", content: JSON.stringify(hidden) },
       ],
       meta: {
-        agent: hide(spec.name ?? agent.name), signal: example.signal, seed: Boolean(example.seed), tools: understanding.plan.map((entry) => entry.tool).filter(Boolean),
+        agent: hide(spec.name ?? agent.name), signal: example.signal, seed: Boolean(example.seed), split: splitOf(example.request, share), tools: understanding.plan.map((entry) => entry.tool).filter(Boolean),
         route: example.route ?? null, model: example.model ?? null, createdAt: example.createdAt ?? null, ...(example.answer ? { answer: hide(example.answer) } : {}),
       },
     };

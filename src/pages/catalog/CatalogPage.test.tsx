@@ -718,6 +718,91 @@ describe("App catalog: an installed app's sheet", () => {
     expect(JSON.parse(staged ?? "{}")).toEqual({ parameters: { id: "jellyfin" } });
   });
 
+  it("puts the new version's release notes in the update preview, as plain text from the server", async () => {
+    const withNotes = { ...manifest, image: { ...manifest.image, releaseNotes: "https://github.com/jellyfin/jellyfin/releases/tag/v10.10.7" } };
+    serve(catalogOf([{ manifest: withNotes, live: running("jellyfin", 8096, { updateAvailable: true, newerInCatalog: true, installedImage: "jellyfin/jellyfin:10.10.6" }) }]), (url) => {
+      if (url.endsWith("/operations/app.update/jobs")) return stagedJob("app.update");
+      if (url === "/api/v1/catalog/jellyfin/release-notes") return json({ url: withNotes.image.releaseNotes, version: "10.10.7", notes: "Fixes the <b>library</b> scan\nFaster thumbnails", publishedAt: "2026-11-30T10:00:00Z" });
+      return undefined;
+    });
+    render(<CatalogPage csrfToken="csrf-token" />);
+    const sheet = await openApp("Jellyfin");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Update now" }));
+    const link = await screen.findByRole("link", { name: "Release notes for 10.10.7" });
+    expect(link.getAttribute("href")).toBe("https://github.com/jellyfin/jellyfin/releases/tag/v10.10.7");
+    const notes = document.querySelector(".catalog-release-notes__text");
+    // Someone else's text stays text: the tag is shown, never drawn.
+    expect(notes?.textContent).toBe("Fixes the <b>library</b> scan\nFaster thumbnails");
+    expect(notes?.querySelector("b")).toBeNull();
+    expect(screen.getByText(/puts it back by itself if it keeps restarting or stops/)).toBeTruthy();
+  });
+
+  it("says when the catalog links no release notes, and when they could not be read", async () => {
+    serve(catalogOf([{ manifest, live: running("jellyfin", 8096, { updateAvailable: true, installedImage: "jellyfin/jellyfin:10.10.6" }) }]), (url) => {
+      if (url.endsWith("/operations/app.update/jobs")) return stagedJob("app.update");
+      if (url === "/api/v1/catalog/jellyfin/release-notes") return json({ error: "gone" }, 502);
+      return undefined;
+    });
+    render(<CatalogPage csrfToken="csrf-token" />);
+    const sheet = await openApp("Jellyfin");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Update now" }));
+    expect(await screen.findByText("The release notes could not be read.")).toBeTruthy();
+  });
+
+  it("holds an app at its version: no Update button, the reason said, and the hold released at its tier", async () => {
+    let staged: string | undefined;
+    serve(catalogOf([{ manifest, live: running("jellyfin", 8096, { updateAvailable: false, newerInCatalog: true, installedImage: "jellyfin/jellyfin:10.10.6", updateHold: { at: "2026-11-20T10:00:00.000Z" } }) }]), (url, init) => {
+      if (url.endsWith("/operations/app.update.hold/jobs")) { staged = init?.body as string; return stagedJob("app.update.hold", "low"); }
+      return undefined;
+    });
+    render(<CatalogPage csrfToken="csrf-token" />);
+    const sheet = await openApp("Jellyfin");
+    expect(within(sheet).getByText("Jellyfin is held at its version")).toBeTruthy();
+    expect(within(sheet).getByText("held at this version; 10.10.7 is out")).toBeTruthy();
+    // The version it runs, not the catalog's.
+    expect(within(sheet).getByText("jellyfin/jellyfin:10.10.6")).toBeTruthy();
+    expect(within(sheet).queryByRole("button", { name: /^Update/ })).toBeNull();
+    expect(within(sheet).queryByRole("button", { name: "Hold at this version" })).toBeNull();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Release hold" }));
+    await waitFor(() => expect(JSON.parse(staged ?? "{}")).toEqual({ parameters: { id: "jellyfin", hold: false } }));
+  });
+
+  it("skips a version by hand, and offers a skipped one again", async () => {
+    const bodies: Record<string, string> = {};
+    serve(catalogOf([
+      { manifest, live: running("jellyfin", 8096, { updateAvailable: true, newerInCatalog: true, installedImage: "jellyfin/jellyfin:10.10.6" }) },
+      { manifest: { ...manifest, id: "plex", name: "Plex" }, live: running("plex", 32400, { updateAvailable: false, newerInCatalog: true, skippedVersion: { reference: "jellyfin/jellyfin:10.10.7", version: "10.10.7", at: "2026-11-21T03:00:00.000Z", why: "it did not become healthy" } }) },
+    ]), (url, init) => {
+      if (url.endsWith("/operations/app.update.skip/jobs")) { bodies[JSON.parse(init?.body as string).parameters.id] = init?.body as string; return stagedJob("app.update.skip", "low"); }
+      if (url.endsWith("/release-notes")) return json({ url: null, version: "10.10.7", notes: null });
+      return undefined;
+    });
+    render(<CatalogPage csrfToken="csrf-token" />);
+    let sheet = await openApp("Jellyfin");
+    expect(within(sheet).getByRole("button", { name: "Hold at this version" })).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Skip this version" }));
+    await waitFor(() => expect(JSON.parse(bodies.jellyfin ?? "{}")).toEqual({ parameters: { id: "jellyfin", skip: true } }));
+    cleanup();
+
+    render(<CatalogPage csrfToken="csrf-token" />);
+    sheet = await openApp("Plex");
+    expect(within(sheet).getByText("10.10.7 is skipped")).toBeTruthy();
+    expect(within(sheet).getByText(/Skipped because it did not become healthy/)).toBeTruthy();
+    expect(within(sheet).getByText("10.10.7 skipped")).toBeTruthy();
+    expect(within(sheet).queryByRole("button", { name: "Skip this version" })).toBeNull();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Offer it again" }));
+    await waitFor(() => expect(JSON.parse(bodies.plex ?? "{}")).toEqual({ parameters: { id: "plex", skip: false } }));
+  });
+
+  it("says an app is watched after its update, and until when", async () => {
+    const until = "2026-12-04T03:00:00.000Z";
+    serve(catalogOf([{ manifest, live: running("jellyfin", 8096, { trial: { since: "2026-12-03T03:00:00.000Z", until, version: "10.10.7", from: "jellyfin/jellyfin:10.10.6", restarts: 0 } }) }]));
+    render(<CatalogPage csrfToken="csrf-token" />);
+    const sheet = await openApp("Jellyfin");
+    expect(within(sheet).getByText(`Watched until ${new Date(until).toLocaleString()}`)).toBeTruthy();
+    expect(within(sheet).getByText(/put back on the version before by itself/)).toBeTruthy();
+  });
+
   it("shows where an installed app's data lives, so a wrong drive is obvious at a glance", async () => {
     const withWritableVolume = { ...manifest, volumes: [{ id: "media", label: "Downloads", container: "/data", path: null, hostPath: "/srv/media", readOnly: false, backup: false, configurable: true, description: null }] };
     serve(catalogOf([{ manifest: withWritableVolume, live: running("jellyfin", 8096, { state: { ...running("jellyfin").state, values: { ports: {}, env: {}, volumes: { media: "/mnt/the-dump/torrents" } } } }) }]));
@@ -879,6 +964,39 @@ describe("App catalog: an installed app's sheet", () => {
     fireEvent.click(within(sheet).getByRole("radio", { name: "its VPN" }));
     expect(await within(sheet).findByText("tunnel up")).toBeTruthy();
     expect(bodies).toEqual([{ id: "jellyfin", lines: 200 }, { id: "jellyfin", lines: 200, container: "vpn" }]);
+  });
+
+  it("finds in an app's log: the matches counted, the lines between, the words marked, more lines on request (M60)", async () => {
+    const bodies: Array<{ lines: number }> = [];
+    const log = ["02:13:58 WARN Thumbnail queue is slow: timeout is 60 s", ...Array.from({ length: 212 }, (_, index) => `02:14:0${index % 10} INFO request ${index} ok`), "02:14:07 ERROR Database query timeout after 30000 ms", "02:14:07 INFO served", "02:14:39 WARN Retrying 14 jobs after timeout"];
+    serve(catalogOf([{ manifest, live: running("jellyfin") }]), (url, init) => {
+      if (url.endsWith("/operations/app.logs/run")) { bodies.push(JSON.parse(String(init?.body)).parameters); return json({ result: { lines: log } }); }
+      return undefined;
+    });
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: vi.fn(async () => undefined) } });
+    render(<CatalogPage csrfToken="csrf-token" />);
+    const sheet = await openApp("Jellyfin");
+    fireEvent.click(within(sheet).getByRole("tab", { name: "Logs" }));
+    await within(sheet).findByText(/request 211 ok/);
+    fireEvent.change(within(sheet).getByRole("searchbox", { name: "Find in the logs" }), { target: { value: "TIMEOUT" } });
+    expect(within(sheet).getByRole("status").textContent).toBe("3 of 216 lines");
+    const found = within(sheet).getByLabelText("Logs for Jellyfin, matching lines");
+    expect([...found.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["timeout", "timeout", "timeout"]);
+    expect([...found.querySelectorAll(".catalog-logs__gap")].map((gap) => gap.textContent)).toEqual(["· 212 lines between ·", "· 1 line between ·"]);
+    fireEvent.click(within(sheet).getByRole("switch", { name: "Show lines around a match" }));
+    expect(within(found).getByText("02:14:07 INFO served")).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("button", { name: /^Copy these/ }));
+    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalled());
+    expect(String(vi.mocked(navigator.clipboard.writeText).mock.calls[0][0]).split("\n")).toContain("02:14:07 INFO served");
+    // Errors and warnings only, with the box cleared.
+    fireEvent.change(within(sheet).getByRole("searchbox", { name: "Find in the logs" }), { target: { value: "" } });
+    fireEvent.click(within(sheet).getByRole("switch", { name: "Errors and warnings only" }));
+    expect(within(sheet).getByRole("status").textContent).toBe("3 of 216 lines");
+    expect(within(sheet).getByText("Errors and warnings only. Switch it off to see everything again.")).toBeTruthy();
+    fireEvent.change(within(sheet).getByRole("searchbox", { name: "Find in the logs" }), { target: { value: "nothing like this" } });
+    expect(within(sheet).getByText("No lines hold “nothing like this”")).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("radio", { name: "Last 1,000" }));
+    await waitFor(() => expect(bodies.at(-1)).toEqual({ id: "jellyfin", lines: 1000 }));
   });
 
   it("says an app with no container has no logs, rather than failing a read that Read again would fail the same way", async () => {
@@ -1055,7 +1173,9 @@ describe("App catalog: backups", () => {
     expect(within(sheet).queryByText("config/users.db")).toBeNull();
     fireEvent.click(within(sheet).getByRole("button", { name: "Restore config/system.xml" }));
     expect(await screen.findByText("Medium risk")).toBeTruthy();
-    expect(JSON.parse(staged[0] ?? "{}")).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz", path: "config/system.xml" } });
+    // The dialog can show before its job is posted: CI read the request still empty (PR #690).
+    await waitFor(() => expect(staged).toHaveLength(1));
+    expect(JSON.parse(staged[0])).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz", path: "config/system.xml" } });
   });
 
   it("lists a backup's folders too, restores one whole, and says which folders these backups never hold", async () => {
@@ -1080,7 +1200,8 @@ describe("App catalog: backups", () => {
     expect(folder.textContent).toContain("Restore this folder");
     fireEvent.click(folder);
     expect(await screen.findByText(/and everything in it/)).toBeTruthy();
-    expect(JSON.parse(staged[0] ?? "{}")).toEqual({ parameters: { id: "jellyfin", backup: backup.artifact, path: "config/metadata" } });
+    await waitFor(() => expect(staged).toHaveLength(1));
+    expect(JSON.parse(staged[0])).toEqual({ parameters: { id: "jellyfin", backup: backup.artifact, path: "config/metadata" } });
   });
 
   // R5B3-6: only the first 5000 names reached the dialog, and its filter searched only those: a file
@@ -1144,7 +1265,8 @@ describe("App catalog: backups", () => {
     expect(screen.getByText(/runs privileged: every device and capability/)).toBeTruthy();
     expect(await screen.findByText("Typed confirmation")).toBeTruthy();
     expect(screen.getByText("allow jellyfin")).toBeTruthy();
-    expect(JSON.parse(staged[0] ?? "{}")).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz", allowCompose: hash } });
+    await waitFor(() => expect(staged).toHaveLength(1));
+    expect(JSON.parse(staged[0])).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz", allowCompose: hash } });
   });
 
   it("says why a backup cannot be restored, and stages nothing", async () => {
@@ -1179,7 +1301,8 @@ describe("App catalog: backups", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: /^Restore / }));
     expect(await screen.findByText("High risk")).toBeTruthy();
     expect(screen.queryByText(/compose file would start exactly as it was backed up/)).toBeNull();
-    expect(JSON.parse(staged[0] ?? "{}")).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz" } });
+    await waitFor(() => expect(staged).toHaveLength(1));
+    expect(JSON.parse(staged[0])).toEqual({ parameters: { id: "jellyfin", backup: "20260816T030000Z.tar.gz" } });
   });
 
   it("reports a refused rehearsal schedule and blocks a second click while it is out", async () => {
@@ -1385,7 +1508,8 @@ describe("App catalog: backups kept after Delete data, and on the backup drive",
     expect(within(sheet).queryByText(/operator-managed/)).toBeNull();
     fireEvent.click(within(onDrive).getByRole("button", { name: /^Restore / }));
     expect(await screen.findByText(/Copies this backup in from the backup drive/)).toBeTruthy();
-    expect(JSON.parse(staged[0] ?? "{}")).toEqual({ parameters: { id: "jellyfin", backup: drive.artifact } });
+    await waitFor(() => expect(staged).toHaveLength(1));
+    expect(JSON.parse(staged[0])).toEqual({ parameters: { id: "jellyfin", backup: drive.artifact } });
   });
 
   it("offers no Backups tab for an app that was never installed and has none", async () => {

@@ -19,7 +19,7 @@
   /* The study's dim ink is 62% white, which is 3.9:1 on the paper; lifted to clear 4.5:1. */
   --bp-dim: #bccbe4;
   --bp-faint: rgba(242, 246, 255, 0.3);
-  --bp-grid: clamp(14px, calc(100vw / 74), 26px);
+  --bp-grid: clamp(14px, calc(100 * var(--viewport-w) / 74), 26px);
   --bp-paper-image:
     linear-gradient(rgba(242, 246, 255, 0.13) 1px, transparent 1px),
     linear-gradient(90deg, rgba(242, 246, 255, 0.13) 1px, transparent 1px),
@@ -37,7 +37,7 @@
   --bp-frame-top: 40px;
   --bp-frame-left: 62px;
   /* One em of the drawing: the sheet's width across 68 of them, as the study's 1440 px screen. */
-  --bp-em: clamp(12px, calc((100vw - 122px) / 68), 21px);
+  --bp-em: clamp(12px, calc((100 * var(--viewport-w) - 122px) / 68), 21px);
 
   --font-condensed: "Martian Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --font-mono: "Martian Mono", ui-monospace, "SF Mono", Menlo, monospace;

@@ -1,6 +1,6 @@
 import { registry as defaultRegistry } from "./ops/index.mjs";
 import { internalRefusal, secretPaths } from "./ops/registry.mjs";
-import { defaultApprovalMode, normalizeApprovalMode } from "./ops/risk.mjs";
+import { approvalModeOf } from "./ops/risk.mjs";
 import { overdueScheduleIds } from "./schedule-freshness.mjs";
 import { asSentence } from "./health-alerts.mjs";
 import { recordFailed } from "./jobs.mjs";
@@ -170,7 +170,7 @@ export function createSchedulerService({ store, jobs, secretEnvNamesFor = async 
     try { Promise.resolve(alerts.clear(alertKey(scheduleId), options)).catch(() => {}); } catch { /* nothing to clear */ }
   }
   /** The approval mode as the job layer reads it: the setting, else the environment, else tiered. */
-  const approvalMode = () => normalizeApprovalMode(store.getSetting?.("approvalMode", null) ?? process.env.BOXPILOT_APPROVAL_MODE ?? defaultApprovalMode);
+  const approvalMode = () => approvalModeOf(store);
 
   async function create({ operationId, parameters = {}, frequency, minute, hour = null, weekday = null, spread = false, createdBy }) {
     const operation = registry.get(operationId);

@@ -7,6 +7,7 @@ import { mayServe } from "../../servedFolder";
 import type { MapApp, MapSambaShare } from "../../storageMap";
 import { Button, Checkbox, EmptyState, Field, KeyValue, Notice, Panel, Sheet, StatusChip, Table, Tag, TextInput, mayStart, type KnownOperation, riskOf, type Status, type TableColumn } from "../../ui";
 import { DriveHealthPanel } from "./DriveHealthPanel";
+import { DriveLossPanel } from "./DriveLossPanel";
 import { ReconnectSwitch, UsageMeter } from "./parts";
 import { checkableFs, diskOfMount, gib, healthChip, managedMounts, nameValid, percentUsed, permissionlessFs, slug, type DeviceRow, type DriveHealth, type MountRow, type StorageReport } from "./types";
 import { WeeklyWakePanel } from "./WeeklyWakePanel";
@@ -311,6 +312,8 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
       </Panel>
 
       <DriveHealthPanel health={driveHealth} mountsOf={(device) => drives.filter(({ mount }) => diskOfMount(report, mount, knownDisks) === device).map(({ mount }) => mount.target)} />
+
+      <DriveLossPanel report={report} mapApps={mapApps} sambaShares={sambaShares} />
 
       {form && (
         <Sheet

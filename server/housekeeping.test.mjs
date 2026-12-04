@@ -437,8 +437,10 @@ describe("the database copies updates take", () => {
     await writeFile(path.join(state, "boxpilot-rollback-by-hand.sqlite3"), "z".repeat(200));
     const handMade = new Date(now - 60 * 86_400_000);
     await utimes(path.join(state, "boxpilot-rollback-by-hand.sqlite3"), handMade, handMade);
-    const service = createHousekeepingService({ run: vi.fn(), liveDatabase: path.join(state, "boxpilot.sqlite3"), now: () => new Date(now), restoreResultFile: path.join(state, "no-restore-yet.json") });
-    return { state, names, service };
+    const copyRuleFile = path.join(root, "managed", "database-copy-rule.json");
+    await mkdir(path.dirname(copyRuleFile));
+    const service = createHousekeepingService({ run: vi.fn(), liveDatabase: path.join(state, "boxpilot.sqlite3"), now: () => new Date(now), restoreResultFile: path.join(state, "no-restore-yet.json"), copyRuleFile });
+    return { state, names, service, copyRuleFile };
   }
 
   it("lists every copy newest first, and says which a rule lets go of and why the rest stay", async () => {
@@ -506,6 +508,47 @@ describe("the database copies updates take", () => {
     await expect(service.removeDatabaseCopies({ keep: 1, keepDays: 0, names: [] })).rejects.toThrow(/Name the copies/);
   });
 
+  it("keeps the owner's rule, applies it now and each time the helper starts, and stops when told (M62)", async () => {
+    const { state, names, service, copyRuleFile } = await copiesFixture();
+    const present = async () => (await readdir(state)).filter((name) => name.startsWith("boxpilot-rollback-") && name.endsWith(".sqlite3")).sort();
+    // No rule kept: the helper's start removes nothing.
+    expect(await service.applyStandingRule()).toMatchObject({ rule: null, removed: [] });
+    expect((await service.databaseCopies()).automatic).toBeNull();
+    expect(await present()).toHaveLength(6);
+    const said = [];
+    const set = await service.setStandingRule({ enabled: true, keep: 2, keepDays: 0, progress: (line) => said.push(line) });
+    expect(set.automatic).toEqual({ keep: 2, keepDays: 0 });
+    expect(set.removed.sort()).toEqual([names[0], names[1], names[2], "boxpilot-rollback-by-hand.sqlite3"].sort());
+    expect(await present()).toEqual([names[3], names[4]]);
+    expect((await stat(copyRuleFile)).mode & 0o777).toBe(0o600);
+    expect((await service.databaseCopies()).automatic).toEqual({ keep: 2, keepDays: 0 });
+    expect(said[0]).toMatch(/newest 2 and those younger than 0 days/);
+    // An update takes another copy and restarts the helper: the oldest of the three goes.
+    const next = "boxpilot-rollback-1.139.0-20261001T101500Z.sqlite3";
+    await writeFile(path.join(state, next), "x".repeat(1000));
+    expect((await service.applyStandingRule()).removed).toEqual([names[3]]);
+    expect(await present()).toEqual([names[4], next]);
+    // Turned off: nothing more goes.
+    await service.setStandingRule({ enabled: false });
+    expect((await service.databaseCopies()).automatic).toBeNull();
+    await writeFile(path.join(state, "boxpilot-rollback-1.140.0-20261002T101500Z.sqlite3"), "x");
+    expect((await service.applyStandingRule()).removed).toEqual([]);
+    expect(await present()).toHaveLength(3);
+  });
+
+  it("reads no rule from a file that is not one, or a link to one", async () => {
+    const { service, copyRuleFile } = await copiesFixture();
+    for (const text of ["not json", "{\"keep\":0,\"keepDays\":1}", "{\"keep\":2.5,\"keepDays\":1}", "[]"]) {
+      await writeFile(copyRuleFile, text);
+      expect(await service.applyStandingRule(), text).toMatchObject({ rule: null, removed: [] });
+    }
+    await rm(copyRuleFile);
+    const elsewhere = path.join(path.dirname(copyRuleFile), "elsewhere.json");
+    await writeFile(elsewhere, JSON.stringify({ keep: 1, keepDays: 0 }));
+    await symlink(elsewhere, copyRuleFile);
+    expect(await service.applyStandingRule()).toMatchObject({ rule: null, removed: [] });
+  });
+
   it("offers the removal to the owner only, as a medium-risk job that names each copy", async () => {
     const { registry } = await import("./ops/index.mjs");
     expect(registry.get("housekeeping.database-copies.remove")).toMatchObject({ risk: "medium", minimumRole: "owner", readOnly: false });
@@ -513,5 +556,9 @@ describe("the database copies updates take", () => {
     expect(registry.validate("housekeeping.database-copies.remove", { keep: 3, keepDays: 30, names: ["boxpilot.sqlite3"] })).toMatch(/boxpilot-rollback/);
     expect(registry.validate("housekeeping.database-copies.remove", { keep: 0, keepDays: 30, names: ["boxpilot-rollback-x.sqlite3"] })).toMatch(/keep/);
     expect(registry.get("housekeeping.database-copies.inspect")).toMatchObject({ readOnly: true, minimumRole: "operator" });
+    expect(registry.get("housekeeping.database-copies.automatic")).toMatchObject({ risk: "medium", minimumRole: "owner", readOnly: false });
+    expect(registry.validate("housekeeping.database-copies.automatic", { enabled: true, keep: 5, keepDays: 14 })).toBeNull();
+    expect(registry.validate("housekeeping.database-copies.automatic", { enabled: false })).toBeNull();
+    expect(registry.validate("housekeeping.database-copies.automatic", { enabled: true, keep: 0 })).toMatch(/keep/);
   });
 });

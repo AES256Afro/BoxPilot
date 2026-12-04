@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { navItems } from "../data";
 import { viewFeatures } from "../pageCopy";
-import { actionCommands, buildCommands, featureDetails, searchCommands, shellCommands } from "./commandIndex";
+import { actionCommands, buildCommands, searchCommands, shellCommands } from "./commandIndex";
+import { featureDetails } from "./commandWords";
 
 describe("the command bar's index", () => {
   it("finds Appearance by the words people look for it by, and opens Settings at that tab", () => {
@@ -74,6 +75,18 @@ describe("the command bar's index", () => {
       if (at >= 0) expect(at, words).toBe(found.length - 1);
     }
     for (const words of ["sign out", "Sign Out", "logout", "log out", " sign  out "]) expect(searchCommands(commands, words)[0], words).toMatchObject({ shell: "sign-out" });
+  });
+
+  // Powering off needs someone at the server to start it again: "power off" finds the Power tab,
+  // and only the action's own words put the action first (M63).
+  it("puts Power off the server first only when it was typed whole", () => {
+    const commands = buildCommands([], actionCommands([], "owner"));
+    for (const words of ["power", "power off", "off"]) {
+      const found = searchCommands(commands, words);
+      expect(found.length, words).toBeGreaterThan(1);
+      expect(found.findIndex((command) => command.id === "action:poweroff"), words).toBe(found.length - 1);
+    }
+    for (const words of ["power off the server", "Power off server"]) expect(searchCommands(commands, words)[0], words).toMatchObject({ id: "action:poweroff" });
   });
 
   it("indexes Setup's features, though Setup is not in the navigation", () => {

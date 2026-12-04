@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { access, readFile, readdir, unlink } from "node:fs/promises";
-import { writeFileDurably as writeFile } from "../durable-file.mjs";
+import { writeManagedFile as writeFile } from "../managed-files.mjs";
 import path from "node:path";
 import { fixedRun } from "../exec.mjs";
 import { readBounded } from "../../packages/harness/src/index.mjs";
@@ -107,6 +108,103 @@ export async function userKeysImport({ username, githubUser = null, keys = null 
   }
   const imported = await appendAuthorizedKeys(run, log, files, entry, candidate);
   return { username, source: githubUser ? `github:${githubUser}` : "pasted", ...imported };
+}
+
+const keyAtStart = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[ \t]+([A-Za-z0-9+/]+={0,2})(?:[ \t]+([\s\S]*))?$/;
+export const fingerprintPattern = /^SHA256:[A-Za-z0-9+/]{43}$/;
+
+/** A key where `text` starts, as sshkey_read takes it: the blob must decode to a key of the named type. */
+function keyAt(text) {
+  const match = keyAtStart.exec(text);
+  if (!match) return null;
+  const [, type, blob, comment = ""] = match;
+  const bytes = Buffer.from(blob, "base64");
+  // Node decodes what sshd's b64_pton refuses (a stray last character, missing padding).
+  if (bytes.toString("base64") !== blob) return null;
+  const label = Buffer.byteLength(type);
+  if (bytes.length < 4 + label || bytes.readUInt32BE(0) !== label || bytes.subarray(4, 4 + label).toString("latin1") !== type) return null;
+  return {
+    type,
+    fingerprint: `SHA256:${createHash("sha256").update(bytes).digest("base64").replace(/=+$/, "")}`,
+    comment: comment.trim().replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 120),
+  };
+}
+
+/** What follows a line's options, by sshd's rule (sshkey_advance_past_options); null for an open quote. */
+function pastOptions(text) {
+  let quoted = false;
+  let at = 0;
+  for (; at < text.length && (quoted || (text[at] !== " " && text[at] !== "\t")); at += 1) {
+    if (text[at] === "\\" && text[at + 1] === '"') at += 1;
+    else if (text[at] === '"') quoted = !quoted;
+  }
+  return quoted ? null : text.slice(at).trimStart();
+}
+
+/**
+ * One authorized_keys line as a key: its type, its fingerprint as `ssh-keygen -l` prints it, its
+ * comment, and whether options come before it. Null for a blank line, a comment, or anything else.
+ * Read the way sshd reads it, so a key-shaped string inside an option (command="… ssh-ed25519 …")
+ * is never shown in place of the key that actually signs in.
+ */
+export function keyOfLine(line) {
+  const text = String(line ?? "").trim();
+  if (!text || text.startsWith("#")) return null;
+  const bare = keyAt(text);
+  if (bare) return { ...bare, options: false };
+  const rest = pastOptions(text);
+  const after = rest ? keyAt(rest) : null;
+  return after ? { ...after, options: true } : null;
+}
+
+const asAccount = (run, entry) => (script, options = {}) => run("/usr/sbin/runuser", ["-u", entry.name, "--", "/bin/sh", "-c", script, "sh", entry.home], { timeout: 15_000, ...options });
+
+/** The account's authorized_keys, read as the account (see appendAuthorizedKeys for why). */
+async function readAuthorizedKeys(run, entry) {
+  const read = await asAccount(run, entry)('cat "$1/.ssh/authorized_keys" 2>/dev/null; exit 0', { maxBuffer: 1024 * 1024 });
+  if (!read.ok) throw new Error(`Could not read ${entry.name}'s authorized keys as ${entry.name}: ${read.stderr}`);
+  return String(read.stdout ?? "");
+}
+
+/**
+ * The keys a person's account accepts (M63): each with its fingerprint and comment, nothing of the
+ * key itself beyond that. Lines that are not keys are counted, not shown.
+ * @param {{ username?: string }} [parameters]
+ */
+export async function userKeysList({ username } = {}, { run = fixedRun } = {}) {
+  assertUsername(username);
+  const entry = await userEntry(run, username);
+  if (!entry) throw new Error(`User ${username} does not exist`);
+  const lines = (await readAuthorizedKeys(run, entry)).split("\n");
+  const keys = lines.map(keyOfLine).filter(Boolean);
+  const other = lines.filter((line) => line.trim() && !line.trim().startsWith("#") && !keyOfLine(line)).length;
+  return { username, keys, otherLines: other };
+}
+
+/**
+ * Take one key out of a person's authorized_keys (M63), found by its fingerprint. Every other line,
+ * options and comments included, is written back as it was, by the account itself. Taking the last
+ * key of an administrator is refused when nobody, that administrator included (by password, say),
+ * could still sign in and use sudo.
+ * @param {{ username?: string, fingerprint?: string }} [parameters]
+ */
+export async function userKeysRemove({ username, fingerprint } = {}, { run = fixedRun, log = null, files = { readFile, readdir }, now = Date.now() } = {}) {
+  if (typeof fingerprint !== "string" || !fingerprintPattern.test(fingerprint)) throw new Error("Name the key by its SHA256 fingerprint");
+  const entry = await personAccount(run, username, "changed");
+  const text = await readAuthorizedKeys(run, entry);
+  const lines = text.split("\n");
+  const kept = lines.filter((line) => keyOfLine(line)?.fingerprint !== fingerprint);
+  const removed = lines.length - kept.length;
+  if (removed === 0) throw new Error(`${username} has no key ${fingerprint}. Nothing was changed.`);
+  // Counting every removed line off what sshd reads can only count fewer keys than remain, never more.
+  const fewerKeys = (account) => ({ ...account, keyCount: Math.max(0, account.keyCount - removed) });
+  if (!kept.some((line) => keyOfLine(line))) await assertAnotherAdmin(run, files, username, Math.floor(now / dayMs), "taking its last key", fewerKeys);
+  const body = kept.join("\n").replace(/\n*$/, "\n");
+  // A new file beside the old one, then a rename: an interrupted write never leaves half a list.
+  const written = await asAccount(run, entry)('umask 077; cat > "$1/.ssh/authorized_keys.boxpilot" && chmod 600 "$1/.ssh/authorized_keys.boxpilot" && mv -f "$1/.ssh/authorized_keys.boxpilot" "$1/.ssh/authorized_keys"', { input: body === "\n" ? "" : body });
+  if (!written.ok) throw new Error(`Could not write ${entry.name}'s authorized keys as ${entry.name}: ${written.stderr}. Nothing was changed.`);
+  log?.(`Removed ${fingerprint} from ${entry.name}'s authorized keys (${removed} line${removed === 1 ? "" : "s"})`, "stdout");
+  return { username, removed, remaining: kept.map(keyOfLine).filter(Boolean).length };
 }
 
 /** @param {{ username?: string, sudo?: boolean }} [parameters] */
@@ -632,9 +730,16 @@ async function personAccount(run, username, verb) {
  * Refuse to shut out the last administrator who can actually get in: another account that could sign
  * in over SSH today (a key sshd accepts from it, or its password while sshd takes passwords) and then
  * use sudo (a password, or a NOPASSWD rule). A sudo member with no password and no key does not count.
- * Nothing is checked for an account that cannot administer in the first place.
+ * Nothing is checked for an account that cannot administer in the first place. With `after`, the
+ * account stays in the count as that change leaves it (a key taken away), instead of leaving it.
+ * @param {Function} run
+ * @param {{ readFile: Function, readdir?: Function }} files
+ * @param {string} username
+ * @param {number} today
+ * @param {string} doing
+ * @param {((account: AccessAccount) => AccessAccount) | null} [after]
  */
-async function assertAnotherAdmin(run, files, username, today, doing) {
+async function assertAnotherAdmin(run, files, username, today, doing, after = null) {
   const cannotTell = (why) => new Error(`${why}, so BoxPilot cannot tell whether ${username} is the last administrator who can sign in. Nothing was changed.`);
   const first = await accessFacts({ ...factSources(files), today });
   if (first.unreadable.length > 0) throw cannotTell(`Could not read ${first.unreadable.join(", ")}`);
@@ -650,11 +755,10 @@ async function assertAnotherAdmin(run, files, username, today, doing) {
   // A block that only turns sign-in methods on for some addresses never shuts an administrator out.
   const narrowing = byAddress.blocks.filter((block) => !block.widensOnly);
   if (narrowing.length > 0) throw cannotTell(`The SSH configuration changes who may sign in by the address a session comes from (${describeBlocks(narrowing)})`);
-  const remaining = facts.accounts.filter((account) => account.name !== username);
+  const remaining = facts.accounts.flatMap((account) => (account.name !== username ? [account] : after ? [after(account)] : []));
   const sshdFor = await sshdForEach(run, remaining.map((account) => account.name));
   if (!sshdFor) throw cannotTell("Could not read the SSH configuration as sshd applies it to each account");
-  const others = signInAdmins({ accounts: remaining, sshd, sshdFor });
-  if (others.length === 0) {
+  if (signInAdmins({ accounts: remaining, sshd, sshdFor }).length === 0) {
     throw new Error(`${username} is the last administrator who can sign in; ${doing} would leave nobody who can sign in over SSH and use sudo. First give another administrator a way in: an SSH key sshd accepts, or a password while password login is on, and a password (or a NOPASSWD sudo rule) so sudo works.`);
   }
 }

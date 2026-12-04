@@ -10,8 +10,12 @@
 #   1. Downloads the ref as a tarball from GitHub into /opt/boxpilot.staging.<stamp> (removed again
 #      if the build fails or a signal stops the run before the service is). When the owner has set a
 #      release key (/var/lib/boxpilot-managed/release-signers, System page), it fetches the release tag with
-#      git instead, refuses unless `git verify-tag` says that key signed it, and builds that commit
-#   2. npm ci, npm run build, npm prune --omit=dev in the staging directory
+#      git instead, refuses unless `git verify-tag` says that key signed it, and builds that commit.
+#      A release tag's prebuilt tree (boxpilot-<version>.tar.gz on the GitHub Release, M62) is used
+#      instead when it matches its checksum, the release and the reviewed commit, and, with a release
+#      key set, carries that key's signature; otherwise the ref is built from source. BOXPILOT_PREBUILT=0
+#      always builds from source; BOXPILOT_PREBUILT_FROM=<folder> reads the prebuilt files from a folder
+#   2. npm ci, npm run build, npm prune --omit=dev in the staging directory (not for a prebuilt tree)
 #   3. Copies the database the running version wrote (VACUUM INTO, integrity-checked, the live
 #      file's owner and mode) to /var/lib/boxpilot/boxpilot-rollback-<old version>-<stamp>.sqlite3,
 #      and refuses to go on if that copy cannot be made
@@ -211,6 +215,43 @@ tar -x -C "$out" -f "$work/release.tar"
 echo "$commit"
 '
 
+# verify_prebuilt ASSET VERSION COMMIT SIGNERS DIR: check a release's prebuilt tree (ASSET, with
+# ASSET.sha256 and, when SIGNERS names the release key's file, ASSET.sig beside it) and unpack it into
+# DIR. It must match its checksum, hold only plain files and folders inside itself, and say in its
+# release.json that it is BoxPilot VERSION built from COMMIT (when one is given). The signature is an
+# SSH one in the boxpilot-release namespace, so a tag's signature (namespace git) is not one. Nothing
+# is written to DIR unless every check passed. Kept as one program so a test runs it as is.
+VERIFY_PREBUILT_SH='
+set -eu
+asset="$1"; version="$2"; commit="$3"; signers="$4"; out="$5"
+name="${asset##*/}"
+work="$(mktemp -d)"
+trap "rm -rf \"$work\"" EXIT
+[ -s "$asset" ] || { echo "the release has no $name" >&2; exit 2; }
+want="$(awk "NR == 1 { print \$1 }" "$asset.sha256" 2>/dev/null || true)"
+if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum < "$asset" | awk "{ print \$1 }")"; else got="$(shasum -a 256 < "$asset" | awk "{ print \$1 }")"; fi
+if [ "${#want}" -ne 64 ] || [ "$got" != "$want" ]; then echo "$name does not match its checksum" >&2; exit 3; fi
+if [ -n "$signers" ]; then
+  [ -s "$asset.sig" ] || { echo "$name carries no signature, and this server installs only releases its release key signed" >&2; exit 3; }
+  sed -E -n "s/^boxpilot-release (namespaces=\"[^\"]*\" )?/boxpilot-release namespaces=\"boxpilot-release\" /p" "$signers" > "$work/signers"
+  if ! ssh-keygen -Y verify -f "$work/signers" -I boxpilot-release -n boxpilot-release -s "$asset.sig" < "$asset" >/dev/null 2>"$work/verify.err"; then
+    echo "$name is not signed by the release key in $signers ($(grep -v "^\$" "$work/verify.err" | tail -n 1))" >&2; exit 3
+  fi
+fi
+tar -tvzf "$asset" > "$work/list" 2>/dev/null || { echo "$name is not a readable archive" >&2; exit 3; }
+tar -tzf "$asset" > "$work/names"
+if grep -q -v "^[-d]" "$work/list" || grep -q " link to " "$work/list"; then echo "$name holds something other than files and folders" >&2; exit 3; fi
+if grep -q -E "^/|(^|/)\.\.(/|\$)" "$work/names"; then echo "$name holds a path outside its own folder" >&2; exit 3; fi
+release="$(tar -xzf "$asset" -O ./release.json 2>/dev/null || true)"
+case "$release" in
+  "{\"version\":\"$version\",\"commit\":\"$commit\"}") ;;
+  "{\"version\":\"$version\",\"commit\":\""*"\"}") [ -z "$commit" ] || { echo "$name was built from another commit than $commit" >&2; exit 3; } ;;
+  *) echo "$name is not BoxPilot $version" >&2; exit 3 ;;
+esac
+tar -xzf "$asset" -C "$out" --no-same-owner
+echo "$version"
+'
+
 [ "$(id -u)" -eq 0 ] || fail "run with sudo (root is required to replace ${INSTALL_DIR} and restart units)"
 for tool in curl tar flock; do command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"; done
 
@@ -258,7 +299,7 @@ NODE_MAJOR="$("$NODE_BIN" -p 'process.versions.node.split(".")[0]')"
 command -v npm >/dev/null 2>&1 || fail "npm was not found next to ${NODE_BIN}"
 log "using $("$NODE_BIN" --version) at ${NODE_BIN}"
 
-cleanup_staging() { [ ! -d "$STAGING" ] || rm -rf "$STAGING"; }
+cleanup_staging() { [ ! -d "$STAGING" ] || rm -rf "$STAGING"; [ ! -d "${STAGING}.prebuilt" ] || rm -rf "${STAGING}.prebuilt"; }
 
 # Stopped before anything changed (an SSH session dropping during `curl | sudo sh`, Ctrl-C, systemd
 # stopping the update unit): only the staging tree exists, and it goes. It used to stay in /opt for
@@ -273,13 +314,13 @@ trap stopped_building HUP INT TERM PIPE
 # 1. Download
 SIGNERS="${BOXPILOT_RELEASE_SIGNERS:-/var/lib/boxpilot-managed/release-signers}"
 mkdir -p "$STAGING"
+# The release a ref names. The System page passes the commit it reviewed and the tag beside it; by
+# hand, name the tag.
+case "$REF" in
+  v[0-9]*) TAG="$REF"; EXPECT="" ;;
+  *) TAG="${BOXPILOT_UPDATE_TAG:-}"; EXPECT="$REF" ;;
+esac
 if [ -s "$SIGNERS" ]; then
-  # The signature is on the tag. The System page passes the commit it reviewed and the tag beside it;
-  # by hand, name the tag.
-  case "$REF" in
-    v[0-9]*) TAG="$REF"; EXPECT="" ;;
-    *) TAG="${BOXPILOT_UPDATE_TAG:-}"; EXPECT="$REF" ;;
-  esac
   [ -n "$TAG" ] || { cleanup_staging; fail "this server only builds signed releases (${SIGNERS}); name a release tag such as v1.2.3, not ${REF}. Nothing was changed."; }
   # Root's own file: one the web service's user could write would let it pick the key.
   case "$(stat -c "%u %a" "$SIGNERS" 2>/dev/null)" in
@@ -287,6 +328,41 @@ if [ -s "$SIGNERS" ]; then
     *) cleanup_staging; fail "${SIGNERS} must be owned by root and writable by nobody else. Nothing was changed." ;;
   esac
   for tool in git ssh-keygen; do command -v "$tool" >/dev/null 2>&1 || { cleanup_staging; fail "$tool is required to check the release signature. Nothing was changed."; }; done
+fi
+
+# The release's prebuilt tree (M62): what CI built and tested, so a server neither type-checks nor
+# installs the dev dependencies to update. Anything wrong with it is said and the ref is built from
+# source instead, which on a server with a release key is the signed tag's own check below.
+PREBUILT=0
+if [ -n "$TAG" ] && [ "${BOXPILOT_PREBUILT:-1}" != 0 ]; then
+  ASSET="boxpilot-${TAG#v}.tar.gz"
+  FETCHED="${STAGING}.prebuilt"
+  mkdir -p "$FETCHED"
+  if [ -n "${BOXPILOT_PREBUILT_FROM:-}" ]; then
+    for file in "$ASSET" "${ASSET}.sha256" "${ASSET}.sig"; do [ ! -f "${BOXPILOT_PREBUILT_FROM}/${file}" ] || cp "${BOXPILOT_PREBUILT_FROM}/${file}" "${FETCHED}/${file}"; done
+  else
+    RELEASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+    log "downloading the prebuilt ${ASSET} from ${RELEASE_URL}"
+    if curl -fsSL --max-time 900 -o "${FETCHED}/${ASSET}" "${RELEASE_URL}/${ASSET}" 2>/dev/null; then
+      curl -fsSL --max-time 60 -o "${FETCHED}/${ASSET}.sha256" "${RELEASE_URL}/${ASSET}.sha256" 2>/dev/null || true
+      [ ! -s "$SIGNERS" ] || curl -fsSL --max-time 60 -o "${FETCHED}/${ASSET}.sig" "${RELEASE_URL}/${ASSET}.sig" 2>/dev/null || true
+    fi
+  fi
+  KEYFILE=""; [ ! -s "$SIGNERS" ] || KEYFILE="$SIGNERS"
+  if sh -c "$VERIFY_PREBUILT_SH" verify-prebuilt "${FETCHED}/${ASSET}" "${TAG#v}" "$EXPECT" "$KEYFILE" "$STAGING" >/dev/null 2>"${STAGING}.verify"; then
+    PREBUILT=1
+    if [ -n "$KEYFILE" ]; then CHECKED="its checksum and the release key"; else CHECKED="its checksum"; fi
+    log "the prebuilt tree of ${TAG} matches ${CHECKED}; no build needed"
+  else
+    log "not using a prebuilt tree ($(tail -n 1 "${STAGING}.verify" 2>/dev/null)); building ${TAG} from source"
+    rm -rf "$STAGING"; mkdir -p "$STAGING"
+  fi
+  rm -rf "$FETCHED" "${STAGING}.verify"
+fi
+
+if [ "$PREBUILT" -eq 1 ]; then
+  :
+elif [ -s "$SIGNERS" ]; then
   log "checking that ${TAG} is signed by the release key in ${SIGNERS}"
   if ! VERIFIED="$(sh -c "$VERIFY_RELEASE_SH" verify-release "https://github.com/${REPO}.git" "$TAG" "$EXPECT" "$SIGNERS" "$STAGING" 2>"${STAGING}.verify")"; then
     reason="$(tail -n 1 "${STAGING}.verify" 2>/dev/null)"; rm -f "${STAGING}.verify"
@@ -305,19 +381,21 @@ else
 fi
 [ -f "${STAGING}/package.json" ] || { cleanup_staging; fail "downloaded tree has no package.json"; }
 NEW_VERSION="$("$NODE_BIN" -p 'require(process.argv[1]).version' "${STAGING}/package.json")"
-log "building BoxPilot ${NEW_VERSION} in ${STAGING}"
 
 # 2. Build
-set +e
-(
-  cd "$STAGING" &&
-  npm ci --no-audit --no-fund --loglevel=error &&
-  npm run build --silent &&
-  npm prune --omit=dev --no-audit --no-fund --loglevel=error
-)
-BUILD_STATUS=$?
-set -e
-[ "$BUILD_STATUS" -eq 0 ] || { cleanup_staging; fail "build failed; ${INSTALL_DIR} was not touched"; }
+if [ "$PREBUILT" -eq 0 ]; then
+  log "building BoxPilot ${NEW_VERSION} in ${STAGING}"
+  set +e
+  (
+    cd "$STAGING" &&
+    npm ci --no-audit --no-fund --loglevel=error &&
+    npm run build --silent &&
+    npm prune --omit=dev --no-audit --no-fund --loglevel=error
+  )
+  BUILD_STATUS=$?
+  set -e
+  [ "$BUILD_STATUS" -eq 0 ] || { cleanup_staging; fail "build failed; ${INSTALL_DIR} was not touched"; }
+fi
 [ -f "${STAGING}/server/index.mjs" ] && [ -f "${STAGING}/dist/index.html" ] || { cleanup_staging; fail "build output incomplete"; }
 chown -R root:root "$STAGING"
 chmod 0755 "$STAGING"

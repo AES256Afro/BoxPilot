@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { relativeTime } from "../../home/format";
 import { Button, EmptyState, Field, Notice, Panel, Progress, Select, StatusChip, Table, TextInput, type TableColumn } from "../../ui";
 import { agentsApi, type AccuracyPoint, type AgentSummary, type Comparison, type ComparisonSide, type EvalResult, type EvalRun, type Evaluation as EvaluationState, type ModuleState, type Question, type ToolInfo } from "./api";
-import { errorText, toolTitle, usd } from "./format";
+import { errorText, toolTitle, trackRecordLines, usd } from "./format";
 import { PausedNotice, isHeld } from "./Paused";
 
 /*
@@ -30,8 +30,9 @@ export interface EvaluationProps {
   owner?: boolean;
   onResumeAll?: () => void;
   onResumeAgent?: (agent: AgentSummary) => void;
-  onSelectAgent: (agentId: string) => void;
   onOpenRun: (agentId: string, runId: string) => void;
+  /** Whether any agent's questions are changed and not saved (M109): leaving the tab drops them, so the page asks first. */
+  onDirty?: (dirty: boolean) => void;
 }
 
 /** Every fact BoxPilot can read for a question (service.mjs resolveFacts), in the words the page uses. */
@@ -51,8 +52,12 @@ const facts: Array<{ value: string; label: string }> = [
   { value: "neverBackedUp", label: "Which apps have never been backed up" },
   { value: "rebootRequired", label: "Whether the server needs a reboot" },
   { value: "busiestApp", label: "Which app is using the most processor" },
+  { value: "fullestFilesystem", label: "Which filesystem is closest to full" },
+  { value: "sshRootLogin", label: "Whether root may log in over SSH" },
 ];
 const factLabel = (fact: string | undefined) => facts.find((entry) => entry.value === fact)?.label ?? fact ?? "";
+/** A label inside a sentence: its first letter small, a name in it ("SSH") as it is. */
+const inSentence = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
 /** The one-word answers the server gives, as a person reads them. */
 const wordValues: Record<string, string> = { absent: "no firewall installed", on: "on", off: "off", yes: "yes", no: "no" };
 /** A fact's value as a person reads it: the drives by device, the apps by name. */
@@ -80,7 +85,15 @@ const freshId = (drafts: Draft[]) => {
   for (let next = 2; drafts.some((draft) => draft.id === id); next += 1) id = `${base}-${next}`;
   return id;
 };
-const fromDraft = (draft: Draft): Question => ({ id: draft.id, question: draft.question.trim(), expect: draft.kind === "fact" ? { fact: draft.fact } : { includes: draft.includes.split(",").map((part) => part.trim()).filter(Boolean) } });
+const wordsOf = (draft: Draft) => draft.includes.split(",").map((part) => part.trim()).filter(Boolean);
+const fromDraft = (draft: Draft): Question => ({ id: draft.id, question: draft.question.trim(), expect: draft.kind === "fact" ? { fact: draft.fact } : { includes: wordsOf(draft) } });
+/** What a list of drafts would save as, to tell changed questions from saved ones. */
+const savedForm = (list: Draft[]) => JSON.stringify(list.map(fromDraft));
+/**
+ * The expected words already in the question (M109, audit function 8.2): an answer that repeats
+ * the question holds them, so they prove nothing. The server refuses them on save; said here first.
+ */
+const echoed = (draft: Draft) => (draft.kind === "includes" ? wordsOf(draft).find((word) => draft.question.toLowerCase().includes(word.toLowerCase())) ?? null : null);
 
 /**
  * Accuracy over time (M40): each evaluation a bar, oldest at the left, its height its score. A
@@ -100,15 +113,31 @@ function AccuracyChart({ history }: { history: AccuracyPoint[] }) {
   );
 }
 
-export function Evaluation({ agents, agentId, csrfToken, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, onSelectAgent, onOpenRun }: EvaluationProps) {
+export function Evaluation({ agents, agentId, csrfToken, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, onOpenRun, onDirty }: EvaluationProps) {
   const usable = agents.filter((agent) => agent.canEdit);
   const agent = usable.find((entry) => entry.id === agentId) ?? usable[0] ?? null;
   const [state, setState] = useState<EvaluationState | null>(null);
-  const [drafts, setDrafts] = useState<Draft[] | null>(null);
+  // Each agent's drafts and what it last saved, by agent (M109, audit usability 8.1): choosing
+  // another agent in the panel used to drop what was typed for this one.
+  const [draftsBy, setDraftsBy] = useState<Record<string, Draft[]>>({});
+  const [savedBy, setSavedBy] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<"save" | "run" | "compare" | null>(null);
   const currentId = agent?.id ?? null;
+  const drafts = currentId ? draftsBy[currentId] ?? null : null;
+  const setDrafts = (list: Draft[]) => { if (currentId) setDraftsBy((all) => ({ ...all, [currentId]: list })); };
+  const changed = (id: string) => Boolean(draftsBy[id] && savedBy[id] !== undefined && savedForm(draftsBy[id]) !== savedBy[id]);
+  const dirty = Object.keys(draftsBy).some(changed);
+  // Guarded as the Build and Usage tabs are: the browser asks before the page closes, and the page
+  // is told, so another tab of Agents asks too.
+  useEffect(() => {
+    onDirty?.(dirty);
+    if (!dirty) return undefined;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, onDirty]);
   // The agent on show. A read for the one chosen before, still in flight when another was chosen
   // (the poll below keeps one in flight while an evaluation runs), used to land after the switch:
   // its questions became this agent's drafts, and Save wrote them over this agent's own.
@@ -119,13 +148,15 @@ export function Evaluation({ agents, agentId, csrfToken, now, module, tools = nu
       const next = await agentsApi.evaluation(id);
       if (shown.current !== id) return;
       setState(next);
-      setDrafts((current) => current ?? next.questions.map(toDraft));
+      const saved = next.questions.map(toDraft);
+      setSavedBy((all) => ({ ...all, [id]: savedForm(saved) }));
+      setDraftsBy((all) => (all[id] ? all : { ...all, [id]: saved }));
       setError(null);
     } catch (requestError) {
       if (shown.current === id) setError(errorText(requestError, "The evaluation could not be read"));
     }
   }, []);
-  useEffect(() => { shown.current = currentId; setState(null); setDrafts(null); if (currentId) void read(currentId); }, [currentId, read]);
+  useEffect(() => { shown.current = currentId; setState(null); if (currentId) void read(currentId); }, [currentId, read]);
   // While an evaluation runs, read it again every few seconds until every answer is scored.
   const latest = state?.runs[0] ?? null;
   useEffect(() => {
@@ -148,24 +179,33 @@ export function Evaluation({ agents, agentId, csrfToken, now, module, tools = nu
   const peopleUp = people.reduce((sum, day) => sum + day.up, 0);
   const peopleDown = people.reduce((sum, day) => sum + day.down, 0);
   const update = (index: number, change: Partial<Draft>) => setDrafts(drafts.map((draft, at) => (at === index ? { ...draft, ...change } : draft)));
-  const save = async () => {
+  const unsaved = changed(agent.id);
+  const save = async (quiet = false) => {
     setBusy("save");
     try {
       const next = await agentsApi.saveEvaluation(csrfToken, agent.id, drafts.map(fromDraft));
+      const saved = next.questions.map(toDraft);
       setState(next);
-      setDrafts(next.questions.map(toDraft));
-      setNotice("The questions are saved.");
+      setDraftsBy((all) => ({ ...all, [agent.id]: saved }));
+      setSavedBy((all) => ({ ...all, [agent.id]: savedForm(saved) }));
+      if (!quiet) setNotice("The questions are saved.");
       setError(null);
-    } catch (requestError) { setError(errorText(requestError, "The questions could not be saved")); } finally { setBusy(null); }
+      return true;
+    } catch (requestError) { setError(errorText(requestError, "The questions could not be saved")); return false; } finally { setBusy(null); }
   };
+  // The questions on screen are the ones asked (M109, audit QoL 8.1): changed and not saved, Run
+  // saves them first, and asks nothing when the save is refused.
   const run = async (compare = false) => {
+    if (unsaved && !(await save(true))) return;
+    // Said either way: a save that went through stays saved when the run is then refused.
+    const savedFirst = unsaved ? "The questions are saved. " : "";
     setBusy(compare ? "compare" : "run");
     try {
       await agentsApi.runEvaluation(csrfToken, agent.id, compare);
-      setNotice(compare ? "The comparison is running: each question is asked on the local model and on Claude, as you." : "The evaluation is running: each question is asked in turn, as you.");
+      setNotice(`${savedFirst}${compare ? "The comparison is running: each question is asked on the local model and on Claude, as you." : "The evaluation is running: each question is asked in turn, as you."}`);
       setError(null);
       await read(agent.id);
-    } catch (requestError) { setError(errorText(requestError, "The evaluation could not start")); } finally { setBusy(null); }
+    } catch (requestError) { setError(`${savedFirst}${errorText(requestError, "The evaluation could not start")}`); } finally { setBusy(null); }
   };
 
   const resultColumns: Array<TableColumn<EvalResult>> = [
@@ -200,6 +240,12 @@ export function Evaluation({ agents, agentId, csrfToken, now, module, tools = nu
 
       {(state.comparisons?.length ?? 0) > 0 && <Comparisons comparisons={state.comparisons!} now={now} nightly={state.nightly?.compare === true} />}
 
+      {state.trackRecord && (
+        <Panel className="agents-track-record" title="Its work" padded meta={`the last ${state.trackRecord.days} days; evaluations and learning left out`}>
+          <ul className="agents-criteria__list">{trackRecordLines(state.trackRecord).map((line) => <li key={line}>{line}</li>)}</ul>
+        </Panel>
+      )}
+
       {(state.successCriteria?.length ?? 0) > 0 && (
         <Panel className="agents-criteria" title="It did its job when" count={state.successCriteria!.length} padded meta="from the Build tab: write a question for each">
           <ul className="agents-criteria__list">{state.successCriteria!.map((line, index) => <li key={index}>{line}</li>)}</ul>
@@ -213,7 +259,7 @@ export function Evaluation({ agents, agentId, csrfToken, now, module, tools = nu
           : <ul className="agents-builtin__list">
               {builtIn.map((question) => (
                 <li key={question.id} className="agents-builtin__item">
-                  <span className="agents-name"><span>{question.question}</span><span className="agents-name__purpose">Right means: {factLabel(question.expect.fact).toLowerCase()}, as BoxPilot reads it then{question.tool ? ` · answered with ${toolTitle(tools, question.tool)}` : ""}</span></span>
+                  <span className="agents-name"><span>{question.question}</span><span className="agents-name__purpose">Right means: {inSentence(factLabel(question.expect.fact))}, as BoxPilot reads it then{question.tool ? ` · answered with ${toolTitle(tools, question.tool)}` : ""}</span></span>
                 </li>
               ))}
             </ul>}
@@ -221,25 +267,29 @@ export function Evaluation({ agents, agentId, csrfToken, now, module, tools = nu
       </Panel>
 
       <Panel className="agents-questions" title="Your questions" count={drafts.length}
-        actions={<Select aria-label="Which agent" value={agent.id} onValueChange={onSelectAgent} options={usable.map((entry) => ({ value: entry.id, label: entry.name }))} />}
         footer={state.canEdit ? (
           <div className="agents-editor__foot">
             <Button variant="ghost" disabled={drafts.length >= 10} onClick={() => setDrafts([...drafts, { id: freshId(drafts), question: "", kind: "includes", fact: "drives", includes: "" }])}>Add a question</Button>
-            <Button busy={busy === "save"} onClick={() => void save()}>Save the questions</Button>
-            <Button variant="primary" busy={busy === "run"} disabled={held || !(state.questions.length + builtIn.length) || latest?.state === "running"} onClick={() => void run()}>Run the evaluation now</Button>
-            {state.canCompare && <Button busy={busy === "compare"} disabled={held || !(state.questions.length + builtIn.length) || latest?.state === "running"} onClick={() => void run(true)}>Compare with Claude</Button>}
+            <Button busy={busy === "save"} disabled={!unsaved} onClick={() => void save()}>Save the questions</Button>
+            <Button variant="primary" busy={busy === "run"} disabled={held || !(drafts.length + builtIn.length) || latest?.state === "running"} onClick={() => void run()}>{unsaved ? "Save and run now" : "Run the evaluation now"}</Button>
+            {state.canCompare && <Button busy={busy === "compare"} disabled={held || !(drafts.length + builtIn.length) || latest?.state === "running"} onClick={() => void run(true)}>{unsaved ? "Save and compare with Claude" : "Compare with Claude"}</Button>}
           </div>
         ) : undefined} padded>
         {drafts.length === 0 ? <EmptyState title="None of your own yet">Add up to ten, each with the answer you expect: a fact BoxPilot reads, or words a right answer holds. Saying "Wrong" on an answer in the Test tab can add one too.</EmptyState> : (
           <ol className="agents-questions__list">
             {drafts.map((draft, index) => (
               <li key={`${draft.id}-${index}`} className="agents-question">
-                <Field label={`Question ${index + 1}`}><TextInput value={draft.question} maxLength={300} disabled={!state.canEdit} onValueChange={(value) => update(index, { question: value })} /></Field>
-                <Field label="Right means">
+                <Field className="agents-question__question" label={`Question ${index + 1}`}><TextInput value={draft.question} maxLength={300} disabled={!state.canEdit} onValueChange={(value) => update(index, { question: value })} /></Field>
+                <Field className="agents-question__kind" label="Right means">
                   <Select value={draft.kind === "fact" ? draft.fact : "includes"} disabled={!state.canEdit} onValueChange={(value) => update(index, value === "includes" ? { kind: "includes" } : { kind: "fact", fact: value })}
-                    options={[{ value: "includes", label: "The answer holds these words" }, ...facts.map((fact) => ({ value: fact.value, label: `The answer says ${fact.label.toLowerCase()}` }))]} />
+                    options={[{ value: "includes", label: "The answer holds these words" }, ...facts.map((fact) => ({ value: fact.value, label: `The answer says ${inSentence(fact.label)}` }))]} />
                 </Field>
-                {draft.kind === "includes" && <Field label="Expected answer" hint="Words a right answer holds, separated by commas"><TextInput value={draft.includes} disabled={!state.canEdit} onValueChange={(value) => update(index, { includes: value })} /></Field>}
+                {draft.kind === "includes" && (
+                  <Field className="agents-question__words" label="Expected answer" hint="Words a right answer holds, separated by commas"
+                    error={echoed(draft) ? `“${echoed(draft)}” is in the question: an answer that repeats the question holds it. Pick words only a right answer holds, or a fact.` : undefined}>
+                    <TextInput value={draft.includes} disabled={!state.canEdit} onValueChange={(value) => update(index, { includes: value })} />
+                  </Field>
+                )}
                 {state.canEdit && <Button variant="ghost" className="agents-question__remove" onClick={() => setDrafts(drafts.filter((_, at) => at !== index))} aria-label={`Remove question ${index + 1}`}>Remove</Button>}
               </li>
             ))}

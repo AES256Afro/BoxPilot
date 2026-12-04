@@ -7,6 +7,7 @@ import { Button, CodeBlock, CopyButton, Field, Progress, SecretInput, TextInput 
 import { ThemeSwitch } from "../../ui/ThemeSwitch";
 import { useSigninStyle } from "./signinStyle";
 import "./signin.css";
+import { passwordRule, tooShort } from "../../passwordRule";
 
 /*
  * The sign-in page (M33.13): the first thing anyone sees, so it has Home's welcome rather than the
@@ -237,6 +238,10 @@ export default function SignInPage({ bootstrapRequired, onAuthenticated, notice 
     setGithub(null); setGithubStatus(null);
   };
 
+  // The second step of a password sign-in for an account with an authenticator app (M61): the
+  // password stays in the form, and the code goes with it.
+  const [codeAsked, setCodeAsked] = useState(false);
+  const [authenticatorCode, setAuthenticatorCode] = useState("");
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSubmitting(true);
@@ -244,10 +249,15 @@ export default function SignInPage({ bootstrapRequired, onAuthenticated, notice 
     try {
       const result = bootstrapRequired
         ? await bootstrapOwner(username, password, bootstrapToken)
-        : await loginOwner(username, password);
+        : await loginOwner(username, password, codeAsked ? authenticatorCode.replace(/\s/g, "") : undefined);
       onAuthenticated(result);
     } catch (requestError) {
-      setError(errorWords(requestError, "Authentication failed"));
+      if (requestError instanceof AuthError && requestError.code === "authenticator_required") { setCodeAsked(true); setAuthenticatorCode(""); }
+      else {
+        if (requestError instanceof AuthError && requestError.code === "authenticator_rejected") setAuthenticatorCode("");
+        if (requestError instanceof AuthError && requestError.code === "invalid_credentials") setCodeAsked(false);
+        setError(errorWords(requestError, "Authentication failed"));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -299,7 +309,7 @@ export default function SignInPage({ bootstrapRequired, onAuthenticated, notice 
                 <SecretInput autoComplete="current-password" value={devicePassword} onValueChange={setDevicePassword} />
               </Field>
               {errorFor("tailscale")}
-              <Button variant="primary" type="submit" disabled={submitting || devicePassword.length < 12}>Confirm and sign in</Button>
+              <Button variant="primary" type="submit" disabled={submitting || tooShort(devicePassword)}>Confirm and sign in</Button>
             </form>
           )}
           {!devicePrompt && errorFor("tailscale")}
@@ -312,15 +322,20 @@ export default function SignInPage({ bootstrapRequired, onAuthenticated, notice 
           <TextInput required autoComplete="username" autoCapitalize="off" spellCheck={false} value={username} onValueChange={setUsername} pattern="[A-Za-z0-9][A-Za-z0-9_.-]{1,31}" />
         </Field>
         <Field label="Password">
-          <SecretInput required autoComplete={bootstrapRequired ? "new-password" : "current-password"} minLength={12} maxLength={128} value={password} onValueChange={setPassword} />
+          <SecretInput required autoComplete={bootstrapRequired ? "new-password" : "current-password"} minLength={passwordRule.min} maxLength={passwordRule.max} value={password} onValueChange={setPassword} />
         </Field>
         {bootstrapRequired && (
           <Field label="Setup code">
             <SecretInput required autoComplete="off" value={bootstrapToken} onValueChange={setBootstrapToken} />
           </Field>
         )}
+        {codeAsked && !bootstrapRequired && (
+          <Field label="Code from your authenticator app" hint="Six digits; a new one shows every 30 seconds. Lost the phone? Use a recovery code below.">
+            <TextInput required autoFocus mono inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" maxLength={7} value={authenticatorCode} onValueChange={setAuthenticatorCode} />
+          </Field>
+        )}
         {errorFor("password")}
-        <Button variant={bootstrapRequired || lead === "password" ? "primary" : "secondary"} type="submit" busy={submitting}>{submitting ? "Verifying…" : bootstrapRequired ? "Create owner" : "Sign in"}</Button>
+        <Button variant={bootstrapRequired || lead === "password" ? "primary" : "secondary"} type="submit" busy={submitting}>{submitting ? "Verifying…" : bootstrapRequired ? "Create owner" : codeAsked ? "Confirm code" : "Sign in"}</Button>
       </form>
 
       {/* The way back in when the password is gone: said here, where it is needed, not only in the docs. */}

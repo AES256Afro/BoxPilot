@@ -34,7 +34,7 @@ export interface NotificationEntry {
   message: string | null;
   at: string;
   delivered: boolean;
-  reason: "no-target" | "failed" | "held" | null;
+  reason: "no-target" | "failed" | "held" | "muted" | null;
   deliveredAt: string | null;
   resolvedAt: string | null;
   live: boolean;
@@ -61,6 +61,7 @@ export function deliveryOf(entry: NotificationEntry): { status: Status; words: s
   if (entry.delivered) return { status: "good", words: "Sent" };
   if (entry.reason === "no-target") return { status: "neutral", words: "Not sent: no target set" };
   if (entry.reason === "held") return { status: "neutral", words: "Held for quiet hours" };
+  if (entry.reason === "muted") return { status: "neutral", words: "Not pushed: snoozed or switched off" };
   return { status: "warning", words: "Sending failed" };
 }
 
@@ -72,7 +73,7 @@ export function deliveryOf(entry: NotificationEntry): { status: Status; words: s
  */
 export function needsALook(entry: NotificationEntry): boolean {
   if (entry.kind === "alert" && entry.live && !entry.resolvedAt) return true;
-  if (!entry.delivered && entry.reason !== "no-target" && entry.reason !== "held") return true;
+  if (!entry.delivered && entry.reason !== "no-target" && entry.reason !== "held" && entry.reason !== "muted") return true;
   return (entry.family === "job.failed" || entry.family === "job.interrupted") && entry.settled !== true;
 }
 

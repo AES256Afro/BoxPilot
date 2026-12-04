@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createAuditStore } from "./state/audit.mjs";
+import { createAuthenticatorStore } from "./state/authenticators.mjs";
 import { createBackupStore } from "./state/backups.mjs";
 import { createJobStore } from "./state/jobs.mjs";
 import { createOidcClientStore } from "./state/oidc-clients.mjs";
@@ -87,6 +88,7 @@ export function createStateStore({
   const { addPasskey, findPasskeyById, listPasskeys, countPasskeys, anyPasskeys, updatePasskeyUse, renamePasskey, deletePasskey } = createPasskeyStore({ ...context, recordAudit, findOwnerById });
   const { addOidcClient, getOidcClient, listOidcClients, removeOidcClient } = createOidcClientStore({ ...context, recordAudit });
   const { replaceRecoveryCodes, countRecoveryCodes, consumeRecoveryCode } = createRecoveryCodeStore({ ...context, recordAudit, findOwnerById });
+  const { startAuthenticator, getAuthenticator, takeAuthenticatorStep, removeAuthenticator } = createAuthenticatorStore({ ...context, recordAudit, findOwnerById });
   const {
     saveJobOutput,
     getJobOutput,
@@ -199,6 +201,10 @@ export function createStateStore({
     replaceRecoveryCodes,
     countRecoveryCodes,
     consumeRecoveryCode,
+    startAuthenticator,
+    getAuthenticator,
+    takeAuthenticatorStep,
+    removeAuthenticator,
     addOidcClient,
     getOidcClient,
     listOidcClients,

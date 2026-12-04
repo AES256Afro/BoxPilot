@@ -356,7 +356,7 @@ sudo virsh --connect qemu:///system list --all
 sudo systemctl restart boxpilot-helper boxpilot
 ```
 
-Do not add `boxpilot` to `libvirt` or `kvm`. Confirm `/run/boxpilot/helper.sock` is owned by `root:boxpilot` with mode `0660`, then inspect both service journals.
+Do not add `boxpilot` to `libvirt` or `kvm`. Confirm `/run/boxpilot/helper.sock` is owned by `boxpilot:boxpilot` with mode `0600`, then inspect both service journals.
 
 ### A guest has no displayed IP
 

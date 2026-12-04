@@ -58,3 +58,25 @@ name, a tree whose version is not the tag's, or one that no longer points at the
 stops the update before anything changes, and the update log says which. The key file must be
 root's and writable by nobody else. An update run by hand
 (`sudo sh scripts/boxpilot-upgrade.sh v1.2.3`) checks the same way; it has to name a tag.
+
+### The prebuilt tree
+
+Each release also carries `boxpilot-X.Y.Z.tar.gz`: the commit's files, the built `dist/`, the
+production dependencies and a `release.json` naming the version and commit, built and tested by
+the release workflow (`scripts/boxpilot-release-tarball.sh`), with its `.sha256` beside it. An
+update of a release tag uses it in place of a build when it matches its checksum, the tag's version
+and the commit the System page reviewed, and holds only files and folders inside itself; anything
+else is said in the update log and the tag is built from source as before. `BOXPILOT_PREBUILT=0`
+always builds from source.
+
+With a release key set, the tree is used only with a `.sig` that key made in the `boxpilot-release`
+namespace (a tag's signature is in the `git` namespace and does not count); without one the signed
+tag is built from source. To sign a release's tree on your own machine:
+
+    gh release download vX.Y.Z --pattern 'boxpilot-*.tar.gz'
+    ssh-keygen -Y sign -f ~/.ssh/id_ed25519 -n boxpilot-release boxpilot-X.Y.Z.tar.gz
+    gh release upload vX.Y.Z boxpilot-X.Y.Z.tar.gz.sig
+
+The workflow signs it itself when the repository has a `BOXPILOT_RELEASE_SIGNING_KEY` secret (an
+SSH private key with no passphrase). That key is only as safe as the GitHub account, which is the
+boundary a release key is there to move: keep the one a server trusts off GitHub.

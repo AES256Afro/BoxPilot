@@ -74,21 +74,32 @@ export function SystemPower({ role, start, ups, upsError, onLookAgain, overview,
 }
 
 /**
- * Restarting the server on purpose. Updates offers it only when an update needs one; this is where a
- * person looks for it. The same operation, through the same approval, with the same words.
+ * Restarting the server on purpose, and powering it off (M63). Updates offers a restart only when an
+ * update needs one; this is where a person looks for either. Both get the drives ready first.
  */
 function RestartPanel({ role, start }: Pick<SystemPowerProps, "role" | "start">) {
-  if (!mayStart(role, "system.reboot")) return null;
+  const mayRestart = mayStart(role, "system.reboot");
+  const mayPowerOff = mayStart(role, "system.poweroff");
+  if (!mayRestart && !mayPowerOff) return null;
   const restart = () => start({
     operationId: "system.reboot",
     title: "Restart the server",
     parameters: {},
     preview: <span>First stops the apps using BoxPilot's drives and unmounts the drives, saying in the log which let go cleanly, then restarts 5 seconds later. Running VMs and containers stop and the apps start again by themselves; reconnect when this server is back.</span>,
   });
+  const powerOff = () => start({
+    operationId: "system.poweroff",
+    title: "Power off the server",
+    parameters: {},
+    preview: <span>First stops the apps using BoxPilot's drives and unmounts the drives, saying in the log which let go cleanly, then powers off 5 seconds later. Every app, VM and share stops, and so does BoxPilot: this page cannot start the server again. Someone has to press its power button, unless Wake-on-LAN or the board's power-on setting does it.</span>,
+  });
   return (
-    <Panel padded title="Restart" label="Restart the server"
-      actions={<Button risk={riskOf("system.reboot")} onClick={restart}>Restart the server</Button>}>
-      <p className="system-note">Every app, VM and share stops while the server restarts, and BoxPilot stops answering for a minute or two. The apps come back by themselves; a VM comes back if it is set to start with the server.</p>
+    <Panel padded title="Restart or power off" label="Restart or power off the server"
+      actions={<>
+        {mayRestart && <Button risk={riskOf("system.reboot")} onClick={restart}>Restart the server</Button>}
+        {mayPowerOff && <Button risk={riskOf("system.poweroff")} onClick={powerOff}>Power off</Button>}
+      </>}>
+      <p className="system-note">Every app, VM and share stops while the server restarts, and BoxPilot stops answering for a minute or two. The apps come back by themselves; a VM comes back if it is set to start with the server. After a power off nothing comes back until the server is switched on again.</p>
     </Panel>
   );
 }

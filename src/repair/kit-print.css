@@ -1,0 +1,18 @@
+/* The recovery kit on paper (M61). Not drawn on screen; when printing, only the kit is drawn, in
+   the light scheme's system colours so the paper is dark text on white whatever theme is on. */
+.kit-print { display: none; }
+.rp-away__form { display: grid; gap: 10px; }
+.rp-away__actions { display: flex; justify-content: flex-end; }
+
+@media print {
+  body > :not(.kit-print) { display: none !important; }
+  .kit-print { display: block; color-scheme: light; color: CanvasText; background: Canvas; font-family: var(--font-sans); font-size: 11pt; line-height: 1.45; }
+  .kit-print__page { break-after: page; }
+  .kit-print__page:last-child { break-after: auto; }
+  .kit-print h1 { margin: 0 0 4pt; font-size: 18pt; }
+  .kit-print h2 { margin: 14pt 0 4pt; font-size: 12.5pt; }
+  .kit-print__meta { margin: 0 0 10pt; font-size: 9.5pt; }
+  .kit-print__words { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .kit-print__order li { margin-bottom: 6pt; break-inside: avoid; }
+  .kit-print__code { padding: 6pt; border: 0.5pt solid CanvasText; font-family: var(--font-mono); font-size: 9pt; white-space: pre-wrap; overflow-wrap: anywhere; }
+}

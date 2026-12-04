@@ -72,6 +72,43 @@ describe("the demo's agents", { timeout: 60_000 }, () => {
   });
 
   // The demo stages nothing: a card told its step is the demo's job answers as it stands (sweep 3).
+  // Each run is waited out before the next ask: a person may have one question waiting at a time,
+  // so on a slow CI runner a run still going after a fixed number of polls made the next ask a 429.
+  it("let each M69 template read the demo house from the fixtures its pages show", { timeout: 240_000 }, async () => {
+    const post = async (path, body) => {
+      const response = await fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", referer: "http://127.0.0.1/?scenario=default" }, body: JSON.stringify(body) });
+      return { status: response.status, body: await response.json() };
+    };
+    const cases = [
+      ["first-hour-guide", "What is the next step to set this server up?", "setup.status", /^Setup: /],
+      ["vm-keeper", "How are the virtual machines?", "vms.status", /^2 virtual machines, 1 running\./],
+      ["dns-resilience-watch", "Is the DNS fallback ready?", "dns.status", /\S/],
+      ["media-librarian", "How big is the library?", "apps.disk", /jellyfin/i],
+      ["docker-tidy", "Any stray compose projects?", "compose.projects", /\S/],
+      ["shares-helper", "Are the shares working?", "shares.status", /\S/],
+      ["change-narrator", "What has changed since I last looked?", "changes.since", /\S/],
+    ];
+    for (const [template, question, tool, output] of cases) {
+      const created = await post("/agents", { template, ...(template === "media-librarian" ? { params: { app: "jellyfin", drive: "/mnt/media" } } : {}) });
+      expect(created.status, `${template}: ${JSON.stringify(created.body)}`).toBe(201);
+      const started = await post(`/agents/${created.body.id}/ask`, { question });
+      expect(started.status, `${template}: ${JSON.stringify(started.body)}`).toBe(202);
+      let run;
+      const deadline = Date.now() + 30_000;
+      do {
+        run = (await get(`/agents/runs/${started.body.id}`)).body;
+        if (["completed", "failed", "cancelled"].includes(run.state)) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } while (Date.now() < deadline);
+      expect(["completed", "failed", "cancelled"], `${template}: still ${run.state} after 30 s`).toContain(run.state);
+      const step = run.steps.find((entry) => entry.kind === "tool" && entry.name === tool);
+      expect(step, `${template}: ${JSON.stringify(run.steps.map((entry) => [entry.name, entry.state, entry.output?.slice(0, 80)]))}`).toBeTruthy();
+      expect(step.state, `${template}: ${step.output}`).toBe("done");
+      expect(step.output, template).toMatch(output);
+      expect(step.output, template).not.toMatch(/could not be read|not available here|not in the demo/);
+    }
+  });
+
   it("answer a card's staged step with the card as it stands", async () => {
     const { body: proposals } = await get("/agents/proposals");
     const [card] = proposals.proposals.filter((entry) => entry.kind === "plan");

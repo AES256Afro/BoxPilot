@@ -5,6 +5,7 @@ import { inspectBoots } from "../power-loss.mjs";
 import { inspectControllerFiles } from "../controller-doctor.mjs";
 import { runtimeDiagnostics } from "../runtime-diagnostics.mjs";
 import { hostnamePattern, timezonePattern } from "../tasks/system.mjs";
+import { acceptManagedFile, inspectManagedFiles, managedFiles } from "../managed-files.mjs";
 
 const systemctl = process.env.BOXPILOT_SYSTEMCTL_BINARY ?? "/usr/bin/systemctl";
 const timedatectl = "/usr/bin/timedatectl";
@@ -93,6 +94,33 @@ export function systemOperations() {
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("system.reboot", { delaySeconds: parameters.delaySeconds ?? 5 }, { timeoutMs: 4 * 60_000, logPath: jobLog?.path ?? null }),
     }),
     defineOperation({
+      // M63: beside Restart, for a move, a long absence or work inside the case. Same preparation,
+      // same budgets; the difference is that nothing brings the server back without a person.
+      id: "system.poweroff", title: "Power off the server", risk: "high", timeoutMs: 5 * 60_000, restartsService: true,
+      confirm: () => "power off",
+      description: "Stops Docker if its apps use a drive BoxPilot mounted, unmounts those drives and says in the log which let go cleanly, then powers the server off a few seconds later. Every app, VM and share stops, and BoxPilot with them. Nothing starts the server again until someone presses its power button, or Wake-on-LAN or the board's power-on setting does.",
+      parameters: { fields: { delaySeconds: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 2 && value <= 300 ? null : "must be a whole number of seconds between 2 and 300") } } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("system.poweroff", { delaySeconds: parameters.delaySeconds ?? 5 }, { timeoutMs: 4 * 60_000, logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
+      // M59, the reboot night: set once as a schedule at a quiet hour. It never runs beside another
+      // job (restartsService), and on a night no update asks for a restart it does nothing. Medium
+      // and the owner's alone: an operator approves medium jobs, and this can restart the server.
+      id: "system.reboot.when-needed", title: "Restart the server if an update needs it", risk: "medium", minimumRole: "owner", timeoutMs: 5 * 60_000, restartsService: true,
+      description: "Restarts the server only when an installed update asks for it (a new kernel, for instance), exactly as Restart the server does: the drives let go first, and the apps come back by their restart policies. On a night nothing asks for one, the server is left running. BoxPilot notes which apps were running, and after the restart says whether each came back.",
+      parameters: { fields: { delaySeconds: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 2 && value <= 300 ? null : "must be a whole number of seconds between 2 and 300") } } },
+      run: async (parameters, { runUnit, jobLog, apps, progress }) => {
+        // Read before the restart, so the report after it compares like with like.
+        const running = await apps.inspect({}).then(({ applications }) => applications.filter((app) => app.installed && app.container?.running).map((app) => app.id), () => null);
+        const result = await runUnit.runTask("system.reboot", { delaySeconds: parameters.delaySeconds ?? 30, onlyIfRequired: true }, { timeoutMs: 4 * 60_000, logPath: jobLog?.path ?? null });
+        if (!result?.scheduled) {
+          progress?.("No installed update asks for a restart, so the server was left running.", "stdout");
+          return { rebooting: false };
+        }
+        return { rebooting: true, inSeconds: result.inSeconds ?? null, packages: Array.isArray(result.packages) ? result.packages : [], running };
+      },
+    }),
+    defineOperation({
       id: "system.settings.inspect", title: "Read system settings", risk: "low", readOnly: true, timeoutMs: 60_000,
       description: "Hostname, time zone, memory and swap, swappiness, and the fstrim timer state.",
       run: async (_parameters, { run }) => {
@@ -136,6 +164,19 @@ export function systemOperations() {
       description: "Sets the system time zone with timedatectl. Timestamps in logs and schedules follow it.",
       parameters: { fields: { timezone: { type: "string", maxLength: 64, pattern: timezonePattern } } },
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("system.timezone", { timezone: parameters.timezone }, { timeoutMs: 60_000, logPath: jobLog?.path ?? null }),
+    }),
+    // ADR-003: the helper reads files under /etc that a viewer cannot (the SSH drop-in, fail2ban's jail).
+    defineOperation({
+      id: "managed-files.inspect", title: "Check the files BoxPilot writes", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: 30_000,
+      description: "Compares each configuration file BoxPilot writes whole with what it last wrote, and says which were changed or removed outside BoxPilot. Nothing is changed.",
+      parameters: { fields: {} },
+      run: () => inspectManagedFiles(),
+    }),
+    defineOperation({
+      id: "managed-files.accept", title: "Keep a file changed outside BoxPilot", risk: "low", minimumRole: "operator", timeoutMs: 30_000,
+      description: "Takes a file BoxPilot writes, as it is now, as BoxPilot's own, so Repair stops reporting the change. Nothing on the server changes.",
+      parameters: { fields: { path: { type: "string", enum: managedFiles.map((file) => file.path) } } },
+      run: (parameters) => acceptManagedFile(parameters.path),
     }),
     defineOperation({
       id: "system.swappiness.set", title: "Set how readily memory moves to swap", risk: "medium", timeoutMs: 2 * 60_000,

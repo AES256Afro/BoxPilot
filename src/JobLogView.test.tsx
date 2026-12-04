@@ -2,6 +2,8 @@ import { act } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JobLogView } from "./JobLogView";
+import { causeLines } from "./JobFailure";
+import { askAssistantEvent, openViewEvent } from "./activityEvents";
 import type { Job } from "./operations";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); FakeEventSource.instances.length = 0; });
@@ -193,3 +195,65 @@ describe("the job log, viewable from wherever the action lives", () => {
   });
 });
 
+
+describe("why a job failed (M60)", () => {
+  const failed = (overrides: Partial<Job> = {}) => job({
+    state: "failed",
+    error: "Port 8096 is taken by another service.",
+    steps: [
+      { name: "preflight", state: "completed", detail: "ok", createdAt: "2026-08-27T03:00:00.000Z" },
+      { name: "run", state: "failed", detail: "docker compose up exited 1", createdAt: "2026-08-27T03:01:00.000Z" },
+    ],
+    ...overrides,
+  });
+
+  it("names the step, picks the lines that read like the cause, and points where the fix is", async () => {
+    const output = ["Pulling jellyfin ... done", "Creating jellyfin", "Error response from daemon: driver failed programming external connectivity", "bind: address already in use", "Error response from daemon: driver failed programming external connectivity"].join("\n");
+    vi.stubGlobal("fetch", vi.fn(async () => json({ output })));
+    const opened: unknown[] = [];
+    const onOpen = (event: Event) => opened.push((event as CustomEvent).detail);
+    window.addEventListener(openViewEvent, onOpen);
+    render(<JobLogView job={failed()} />);
+    const why = await screen.findByRole("region", { name: "Why Install package updates failed" });
+    expect(why.textContent).toContain("It stopped at ran: docker compose up exited 1");
+    await waitFor(() => expect(why.querySelector("pre")?.textContent).toBe("bind: address already in use\nError response from daemon: driver failed programming external connectivity"));
+    expect(why.textContent).toContain("running it again as it is fails the same way");
+    fireEvent.click(screen.getByRole("button", { name: "Open Repair" }));
+    window.removeEventListener(openViewEvent, onOpen);
+    expect(opened).toEqual([{ view: "repairs", options: {} }]);
+  });
+
+  it("asks the assistant with the job as its context", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ output: "" })));
+    const asked: unknown[] = [];
+    const onAsk = (event: Event) => asked.push((event as CustomEvent).detail);
+    window.addEventListener(askAssistantEvent, onAsk);
+    render(<JobLogView job={failed({ error: "The network did not answer." })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ask the assistant" }));
+    window.removeEventListener(askAssistantEvent, onAsk);
+    expect(asked).toEqual([{ question: 'Why did "Install package updates" fail, and what should I do?', context: { jobId: "22222222-2222-4222-8222-222222222222" } }]);
+    expect(screen.getByRole("region", { name: /failed$/ }).textContent).toContain("running it again may work");
+  });
+
+  it("is not shown for a job that ran again by itself, ran out of time, or did not fail", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ output: "" })));
+    const { unmount } = render(<JobLogView job={failed({ steps: [{ name: "rerun", state: "started", detail: "ran again", createdAt: "2026-08-27T03:02:00.000Z" }] })} />);
+    expect(await screen.findByText(/BoxPilot ran it again by itself/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /failed$/ })).toBeNull();
+    unmount();
+    render(<JobLogView job={job({ state: "completed" })} />);
+    expect(await screen.findByText("This job recorded no output.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /failed$/ })).toBeNull();
+  });
+
+  it("reads a hostile log as plain lines, bounded", () => {
+    const long = `fatal: ${"x".repeat(1_000)}`;
+    const lines = causeLines([`<img src=x onerror=alert(1)> error`, "\u001b[31merror: red\u001b[0m", long, ...Array.from({ length: 50 }, (_, index) => `error ${index}`), "error 49"].join("\n"));
+    expect(lines).toHaveLength(6);
+    expect(lines.at(-1)).toBe("error 49");
+    expect(lines.filter((line) => line === "error 49")).toHaveLength(1);
+    expect(causeLines(`${long}\nok`)[0].length).toBeLessThanOrEqual(301);
+    expect(causeLines("\u001b[31merror: red\u001b[0m")[0]).not.toMatch(/[\u0000-\u001f]/);
+    expect(causeLines("all good\ndone")).toEqual([]);
+  });
+});
