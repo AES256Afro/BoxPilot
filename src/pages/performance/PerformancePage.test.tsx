@@ -28,12 +28,20 @@ const catalog = { applications: [
   { manifest: { id: "radarr", name: "Radarr", icon: null, category: "Media" } },
 ] };
 
+const slowness = {
+  at: "2026-12-03T22:00:00.000Z", available: true,
+  busiest: [{ pid: 9, name: "ffmpeg", container: "immich", cpuPercent: 180, memoryBytes: 600 * 1024 * 1024, readBytesPerSecond: 0, writeBytesPerSecond: 0 }],
+  disk: [],
+  explanation: { verdict: "slow", lines: [{ resource: "cpu", status: "danger", words: "The processors are the hold-up: 95% in use. The busiest is ffmpeg (in immich), at 180% of one thread." }] },
+};
+
 const mount = (role?: string) => {
   const calls: Array<{ url: string; body?: string }> = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input.toString();
     calls.push({ url, body: init?.body as string | undefined });
     if (url.endsWith("/operations/system.performance.inspect/inspect")) return json({ result: perf });
+    if (url.endsWith("/operations/system.slowness.inspect/inspect")) return json({ result: slowness });
     if (url.startsWith("/api/v1/catalog")) return json(catalog);
     if (url.endsWith("/operations/app.action/jobs")) return json({ job: { id: "j", type: "op:app.action", title: "App", state: "awaiting_approval", risk: "low", error: null, result: null, steps: [], approvals: [] }, approval: { tier: "low", passwordRequired: false, elevated: false, mode: "tiered", reason: "low" } }, 201);
     return json({ error: `unexpected ${url}` }, 500);
@@ -124,5 +132,23 @@ describe("Performance page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open Apps" }));
     window.removeEventListener("boxpilot:open-view", onOpen);
     expect(opened).toEqual([{ view: "catalog", options: {} }]);
+  });
+
+  it("says why it is slow when asked, to operators and the owner only (M60)", async () => {
+    const calls = mount("operator");
+    await screen.findByText("Jellyfin");
+    const panel = screen.getByRole("heading", { name: "Why is it slow?" }).closest("section")!;
+    expect(calls.some((call) => call.url.includes("system.slowness.inspect"))).toBe(false);
+    fireEvent.click(within(panel).getByRole("button", { name: "Find out" }));
+    expect(await within(panel).findByText("The processors are the hold-up: 95% in use. The busiest is ffmpeg (in immich), at 180% of one thread.")).toBeTruthy();
+    expect(within(panel).getByText("Something is holding it up")).toBeTruthy();
+    const table = within(panel).getByRole("table", { name: "Busiest processes in that second" });
+    expect(within(table).getByText("ffmpeg")).toBeTruthy();
+    expect(within(table).getByText("in immich")).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: "Read again" })).toBeTruthy();
+    cleanup();
+    mount("viewer");
+    await screen.findByText("Jellyfin");
+    expect(screen.queryByRole("heading", { name: "Why is it slow?" })).toBeNull();
   });
 });

@@ -3,11 +3,12 @@ import { lstatSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createStateStore } from "../server/state.mjs";
-import { resetPasswordFromConsole } from "../server/security.mjs";
+import { removeAuthenticatorFromConsole, resetPasswordFromConsole } from "../server/security.mjs";
 
 const usage = [
   "Usage: sudo -u boxpilot env BOXPILOT_STATE_DIRECTORY=/var/lib/boxpilot /usr/local/bin/node /opt/boxpilot/scripts/boxpilot-owner.mjs create-bootstrap-token",
   "       sudo /usr/local/bin/node /opt/boxpilot/scripts/boxpilot-owner.mjs reset-password <user name> [--password-stdin]",
+  "       sudo /usr/local/bin/node /opt/boxpilot/scripts/boxpilot-owner.mjs remove-authenticator <user name>",
 ].join("\n");
 
 /** The service's database, where server/state.mjs looks for it. */
@@ -102,8 +103,32 @@ async function resetPassword(argv) {
   }
 }
 
+function removeAuthenticator(argv) {
+  if (argv.length !== 1 || argv[0].startsWith("-")) { console.error(usage); return 2; }
+  if (process.getuid?.() !== 0) { console.error("Run this as root on the server itself: sudo /usr/local/bin/node /opt/boxpilot/scripts/boxpilot-owner.mjs remove-authenticator <user name>"); return 1; }
+  becomeDatabaseOwner(databasePath());
+  const store = createStateStore();
+  try {
+    const result = removeAuthenticatorFromConsole({ store, username: argv[0] });
+    if (!result.ok) { console.error(`${result.error} Nothing was changed.`); return 1; }
+    console.log(result.removed
+      ? `Removed the authenticator app from ${result.username}. Sign in with the password alone, then add the app again in Settings, Account & sign-in.`
+      : `${result.username} had no authenticator app. Nothing was changed.`);
+    return 0;
+  } finally {
+    store.close();
+  }
+}
+
 const command = process.argv[2];
-if (command === "reset-password") {
+if (command === "remove-authenticator") {
+  try {
+    process.exitCode = removeAuthenticator(process.argv.slice(3));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+} else if (command === "reset-password") {
   try {
     process.exitCode = await resetPassword(process.argv.slice(3));
   } catch (error) {

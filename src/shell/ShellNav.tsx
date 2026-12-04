@@ -4,6 +4,7 @@ import { useOptionalFacts } from "../home/facts";
 import { Dock, Sheet, type DockItem } from "../ui";
 import { AreaIcon, MoreIcon } from "./areaIcons";
 import { useApprovalsWaiting } from "./approvalsWaiting";
+import { useCardsWaiting } from "./cardsWaiting";
 import "./look.css";
 
 /*
@@ -36,7 +37,7 @@ export const dockAreas: Array<{ id: ViewName; short?: string; priority: 1 | 2 | 
   // Today leads (M25.3): the phone's start page, with the approvals waiting counted on it.
   { id: "today", priority: 1 },
   { id: "updates", short: "Updates", priority: 1 }, { id: "storage", priority: 2 }, { id: "firewall", priority: 2 }, { id: "network", priority: 2 }, { id: "hosted", short: "Domains", priority: 2 },
-  { id: "backups", priority: 1 }, { id: "virtualization", short: "VMs", priority: 2 }, { id: "repairs", short: "Repair", priority: 1 }, { id: "logs", priority: 2 },
+  { id: "backups", priority: 1 }, { id: "virtualization", short: "VMs", priority: 2 }, { id: "repairs", short: "Repair", priority: 1 }, { id: "logs", priority: 2 }, { id: "changes", priority: 3 },
   { id: "catalog", short: "Apps", priority: 3, separatorBefore: true }, { id: "automations", short: "Automate", priority: 3 }, { id: "agents", priority: 3 }, { id: "services", priority: 3 }, { id: "system", priority: 3 },
   { id: "performance", short: "Metrics", priority: 3 }, { id: "users", short: "Users", priority: 3 }, { id: "github", priority: 3 },
   { id: "settings", priority: 3, separatorBefore: true },
@@ -55,7 +56,9 @@ export function useAreaBadges() {
   const findings = (facts?.repairs.value?.findings ?? []).filter((finding) => finding.severity !== "info").length;
   // Activity's live count, not the facts': it is there on every page, so the badge always is (M25).
   const approvals = useApprovalsWaiting();
-  return (id: ViewName) => (id === "today" && approvals > 0 ? approvals : id === "updates" && updates > 0 ? updates : id === "repairs" && findings > 0 ? findings : undefined);
+  // Agents' cards as the glance or the Agents page last read them (M108).
+  const cards = useCardsWaiting();
+  return (id: ViewName) => (id === "today" && approvals > 0 ? approvals : id === "updates" && updates > 0 ? updates : id === "repairs" && findings > 0 ? findings : id === "agents" && cards > 0 ? cards : undefined);
 }
 
 /**
@@ -73,7 +76,7 @@ export function ShellDock({ view, onSelect, variant = "dock" }: { view: ViewName
     // On the rail a rule sets the areas apart from Ops, which leads them.
     id, short, priority, separatorBefore: separatorBefore || (rail && index === 0), label: viewLabel(id), icon: <AreaIcon view={id} />, current: view === id,
     badge: badgeOf(id),
-    badgeLabel: id === "repairs" ? "to fix" : id === "today" ? "to approve" : "waiting",
+    badgeLabel: id === "repairs" ? "to fix" : id === "today" ? "to approve" : id === "agents" ? "cards waiting" : "waiting",
   }));
   const more: DockItem = { id: "more", label: "All areas", short: "More", icon: <MoreIcon />, priority: "overflow" };
   const lead: DockItem[] = rail ? [{ id: "ops", label: viewLabel("ops"), icon: <AreaIcon view="ops" />, current: view === "ops", priority: 3 }] : [];

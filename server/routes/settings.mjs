@@ -5,13 +5,15 @@
  */
 import { Router } from "express";
 import { createRateLimit, rateLimited } from "../rate-limit.mjs";
-import { approvalModes, defaultApprovalMode, elevationTtlMs, normalizeApprovalMode } from "../ops/risk.mjs";
+import { approvalModeOf, approvalModes, elevationTtlMs } from "../ops/risk.mjs";
 import { normalizeDestination } from "../backup-destination.mjs";
 import { healthCheckedAtKey, healthConditions, isNotice, noticeKinds } from "../health-alerts.mjs";
 import { vpnProviders, vpnProtocols } from "../vpn-profile.mjs";
 import { watchEntryFor } from "./access.mjs";
 import { createNotificationHistory, failureSettledFor } from "../notification-history.mjs";
 import { quietHoursKey, quietHoursProblem } from "../quiet-hours.mjs";
+import { alertMutesSetting, muteChangeProblem, muteOf, mutesWith } from "../alert-mutes.mjs";
+import { awaySheetFrom } from "../recovery-kit.mjs";
 
 /**
  * @param {{ state: any, notifications: any, notificationHistory?: any, weeklyReport?: any, healthAlerts?: { checkNow: () => Promise<{ checkedAt: string | null, fresh: boolean }> } | null, auth: any }} options
@@ -68,6 +70,8 @@ export function createSettingsRouter({ state, notifications, notificationHistory
   // the health-alert watcher's own persisted state, grouped back to its condition families.
   router.get("/settings/watch", (request, response) => {
     const active = state.getSetting("healthAlertsState", {}) ?? {};
+    const mutes = state.getSetting(alertMutesSetting, {}) ?? {};
+    const at = new Date();
     const byFamily = {};
     const notices = [];
     for (const [key, entry] of Object.entries(active)) {
@@ -79,10 +83,14 @@ export function createSettingsRouter({ state, notifications, notificationHistory
       // A condition that is live but was never announced - because no notification target is set -
       // is still live. Hiding it here as well meant a drive that dropped off USB was known to
       // BoxPilot and shown to nobody, on any page, until the owner happened to read a folder.
-      (byFamily[family] ??= []).push({ title: titleFor(request, key, entry, healthConditions[family] ?? family), since: entry.since ?? null, announced: entry.notified !== false });
+      (byFamily[family] ??= []).push({ title: titleFor(request, key, entry, healthConditions[family] ?? family), since: entry.since ?? null, announced: entry.notified !== false, muted: Boolean(muteOf(mutes, key, at)) });
     }
-    const conditions = Object.entries(healthConditions).map(([key, label]) => ({ key, label, active: Boolean(byFamily[key]?.length), details: byFamily[key] ?? [] }));
-    const live = Object.values(byFamily).flat();
+    const conditions = Object.entries(healthConditions).map(([key, label]) => {
+      const muted = muteOf(mutes, key, at);
+      return { key, label, active: Boolean(byFamily[key]?.length), details: byFamily[key] ?? [], enabled: !muted?.off, snoozedUntil: muted?.until ?? null };
+    });
+    // Not told because the owner asked for quiet is not "could not tell anyone".
+    const live = Object.values(byFamily).flat().filter((detail) => !detail.muted);
     // What BoxPilot knew and could not tell anyone (M27.2): the Overview's one-line count.
     // When the last health round finished (M88), so the page can say how fresh this is.
     const checkedAt = state.getSetting(healthCheckedAtKey, null);
@@ -205,7 +213,52 @@ export function createSettingsRouter({ state, notifications, notificationHistory
     return response.json({ enabled: request.body.enabled });
   });
 
+  /*
+   * The recovery kit (M61): when the owner last downloaded or printed it, which Setup's "Protect
+   * this server" reads, and the "if I'm not around" sheet printed as its first page. The owner's,
+   * as the kit is: the sheet names people.
+   */
+  router.put("/settings/recovery-kit", auth.requireCsrf, auth.requireRole("owner"), (request, response) => {
+    const how = request.body?.how;
+    if (how !== "download" && how !== "print") return response.status(400).json({ error: "how is download or print", code: "invalid_setting" });
+    const self = request.boxpilotSession.owner.id;
+    const saved = { savedAt: new Date().toISOString(), how, by: self };
+    state.setSetting("recoveryKitSaved", saved, { updatedBy: self });
+    state.recordAudit("settings.recovery-kit.saved", { actorId: self, subjectId: self, details: { how } });
+    return response.json(saved);
+  });
+
+  router.get("/settings/away-sheet", auth.requireRole("owner"), (_request, response) => {
+    const sheet = state.getSetting("awaySheet", null);
+    response.json({ contact: typeof sheet?.contact === "string" ? sheet.contact : "", notes: typeof sheet?.notes === "string" ? sheet.notes : "", updatedAt: typeof sheet?.updatedAt === "string" ? sheet.updatedAt : null });
+  });
+
+  router.put("/settings/away-sheet", auth.requireCsrf, auth.requireRole("owner"), (request, response) => {
+    const read = awaySheetFrom(request.body);
+    if ("error" in read) return response.status(400).json({ error: read.error, code: "invalid_setting" });
+    const self = request.boxpilotSession.owner.id;
+    const sheet = { ...read.value, updatedAt: new Date().toISOString() };
+    state.setSetting("awaySheet", sheet, { updatedBy: self });
+    state.recordAudit("settings.away-sheet.changed", { actorId: self, subjectId: self });
+    return response.json(sheet);
+  });
+
   // Quiet hours for pushes (M36): when they wait, and how many are waiting for the summary.
+  // A switch per condition and a snooze (M60): the owner's, since it decides what anyone is told.
+  router.put("/settings/watch/:key", auth.requireCsrf, auth.requireRole("owner"), (request, response) => {
+    const family = request.params.key;
+    if (!Object.hasOwn(healthConditions, family)) return response.status(404).json({ error: "BoxPilot does not watch for that", code: "unknown_condition" });
+    const problem = muteChangeProblem(request.body);
+    if (problem) return response.status(400).json({ error: problem, code: "invalid_setting" });
+    const self = request.boxpilotSession.owner.id;
+    const at = new Date();
+    const mutes = mutesWith(state.getSetting(alertMutesSetting, {}), family, request.body, { by: self, now: at });
+    state.setSetting(alertMutesSetting, mutes, { updatedBy: self });
+    const muted = muteOf(mutes, family, at);
+    state.recordAudit("settings.watch.changed", { actorId: self, subjectId: family, details: { title: healthConditions[family], enabled: !muted?.off, snoozedUntil: muted?.until ?? null } });
+    return response.json({ key: family, enabled: !muted?.off, snoozedUntil: muted?.until ?? null });
+  });
+
   router.get("/settings/quiet-hours", (_request, response) => {
     response.json(notifications.quietHours());
   });
@@ -220,7 +273,7 @@ export function createSettingsRouter({ state, notifications, notificationHistory
   });
 
   router.get("/settings/approval-mode", (_request, response) => {
-    response.json({ approvalMode: normalizeApprovalMode(state.getSetting("approvalMode", null) ?? process.env.BOXPILOT_APPROVAL_MODE ?? defaultApprovalMode), modes: approvalModes, elevationTtlMs });
+    response.json({ approvalMode: approvalModeOf(state), modes: approvalModes, elevationTtlMs });
   });
 
   router.put("/settings/approval-mode", auth.requireCsrf, async (request, response) => {

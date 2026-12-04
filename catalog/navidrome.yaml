@@ -9,6 +9,7 @@ risk: medium
 image:
   reference: deluan/navidrome:0.63.2@sha256:9012939114fbb1bb641b81cf96dec5ded15f0aafefe8d47a511d7cb919658e40
   version: 0.63.2
+  releaseNotes: https://github.com/navidrome/navidrome/releases/tag/v{version}
 ports:
   - id: web
     label: Web UI
@@ -37,7 +38,9 @@ env:
     default: info
     options: ["error", "warn", "info", "debug"]
 health:
-  kind: running
+  kind: http
+  port: web
+  path: /ping
   stableSeconds: 10
   timeoutSeconds: 180
 notes: The first account created becomes the administrator.

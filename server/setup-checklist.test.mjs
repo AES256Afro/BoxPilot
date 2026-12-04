@@ -9,10 +9,10 @@ describe("setup checklist", () => {
     // Nothing answered: every essential except backups is unknown rather than "not set up", so it
     // is left out of the count instead of being held against the owner.
     const empty = buildChecklist({});
-    expect(empty).toMatchObject({ total: 1, done: 0, unknown: 5, allEssentialDone: false });
+    expect(empty).toMatchObject({ total: 2, done: 0, unknown: 7, allEssentialDone: false });
     const answered = buildChecklist({ tailscale: { connected: false }, firewall: { enabled: false }, unattended: { enabled: false }, notifications: { configured: false }, driveChecks: { missingPackages: ["exfatprogs"], disksKnown: true, disks: [] } });
-    expect(answered).toMatchObject({ total: 6, done: 0, unknown: 0 });
-    expect(empty.items.map((item) => [item.id, item.optional])).toEqual([["tailscale", false], ["firewall", false], ["updates", false], ["notifications", false], ["backups", false], ["drive-checks", false], ["dns", true], ["shares", true], ["ups", true]]);
+    expect(answered).toMatchObject({ total: 7, done: 0, unknown: 2 });
+    expect(empty.items.map((item) => [item.id, item.optional])).toEqual([["tailscale", false], ["firewall", false], ["updates", false], ["notifications", false], ["backups", false], ["first-backup", false], ["restore-drill", false], ["recovery-kit", false], ["drive-checks", false], ["dns", true], ["shares", true], ["ups", true]]);
     const full = buildChecklist({
       tailscale: { connected: true, dnsName: "homebox.tail1234.ts.net" },
       firewall: { enabled: true }, firewallProfile: { id: "home-server", appliedAt: "2026-08-21T15:00:00Z" },
@@ -20,6 +20,8 @@ describe("setup checklist", () => {
       cloudDestination: { provider: "b2", lastSync: "2026-08-21T02:00:00Z" },
       driveChecks: { missingPackages: [], disksKnown: true, disks: [] },
       installedApps: ["pi-hole", "jellyfin"], samba: { configured: true, running: true }, ups: { configured: true },
+      protection: { available: true, apps: [{ id: "jellyfin", protectable: true, backups: 2, newestAt: "2026-08-21T01:00:00Z" }] },
+      verifications: { jellyfin: { verified: true } }, recoveryKit: { savedAt: "2026-08-21T03:00:00Z", how: "print" },
     });
     expect(full.allEssentialDone).toBe(true);
     expect(full.items.every((item) => item.done)).toBe(true);
@@ -53,10 +55,47 @@ describe("setup checklist", () => {
     const list = buildChecklist(evidence);
     expect(list.done).toBe(4); // tailscale, firewall, notifications, drive checks
     expect(list.unknown).toBe(1); // automatic updates: the helper was busy, so nothing is claimed
-    expect(list.total).toBe(5);
+    expect(list.total).toBe(6); // and the recovery kit, not saved yet
     // A drive reader that fails leaves the item unknown, not "not set up".
     const failing = await gatherChecklistEvidence({ state, helper, notifications: null, inventory: null, network: null, driveChecks: async () => { throw new Error("lsblk failed"); } });
     expect(buildChecklist(failing).items.find((item) => item.id === "drive-checks")).toMatchObject({ known: false, done: false });
+  });
+
+  it("walks protecting the server: an off-box copy, every app backed up, a restore rehearsed, alerts, the kit (M61)", () => {
+    const apps = [{ id: "immich", protectable: true, backups: 3, newestAt: "2026-12-03T02:00:00Z" }, { id: "paperless", protectable: true, backups: 0, newestAt: null }, { id: "watchtower", protectable: false, backups: 0 }];
+    const half = buildChecklist({ protection: { available: true, apps }, verifications: {}, notifications: { configured: true, kind: "ntfy" } });
+    const item = (list, id) => list.items.find((entry) => entry.id === id);
+    expect(half.protect).toEqual({ steps: ["backups", "first-backup", "restore-drill", "notifications", "recovery-kit"], done: 1 });
+    expect(half.items.filter((entry) => entry.group === "protect").map((entry) => entry.id)).toEqual(["notifications", "backups", "first-backup", "restore-drill", "recovery-kit"]);
+    // An app that cannot be protected is not counted against the owner.
+    expect(item(half, "first-backup")).toMatchObject({ known: true, done: false, detail: "1 of 2 apps have a backup; back up the rest on the Backups page." });
+    expect(item(half, "restore-drill")).toMatchObject({ known: true, done: false, optional: false, view: "catalog", appId: "immich", detail: expect.stringContaining("choose Rehearse") });
+    expect(item(half, "recovery-kit")).toMatchObject({ known: true, done: false, view: "repairs" });
+
+    // A rehearsal that passed once counts, even when a later one did not.
+    const later = buildChecklist({ protection: { available: true, apps: apps.map((app) => ({ ...app, backups: 1 })) }, verifications: { immich: { verified: false, history: [{ verified: false }, { verified: true }] } }, recoveryKit: { savedAt: "2026-12-04T09:00:00Z", how: "print" } });
+    expect(item(later, "first-backup")).toMatchObject({ done: true, detail: "Every app has a backup (2)." });
+    expect(item(later, "restore-drill").done).toBe(true);
+    expect(item(later, "recovery-kit")).toMatchObject({ done: true, detail: expect.stringContaining("printed") });
+
+    // No apps yet: nothing to back up or rehearse, and neither step counts.
+    const fresh = buildChecklist({ protection: { available: true, apps: [] }, verifications: {} });
+    expect([item(fresh, "first-backup").optional, item(fresh, "restore-drill").optional]).toEqual([true, true]);
+    expect(fresh.protect.steps).toEqual(["backups", "notifications", "recovery-kit"]);
+    // Unread protection is unknown, not "nothing backed up"; a hostile verdict store counts for nothing.
+    expect(item(buildChecklist({ protection: { available: false } }), "first-backup")).toMatchObject({ known: false, done: false });
+    for (const verifications of ["x", [true], { a: null }, { a: { verified: "true", history: "nope" } }]) {
+      expect(item(buildChecklist({ verifications }), "restore-drill").done).toBe(false);
+    }
+  });
+
+  it("asks only the owner for recovery codes, and only while none are left (M61)", () => {
+    const codes = (account) => buildChecklist({ account }).items.find((entry) => entry.id === "recovery-codes");
+    expect(codes({ role: "owner", recoveryCodesRemaining: 0 })).toMatchObject({ known: true, done: false, optional: false, view: "settings" });
+    expect(codes({ role: "owner", recoveryCodesRemaining: 1 })).toMatchObject({ done: true, detail: "1 unused recovery code saved." });
+    expect(codes({ role: "operator", recoveryCodesRemaining: 0 })).toBeUndefined();
+    expect(codes({ role: "viewer", recoveryCodesRemaining: 0 })).toBeUndefined();
+    expect(codes(null)).toBeUndefined();
   });
 
   it("runs lsblk and findmnt once for Overview loads within ten seconds, and again once an operation settles", async () => {

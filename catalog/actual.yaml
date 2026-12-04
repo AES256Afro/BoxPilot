@@ -9,6 +9,7 @@ risk: low
 image:
   reference: actualbudget/actual-server:26.8.1@sha256:6478d9ddfc0924479c09e6699c205e354c6f2216dfe7de3c0fb7b590d6edcdc5
   version: "26.8.1"
+  releaseNotes: https://github.com/actualbudget/actual/releases/tag/v{version}
 ports:
   - id: web
     label: Web UI

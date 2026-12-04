@@ -9,6 +9,7 @@ risk: medium
 image:
   reference: vaultwarden/server:1.37.1-alpine@sha256:b094afed4ed5ea353821c6efcedca446f30c6654ba2bc441db6089b0c2b94ac8
   version: 1.37.1
+  releaseNotes: https://github.com/dani-garcia/vaultwarden/releases/tag/{version}
 ports:
   - id: web
     label: Web vault

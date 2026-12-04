@@ -44,6 +44,8 @@ export function ClaudePanel({ role, now, owner, onStart, refreshKey }: ClaudePan
   const [key, setKey] = useState("");
   const [capText, setCapText] = useState("20");
   const [newCap, setNewCap] = useState("");
+  // Once connected the panel is its head line until someone asks for the details (audit usability 9.1).
+  const [details, setDetails] = useState<boolean | null>(null);
 
   const read = useCallback(async () => {
     try { setState(await agentsApi.cloud()); setError(null); } catch (requestError) { setError(errorText(requestError, "Claude's state could not be read")); }
@@ -89,12 +91,27 @@ export function ClaudePanel({ role, now, owner, onStart, refreshKey }: ClaudePan
     { id: "gateway", label: "Gateway", status: state.gateway === "answering" ? "good" : "warning", value: state.gateway === "answering" ? "Answering" : "Not answering", hint: state.problem ?? undefined },
   ] : [];
 
-  const actions = owner && state.connected && mayStart(role, "agents.cloud.disconnect")
-    ? <Button variant="ghost" risk={riskOf("agents.cloud.disconnect")} onClick={disconnect}>Disconnect</Button>
-    : undefined;
+  // A folded panel must not hide trouble: it opens by itself while the gateway is down.
+  const trouble = state.connected && state.gateway !== "answering";
+  const open = details ?? (!state.connected || trouble);
+  const actions = owner ? <>
+    {state.connected && <Button variant="ghost" aria-expanded={open} onClick={() => setDetails(!open)}>{open ? "Hide details" : "Details"}</Button>}
+    {state.connected && mayStart(role, "agents.cloud.disconnect") && <Button variant="ghost" risk={riskOf("agents.cloud.disconnect")} onClick={disconnect}>Disconnect</Button>}
+  </> : undefined;
+  const spend = state.connected && state.spentUsd !== null ? <> · <b>{dollars(state.spentUsd)}</b> of {state.capUsd ? dollars(state.capUsd) : "no cap"}</> : null;
+  const head = { className: "agents-cloud", title: "Claude", count: { status: shown.status, label: shown.label }, meta: state.connected ? <>{modelNames[state.model ?? ""] ?? "Claude"}{spend}</> : "Anthropic" };
+  if (!owner) {
+    return (
+      <Panel {...head} padded>
+        <p className="agents-quiet">{state.connected ? "Agents the owner allows may use Claude, within the monthly cap." : "The owner connects Claude, Anthropic's model, here, and chooses which agents may use it."}</p>
+        {trouble && <Notice tone="warning" title="The gateway is not answering">Agents run on the local model until it does.</Notice>}
+      </Panel>
+    );
+  }
+  if (!open) return <Panel {...head} actions={actions} />;
 
   return (
-    <Panel className="agents-cloud" title="Claude" count={{ status: shown.status, label: shown.label }} meta={state.connected ? <>{modelNames[state.model ?? ""] ?? "Claude"}</> : "Anthropic"} actions={actions} padded>
+    <Panel {...head} actions={actions} padded>
       <div className="agents-cloud__body">
         {error && <Notice tone="danger" live onDismiss={() => setError(null)}>{error}</Notice>}
         {!state.connected && <p className="agents-quiet">Agents can use Claude, Anthropic&apos;s model, beside the local one. The key goes to the model gateway, a small service that holds it and sends to Anthropic alone; the web service never keeps it. You set a monthly cap, and choose per agent whether Claude may be used and what may leave this server.</p>}

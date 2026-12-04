@@ -79,7 +79,7 @@ export async function scanRemediations({ helper, state, catalogService, inventor
   const namesRead = Promise.resolve().then(() => inspectNames({
     dnsServer: async () => dnsServerFrom(await reading, await catalogService.all().then(({ manifests }) => manifests).catch(() => [])),
   })).catch(() => ({ available: false }));
-  const [storage, live, samba, usb, unclean, volumes, protection, releaseSigner] = await Promise.all([
+  const [storage, live, samba, usb, unclean, volumes, protection, releaseSigner, managedFilesRead] = await Promise.all([
     collect().catch(() => null),
     reading,
     operatorReads ? ask("samba.inspect", { timeoutMs: 30_000 }) : null,
@@ -94,6 +94,8 @@ export async function scanRemediations({ helper, state, catalogService, inventor
     // the helper's own root-only directory, and `system.update.status` is operator-gated, so this
     // read is an operator's too (ADR-003).
     operatorReads ? ask("system.update.signer", { timeoutMs: 15_000 }) : null,
+    // Whether the files BoxPilot writes whole are still what it wrote (M60); the helper reads /etc.
+    operatorReads ? ask("managed-files.inspect", { timeoutMs: 15_000 }) : null,
   ]);
   facts.usb = usb;
   facts.unclean = unclean;
@@ -161,6 +163,7 @@ export async function scanRemediations({ helper, state, catalogService, inventor
   }
   facts.protection = protection;
   facts.releaseSigner = releaseSigner;
+  facts.managedFilesRead = managedFilesRead;
   const schedules = typeof state.listSchedules === "function" ? state.listSchedules() : [];
   facts.schedules = schedules.map((schedule) => ({ operationId: schedule.operationId, parameters: schedule.parameters ?? {}, enabled: schedule.enabled !== false }));
   // The jobs this caller may see, newest first: the last try at each fix, and when Docker's cleanup ran.
@@ -249,7 +252,7 @@ export async function scanRemediations({ helper, state, catalogService, inventor
       new Promise((resolve) => { const timer = setTimeout(() => resolve(null), 8_000); timer.unref?.(); }),
     ]);
   }
-  const unavailableChecks = [["Drives and mounts", storage, true], ["Applications", live, true], ["File sharing", samba, operatorReads], ["USB history", usb, operatorReads], ["Unclean unmounts", unclean, operatorReads], ["Drive filesystems", volumes, operatorReads], ["App backups", protection, true], ["Signed releases", releaseSigner, operatorReads]]
+  const unavailableChecks = [["Drives and mounts", storage, true], ["Applications", live, true], ["File sharing", samba, operatorReads], ["USB history", usb, operatorReads], ["Unclean unmounts", unclean, operatorReads], ["Drive filesystems", volumes, operatorReads], ["App backups", protection, true], ["Signed releases", releaseSigner, operatorReads], ["Files BoxPilot writes", managedFilesRead, operatorReads]]
     .filter(([, value]) => !value || value.available === false)
     .map(([name, , allowed]) => (allowed ? name : `${name} (needs an operator)`));
   if (storage?.availability?.mounts === false) unavailableChecks.push("Current mounts");

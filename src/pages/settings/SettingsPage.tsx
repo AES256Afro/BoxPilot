@@ -4,6 +4,7 @@ import { lookById } from "../../looks/looks";
 import { PageHeader, Tabs, type Status, type TabItem } from "../../ui";
 import ApprovalsPanel from "./ApprovalsPanel";
 import AppearancePanel from "./AppearancePanel";
+import AuthenticatorPanel from "./AuthenticatorPanel";
 import CredentialsPanel from "./CredentialsPanel";
 import NotificationsPanel from "./NotificationsPanel";
 import PasskeysPanel from "./PasskeysPanel";
@@ -80,7 +81,7 @@ export default function SettingsPage({ csrfToken, role = "owner" }: { csrfToken:
 
   const section = (current: TabId) => {
     if (current === "people") return <div className="settings-grid"><PeoplePanel csrfToken={csrfToken} /></div>;
-    if (current === "notifications") return <div className="settings-grid"><NotificationsPanel csrfToken={csrfToken} onChange={() => void readSummary()} /></div>;
+    if (current === "notifications") return <div className="settings-grid"><NotificationsPanel csrfToken={csrfToken} decides={owner} onChange={() => void readSummary()} /></div>;
     if (current === "approvals") return <div className="settings-grid"><ApprovalsPanel csrfToken={csrfToken} onChange={() => void readSummary()} /></div>;
     if (current === "sso") return <div className="settings-grid"><SingleSignOnPanel csrfToken={csrfToken} /></div>;
     if (current === "credentials") return <div className="settings-grid"><CredentialsPanel csrfToken={csrfToken} /></div>;
@@ -92,6 +93,7 @@ export default function SettingsPage({ csrfToken, role = "owner" }: { csrfToken:
             is their own password, passkeys and sessions (ADR-003). */}
         {role !== "viewer" && <SignInMethodsPanel csrfToken={csrfToken} />}
         <PasskeysPanel csrfToken={csrfToken} />
+        <AuthenticatorPanel csrfToken={csrfToken} />
         <SessionsPanel csrfToken={csrfToken} />
       </div>
     );

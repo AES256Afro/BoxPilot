@@ -14,7 +14,7 @@ Password throttles retain at most 5,000 entries per configured throttle. Active 
 
 Three ways back in, in the order to try them:
 
-1. **A recovery code.** On the sign-in page, choose to use a recovery code and enter one you saved when you made them (Settings, Account & sign-in). Each code works once.
+1. **A recovery code.** On the sign-in page, choose to use a recovery code and enter one you saved when you made them (Settings, Account & sign-in). Each code works once. Signed in that way, Settings, Password asks for a second, different recovery code instead of the old password and sets the new one (ADR-020). The new password is checked before the second code is spent.
 2. **A passkey.** If you added one, sign in with it from the sign-in page.
 3. **The server's own console.** When you have neither, or you are in but still need a new password (changing it in Settings asks for the old one), set a new one on the server itself, as root:
 
@@ -25,6 +25,16 @@ Three ways back in, in the order to try them:
    It asks for the new password twice without showing it. The password must be 12 to 256 characters. For a script, add `--password-stdin` and send the password on standard input; without that flag the command refuses to run away from a terminal.
 
 The command works for any account, the owner's or a member's. It ends every session of that account, forgets the browsers it had marked as trusted, clears the wrong guesses counted against it so the new password works at once, and writes `auth.password.reset-from-console` to the audit log. It prints one line saying what it did. A name that is not an account gets "No such account. Nothing was changed." and nothing else. It must be run as root and it opens the database as the database's own user, so no file changes owner. Passkeys and recovery codes are left as they were; remove or remake them in Settings if you no longer trust them.
+
+## A lost authenticator app
+
+When the password is right, an account with an authenticator app is asked for its 6-digit code. Signing in with a passkey or a recovery code is not, so either gets you in; then remove the app in Settings, Account & sign-in (it asks for the password) and add it again from the new phone. With neither, on the server as root:
+
+```
+sudo /usr/local/bin/node /opt/boxpilot/scripts/boxpilot-owner.mjs remove-authenticator <user name>
+```
+
+It prints one line saying what it did, and audits `authenticator.removed`. Five wrong codes in a row from one place make the next try wait; each wrong code after a right password also sends a high-priority notice, at most one an hour.
 
 For a member who forgot theirs, the owner does not need the console: the owner can set a new password for them from People, which ends that member's sessions.
 

@@ -104,6 +104,13 @@ describe("Repair Center", () => {
     expect(screen.getByText("Independent BoxPilot database copy")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Download rebuild steps (.md)" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Download recovery data (.json)" })).toBeTruthy();
+    // M61: printing draws the paper, prints it, notes the kit saved, and takes the paper away again.
+    const print = vi.fn(() => expect(document.querySelector(".kit-print")?.textContent).toContain("If I'm not around"));
+    vi.stubGlobal("print", print);
+    fireEvent.click(screen.getByRole("button", { name: "Print the kit" }));
+    await vi.waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+    expect((fetchMock.mock.calls as unknown as Array<[RequestInfo | URL, RequestInit | undefined]>).some(([url, init]) => String(url) === "/api/v1/settings/recovery-kit" && init?.body === JSON.stringify({ how: "print" }))).toBe(true);
+    expect(document.querySelector(".kit-print")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Check the admin service" }));
     expect(await screen.findByText(/version 0.61.0/)).toBeTruthy();
   });

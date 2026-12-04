@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { productVersion } from "../version.mjs";
 
 function builtInRoot() {
   try {
@@ -125,6 +126,12 @@ export function chunkMarkdown(relativePath, text, { maxChars = 1200 } = {}) {
   });
 }
 
+/** Who may run an operation, as the approval policy decides it: the tier and its minimum role. */
+export function whoMayRun(operation) {
+  if (operation.minimumRole === "owner" || operation.risk === "high") return "the owner";
+  return operation.minimumRole === "operator" || !operation.readOnly ? "an operator or the owner" : "anyone signed in";
+}
+
 function describeField(name, field) {
   const details = [field?.type ?? "string"];
   if (field?.optional) details.push("optional");
@@ -142,7 +149,7 @@ function describeField(name, field) {
 export function operationChunks(registry) {
   return registry.list().filter((operation) => !operation.internal).map((operation) => {
     const fields = Object.entries(operation.parameters?.fields ?? {}).map(([name, field]) => describeField(name, field));
-    const who = operation.minimumRole === "owner" || operation.risk === "high" ? "the owner" : operation.minimumRole === "operator" || !operation.readOnly ? "an operator or the owner" : "anyone signed in";
+    const who = whoMayRun(operation);
     return {
       id: `op:${operation.id}`,
       kind: "operation",
@@ -160,6 +167,53 @@ export function operationChunks(registry) {
       ].filter(Boolean).join("\n"),
       weight: 1,
     };
+  });
+}
+
+/** Where each version's notes are kept, newest first (M68). */
+export const releaseNotesPath = "docs/RELEASE-NOTES.md";
+
+const versionParts = (version) => String(version).split(".").map((part) => Number.parseInt(part, 10));
+/** Negative when `a` is older than `b`; versions are numbers joined by dots. */
+function compareVersions(a, b) {
+  const [left, right] = [versionParts(a), versionParts(b)];
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const difference = (left[index] || 0) - (right[index] || 0);
+    if (difference) return difference;
+  }
+  return 0;
+}
+
+/**
+ * The release notes as one chunk per version (M68), so an answer about what BoxPilot can do or
+ * when something changed follows the version installed: a version newer than `installed` is left
+ * out, and the installed one is named as such. "Unreleased" is what this copy holds beyond its
+ * version, since the notes ship with the code they describe.
+ */
+export function releaseChunks(relativePath, text, installed) {
+  const sections = [];
+  let current = null;
+  for (const line of String(text ?? "").replaceAll("\r\n", "\n").split("\n")) {
+    const heading = /^##\s+(.+?)\s*$/.exec(line);
+    if (heading) { current = { heading: heading[1], lines: [] }; sections.push(current); continue; }
+    current?.lines.push(line);
+  }
+  return sections.flatMap(({ heading, lines }) => {
+    const content = lines.join("\n").trim();
+    if (!content) return [];
+    const unreleased = /^unreleased\b/i.test(heading);
+    const version = unreleased ? null : /^v?(\d+\.\d+\.\d+)\b/.exec(heading)?.[1] ?? null;
+    if (!unreleased && !version) return [];
+    if (version && compareVersions(version, installed) > 0) return [];
+    const date = /\((\d{4}-\d{2}-\d{2})\)/.exec(heading)?.[1] ?? null;
+    const title = unreleased
+      ? `Release notes › changes in this copy since ${installed}, not yet in a release`
+      : `Release notes › BoxPilot ${version}${date ? `, released ${date}` : ""}${compareVersions(version, installed) === 0 ? ", the version installed here" : ""}`;
+    const parts = pieces(content, 1200);
+    return parts.map((part, index) => ({
+      id: `release:${version ?? "unreleased"}${parts.length > 1 ? `~${index + 1}` : ""}`,
+      kind: "release", title, ref: { path: relativePath, version }, text: part, weight: 1,
+    }));
   });
 }
 
@@ -301,7 +355,10 @@ export function fuseRankings(lists, { k = 60, depth = 50 } = {}) {
  * The index. `ensure()` builds it (documents and registry once, the catalog again whenever its
  * manifests change); `search()` ranks chunks for a question.
  *
- * @param {{ registry?: any, catalog?: any, root?: string, readDirectory?: typeof readdir, readText?: (file: string) => Promise<string>, embeddings?: ReturnType<typeof createEmbeddingCache>, now?: () => Date }} [options]
+ * `extraChunks` adds chunks that are not read from a file (the platform card's pages and areas,
+ * M68); `version` is the version installed, which the release notes are read against.
+ *
+ * @param {{ registry?: any, catalog?: any, root?: string, readDirectory?: typeof readdir, readText?: (file: string) => Promise<string>, embeddings?: ReturnType<typeof createEmbeddingCache>, now?: () => Date, extraChunks?: (() => any[]) | null, version?: string }} [options]
  */
 export function createKnowledgeIndex({
   registry,
@@ -311,6 +368,8 @@ export function createKnowledgeIndex({
   readText = (file) => readFile(file, "utf8"),
   embeddings = createEmbeddingCache(),
   now = () => new Date(),
+  extraChunks = null,
+  version = productVersion,
 } = {}) {
   let staticChunks = null;
   let staticLoad = null;
@@ -335,7 +394,7 @@ export function createKnowledgeIndex({
     for (const relative of ["AGENTS.md", ...names]) {
       try {
         const text = await readText(path.join(root, relative));
-        docChunks.push(...chunkMarkdown(relative, text));
+        docChunks.push(...(relative === releaseNotesPath ? releaseChunks(relative, text, version) : chunkMarkdown(relative, text)));
         found.push(relative);
       } catch {
         failed.push(relative);
@@ -343,7 +402,7 @@ export function createKnowledgeIndex({
     }
     documents = found;
     problems = failed;
-    return [...docChunks, ...(registry ? operationChunks(registry) : [])];
+    return [...docChunks, ...(registry ? operationChunks(registry) : []), ...(extraChunks ? extraChunks() : [])];
   }
 
   function rebuild() {
@@ -412,6 +471,8 @@ export function createKnowledgeIndex({
       documentChunks: byKind("doc"),
       operations: byKind("operation"),
       apps: byKind("app"),
+      platform: byKind("page") + byKind("area"),
+      releases: byKind("release"),
       characters: chunks.reduce((sum, chunk) => sum + chunk.text.length, 0),
       terms: bm25.terms,
       embedded: model ? embeddings.count(model) : 0,

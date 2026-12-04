@@ -16,6 +16,8 @@
 }
 /* The agents' glance is drawn for Ops' twelve-column grid; here it takes the row. */
 .today-grid > .agents-glance { grid-column: 1 / -1; }
+/* Since you last looked (M60): first, across the page, as the mockup has it. */
+.today-grid > .today-since { grid-column: 1 / -1; }
 .today-quiet { margin: 0; padding: 12px; color: var(--text-muted); font-size: 14px; }
 /* Under "Needs a look", as on Home (M88): a fix that has left the list, and what could not be read. */
 .today-fixed, .today-unread { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; padding: 8px 12px; border-top: 1px solid var(--border-subtle); font-size: 13.5px; line-height: 1.4; }

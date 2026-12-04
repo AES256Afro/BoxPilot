@@ -1,9 +1,10 @@
 /**
  * What an agent can reach (M37): the tool registry. Every tool only reads, except that an agent may
  * keep notes of its own, propose a plan (a card of registered operations a person approves at each
- * step's own tier), tell the owner something important, and hand a subtask to another agent. None
- * of them stages, approves or runs an operation, and none talks to the root helper except through a
- * read-only registered operation.
+ * step's own tier), tell the owner something important, and hand a subtask to another agent.
+ * operations.run and operations.plan carry out only operations the owner gave that agent leave for
+ * (M45.5): at once with leave to run, after a person approves with leave to ask. Nothing else talks
+ * to the root helper except through a read-only registered operation.
  *
  * Each tool declares:
  * - `category`: what kind of thing it reaches - BoxPilot's own reads, BoxPilot's records, an app,
@@ -34,7 +35,7 @@ export const toolCategories = Object.freeze({
   memory: "Memory",
   deterministic: "Exact work",
   web: "Web (opt-in)",
-  action: "Actions (proposed only)",
+  action: "Actions",
   orchestration: "Orchestration",
 });
 
@@ -51,7 +52,7 @@ export const toolCatalog = Object.freeze([
     description: "Every installed BoxPilot app with whether its container is running or stopped, its health, restarts and web ports, and the other Docker containers on the server. For where one thing runs, where.runs says it directly.",
     use: "which apps are installed, stopped, unhealthy or restarting",
     askedFor: [/\b(apps?|applications?|containers?)\b[^.?!]{0,40}\b(stopped|running|down|unhealthy|installed|restart\w*|crash\w*|failing)\b/i, /\b(stopped|unhealthy|restarting|down)\b[^.?!]{0,30}\b(apps?|applications?|containers?)\b/i, /\bwhat('s| is) installed\b/i],
-    params: {},
+    params: { about: { type: "boolean", description: "true adds what each app is for." } },
   },
   {
     id: "services.status", title: "Service status", category: "boxpilot", role: "viewer", cost: "moderate",
@@ -75,10 +76,28 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "storage.health", title: "Drives, filesystems and SMART", category: "boxpilot", role: "viewer", cost: "cheap",
-    description: "Every drive connected, each with its device (like /dev/nvme0n1 or /dev/sda), how it is attached (NVMe, SATA, USB), its size, its model and whether it is the system disk; every mounted filesystem with its mountpoint, the drive under it, its type, size, used and free space; and each drive's SMART health.",
+    description: "Every drive connected, each with its device (like /dev/nvme0n1 or /dev/sda), how it is attached (NVMe, SATA, USB), its size, its model and whether it is the system disk; every mounted filesystem with its mountpoint, the drive under it, its type, size, used and free space; and each drive's SMART health. A drive spun down to save power shows its last reading: BoxPilot does not wake it to read it.",
     use: "which drives are connected, how full a disk or / is, drive health",
     askedFor: [/\b(drives?|disks?|ssds?|nvme|hdds?|hard drives?|storage|filesystems?|mount(ed|s|points?)?|partitions?|space|capacity|smart)\b/i, /\bhow full\b/i],
     params: {},
+  },
+  {
+    id: "storage.forecast", title: "Disk forecast", category: "boxpilot", role: "viewer", cost: "cheap",
+    description: "When each filesystem will be full at the recent rate, from BoxPilot's daily free-space readings, and for an operator or the owner the apps whose data grew most this week.",
+    use: "when a disk will be full, how fast it fills, which app is filling it",
+    askedFor: [/\b(when|how (soon|long|fast))\b[^.?!]{0,40}\b(full|fill\w*|run out)\b/i, /\b(filling|growing)\b[^.?!]{0,30}\b(disk|drive|space|storage)\b/i],
+    params: {},
+  },
+  {
+    // Audit 2026-12-03 A1.2: the runbook for the Writer, whose pages everyone reads. A viewer's copy
+    // built field by field (server/runbook-viewer.mjs): no path, address or backup destination.
+    id: "runbook.section", title: "Runbook section", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "One section of this server's runbook in plain words: server, apps (reach, ports, backups), storage, network, backups, automation, or restore (the steps to bring the server and each app back). Leaves out paths, addresses and where the copies are.",
+    use: "how to restore the server or an app, the runbook",
+    askedFor: [/\b(runbook|restore|recover|disaster|bring (it|.{0,20}) back)\b/i],
+    params: {
+      section: { type: "string", enum: ["server", "apps", "storage", "network", "backups", "automation", "restore"], required: true, description: "Which section." },
+    },
   },
   {
     id: "alerts.active", title: "Health alerts", category: "boxpilot", role: "viewer", cost: "cheap",
@@ -89,14 +108,15 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "backups.status", title: "Backups", category: "boxpilot", role: "viewer", cost: "cheap",
-    description: "The most recent app backups, their restore checks, the copies off this server and in the cloud, and restore rehearsals.",
+    // M110: what it does not list was a rule in the Environment Scout's prompt; every agent with the tool reads it here.
+    description: "BoxPilot's own database backups, the most recent app backups and their restore checks, the copies off this server and in the cloud, and which apps' backups were test-restored. Not every app: backups.coverage lists each app's backups.",
     use: "when apps were backed up and whether the backups restore",
     askedFor: [/\b(backups?|backed up|restores?|snapshots?)\b/i],
     params: {},
   },
   {
     id: "where.runs", title: "Where does it run?", category: "boxpilot", role: "viewer", cost: "moderate",
-    description: "Where something runs - Pi-hole, a database, any app or service: as a BoxPilot app, as another Docker container, or natively on the host as a systemd service - and whether it is running. Give it the name to look for.",
+    description: "Where something runs (Pi-hole, a database, any app or service): as a BoxPilot app, as another Docker container, or natively on the host as a systemd service, and whether it is running. Give it the name to look for.",
     use: "where does X run; is X a container, a BoxPilot app or on the host; is X installed",
     askedFor: [/\bwhere\b[^.?!]{0,50}\b(run|runs|running|installed|hosted|lives?|live|deployed)\b/i, /\b(container|docker|app)\b[^.?!]{0,30}\bor\b[^.?!]{0,30}\b(host|native\w*|systemd)\b/i, /\b(host|native\w*|systemd)\b[^.?!]{0,30}\bor\b[^.?!]{0,30}\b(container|docker)\b/i, /\bnatively\b/i],
     params: { name: { type: "string", maxLength: 64, pattern: /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/, required: true, description: "What to look for, such as pihole or postgres." } },
@@ -149,7 +169,7 @@ export const toolCatalog = Object.freeze([
   // Performance, Backups and Storage pages make.
   {
     id: "apps.usage", title: "Resource use", category: "boxpilot", role: "viewer", cost: "moderate",
-    description: "How hard the machine is working now - processor, load, memory, swap - and each running app's share of a processor core and its memory, busiest first. server.facts has the whole machine only.",
+    description: "How hard the machine is working now (processor, load, memory, swap) and each running app's share of a processor core and its memory, busiest first. server.facts has the whole machine only.",
     use: "which apps use the most processor or memory, why the server is slow, swap in use",
     askedFor: [/\b(resource (use|usage)|(using|uses|eating|eats|taking|takes) the most|most (cpu|memory|ram|processor)|working the (processor|cpu|machine)|hardest|hog\w*|slow(ness|ly)?|sluggish|load average|swap(ping)?|busiest|heaviest)\b/i],
     params: {},
@@ -163,9 +183,79 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "space.reclaimable", title: "Reclaimable space", category: "boxpilot", role: "operator", cost: "moderate",
-    description: "What takes up room that nothing needs - previous BoxPilot releases, images no app uses, old backup archives, unfinished restores, Docker's leftovers - and what the Storage page's clean-up would free, with Docker's own disk use (images, containers, volumes, build cache) and what it could reclaim. Reads only: the clean-up is a card.",
+    description: "What takes up room that nothing needs (previous BoxPilot releases, images no app uses, old backup archives, unfinished restores, Docker's leftovers) and what the Storage page's clean-up would free, with Docker's own disk use (images, containers, volumes, build cache) and what it could reclaim. Reads only: the clean-up is a card.",
     use: "what could be cleaned up or freed, what takes the space, Docker's disk use",
     askedFor: [/\b(reclaim\w*|free up|freed|clean(ed|ing)?[- ]?up|cleanup|prune|dangling|unused images?|taking up (the )?(space|room)|takes up (the )?(space|room)|docker('s)? disk|build cache)\b/i, /\bdocker\b[^.?!]{0,20}\b(disk|using|space)\b|\bdisk\b[^.?!]{0,12}\bdocker\b/i],
+    params: {},
+  },
+  // M69: the reads the eight new templates stand on. Each the read its page makes, held to the
+  // page's role (ADR-003): the setup list, the VMs, DNS and the shares are open to every role, an
+  // app's folders and the compose stacks BoxPilot did not start are an operator's.
+  {
+    id: "setup.status", title: "Setup steps", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "The Overview's setup list in order, Docker first: each step done or not, what it does, and the page it is on; the next step to take first. Optional steps last.",
+    use: "what is left to set up, the next setup step, a new server's first hour",
+    askedFor: [/\b(set ?up|setup|get(ting)? started|first (steps?|hour)|new server|checklist|next step|what('s| is) left|onboard\w*)\b/i],
+    params: {},
+  },
+  {
+    id: "changes.since", title: "What changed", category: "records", role: "viewer", cost: "cheap",
+    description: "What changed on this server from BoxPilot's audit trail: operations that finished or failed, settings, apps, schedules, backups and VMs, newest first, for the time asked (default the last day, at most a week). The owner sees every account's changes; anyone else only their own.",
+    use: "what changed since yesterday or last week, who did what, what happened while I was away",
+    askedFor: [/\b(what|anything) (has )?(changed|happened)\b/i, /\b(since|while) (i|you) (was|were )?(last )?(looked|away|gone|out)\b/i, /\b(changes?|audit (trail|log))\b[^.?!]{0,30}\b(since|today|yesterday|this week|last)\b/i],
+    params: { since: { type: "string", pattern: /^\d{1,3}[mhd]$/, description: "How far back, such as 12h or 3d: at most 7d. Default 1d." } },
+  },
+  {
+    id: "vms.status", title: "Virtual machines", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "Each virtual machine: running or not, its processors, memory and snapshots, whether it starts with the server; its exports, its encrypted backups and whether a test restore of each passed.",
+    use: "which VMs run, their snapshots, VM backups and restore drills",
+    askedFor: [/\b(vms?|virtual machines?|libvirt|kvm|guests?|domains?)\b/i, /\brestore drills?\b/i],
+    params: {},
+  },
+  {
+    id: "dns.status", title: "DNS", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "Whether the DNS blocker on this server answers, resolves and blocks when asked the way a laptop asks it; the local names apps have; and whether the house keeps its DNS while this server is off (each DNS server devices are given, and the last fallback rehearsal).",
+    use: "is ad blocking working, local names for apps, what happens to DNS when the server is off",
+    askedFor: [/\b(dns|name lookups?|resolv\w*|local names?|\.lan\b|fallback|ad[- ]?block\w*|blocklists?)\b/i],
+    params: {},
+  },
+  {
+    id: "apps.disk", title: "An app's disk", category: "boxpilot", role: "operator", cost: "moderate",
+    description: "One app's data folders, their size and growth over the last week, the drive under them and its free space and how fast it fills, and the app's processor use now (a media server's climbs while it transcodes). Give it the app's id, and a drive's mount point to read that drive instead.",
+    use: "how big an app's library is, how fast it grows, the drive under it, whether it is transcoding",
+    askedFor: [/\b(library|libraries|media|transcod\w*|how big|size of)\b[^.?!]{0,40}\b(app|jellyfin|plex|emby|immich|nextcloud|drive|disk)?\b/i],
+    params: {
+      app: { type: "string", pattern: /^[a-z0-9][a-z0-9-]{0,62}$/, required: true, description: "The app's id, such as jellyfin." },
+      drive: { type: "string", maxLength: 200, pattern: /^\/[A-Za-z0-9._/ -]{0,199}$/, description: "A drive's mount point, such as /mnt/media. Default the drive under the app's largest folder." },
+    },
+  },
+  {
+    id: "compose.projects", title: "Stray containers", category: "boxpilot", role: "operator", cost: "moderate",
+    description: "What runs in Docker that BoxPilot did not start: compose stacks from elsewhere with their status and files, containers started by hand, and stopped containers; with what Docker's clean-up (docker.prune) would free. Reads only: the clean-up is a card.",
+    use: "stray or leftover containers, compose stacks BoxPilot did not start, what a Docker clean-up frees",
+    askedFor: [/\b(stray|leftover|orphan\w*|old|stopped|exited|unused)\b[^.?!]{0,20}\b(containers?|stacks?|compose)\b/i, /\b(compose (stacks?|projects?)|docker[- ]compose|docker (clean[- ]?up|prune|tidy))\b/i],
+    params: {},
+  },
+  {
+    id: "shares.status", title: "File shares", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "The file server checked end to end, as the Storage page's check does: whether it runs and listens, whether the firewall lets it through, whether Windows can find it, and for each share whether its folder exists and who may write. Each problem with what to do.",
+    use: "why a share cannot be seen or written, whether file sharing works, Samba",
+    askedFor: [/\b(shares?|shared folders?|samba|smb|network (drive|folder)|map(ped)? (a )?drive|cifs)\b/i],
+    params: {},
+  },
+  // M58: the two reads the morning survey had no tool for.
+  {
+    id: "backups.growth", title: "Backup growth", category: "boxpilot", role: "viewer", cost: "cheap",
+    description: "Each app's newest backup against its oldest in the last 30 days: the size now, the change, and about how much a week, fastest growing first, with the newest copies' total.",
+    use: "how big the backups are, which app's backup grows fastest, how fast backups fill their destination",
+    askedFor: [/\bbackups?\b.*\b(grow\w*|bigger|size|how (big|much|large)|fill\w*)\b|\b(grow\w*|bigger|size|how (big|much|large))\b.*\bbackups?\b/i],
+    params: {},
+  },
+  {
+    id: "exposure.summary", title: "What is open to whom", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "What is open to whom: the firewall, each app's addresses by how far they reach (every device on the network, the tailnet only, this server only), containers BoxPilot did not start that publish on every address, and, for the owner, how many names the Cloudflare Tunnel publishes.",
+    use: "what is exposed, which apps anyone on the network can reach, what is open to the internet",
+    askedFor: [/\b(expos\w*|open to|reachable|who can reach|open ports?|internet[- ]facing|public(ly)?)\b/i],
     params: {},
   },
   {
@@ -221,6 +311,17 @@ export const toolCatalog = Object.freeze([
     },
   },
   {
+    // M68: the pages and features the command bar opens (the platform card), and the registered
+    // operation that matches with its tier. A small model told to "name the page to open" named
+    // pages that do not exist.
+    id: "help.where", title: "Where in BoxPilot", category: "document", role: "viewer", cost: "cheap",
+    description: "Where in BoxPilot something is done: the page, the feature on it to type into the search bar, and the registered operation that matches with its tier and who may run it. Give it what the person wants to do.",
+    use: "where do I do X in BoxPilot, which page, how to find a setting",
+    // A person's own doing, not where something runs: "where is Pi-hole running" is where.runs.
+    askedFor: [/\bwhere (do|can|would|should) (i|we|you)\b/i, /\bwhere (is|are) the\b[^.?!]{0,30}\b(page|setting|settings|option|button|tab|menu|switch)\b/i, /\bwhich (page|tab|screen|menu|setting)\b/i, /\bhow (do|can) (i|we) (find|get to|open|reach)\b/i],
+    params: { task: { type: "string", maxLength: 200, required: true, description: "What the person wants to do or find, such as change the time zone." } },
+  },
+  {
     id: "document.read", title: "Read a document", category: "document", role: "viewer", cost: "cheap",
     description: "Read one of the owner's documents from the learning library by its title, up to 6,000 characters from a starting point.",
     params: {
@@ -230,7 +331,7 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "memory.search", title: "Search memory", category: "memory", role: "viewer", cost: "cheap", always: true,
-    description: "What this agent remembers, searched by meaning and by words together: facts it learned, facts other agents share, what past runs found, and knowledge the owner pinned. Each result says where it came from and how fresh it is.",
+    description: "What this agent remembers, searched by meaning and by words together: notes it keeps, notes other agents share, what past runs found, and knowledge the owner pinned. Each result says where it came from and how fresh it is.",
     brief: "What you and the other agents remember: facts, past runs and the owner's pinned knowledge, each with its source and age.",
     params: {
       query: { type: "string", maxLength: 300, required: true, description: "What to recall." },
@@ -388,31 +489,38 @@ export function toolIdOf(name) {
 }
 export const toolById = (name) => { const id = toolIdOf(name); return id ? toolCatalog.find((tool) => tool.id === id) : null; };
 
+/** Whether a step or rule names a tool by its id, as "apps.list" and not "apps.list's" part of another id. */
+export const namesTool = (text, id) => new RegExp(`(?<![\\w.-])${id.replace(/\./g, "\\.")}(?![\\w-]|\\.[a-z0-9])`).test(String(text ?? ""));
+
+/** The tools some line of `texts` names, as ids in the catalog's order. */
+export const toolsNamedIn = (texts = []) => toolCatalog.filter((tool) => texts.some((text) => namesTool(text, tool.id))).map((tool) => tool.id);
+
 /** The most tools a call that acts carries: every schema is read on every call, on a CPU. */
 export const actToolLimit = 10;
-/** Tools a run acts with when it has no plan to go by: cheap reads first, then the rest. */
+/** The cheap reads a run's fixed set of tools fills with after its steps' tools, then the rest. */
 const defaultActOrder = ["server.facts", "alerts.active", "storage.health", "services.status", "apps.list", "where.runs", "backups.status", "jobs.recent", "docs.search", "pihole.stats"];
-const defaultActCount = 6;
 
 /**
- * The tools a run's calls that act carry, as ids, in the catalog's order so the prompt's prefix is
- * the same byte for byte from one call (and one run) to the next: the always-on ones this run was
- * offered, then the ones its plan named. Without a plan (none was asked for, or it did not parse),
- * the cheap reads come first. At most `limit`, the always-on ones and the plan's first steps kept.
+ * The tools a run's calls that act carry, as ids, in the catalog's order so the prompt's head is the
+ * same bytes from one call (and one run) to the next. Fixed per agent and run kind, not per plan
+ * (M66.2): the tools come first in the prompt, so on the owner's server a question whose plan named
+ * other tools than the last one's read the tools and the rules again, 2,300 tokens and 36 s. The
+ * set is the always-on tools this run was offered, then the tools its steps name, then, unless
+ * `fill` is false (a run its steps planned), the cheap reads and the rest of what it was offered, up
+ * to `limit`. A tool the plan or the request's words want that the set lacks takes the place of its
+ * last ones that nothing wants: the steps' tools stay longest.
  */
-export function actToolIds(offered, { planned = null, hinted = [], kind = null, limit = actToolLimit } = {}) {
+export function actToolIds(offered, { planned = null, hinted = [], named = [], kind = null, fill = true, limit = actToolLimit } = {}) {
   const offeredIds = new Set((offered ?? []).map((entry) => toolIdOf(typeof entry === "string" ? entry : entry?.id ?? entry?.fn)).filter(Boolean));
   const always = toolCatalog.filter((tool) => offeredIds.has(tool.id) && (tool.always || (kind && tool.alwaysFor?.includes(kind)))).map((tool) => tool.id);
-  const fromPlan = Array.isArray(planned);
-  // The tools the request's words point at come first (M40), then the plan's, or the cheap reads.
-  const wanted = [...hinted.map(toolIdOf), ...(fromPlan ? planned.map(toolIdOf) : [...defaultActOrder, ...toolIds])];
   const room = Math.max(0, limit - always.length);
-  const chosen = [];
-  for (const id of wanted) {
-    if (chosen.length >= (fromPlan ? room : Math.min(room, defaultActCount + hinted.length))) break;
-    if (!id || !offeredIds.has(id) || always.includes(id) || chosen.includes(id)) continue;
-    chosen.push(id);
-  }
+  const usable = (ids) => [...new Set(ids.map(toolIdOf))].filter((id) => id && offeredIds.has(id) && !always.includes(id));
+  const fixed = usable([...named, ...(fill ? [...defaultActOrder, ...toolIds] : [])]);
+  // The tools the request's words point at first (M40), then the plan's in its order.
+  const wanted = usable([...hinted, ...(Array.isArray(planned) ? planned : [])]);
+  // What is wanted first, then the fixed set in its order: room is made from the cheap reads
+  // before the steps' tools.
+  const chosen = [...new Set([...wanted, ...fixed])].slice(0, room);
   // The catalog's order within each group: the same set is always the same bytes.
   const inOrder = (ids) => toolCatalog.filter((tool) => ids.includes(tool.id)).map((tool) => tool.id);
   return [...inOrder(always), ...inOrder(chosen)];
@@ -443,6 +551,7 @@ export function toModelTool(tool) {
     const property = { description: spec.description ?? name };
     if (spec.type === "integer") Object.assign(property, { type: "integer", ...(spec.min !== undefined ? { minimum: spec.min } : {}), ...(spec.max !== undefined ? { maximum: spec.max } : {}) });
     else if (spec.type === "object") Object.assign(property, { type: "object" });
+    else if (spec.type === "boolean") Object.assign(property, { type: "boolean" });
     else if (spec.type === "array") Object.assign(property, { type: "array", maxItems: spec.maxItems, items: spec.items === "step" ? { type: "object", properties: { operationId: { type: "string" }, parameters: { type: "object" }, why: { type: "string" } }, required: ["operationId"] } : spec.items === "planStep" ? { type: "object", properties: { operationId: { type: "string" }, parameters: { type: "object" }, why: { type: "string" }, check: { type: "string" } } } : {} });
     else Object.assign(property, { type: "string", ...(spec.enum ? { enum: spec.enum } : {}), ...(spec.maxLength ? { maxLength: spec.maxLength } : {}) });
     properties[name] = property;
@@ -481,6 +590,11 @@ export function readToolInput(tool, raw) {
       if (!Number.isInteger(number)) return { problem: `"${name}" must be a whole number` };
       if ((spec.min !== undefined && number < spec.min) || (spec.max !== undefined && number > spec.max)) return { problem: `"${name}" must be ${spec.min} to ${spec.max}` };
       value[name] = number;
+    } else if (spec.type === "boolean") {
+      // A small model writes the word as often as the value.
+      const flag = typeof given === "string" ? { true: true, false: false }[given.trim().toLowerCase()] : given;
+      if (typeof flag !== "boolean") return { problem: `"${name}" must be true or false` };
+      value[name] = flag;
     } else if (spec.type === "object") {
       if (typeof given !== "object" || Array.isArray(given)) return { problem: `"${name}" must be a set of named values` };
       value[name] = given;
