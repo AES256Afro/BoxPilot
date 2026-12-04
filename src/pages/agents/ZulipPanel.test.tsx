@@ -58,6 +58,8 @@ describe("the team chat panel", () => {
     const calls = serve(connected, (url, init) => (url === "/api/v1/agents/zulip/poll" && init?.method === "POST" ? (polled = true, json({ messages: 2, added: 1 })) : undefined));
     render(<ZulipPanel csrfToken="csrf" role="owner" now={now} onStart={() => {}} refreshKey={0} />);
     expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "homebox.tail1234.ts.net:8543" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect((screen.getByRole("link", { name: "homebox.tail1234.ts.net:8543" }) as HTMLAnchorElement).href).toBe("https://homebox.tail1234.ts.net:8543/");
     expect(screen.getByText("#agent-logs › Server Keeper")).toBeTruthy();
     expect(screen.getByText("Added “router notes”")).toBeTruthy();
@@ -94,6 +96,7 @@ describe("the team chat panel", () => {
       : undefined));
     const agents = [{ id: "keeper", name: "Server Keeper" }, { id: "helper", name: "IT Support helper" }] as unknown as Parameters<typeof ZulipPanel>[0]["agents"];
     render(<ZulipPanel csrfToken="csrf" role="owner" now={now} onStart={() => {}} refreshKey={0} agents={agents} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Details" }));
     const section = await screen.findByRole("region", { name: "Asking in Zulip" });
     const people = within(section).getByRole("table", { name: "Who may ask in Zulip" });
     expect(within(people).getAllByRole("row")[1].textContent).toContain("alex · owner");

@@ -75,7 +75,8 @@ const vpnProfile = createVpnProfileStore();
 const privateCatalog = createPrivateCatalogStore();
 const registryAuth = createRegistryAuth();
 // The port check before `compose up` needs the host's listeners, which this sandbox cannot see.
-const apps = createAppHelper({ vpnProfile, registryAuth, hostListeners: async () => (await runUnit.runTask("host.listeners", {}, { timeoutMs: 30_000 })).listeners });
+// The helper has no network (PrivateNetwork=true): an app's health check over HTTP (M59) is a root task.
+const apps = createAppHelper({ vpnProfile, registryAuth, hostListeners: async () => (await runUnit.runTask("host.listeners", {}, { timeoutMs: 30_000 })).listeners, httpWait: (request) => runUnit.runTask("app.health.http", request, { timeoutMs: (request.timeoutSeconds + 15) * 1000 }) });
 const vmCloud = createVmCloudHelper();
 const foundation = createLibvirtFoundationHelper();
 const controllerBackups = createControllerBackupHelper();

@@ -9,10 +9,12 @@
 import express from "express";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createAgentsHarness } from "../../test/agents-harness.mjs";
+import { paceDefaults } from "../../packages/harness/src/index.mjs";
 import { registry } from "../ops/index.mjs";
 import { createAgentsRouter } from "../routes/agents.mjs";
 import { defaultQuietHours, inQuietHours } from "./budget.mjs";
-import { gradeFact, serviceLimits } from "./service.mjs";
+import { gradeFact } from "./grade.mjs";
+import { serviceLimits } from "./service.mjs";
 import { understandingSchema } from "./intent.mjs";
 import { specialistsFor } from "./orchestrator.mjs";
 import { systemMessage } from "./prompt.mjs";
@@ -21,6 +23,7 @@ import { agentTemplates, builtInQuestions, evaluationFacts, templateById, templa
 import { actToolIds, actToolLimit, toModelTool, toolById, toolCatalog, toolIds } from "./tool-catalog.mjs";
 import { appUpdatesOf, failedServicesOf, unhealthyAppsOf } from "./tool-text.mjs";
 import { createToolRunner } from "./tools.mjs";
+import { renderSpec } from "./template-sync.mjs";
 
 const added = ["environment-scout", "app-doctor", "storage-watch", "update-planner", "house-guide"];
 const on = (spec) => Object.entries(spec.tools).filter(([, permission]) => permission !== "off").map(([id]) => id);
@@ -32,7 +35,7 @@ const factTool = {
   hostname: "server.facts", operatingSystem: "server.facts", installedApps: "apps.list", stoppedApps: "apps.list", unhealthyApps: "apps.list", appUpdates: "apps.list",
   rootDiskPercent: "storage.health", drives: "storage.health", piholePlacement: "where.runs", piholeBlocking: "pihole.stats", failedServices: "services.status",
   firewallEnabled: "firewall.status", neverBackedUp: "backups.coverage", rebootRequired: "updates.status", busiestApp: "apps.usage",
-  theyspyContacts: "theyspy.status", theyspyUnblocked: "theyspy.status",
+  theyspyContacts: "theyspy.status", theyspyUnblocked: "theyspy.status", fullestFilesystem: "storage.health", sshRootLogin: "users.access",
 };
 /** Every question the evaluation asks an agent made from this template: its built-in ones not covered, then its own. */
 const evaluationOf = (template) => {
@@ -97,7 +100,8 @@ describe("every template", () => {
         const operation = registry.get(id);
         expect(operation, `${template.id}: ${id}`).toBeTruthy();
         expect(operation.readOnly, `${template.id}: ${id}`).toBeFalsy();
-        expect(id, template.id).not.toMatch(/purge|uninstall|delete|format|restore|remove|forget/);
+        // A restore drill (M69's VM Keeper) brings a backup back into a scratch copy and overwrites nothing.
+        expect(id, template.id).not.toMatch(/purge|uninstall|delete|format|restore(?!-drill)|remove|forget/);
       }
     }
   });
@@ -146,6 +150,17 @@ describe("every template's fixed prompt", () => {
     expect(sized.filter((entry) => entry.total >= budget).map(line), `every template:\n${sized.map(line).join("\n")}`).toEqual([]);
   });
 
+  it("gives each run time for its heaviest call that acts, at the speed assumed before any is measured (M110)", () => {
+    // As the runner works it out before it starts a call: the prompt read at 8 tokens a second with
+    // its margin, a short answer, and the reserve kept back. The plan is read before it, so this is
+    // the least a run needs: the Pi-hole Watcher's 300 s fell a second short of it in a test.
+    for (const template of agentTemplates) {
+      const { total } = fixedPrompt(template);
+      const needs = (total / paceDefaults.promptPerSecond) * paceDefaults.fitMargin + paceDefaults.minAnswerTokens / paceDefaults.generatePerSecond + paceDefaults.reserveMs / 1_000;
+      expect(template.spec.budget.runSeconds, `${template.id} needs ${Math.ceil(needs)} s`).toBeGreaterThanOrEqual(Math.ceil(needs));
+    }
+  });
+
   it("counts what would put a template over: longer rules, and a tool turned on", () => {
     const guide = templateById("house-guide");
     const sized = fixedPrompt(guide);
@@ -176,6 +191,21 @@ describe("the templates added in M43", () => {
       const { spec } = templateById(id);
       const named = toolCatalog.filter((tool) => !always.has(tool.id) && spec.prompt.steps.some((step) => mentions(step, tool.id)));
       expect(named.length, `${id}: ${named.map((tool) => tool.id).join(", ")}`).toBeLessThanOrEqual(understandingSchema.properties.plan.maxItems);
+    }
+  });
+
+  // Stage 3 B2.1: the planner reads the steps, not the rules. The Documentation Writer's steps named
+  // seven reads and no notes.write, so a plan of them carried no way to write its pages.
+  it("carry notes.write in a scheduled run planned from their own steps, when their rules or steps say to write with it", () => {
+    for (const template of agentTemplates) {
+      const { spec } = template;
+      const writes = [...spec.prompt.rules, ...spec.prompt.steps].some((line) => mentions(line, "notes.write"));
+      if (!spec.triggers.schedule || !writes) continue;
+      const offered = Object.entries(spec.tools).filter(([, use]) => use !== "off").map(([id]) => id);
+      const named = toolCatalog.filter((tool) => spec.prompt.steps.some((step) => mentions(step, tool.id))).map((tool) => tool.id);
+      // Planned by its steps (M66.2), or by a planner that restated them.
+      expect(actToolIds(offered, { named, fill: false, kind: "schedule" }), template.id).toContain("notes.write");
+      expect(actToolIds(offered, { named, planned: named, kind: "schedule" }), template.id).toContain("notes.write");
     }
   });
 
@@ -272,10 +302,12 @@ describe("making agents from them", () => {
     for (const template of agentTemplates) {
       const agent = h.service.createAgent(h.caller("owner"), { template: template.id });
       expect(agent, template.id).toMatchObject({ template: template.id, version: 1, name: template.spec.name });
-      expect(agent.spec, template.id).toEqual(template.spec);
+      // A template with parameters (M69) is filled in with their defaults; any other is as it ships.
+      expect(agent.spec, template.id).toEqual(renderSpec(template, template.spec, {}));
+      const questions = renderSpec(template, templateQuestions[template.id], {});
       const evaluation = h.service.getEvaluation(h.caller("owner"), agent.id);
-      expect(evaluation.questions, template.id).toEqual(templateQuestions[template.id]);
-      expect(h.service.setEvaluation(h.caller("owner"), agent.id, { questions: evaluation.questions }).questions, template.id).toEqual(templateQuestions[template.id]);
+      expect(evaluation.questions, template.id).toEqual(questions);
+      expect(h.service.setEvaluation(h.caller("owner"), agent.id, { questions: evaluation.questions }).questions, template.id).toEqual(questions);
     }
     expect(h.service.overview(h.caller("owner")).agents).toHaveLength(agentTemplates.length);
     // A weekly schedule's first run: the Scout made on Tuesday 29 September runs on Sunday 4 October at 04:20.
@@ -303,15 +335,16 @@ describe("making agents from them", () => {
       return !tool || body.messages.some((message) => message.role === "tool") ? { content: answer } : { toolCalls: [{ name: tool, arguments: {} }] };
     };
     const started = await h.service.runEvaluation(h.caller("owner"), scout.id);
+    // Its own questions first (M109), then the built-in ones.
     expect(started.results.map((result) => [result.questionId, result.expected])).toEqual([
-      ["builtin-drives", { fact: "drives", value: null }],
-      ["builtin-stopped", { fact: "stoppedApps", value: [] }],
-      ["builtin-os", { fact: "operatingSystem", value: "Ubuntu 24.04.3 LTS" }],
       ["unhealthy", { fact: "unhealthyApps", value: ["jellyfin"] }],
       ["failed-services", { fact: "failedServices", value: ["smartd.service"] }],
       ["root-disk", { fact: "rootDiskPercent", value: 42 }],
       ["firewall", { fact: "firewallEnabled", value: "on" }],
       ["not-checked", { includes: ["ports"] }],
+      ["builtin-drives", { fact: "drives", value: null }],
+      ["builtin-stopped", { fact: "stoppedApps", value: [] }],
+      ["builtin-os", { fact: "operatingSystem", value: "Ubuntu 24.04.3 LTS" }],
     ]);
     for (let asked = 0; asked < started.results.length; asked += 1) await h.runNext();
     const [done] = h.service.getEvaluation(h.caller("owner"), scout.id).runs;
@@ -325,7 +358,7 @@ describe("the Environment Scout's weekly survey", () => {
   beforeEach(async () => { h = await createAgentsHarness(); h.enable(); });
   afterEach(async () => { await h.close(); });
 
-  // As its steps say, in a plan of five: the planner's schema holds no more.
+  // Five of the reads its steps name: the stand-in model calls these.
   const reads = ["alerts_active", "storage_health", "apps_list", "backups_status", "server_facts"];
   const call = (name, args = {}) => ({ name, arguments: args });
   const survey = (body) => {
@@ -354,10 +387,14 @@ describe("the Environment Scout's weekly survey", () => {
     expect(run).toMatchObject({ agentId: scout.id, kind: "schedule", state: "completed", outputKind: "answer" });
     expect(run.steps.filter((step) => step.kind === "tool" && step.state === "done").map((step) => step.name)).toEqual(["alerts.active", "storage.health", "apps.list", "backups.status", "server.facts"]);
     expect(run.answer).toMatch(/^Where to focus/);
-    // Every call that acted carried the plan's five reads and proposing: the whole survey fits.
+    // Its steps name every read it makes, so its steps planned it (M66.2): no planning call, and
+    // every call that acted carried the steps' seven reads and proposing, the same set each time.
+    expect(h.fake.prompts().filter((body) => body?.response_format?.json_schema?.name === "understanding")).toEqual([]);
+    expect(run.steps.filter((step) => step.kind === "intent")).toEqual([]);
+    expect(run.steps.find((step) => step.kind === "system" && step.name === "plan")?.flags?.detail).toBe("Planned by its steps, which name server.facts, apps.list, storage.health, alerts.active, backups.status, firewall.status, repair.findings and plan.propose: no planning call.");
     const acting = h.fake.prompts().filter((body) => Array.isArray(body.tools) && body.tools.length);
-    expect(acting.length).toBeGreaterThan(0);
-    for (const body of acting) expect(body.tools.map((tool) => tool.function.name).sort()).toEqual(["alerts_active", "apps_list", "backups_status", "plan_propose", "server_facts", "storage_health"]);
+    expect(acting.length).toBeGreaterThan(1);
+    for (const body of acting) expect(body.tools.map((tool) => tool.function.name).sort()).toEqual(["alerts_active", "apps_list", "backups_status", "firewall_status", "plan_propose", "repair_findings", "server_facts", "storage_health"]);
 
     // Two cards, as the owner's to approve; the step it may not propose never reached one.
     const cards = h.service.listProposals(h.caller("owner")).filter((card) => card.kind === "plan" && card.runId === run.id);
@@ -383,6 +420,7 @@ describe("the catalog over HTTP", () => {
     requireCsrf: (_request, _response, next) => next(),
     requireRole: (role) => (request, response, next) => (request.boxpilotSession.owner.role === role ? next() : response.status(403).json({ error: "forbidden" })),
     checkPassword: async () => ({ ok: true, blocked: false }),
+    checkPasswordOrElevation: async () => ({ ok: true, blocked: false }),
     rejectThrottled: (response) => response.status(429).json({ error: "throttled" }),
   };
   const request = async (method, pathname, { role = "owner", body } = {}) => {

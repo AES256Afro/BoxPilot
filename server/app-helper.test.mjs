@@ -15,7 +15,7 @@ import { composeSha256 } from "./catalog/compose-review.mjs";
 const directories = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map((d) => rm(d, { recursive: true, force: true }))); });
 
-async function setup({ healthKind = "running", exitOnUp = false, failUp = false, crashLoop = false, networkGone_ = false, listDevices = undefined, chownDirectory = undefined, statPath = undefined, lstatPath = undefined, runCommand = undefined, vpnProfile = undefined, nvidiaReady = undefined, execTable = { vpn: "running", leaks: false, noCurl: false }, hostListeners = undefined, lanAddress = "192.168.1.10", dockerPs = [], machineSnapshotRoot = undefined, realpathOf = undefined, freeBytesOf = undefined } = {}) {
+async function setup({ healthKind = "running", exitOnUp = false, failUp = false, crashLoop = false, networkGone_ = false, listDevices = undefined, chownDirectory = undefined, statPath = undefined, lstatPath = undefined, runCommand = undefined, vpnProfile = undefined, nvidiaReady = undefined, execTable = { vpn: "running", leaks: false, noCurl: false }, hostListeners = undefined, lanAddress = "192.168.1.10", dockerPs = [], machineSnapshotRoot = undefined, realpathOf = undefined, freeBytesOf = undefined, httpWait = undefined, soakMs = undefined } = {}) {
   const catalogDirectory = await mkdtemp(path.join(os.tmpdir(), "boxpilot-cat-")); directories.push(catalogDirectory);
   const catalogRoot = await mkdtemp(path.join(os.tmpdir(), "boxpilot-approot-")); directories.push(catalogRoot);
   await writeFile(path.join(catalogDirectory, "demo.yaml"), `schemaVersion: 2\nid: demo\nname: Demo\ncategory: T\ndescription: d\nimage:\n  reference: nginx:1.27\nports:\n  - id: web\n    container: 80\n    host: 8080\nvolumes:\n  - id: data\n    container: /data\n    path: data\n  - id: docker\n    container: /var/run/docker.sock\n    hostPath: /var/run/docker.sock\nenv:\n  - name: ADMIN_PASSWORD\n    type: password\n    generate: true\n  - name: TZ\n    default: Etc/UTC\nhealth:\n  kind: ${healthKind}\n  stableSeconds: 4\n  timeoutSeconds: 30\n`);
@@ -100,7 +100,7 @@ async function setup({ healthKind = "running", exitOnUp = false, failUp = false,
   const backupRoot = await mkdtemp(path.join(os.tmpdir(), "boxpilot-appbk-")); directories.push(backupRoot);
   // Machine snapshots a backup's pruning must not take the archives of: none, unless a test makes some.
   const snapshots = machineSnapshotRoot ?? path.join(catalogDirectory, "no-machine-snapshots");
-  const apps = createAppHelper({ catalogRoot, backupRoot, machineSnapshotRoot: snapshots, runDocker, catalog, wait, clock, scanCommand: async (folder) => ({ binary: "du", args: ["-sbx", folder], priority: "fixture" }), lanAddress, ...(hostListeners ? { hostListeners } : {}), ...(listDevices ? { listDevices } : {}), ...(chownDirectory ? { chownDirectory } : {}), ...(statPath ? { statPath } : {}), ...(lstatPath ? { lstatPath } : {}), ...(realpathOf ? { realpathOf } : {}), ...(freeBytesOf ? { freeBytesOf } : {}), ...(runCommand ? { runCommand } : {}), ...(vpnProfile ? { vpnProfile } : {}), ...(nvidiaReady ? { nvidiaReady } : {}) });
+  const apps = createAppHelper({ catalogRoot, backupRoot, machineSnapshotRoot: snapshots, runDocker, catalog, wait, clock, scanCommand: async (folder) => ({ binary: "du", args: ["-sbx", folder], priority: "fixture" }), lanAddress, ...(hostListeners ? { hostListeners } : {}), ...(listDevices ? { listDevices } : {}), ...(chownDirectory ? { chownDirectory } : {}), ...(statPath ? { statPath } : {}), ...(lstatPath ? { lstatPath } : {}), ...(realpathOf ? { realpathOf } : {}), ...(freeBytesOf ? { freeBytesOf } : {}), ...(runCommand ? { runCommand } : {}), ...(vpnProfile ? { vpnProfile } : {}), ...(nvidiaReady ? { nvidiaReady } : {}), ...(httpWait ? { httpWait } : {}), ...(soakMs ? { soakMs } : {}) });
   const advance = (ms) => { nowMs += ms; };
   return { apps, calls, containers, catalogRoot, catalogDirectory, backupRoot, advance, runDocker };
 }
@@ -4025,5 +4025,132 @@ describe.skipIf(onWindows)("an app's backups after a rebuild or Delete data", ()
     expect(made.skippedHostPaths).toEqual([photos]);
     expect(made.skippedFolders).toEqual([{ label: "Photo library", path: photos }]);
     expect((await apps.listAppBackups({ id: "gallery" })).backups[0]).toMatchObject({ skippedHostPaths: [photos], skippedFolders: [{ label: "Photo library", path: photos }] });
+  });
+});
+
+describe("updates you can trust (M59)", () => {
+  const manifest = (image, { version = null, health = ["  kind: running"] } = {}) => [
+    "schemaVersion: 2", "id: step", "name: Step", "category: T", "description: d",
+    "image:", `  reference: ${image}`, ...(version ? [`  version: "${version}"`] : []),
+    "ports:", "  - id: web", "    container: 80", "    host: 8080",
+    "health:", ...health, "  stableSeconds: 4", "  timeoutSeconds: 30",
+  ].join("\n") + "\n";
+  async function installed(options = {}) {
+    const context = await setup(options);
+    const publish = async (image, extra) => {
+      await rm(path.join(context.catalogDirectory, "step.yaml"), { force: true });
+      await writeFile(path.join(context.catalogDirectory, "step.yaml"), manifest(image, extra));
+    };
+    await publish("app:1.0", { version: "1.0" });
+    await context.apps.install({ id: "step" });
+    const live = async () => (await context.apps.inspect({ id: "step" })).applications[0];
+    // The new version starts, then exits: what an update that does not come up looks like.
+    const original = context.runDocker.getMockImplementation();
+    const breaking = (image) => context.runDocker.mockImplementation(async (binary, args, options) => {
+      const result = await original(binary, args, options);
+      if (args[0] === "compose" && args.includes("up") && (await readFile(args[args.indexOf("--file") + 1], "utf8").catch(() => "")).includes(image)) {
+        const name = args[args.indexOf("--project-name") + 1];
+        Object.assign(context.containers.get(name) ?? {}, { running: false, status: "exited", exitCode: 3 });
+      }
+      return result;
+    });
+    return { ...context, publish, live, breaking, original };
+  }
+
+  it("holds an app at its version: no offer, Update refuses, and releasing it offers the version again", async () => {
+    const { apps, publish, live } = await installed();
+    await publish("app:2.0", { version: "2.0" });
+    expect(await live()).toMatchObject({ updateAvailable: true, newerInCatalog: true, updateHold: null, skippedVersion: null });
+    expect(await apps.setUpdatePolicy({ id: "step", hold: true })).toEqual({ id: "step", held: true, skipped: null, version: "2.0" });
+    expect(await live()).toMatchObject({ updateAvailable: false, newerInCatalog: true, updateHold: { at: expect.any(String) } });
+    expect((await apps.checkUpdates()).applications[0]).toMatchObject({ updateAvailable: false, held: true });
+    await expect(apps.update({ id: "step" }, { checkpoint: false })).rejects.toThrow(/held at its version.*Release the hold/);
+    await apps.setUpdatePolicy({ id: "step", hold: false });
+    expect(await live()).toMatchObject({ updateAvailable: true, updateHold: null });
+    await apps.update({ id: "step" }, { checkpoint: false });
+    expect(await live()).toMatchObject({ updateAvailable: false, installedImage: "app:2.0" });
+  });
+
+  it("skips a version that started and did not come up, and offers the one after it", async () => {
+    const { apps, publish, live, breaking } = await installed();
+    await publish("app:2.0", { version: "2.0" });
+    breaking("app:2.0");
+    await expect(apps.update({ id: "step" }, { checkpoint: false })).rejects.toThrow(/previous image was restored/);
+    expect(await live()).toMatchObject({
+      updateAvailable: false, newerInCatalog: true,
+      skippedVersion: { reference: "app:2.0", version: "2.0", why: expect.stringMatching(/^the update failed: Step stopped as soon as it started \(exit code 3\)/) },
+    });
+    expect((await apps.checkUpdates()).applications[0]).toMatchObject({ updateAvailable: false, skipped: "app:2.0" });
+    // The catalog moves on: the skip was for that version only.
+    await publish("app:2.1", { version: "2.1" });
+    expect(await live()).toMatchObject({ updateAvailable: true, skippedVersion: null });
+  });
+
+  it("does not skip a version whose update failed before it started: a pull may work tomorrow", async () => {
+    const { apps, publish, live, runDocker, original } = await installed();
+    await publish("app:2.0");
+    runDocker.mockImplementation(async (binary, args, options) => (args[0] === "compose" && args.includes("pull") ? { ok: false, stdout: "", stderr: "net/http: TLS handshake timeout" } : original(binary, args, options)));
+    await expect(apps.update({ id: "step" }, { checkpoint: false })).rejects.toThrow(/unchanged/);
+    expect(await live()).toMatchObject({ updateAvailable: true, skippedVersion: null });
+  });
+
+  it("watches an update for a day, and going back skips the version it left and ends the watch", async () => {
+    const day = 24 * 60 * 60_000;
+    const { apps, publish, live, advance } = await installed({ soakMs: day });
+    await publish("app:2.0", { version: "2.0" });
+    await apps.update({ id: "step" }, { checkpoint: false });
+    const watched = await live();
+    expect(watched.trial).toMatchObject({ version: "2.0", from: "app:1.0", restarts: 0 });
+    expect(Date.parse(watched.trial.until) - Date.parse(watched.trial.since)).toBe(day);
+    // Updating again to the same version moves nothing, so the watch is the one it was.
+    await apps.update({ id: "step" }, { checkpoint: false });
+    expect((await live()).trial.since).toBe(watched.trial.since);
+    const back = await apps.rollbackApp({ id: "step", why: "it kept restarting (4 times since the update) after the update" }, { checkpoint: false });
+    expect(back).toMatchObject({ rolledBack: true, skipped: "app:2.0" });
+    expect(await live()).toMatchObject({ trial: null, updateAvailable: false, skippedVersion: { reference: "app:2.0", why: "it kept restarting (4 times since the update) after the update" } });
+    // A person may want it after all.
+    await apps.setUpdatePolicy({ id: "step", skip: false });
+    expect(await live()).toMatchObject({ updateAvailable: true, skippedVersion: null });
+    await apps.update({ id: "step" }, { checkpoint: false });
+    advance(day + 1);
+    expect((await live()).trial).toBeNull();
+    // Skipping needs a version to skip; going back by hand says so in its own words.
+    await expect(apps.setUpdatePolicy({ id: "step", skip: true })).rejects.toThrow(/no version to skip/);
+    await apps.rollbackApp({ id: "step" }, { checkpoint: false });
+    expect((await live()).skippedVersion).toMatchObject({ why: "you went back from it" });
+  });
+
+  it("keeps a hold and a skip apart, each kept when the other changes", async () => {
+    const { apps, publish, live } = await installed();
+    await publish("app:2.0", { version: "2.0" });
+    await apps.setUpdatePolicy({ id: "step", skip: true });
+    await apps.setUpdatePolicy({ id: "step", hold: true });
+    expect(await live()).toMatchObject({ updateHold: { at: expect.any(String) }, skippedVersion: { reference: "app:2.0", why: "you chose to skip it" } });
+    await apps.setUpdatePolicy({ id: "step", hold: false });
+    expect(await live()).toMatchObject({ updateHold: null, skippedVersion: { reference: "app:2.0" }, updateAvailable: false });
+    await expect(apps.setUpdatePolicy({ id: "nope", hold: true })).rejects.toThrow();
+  });
+
+  it("checks kind http by asking the app's own port, after it has run steadily", async () => {
+    const httpWait = vi.fn(async () => ({ answered: true, status: 302, attempts: 2 }));
+    const context = await setup({ httpWait });
+    await writeFile(path.join(context.catalogDirectory, "step.yaml"), manifest("app:1.0", { health: ["  kind: http", "  port: web", "  path: /status"] }));
+    await context.apps.install({ id: "step", values: { ports: { web: 9090 } } });
+    expect(httpWait).toHaveBeenCalledTimes(1);
+    const [{ url, timeoutSeconds }] = httpWait.mock.calls[0];
+    // The compose file publishes it on the LAN address, so that is where it is asked.
+    expect(url).toBe("http://192.168.1.10:9090/status");
+    expect(timeoutSeconds).toBeGreaterThanOrEqual(5);
+    expect(timeoutSeconds).toBeLessThanOrEqual(30);
+  });
+
+  it("fails kind http that never answers, or that nothing can ask, and says where it asked", async () => {
+    const silent = vi.fn(async () => ({ answered: false, attempts: 9, last: "nothing was listening there" }));
+    const context = await setup({ httpWait: silent });
+    await writeFile(path.join(context.catalogDirectory, "step.yaml"), manifest("app:1.0", { health: ["  kind: http", "  port: web"] }));
+    await expect(context.apps.install({ id: "step" })).rejects.toThrow(/did not answer at http:\/\/192\.168\.1\.10:8080\/ within \d+ seconds: nothing was listening there/);
+    const without = await setup();
+    await writeFile(path.join(without.catalogDirectory, "step.yaml"), manifest("app:1.0", { health: ["  kind: http", "  port: web"] }));
+    await expect(without.apps.install({ id: "step" })).rejects.toThrow(/cannot be checked over HTTP here/);
   });
 });

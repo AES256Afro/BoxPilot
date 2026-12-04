@@ -93,6 +93,24 @@ export function systemOperations() {
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("system.reboot", { delaySeconds: parameters.delaySeconds ?? 5 }, { timeoutMs: 4 * 60_000, logPath: jobLog?.path ?? null }),
     }),
     defineOperation({
+      // M59, the reboot night: set once as a schedule at a quiet hour. It never runs beside another
+      // job (restartsService), and on a night no update asks for a restart it does nothing. Medium
+      // and the owner's alone: an operator approves medium jobs, and this can restart the server.
+      id: "system.reboot.when-needed", title: "Restart the server if an update needs it", risk: "medium", minimumRole: "owner", timeoutMs: 5 * 60_000, restartsService: true,
+      description: "Restarts the server only when an installed update asks for it (a new kernel, for instance), exactly as Restart the server does: the drives let go first, and the apps come back by their restart policies. On a night nothing asks for one, the server is left running. BoxPilot notes which apps were running, and after the restart says whether each came back.",
+      parameters: { fields: { delaySeconds: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 2 && value <= 300 ? null : "must be a whole number of seconds between 2 and 300") } } },
+      run: async (parameters, { runUnit, jobLog, apps, progress }) => {
+        // Read before the restart, so the report after it compares like with like.
+        const running = await apps.inspect({}).then(({ applications }) => applications.filter((app) => app.installed && app.container?.running).map((app) => app.id), () => null);
+        const result = await runUnit.runTask("system.reboot", { delaySeconds: parameters.delaySeconds ?? 30, onlyIfRequired: true }, { timeoutMs: 4 * 60_000, logPath: jobLog?.path ?? null });
+        if (!result?.scheduled) {
+          progress?.("No installed update asks for a restart, so the server was left running.", "stdout");
+          return { rebooting: false };
+        }
+        return { rebooting: true, inSeconds: result.inSeconds ?? null, packages: Array.isArray(result.packages) ? result.packages : [], running };
+      },
+    }),
+    defineOperation({
       id: "system.settings.inspect", title: "Read system settings", risk: "low", readOnly: true, timeoutMs: 60_000,
       description: "Hostname, time zone, memory and swap, swappiness, and the fstrim timer state.",
       run: async (_parameters, { run }) => {

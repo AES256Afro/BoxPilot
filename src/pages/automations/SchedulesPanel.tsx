@@ -115,12 +115,13 @@ export default function SchedulesPanel({ csrfToken, serverTimezone = null, role 
   const templates = useMemo<Template[]>(() => [
     ...installedApps.map((app): Template => ({ key: `backup:${app.id}`, label: `Back up ${app.name}`, operationId: "app.backup", parameters: { id: app.id } })),
     { key: "app.update.available", label: "Update every app that has an update (each backed up first)", operationId: "app.update.available", parameters: {} },
+    ...(role === "owner" ? [{ key: "system.reboot.when-needed", label: "Restart the server if an update needs it", operationId: "system.reboot.when-needed", parameters: {} } satisfies Template] : []),
     { key: "apt.refresh", label: "Refresh package lists", operationId: "apt.refresh", parameters: {} },
     { key: "apt.upgrade", label: "Install all package updates", operationId: "apt.upgrade", parameters: {} },
     { key: "docker.prune", label: "Clean up Docker disk space", operationId: "docker.prune", parameters: {} },
     { key: "backup.remote.sync", label: "Mirror backups to the SSH destination", operationId: "backup.remote.sync", parameters: {} },
     { key: "backup.cloud.sync", label: "Mirror backups to the cloud destination", operationId: "backup.cloud.sync", parameters: {} },
-  ], [installedApps]);
+  ], [installedApps, role]);
 
   const create = async () => {
     const template = templates.find((entry) => entry.key === templateKey);

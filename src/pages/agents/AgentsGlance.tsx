@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { relativeTime } from "../../home/format";
 import { Button, Panel, Section } from "../../ui";
+import { publishCardsWaiting } from "../../shell/cardsWaiting";
 import { agentsApi, type Glance } from "./api";
-import { moduleVerdict } from "./format";
+import { digestMissed, moduleVerdict } from "./format";
 import { Prose } from "./Prose";
 import "./agents.css";
 
@@ -21,18 +22,25 @@ export interface AgentsGlanceProps {
   now?: () => number;
 }
 
+/** The empty digest line, naming who writes one: an operator may not read the owner's agent's runs. */
+export function digestWait(writers: string[]): string {
+  if (!writers.length) return "No agent writes a digest.";
+  const names = writers.length === 1 ? writers[0] : `${writers.slice(0, -1).join(", ")} and ${writers.at(-1)}`;
+  return `No digest to show you yet. ${names} ${writers.length === 1 ? "writes" : "write"} one.`;
+}
+
 export function AgentsGlance({ role, variant, onOpen, now = Date.now }: AgentsGlanceProps) {
   const [glance, setGlance] = useState<Glance | null>(null);
   const allowed = role === "owner" || role === "operator";
   useEffect(() => {
     if (!allowed) return undefined;
     let live = true;
-    agentsApi.glance().then((value) => { if (live) setGlance(value); }, () => undefined);
+    agentsApi.glance().then((value) => { if (live) setGlance(value); publishCardsWaiting(value.cardsWaiting); }, () => undefined);
     return () => { live = false; };
   }, [allowed]);
   if (!allowed || !glance || (!glance.enabled && !glance.digest)) return null;
 
-  const verdict = moduleVerdict({ enabled: glance.enabled, paused: glance.paused, pausedUntil: null, killedAt: null, quietHours: { start: "", end: "" }, inQuietHours: false, notify: true }, glance.runnerOnline, 0);
+  const verdict = moduleVerdict({ enabled: glance.enabled, paused: glance.paused, pausedUntil: null, killedAt: glance.killedAt ?? null, quietHours: { start: "", end: "" }, inQuietHours: false, notify: true }, glance.runnerOnline, 0);
   const cards = glance.cardsWaiting;
   const stopped = glance.enabled && !glance.paused && !glance.runnerOnline;
   const queued = glance.queued ?? 0;
@@ -46,10 +54,11 @@ export function AgentsGlance({ role, variant, onOpen, now = Date.now }: AgentsGl
       {glance.digest
         ? <>
             <p className="agents-glance__meta">{glance.digest.agentName} · {relativeTime(glance.digest.at, now()) ?? "recently"}</p>
+            {glance.digest.missed && <p className="agents-glance__meta">{digestMissed(glance.digest.missed, relativeTime(glance.digest.missed.at, now()))}</p>}
             {/* Its markdown drawn, never shown as stars or run as HTML (M44). */}
             <Prose text={glance.digest.excerpt} className="agents-glance__digest" />
           </>
-        : <p className="agents-glance__meta">No digest yet: the Server Keeper writes one each morning in quiet hours.</p>}
+        : <p className="agents-glance__meta">{digestWait(glance.digestWriters ?? [])}</p>}
       <p className="agents-glance__cards">{cards ? <><b>{cards}</b> {cards === 1 ? "card waits" : "cards wait"} for you</> : "No cards waiting"}</p>
     </div>
   );

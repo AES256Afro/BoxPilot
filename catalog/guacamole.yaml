@@ -7,7 +7,7 @@ description: Reach any desktop in your house from a browser tab. RDP to a Window
 website: https://guacamole.apache.org
 risk: medium
 image:
-  reference: abesnier/guacamole:1.6.0@sha256:5d546f9c464a88e5f48c4701de6a74692eb44182a34a5986e193c266665debc8
+  reference: abesnier/guacamole:1.6.0@sha256:b21453378f9a8562ba8c812ca35176c5b958f9bb9d6375ab044dd5bdad95e096
   version: 1.6.0
 ports:
   - id: web
