@@ -1889,6 +1889,10 @@ describe("the list's poll (audit B3.2)", () => {
 
   it("reads every five seconds for two minutes while the runner is not answering, then every half minute", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The rate the list last set: only its poll sets an interval of a second or more on this tab
+    // (waitFor checks every 50 ms).
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    const rate = () => intervals.mock.calls.map((call) => call[1] ?? 0).filter((delay) => delay >= 1_000).at(-1);
     let at = now;
     const calls = serve(base({
       "GET /api/v1/agents": overview({ runner: { ...runner, online: false } }),
@@ -1898,13 +1902,23 @@ describe("the list's poll (audit B3.2)", () => {
     await screen.findByRole("table", { name: "Agents on this server" });
     const reads = () => calls.filter((call) => call.method === "GET" && call.path === "/api/v1/agents").length;
     const wait = async (ms: number) => { at += ms; await vi.advanceTimersByTimeAsync(ms); };
-    const first = reads();
-    await wait(30_000);
-    expect(reads() - first).toBe(6);
-    // Past two minutes with nothing changed: the half-minute rate.
-    await wait(100_000);
-    const later = reads();
-    await wait(30_000);
-    expect(reads() - later).toBe(1);
+    try {
+      const first = reads();
+      await wait(30_000);
+      expect(rate()).toBe(5_000);
+      expect(reads() - first).toBe(6);
+      // Past two minutes with nothing changed: the half-minute rate. It is set when a read renders
+      // the page again, and the reads sent during a long jump of the clock land some steps later: on
+      // a slow runner the change came in the middle of the half minute counted, and three reads were
+      // seen. So the clock steps until the page has changed rate, then one half minute is counted.
+      await wait(100_000);
+      for (let step = 0; step < 24 && rate() !== 30_000; step += 1) await wait(5_000);
+      expect(rate()).toBe(30_000);
+      const later = reads();
+      await wait(30_000);
+      expect(reads() - later).toBe(1);
+    } finally {
+      intervals.mockRestore();
+    }
   });
 });
