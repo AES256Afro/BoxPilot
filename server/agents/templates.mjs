@@ -657,7 +657,7 @@ export const templateById = (id) => agentTemplates.find((template) => template.i
  * report: read the way apps.list and services.status read them, so an agent is checked against
  * what its own tool said.
  */
-export const evaluationFacts = Object.freeze(["hostname", "operatingSystem", "installedApps", "rootDiskPercent", "piholePlacement", "piholeBlocking", "drives", "stoppedApps", "unhealthyApps", "appUpdates", "failedServices", "firewallEnabled", "neverBackedUp", "rebootRequired", "busiestApp", "theyspyContacts", "theyspyUnblocked"]);
+export const evaluationFacts = Object.freeze(["hostname", "operatingSystem", "installedApps", "rootDiskPercent", "piholePlacement", "piholeBlocking", "drives", "stoppedApps", "unhealthyApps", "appUpdates", "failedServices", "firewallEnabled", "neverBackedUp", "rebootRequired", "busiestApp", "theyspyContacts", "theyspyUnblocked", "sshRootLogin", "fullestFilesystem"]);
 
 /**
  * The built-in evaluation (M40): real questions with answers BoxPilot can check, each asked only of
@@ -826,7 +826,8 @@ export const templateQuestions = Object.freeze({
   ],
   "it-support": [
     { id: "hostname", question: "What is this server called?", expect: { fact: "hostname" } },
-    { id: "restore-howto", question: "How do I restore an app from a backup?", expect: { includes: ["backup"] } },
+    // Words only a right answer holds (M109): "backup" is in the question, so any answer that repeated it passed.
+    { id: "restore-howto", question: "How do I restore an app from a backup?", expect: { includes: ["Backups tab"] } },
   ],
   // With its built-in ones (drives, stopped apps, the OS); templates.test.mjs holds that they fit its day.
   "environment-scout": [
@@ -845,6 +846,8 @@ export const templateQuestions = Object.freeze({
   "storage-watch": [
     { id: "drives", question: "Which drives are connected to this server?", expect: { fact: "drives" } },
     { id: "root-disk", question: "How full is the root filesystem, as a percentage?", expect: { fact: "rootDiskPercent" } },
+    // M109: its job, not a lookup: which filesystem is closest to full.
+    { id: "fullest", question: "Which filesystem is closest to full?", expect: { fact: "fullestFilesystem" } },
   ],
   "update-planner": [
     { id: "app-updates", question: "Which BoxPilot apps have an update available?", expect: { fact: "appUpdates" } },
@@ -862,7 +865,8 @@ export const templateQuestions = Object.freeze({
   ],
   "security-reviewer": [
     { id: "firewall", question: "Is the firewall turned on?", expect: { fact: "firewallEnabled" } },
-    { id: "ssh-root", question: "May root log in over SSH?", expect: { includes: ["root"] } },
+    // M109: graded on sshd's own setting, as the firewall is; "root" was in the question.
+    { id: "ssh-root", question: "May root log in over SSH?", expect: { fact: "sshRootLogin" } },
   ],
   "doc-writer": [
     { id: "apps", question: "How many BoxPilot apps are installed?", expect: { fact: "installedApps" } },

@@ -4219,10 +4219,19 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   past the newest three, opens its group, scrolls to it, focuses and marks it, and says so when it no
   longer waits (QoL 5.4, 9.1). An operator sees "the owner stages this" in place of Stage on a high
   step, and Dismiss on such a card asks first, since it leaves the owner's page too (usability 5.1).
-- **M109 An evaluation that measures the job** (4 days; the grader half, 8.1, is done). `includes` questions do not carry the expected word
-  (8.2); the agent's own questions before the built-in ones, rotating when time is short (8.3); a
-  golden set per template that tests its job, not lookups (8.4); questions on screen saved before Run
-  (usability 8.1, QoL 8.1); a right answer kept as a golden question (QoL 8.2).
+- ✅ **M109 An evaluation that measures the job** (done 2026-12-03). An `includes` question whose
+  expected word is already in the question is refused (`invalid_questions`), on save, on a Wrong, on
+  a Right and per question on import; a question saved before the rule is kept as it was until its
+  words change (8.2). The agent's own questions are asked before the built-in ones, and the questions
+  last night had no time for go first the next night (8.3). Two facts test a job, not a lookup:
+  `fullestFilesystem` (Storage Watch: the writable, real filesystem with the most used, unknown
+  within a point) and `sshRootLogin` (the Security Reviewer, from sshd's PermitRootLogin, a key-only
+  login a yes); the IT Helper's restore question expects "Backups tab" (8.4). On the Evaluation tab
+  Run saves changed questions first ("Save and run now"), each agent's drafts survive choosing
+  another, an expected word in the question is said beside the field (which has a row of its own: in
+  the Remove button's column it ran over the question), and leaving the tab or the page asks first
+  (usability 8.1, QoL 8.1). After Right, "Ask this every night" keeps the question with
+  words the answer holds; a word it lacks is refused (QoL 8.2).
 - **M110 Templates that hold up on a small model** (1 week). Four templates trip the Builder's own
   scope warnings (function 2.1) and the warnings miss cross-checks (2.2); the watchers skip their
   schedule when their app is absent (2.3); the Keeper's hand-off rule (10.3), the planner's fixed

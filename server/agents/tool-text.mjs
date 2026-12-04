@@ -20,7 +20,7 @@ import { scheduledBackupApps } from "../remediations.mjs";
 import { growthByApp } from "../app-data-growth.mjs";
 import { projectDaysToFull } from "../disk-forecast.mjs";
 
-const pseudoFilesystems = new Set(["tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup", "cgroup2", "efivarfs", "fuse.lxcfs", "nsfs", "tracefs", "debugfs", "securityfs", "pstore", "bpf", "autofs", "mqueue", "hugetlbfs", "configfs", "fusectl", "binfmt_misc", "ramfs", "rpc_pipefs", "nfsd"]);
+export const pseudoFilesystems = new Set(["tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup", "cgroup2", "efivarfs", "fuse.lxcfs", "nsfs", "tracefs", "debugfs", "securityfs", "pstore", "bpf", "autofs", "mqueue", "hugetlbfs", "configfs", "fusectl", "binfmt_misc", "ramfs", "rpc_pipefs", "nfsd"]);
 
 /** Bytes as a person reads them, decimal like the rest of BoxPilot: 1.02 TB, 528 GB, 2.1 GB, 512 MB. */
 export function sizeWords(bytes) {
