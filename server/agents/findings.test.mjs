@@ -409,7 +409,7 @@ describe("the Environment Scout's weekly survey on a busy server (M44)", () => {
     return { content: "Where to focus\n1. The backup drive sdb is failing [T3]; a card rehearses a restore.\n2. Jellyfin is unhealthy [T4]; a card restarts it.\nFine: Plex was stopped on purpose [T4]; the machine is fine [T7].\nNot checked: the firewall, open ports, SSH settings, system package updates and Repair's findings." };
   };
 
-  it("reads all five tools it planned, proposes its two cards and answers, within its steps and tokens", async () => {
+  it("reads all seven tools its steps name, proposes its two cards and answers, within its steps and tokens", async () => {
     const scout = h.service.createAgent(h.caller("owner"), { template: "environment-scout" });
     // An app the owner stopped from BoxPilot, beside the busy server's twelve running ones.
     const inspect = h.helperAnswers["app.inspect"];
@@ -420,7 +420,9 @@ describe("the Environment Scout's weekly survey on a busy server (M44)", () => {
     await h.service.tick();
     const run = await h.runNext();
     expect(run).toMatchObject({ kind: "schedule", state: "completed" });
-    expect(run.steps.find((step) => step.kind === "plan").input.map((entry) => entry.tool)).toEqual(["alerts.active", "repair.findings", "storage.health", "apps.list", "backups.status", "firewall.status", "server.facts"]);
+    // Planned by its steps (M66.2): no planning call.
+    expect(run.steps.filter((step) => ["intent", "plan"].includes(step.kind))).toEqual([]);
+    expect(run.steps.find((step) => step.kind === "system" && step.name === "plan")?.flags?.detail).toMatch(/^Planned by its steps, which name /);
     expect(run.steps.filter((step) => step.kind === "tool" && step.state === "done").map((step) => step.name)).toEqual(["alerts.active", "repair.findings", "storage.health", "apps.list", "backups.status", "firewall.status", "server.facts"]);
     expect(run.steps.filter((step) => step.kind === "proposal" && step.state === "done")).toHaveLength(2);
     expect(run.flags.limitReached).toBeUndefined();

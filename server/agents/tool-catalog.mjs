@@ -408,31 +408,38 @@ export function toolIdOf(name) {
 }
 export const toolById = (name) => { const id = toolIdOf(name); return id ? toolCatalog.find((tool) => tool.id === id) : null; };
 
+/** Whether a step or rule names a tool by its id, as "apps.list" and not "apps.list's" part of another id. */
+export const namesTool = (text, id) => new RegExp(`(?<![\\w.-])${id.replace(/\./g, "\\.")}(?![\\w-]|\\.[a-z0-9])`).test(String(text ?? ""));
+
+/** The tools some line of `texts` names, as ids in the catalog's order. */
+export const toolsNamedIn = (texts = []) => toolCatalog.filter((tool) => texts.some((text) => namesTool(text, tool.id))).map((tool) => tool.id);
+
 /** The most tools a call that acts carries: every schema is read on every call, on a CPU. */
 export const actToolLimit = 10;
-/** Tools a run acts with when it has no plan to go by: cheap reads first, then the rest. */
+/** The cheap reads a run's fixed set of tools fills with after its steps' tools, then the rest. */
 const defaultActOrder = ["server.facts", "alerts.active", "storage.health", "services.status", "apps.list", "where.runs", "backups.status", "jobs.recent", "docs.search", "pihole.stats"];
-const defaultActCount = 6;
 
 /**
- * The tools a run's calls that act carry, as ids, in the catalog's order so the prompt's prefix is
- * the same byte for byte from one call (and one run) to the next: the always-on ones this run was
- * offered, then the ones its plan named. Without a plan (none was asked for, or it did not parse),
- * the cheap reads come first. At most `limit`, the always-on ones and the plan's first steps kept.
+ * The tools a run's calls that act carry, as ids, in the catalog's order so the prompt's head is the
+ * same bytes from one call (and one run) to the next. Fixed per agent and run kind, not per plan
+ * (M66.2): the tools come first in the prompt, so on the owner's server a question whose plan named
+ * other tools than the last one's read the tools and the rules again, 2,300 tokens and 36 s. The
+ * set is the always-on tools this run was offered, then the tools its steps name, then, unless
+ * `fill` is false (a run its steps planned), the cheap reads and the rest of what it was offered, up
+ * to `limit`. A tool the plan or the request's words want that the set lacks takes the place of its
+ * last ones that nothing wants: the steps' tools stay longest.
  */
-export function actToolIds(offered, { planned = null, hinted = [], kind = null, limit = actToolLimit } = {}) {
+export function actToolIds(offered, { planned = null, hinted = [], named = [], kind = null, fill = true, limit = actToolLimit } = {}) {
   const offeredIds = new Set((offered ?? []).map((entry) => toolIdOf(typeof entry === "string" ? entry : entry?.id ?? entry?.fn)).filter(Boolean));
   const always = toolCatalog.filter((tool) => offeredIds.has(tool.id) && (tool.always || (kind && tool.alwaysFor?.includes(kind)))).map((tool) => tool.id);
-  const fromPlan = Array.isArray(planned);
-  // The tools the request's words point at come first (M40), then the plan's, or the cheap reads.
-  const wanted = [...hinted.map(toolIdOf), ...(fromPlan ? planned.map(toolIdOf) : [...defaultActOrder, ...toolIds])];
   const room = Math.max(0, limit - always.length);
-  const chosen = [];
-  for (const id of wanted) {
-    if (chosen.length >= (fromPlan ? room : Math.min(room, defaultActCount + hinted.length))) break;
-    if (!id || !offeredIds.has(id) || always.includes(id) || chosen.includes(id)) continue;
-    chosen.push(id);
-  }
+  const usable = (ids) => [...new Set(ids.map(toolIdOf))].filter((id) => id && offeredIds.has(id) && !always.includes(id));
+  const fixed = usable([...named, ...(fill ? [...defaultActOrder, ...toolIds] : [])]);
+  // The tools the request's words point at first (M40), then the plan's in its order.
+  const wanted = usable([...hinted, ...(Array.isArray(planned) ? planned : [])]);
+  // What is wanted first, then the fixed set in its order: room is made from the cheap reads
+  // before the steps' tools.
+  const chosen = [...new Set([...wanted, ...fixed])].slice(0, room);
   // The catalog's order within each group: the same set is always the same bytes.
   const inOrder = (ids) => toolCatalog.filter((tool) => ids.includes(tool.id)).map((tool) => tool.id);
   return [...inOrder(always), ...inOrder(chosen)];

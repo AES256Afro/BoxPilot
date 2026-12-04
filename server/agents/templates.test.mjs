@@ -200,8 +200,10 @@ describe("the templates added in M43", () => {
       const writes = [...spec.prompt.rules, ...spec.prompt.steps].some((line) => mentions(line, "notes.write"));
       if (!spec.triggers.schedule || !writes) continue;
       const offered = Object.entries(spec.tools).filter(([, use]) => use !== "off").map(([id]) => id);
-      const planned = toolCatalog.filter((tool) => spec.prompt.steps.some((step) => mentions(step, tool.id))).map((tool) => tool.id);
-      expect(actToolIds(offered, { planned, kind: "schedule" }), template.id).toContain("notes.write");
+      const named = toolCatalog.filter((tool) => spec.prompt.steps.some((step) => mentions(step, tool.id))).map((tool) => tool.id);
+      // Planned by its steps (M66.2), or by a planner that restated them.
+      expect(actToolIds(offered, { named, fill: false, kind: "schedule" }), template.id).toContain("notes.write");
+      expect(actToolIds(offered, { named, planned: named, kind: "schedule" }), template.id).toContain("notes.write");
     }
   });
 
@@ -352,7 +354,7 @@ describe("the Environment Scout's weekly survey", () => {
   beforeEach(async () => { h = await createAgentsHarness(); h.enable(); });
   afterEach(async () => { await h.close(); });
 
-  // As its steps say, in a plan of five: the planner's schema holds no more.
+  // Five of the reads its steps name: the stand-in model calls these.
   const reads = ["alerts_active", "storage_health", "apps_list", "backups_status", "server_facts"];
   const call = (name, args = {}) => ({ name, arguments: args });
   const survey = (body) => {
@@ -381,10 +383,14 @@ describe("the Environment Scout's weekly survey", () => {
     expect(run).toMatchObject({ agentId: scout.id, kind: "schedule", state: "completed", outputKind: "answer" });
     expect(run.steps.filter((step) => step.kind === "tool" && step.state === "done").map((step) => step.name)).toEqual(["alerts.active", "storage.health", "apps.list", "backups.status", "server.facts"]);
     expect(run.answer).toMatch(/^Where to focus/);
-    // Every call that acted carried the plan's five reads and proposing: the whole survey fits.
+    // Its steps name every read it makes, so its steps planned it (M66.2): no planning call, and
+    // every call that acted carried the steps' seven reads and proposing, the same set each time.
+    expect(h.fake.prompts().filter((body) => body?.response_format?.json_schema?.name === "understanding")).toEqual([]);
+    expect(run.steps.filter((step) => step.kind === "intent")).toEqual([]);
+    expect(run.steps.find((step) => step.kind === "system" && step.name === "plan")?.flags?.detail).toBe("Planned by its steps, which name server.facts, apps.list, storage.health, alerts.active, backups.status, firewall.status, repair.findings and plan.propose: no planning call.");
     const acting = h.fake.prompts().filter((body) => Array.isArray(body.tools) && body.tools.length);
-    expect(acting.length).toBeGreaterThan(0);
-    for (const body of acting) expect(body.tools.map((tool) => tool.function.name).sort()).toEqual(["alerts_active", "apps_list", "backups_status", "plan_propose", "server_facts", "storage_health"]);
+    expect(acting.length).toBeGreaterThan(1);
+    for (const body of acting) expect(body.tools.map((tool) => tool.function.name).sort()).toEqual(["alerts_active", "apps_list", "backups_status", "firewall_status", "plan_propose", "repair_findings", "server_facts", "storage_health"]);
 
     // Two cards, as the owner's to approve; the step it may not propose never reached one.
     const cards = h.service.listProposals(h.caller("owner")).filter((card) => card.kind === "plan" && card.runId === run.id);
