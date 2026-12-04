@@ -17,6 +17,7 @@ import { countOf, type ViewName } from "./data";
 import { Button, Field, Notice, PageHeader, Panel, RiskTag, SecretInput, StatusChip, Table, TextInput, saveFile, type RiskTier, type Status, type TableColumn } from "./ui";
 import { mayStart, riskOf, type KnownOperation } from "./ui/operationRisk";
 import { DriveAutoReconnect } from "./repair/DriveAutoReconnect";
+import { AwaySheetPanel, RecoveryKitPaper, noteKitSaved, type AwaySheet } from "./repair/RecoveryKitPrint";
 import { FindingCard, severityStatus } from "./repair/FindingCard";
 import { fixesOf, scanFrom, type Finding, type RepairScan, type Severity } from "./repair/types";
 import { tierOf, useRepairFixes, type BatchEntry } from "./repair/useRepairFixes";
@@ -90,6 +91,9 @@ interface RecoveryKit {
   evidence: { jobs: unknown[]; controllerBackups: unknown[]; controllerProtections?: unknown[]; controllerRetentionRuns?: unknown[]; applications?: unknown[]; virtualMachines?: unknown[]; vmBackups?: unknown[]; prerequisites?: unknown[] };
   boundary: { mutationsPerformed: boolean; databaseCopied: boolean; backupDataIncluded: boolean; configurationFilesIncluded: boolean; credentialsIncluded: boolean; excluded: string[] };
   runbookMarkdown: string;
+  recoveryOrder?: Array<{ order: number; title: string; instruction: string }>;
+  cloudCopy?: { configured: boolean; provider: string | null; config: string[]; notes: string[] };
+  externalItems?: string[];
 }
 
 interface ActionNotice {
@@ -424,7 +428,18 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
     if (!recoveryKit) return;
     const contents = format === "json" ? `${JSON.stringify(recoveryKit, null, 2)}\n` : recoveryKit.runbookMarkdown;
     saveFile(format === "json" ? "boxpilot-recovery-kit.json" : "boxpilot-recovery-runbook.md", contents, format === "json" ? "application/json" : "text/markdown");
+    noteKitSaved(csrfToken, "download");
   };
+  // Printing (M61): the paper is drawn while this is set, printed, and put away again.
+  const [awaySheet, setAwaySheet] = useState<AwaySheet | null>(null);
+  const keepAwaySheet = useCallback((sheet: AwaySheet) => setAwaySheet(sheet), []);
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    if (!printing) return;
+    window.print();
+    noteKitSaved(csrfToken, "print");
+    setPrinting(false);
+  }, [printing, csrfToken]);
 
   // The admin service not answering is the verdict, said once at the top with what to run (M89).
   const serviceFinding = scan?.findings.find((finding) => finding.id === adminServiceFindingId) ?? null;
@@ -667,7 +682,7 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
         <Panel title="Rebuild checklist" label="Rebuild checklist"
           count={{ status: recoveryKit.summary.actionRequired > 0 ? "warning" : recoveryKit.summary.operatorChecks > 0 ? "neutral" : "good", label: recoveryKit.summary.actionRequired > 0 ? `${recoveryKit.summary.actionRequired} to sort out` : recoveryKit.summary.operatorChecks > 0 ? `${recoveryKit.summary.operatorChecks} to check` : "ready" }}
           meta={`BoxPilot ${recoveryKit.product.version} · private: keep a copy on another device`}
-          actions={<><Button onClick={() => downloadRecoveryKit("markdown")}>Download rebuild steps (.md)</Button><Button onClick={() => downloadRecoveryKit("json")}>Download recovery data (.json)</Button></>}>
+          actions={<><Button onClick={() => setPrinting(true)}>Print the kit</Button><Button onClick={() => downloadRecoveryKit("markdown")}>Download rebuild steps (.md)</Button><Button onClick={() => downloadRecoveryKit("json")}>Download recovery data (.json)</Button></>}>
           <div className="rp-figures">
             <span data-status="good"><b>{recoveryKit.summary.verified}</b>verified</span>
             <span data-status={recoveryKit.summary.actionRequired ? "warning" : undefined}><b>{recoveryKit.summary.actionRequired}</b>action required</span>
@@ -683,6 +698,9 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
           </details>
         </Panel>
       )}
+
+      {ownsRebuild && <AwaySheetPanel csrfToken={csrfToken} onChange={keepAwaySheet} />}
+      {printing && recoveryKit && <RecoveryKitPaper kit={recoveryKit} away={awaySheet} host={window.location.hostname} />}
 
       {/* Beside the recovery kit: the kit says whether this server could be rebuilt, the runbook
           says what it is and how to put each thing back (M34.4). */}

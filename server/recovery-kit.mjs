@@ -81,7 +81,51 @@ function offBoxCheck({ store, drive, driveRead, now }) {
  * renderRcloneConfig in backup-cloud.mjs, and recovery-kit.test.mjs holds them to what it writes.
  * The bucket and folder are the saved destination's when there is one; never a key or the passphrase.
  */
-function cloudCopyGuide(destination) {
+/**
+ * The "if I'm not around" sheet (M61): who to call and what they should know, in the owner's own
+ * words, printed as the kit's first page. Plain text with its lines kept, every other control
+ * character dropped, and bounded; anything else is refused rather than trimmed into something the
+ * owner did not write.
+ * @param {unknown} body
+ * @returns {{ value: { contact: string, notes: string } } | { error: string }}
+ */
+export function awaySheetFrom(body) {
+  const input = body && typeof body === "object" && !Array.isArray(body) ? /** @type {Record<string, unknown>} */ (body) : null;
+  if (!input) return { error: "Send the contact and the notes" };
+  const clean = (value) => String(value).replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "").trim();
+  const contact = input.contact ?? "";
+  const notes = input.notes ?? "";
+  if (typeof contact !== "string" || typeof notes !== "string") return { error: "The contact and the notes are text" };
+  const value = { contact: clean(contact), notes: clean(notes) };
+  if (value.contact.length > 300) return { error: "Who to call is at most 300 characters" };
+  if (value.notes.length > 4000) return { error: "The notes are at most 4000 characters" };
+  return { value };
+}
+
+// The order the owner actually follows, and the one docs/RECOVERY.md prints. It includes the machine
+// snapshot, which is how apps and their settings come back, and is written for somebody rebuilding a
+// server rather than as a statement of what BoxPilot will not do. Exported for the demo's kit.
+export const recoveryOrder = [
+  { order: 1, title: "Get the server back", instruction: "Install Ubuntu Server, then install BoxPilot at the release this kit names. Use a keyboard and monitor, or another machine on the LAN; do not change your router or DNS while you are still finding your feet." },
+  { order: 2, title: "Get back in privately", instruction: "Bring up Tailscale and sign in to BoxPilot. Keep it on the tailnet rather than opening anything on your router." },
+  { order: 3, title: "Bring the backups back", instruction: "Plug in the backup drive and mount it on the Storage page; Backups, Restore then finds the snapshots on it. With no drive, copy the backups back from the other machine over SSH, or from the cloud with rclone (see Opening the cloud copy without BoxPilot), into the same folders on this server." },
+  { order: 4, title: "Restore the machine snapshot", instruction: "Backups, Restore: pick the newest snapshot. It reinstalls your apps with the settings and secrets they had and restores each app's data from its newest verified backup on this server or the backup drive (or beside the snapshot), even one taken after the snapshot, falling back to the archive the snapshot lists when none checks out; the restore says which newer backups it passed over and why. Untick Use each app's newest backup on the Restore tab to use only the snapshot's own. Network, firewall, fstab, VM definitions and BoxPilot's database copy are unpacked beside the snapshot for you to look at and apply yourself." },
+  { order: 5, title: "Put BoxPilot's database back", instruction: "Backups, This server, Restore the database copy: choose the copy the snapshot restore staged, or a newer verified database backup from the drive. BoxPilot then knows your accounts, schedules, destinations and history again; sign in with the password you had then. By hand instead: stop boxpilot; check that the SHA-256 of the staged boxpilot.sqlite3 (under /var/lib/boxpilot-managed/machine-snapshots/restored/<time>/controller/) matches the checksumSha256 in the manifest.json beside it; copy it over /var/lib/boxpilot/boxpilot.sqlite3 as boxpilot:boxpilot mode 0600; delete the -wal and -shm files beside it; start boxpilot." },
+  { order: 6, title: "Check each app's data", instruction: "Open each app and check its data is there and how recent it is. If the restore passed over a newer backup you want (one an earlier BoxPilot wrote, say), restore it from the app's Backups tab in Apps." },
+  { order: 7, title: "Restore virtual machines", instruction: "Restore protected snapshots into stopped clones with no network, and decide about networking once you have looked inside." },
+  { order: 8, title: "Check it, then make a new kit", instruction: "Confirm the apps are healthy and the backups are running again, then download a fresh recovery kit and keep it somewhere other than this server." },
+];
+
+export const externalItems = [
+  "Controller restic repository media and a separately stored repository password",
+  "The cloud copy's encryption passphrase, and the provider's keys: without the passphrase nobody, you included, can read the cloud copy",
+  "A copy of the application backup directory on independent storage",
+  "Exact BoxPilot source archive and install notes",
+  "Tailscale account recovery access and a local-console path",
+  "Application credentials and encryption keys kept outside BoxPilot exports",
+];
+
+export function cloudCopyGuide(destination) {
   const saved = destination && typeof destination === "object" && typeof destination.provider === "string" ? destination : null;
   let plainRemote = "boxpilot:<bucket>/<folder>";
   if (saved) { try { plainRemote = cloudTarget(saved); } catch { /* a saved destination this version cannot read: keep the placeholder */ } }
@@ -232,28 +276,9 @@ export function createRecoveryKitService({ store, prerequisites, helper, libvirt
       mode: "secret-free-readiness-and-runbook",
       summary,
       checks,
-      // The order the owner actually follows, and the one docs/RECOVERY.md prints. It includes the
-      // machine snapshot, which is how apps and their settings come back, and is written for
-      // somebody rebuilding a server rather than as a statement of what BoxPilot will not do.
-      recoveryOrder: [
-        { order: 1, title: "Get the server back", instruction: "Install Ubuntu Server, then install BoxPilot at the release this kit names. Use a keyboard and monitor, or another machine on the LAN; do not change your router or DNS while you are still finding your feet." },
-        { order: 2, title: "Get back in privately", instruction: "Bring up Tailscale and sign in to BoxPilot. Keep it on the tailnet rather than opening anything on your router." },
-        { order: 3, title: "Bring the backups back", instruction: "Plug in the backup drive and mount it on the Storage page; Backups, Restore then finds the snapshots on it. With no drive, copy the backups back from the other machine over SSH, or from the cloud with rclone (see Opening the cloud copy without BoxPilot), into the same folders on this server." },
-        { order: 4, title: "Restore the machine snapshot", instruction: "Backups, Restore: pick the newest snapshot. It reinstalls your apps with the settings and secrets they had and restores each app's data from its newest verified backup on this server or the backup drive (or beside the snapshot), even one taken after the snapshot, falling back to the archive the snapshot lists when none checks out; the restore says which newer backups it passed over and why. Untick Use each app's newest backup on the Restore tab to use only the snapshot's own. Network, firewall, fstab, VM definitions and BoxPilot's database copy are unpacked beside the snapshot for you to look at and apply yourself." },
-        { order: 5, title: "Put BoxPilot's database back", instruction: "Backups, This server, Restore the database copy: choose the copy the snapshot restore staged, or a newer verified database backup from the drive. BoxPilot then knows your accounts, schedules, destinations and history again; sign in with the password you had then. By hand instead: stop boxpilot; check that the SHA-256 of the staged boxpilot.sqlite3 (under /var/lib/boxpilot-managed/machine-snapshots/restored/<time>/controller/) matches the checksumSha256 in the manifest.json beside it; copy it over /var/lib/boxpilot/boxpilot.sqlite3 as boxpilot:boxpilot mode 0600; delete the -wal and -shm files beside it; start boxpilot." },
-        { order: 6, title: "Check each app's data", instruction: "Open each app and check its data is there and how recent it is. If the restore passed over a newer backup you want (one an earlier BoxPilot wrote, say), restore it from the app's Backups tab in Apps." },
-        { order: 7, title: "Restore virtual machines", instruction: "Restore protected snapshots into stopped clones with no network, and decide about networking once you have looked inside." },
-        { order: 8, title: "Check it, then make a new kit", instruction: "Confirm the apps are healthy and the backups are running again, then download a fresh recovery kit and keep it somewhere other than this server." },
-      ],
+      recoveryOrder,
       cloudCopy: cloudCopyGuide(store.getSetting("cloudDestination", null)),
-      externalItems: [
-        "Controller restic repository media and a separately stored repository password",
-        "The cloud copy's encryption passphrase, and the provider's keys: without the passphrase nobody, you included, can read the cloud copy",
-        "A copy of the application backup directory on independent storage",
-        "Exact BoxPilot source archive and install notes",
-        "Tailscale account recovery access and a local-console path",
-        "Application credentials and encryption keys kept outside BoxPilot exports",
-      ],
+      externalItems,
       evidence: {
         jobs: jobs.map((item) => ({ id: item.id, type: item.type, title: item.title, state: item.state, risk: item.risk, createdAt: item.createdAt })),
         controllerBackups: controllerBackups.map((item) => ({ id: item.id, destination: item.destination, checksumSha256: item.checksumSha256, sizeBytes: item.sizeBytes, downtimeMs: item.downtimeMs, restorePassed: item.restoreDrill?.passed === true, integrityCheck: item.restoreDrill?.integrityCheck ?? null, foreignKeyIssues: item.restoreDrill?.foreignKeyIssues ?? null, schemaVerified: item.restoreDrill?.schemaVerified === true, manifestChecksumSha256: item.restoreDrill?.manifestChecksumSha256 ?? null, createdAt: item.createdAt, verifiedAt: item.verifiedAt })),

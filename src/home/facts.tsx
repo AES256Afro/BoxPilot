@@ -156,8 +156,9 @@ export interface ScheduleFact {
 }
 
 export interface OffBoxFacts { verdict: OffBoxVerdict; inputs: OffBoxInputs }
-export interface ChecklistItem { id: string; title: string; detail: string; done: boolean; known?: boolean; optional: boolean; view: ViewName }
-export interface ChecklistFacts { items: ChecklistItem[]; done: number; total: number }
+export interface ChecklistItem { id: string; title: string; detail: string; done: boolean; known?: boolean; optional: boolean; view: ViewName; /** "protect": a step of Setup's "Protect this server in ten minutes" (M61). */ group?: string; /** The app a step is about (the restore rehearsal's). */ appId?: string }
+/** `protect`: the steps of "Protect this server in ten minutes", in order, and how many are done (M61). */
+export interface ChecklistFacts { items: ChecklistItem[]; done: number; total: number; protect?: { steps: string[]; done: number } }
 /**
  * The update's database copies that predate the secret scrub (M36): still on disk, still holding
  * secrets. `removable` counts those the default rule lets go of; the newest copies always stay.
@@ -515,9 +516,11 @@ async function loadSetup(): Promise<{ firstRun: boolean }> {
 }
 
 async function loadChecklist(): Promise<ChecklistFacts> {
-  const body = await getJson<{ items?: ChecklistItem[]; done?: number; total?: number }>("/api/v1/setup/checklist");
+  const body = await getJson<{ items?: ChecklistItem[]; done?: number; total?: number; protect?: { steps?: unknown; done?: unknown } }>("/api/v1/setup/checklist");
   if (!Array.isArray(body?.items)) throw new Error("The setup checklist was missing");
-  return { items: body.items, done: body.done ?? body.items.filter((item) => item.done).length, total: body.total ?? body.items.length };
+  const steps = Array.isArray(body.protect?.steps) ? body.protect.steps.filter((step): step is string => typeof step === "string") : null;
+  const protect = steps?.length ? { steps, done: typeof body.protect?.done === "number" ? body.protect.done : 0 } : undefined;
+  return { items: body.items, done: body.done ?? body.items.filter((item) => item.done).length, total: body.total ?? body.items.length, ...(protect ? { protect } : {}) };
 }
 
 type RawDomains = { domains?: Array<{ name?: string; state?: string; vcpus?: number; memoryKiB?: number }> };

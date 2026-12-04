@@ -41,7 +41,7 @@ const pageByPrefix = [
   ["app.", "catalog"], ["catalog.", "catalog"], ["backup.", "backups"], ["controller.", "backups"], ["vm.", "virtualization"], ["storage.", "storage"],
   ["drive.", "storage"], ["samba.", "storage"], ["nfs.", "storage"], ["firewall.", "firewall"], ["ufw.", "firewall"], ["apt.", "updates"], ["packages.", "updates"],
   ["system.", "system"], ["network.", "network"], ["tailscale.", "network"], ["hosted.", "hosted"], ["users.", "users"], ["ssh.", "users"],
-  ["schedule.", "automations"], ["flow.", "automations"], ["settings.", "settings"], ["people.", "settings"], ["passkey.", "settings"],
+  ["schedule.", "automations"], ["flow.", "automations"], ["settings.", "settings"], ["people.", "settings"], ["passkey.", "settings"], ["authenticator.", "settings"],
   ["identity.", "settings"], ["oidc.", "settings"], ["recovery-code", "settings"], ["notifications.", "settings"], ["report.", "settings"],
 ];
 const pageOf = (name) => pageByPrefix.find(([prefix]) => String(name).startsWith(prefix))?.[1] ?? null;

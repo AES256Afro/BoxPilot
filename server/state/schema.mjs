@@ -43,6 +43,13 @@ export function applySchema(database) {
       created_at TEXT NOT NULL,
       used_at TEXT
     );
+    CREATE TABLE IF NOT EXISTS authenticators (
+      owner_id TEXT PRIMARY KEY REFERENCES owners(id) ON DELETE CASCADE,
+      secret TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      confirmed_at TEXT,
+      last_step INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS oidc_clients (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,

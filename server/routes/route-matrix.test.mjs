@@ -199,6 +199,8 @@ const selfRoutes = [
   "POST /api/v1/auth/logout", "POST /api/v1/auth/elevate", "DELETE /api/v1/auth/elevate", "POST /api/v1/auth/password",
   "DELETE /api/v1/auth/sessions/:id", "POST /api/v1/auth/sessions/revoke-others",
   "POST /api/v1/auth/passkey/register/options", "POST /api/v1/auth/passkey/register/verify", "PUT /api/v1/auth/passkey/:id", "DELETE /api/v1/auth/passkey/:id", "POST /api/v1/auth/passkey/recovery-codes",
+  // M61: the caller's own authenticator app, and a new password from a recovery-code session.
+  "POST /api/v1/auth/authenticator", "POST /api/v1/auth/authenticator/confirm", "DELETE /api/v1/auth/authenticator", "POST /api/v1/auth/password/recover",
   "POST /api/v1/auth/identity/tailscale", "DELETE /api/v1/auth/identity/tailscale", "POST /api/v1/auth/identity/github/start", "DELETE /api/v1/auth/identity/github",
   // M36: the notification centre's "mark seen", which only moves the caller's own marker.
   "POST /api/v1/notifications/seen",
@@ -229,6 +231,8 @@ const changeRoutes = [
   "PUT /api/v1/settings/weekly-report", "POST /api/v1/settings/weekly-report/send", "PUT /api/v1/settings/notifications", "POST /api/v1/settings/notifications/test", "PUT /api/v1/settings/quiet-hours",
   "PUT /api/v1/settings/approval-mode", "PUT /api/v1/settings/backup-destination", "PUT /api/v1/settings/github-client-id", "PUT /api/v1/settings/assistant",
   "PUT /api/v1/settings/storage-wake",
+  // M61: the recovery kit saved or printed, and the "if I'm not around" sheet printed with it.
+  "PUT /api/v1/settings/recovery-kit", "PUT /api/v1/settings/away-sheet",
   // M60: a watched condition snoozed or switched off, for everyone's push.
   "PUT /api/v1/settings/watch/:key",
   // M42.2: the owner's cadence for the hosted-domains checks, and names added or removed by hand.
@@ -407,6 +411,7 @@ const dataRoutes = {
   "GET /api/v1/settings/weekly-report/preview": [ownerOnly],
   "GET /api/v1/settings/approval-mode": [open],
   "GET /api/v1/settings/storage-wake": [open],
+  "GET /api/v1/settings/away-sheet": [ownerOnly],
   "GET /api/v1/settings/vpn-profile": [ownerOnly],
   "GET /api/v1/settings/cloud-destination": [open],
   "GET /api/v1/settings/backup-destination": [open],

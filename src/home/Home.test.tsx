@@ -314,3 +314,19 @@ describe("Home", () => {
     await waitFor(() => expect(within(needs).queryByRole("button", { name: /lost power/ })).toBeNull());
   });
 });
+
+describe("Home's protect row (M61)", () => {
+  it("is read from the checklist's protect steps, which the loader keeps", async () => {
+    const step = (id: string, title: string, done: boolean) => ({ id, title, detail: "", done, optional: false, view: "backups", group: "protect" });
+    vi.stubGlobal("fetch", stubFetch({ "/api/v1/setup/checklist": {
+      done: 1, total: 3,
+      items: [step("backups", "Keep a copy of your backups off this box", true), step("first-backup", "Back up your apps", false), step("restore-drill", "Rehearse a restore", false)],
+      protect: { steps: ["backups", "first-backup", "restore-drill"], done: 1 },
+    } }));
+    renderHome();
+    expect(await screen.findByText(/Protect this server in ten minutes/)).toBeTruthy();
+    expect(screen.getByText("1 of 3 done. Next: back up your apps")).toBeTruthy();
+    // Folded: the steps are not rows of their own.
+    expect(screen.queryByText(/Rehearse a restore/)).toBeNull();
+  });
+});
