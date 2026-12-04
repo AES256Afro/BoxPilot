@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { navItems } from "../data";
 import { CommandBar } from "./CommandBar";
@@ -139,7 +139,8 @@ describe("the command bar", () => {
     act(() => askAssistant("Why did it fail?", { jobId: "22222222-2222-4222-8222-222222222222" }));
     const dialog = screen.getByRole("dialog", { name: "Search BoxPilot" });
     expect(await within(dialog).findByText(/The local assistant is not set up/)).toBeTruthy();
-    expect((within(dialog).getByRole("combobox") as HTMLInputElement).value).toBe("Why did it fail?");
+    // The question is put in the box by an effect once the status is in: a render after the words above.
+    await waitFor(() => expect((within(dialog).getByRole("combobox") as HTMLInputElement).value).toBe("Why did it fail?"));
     expect(vi.mocked(fetch).mock.calls.some(([url]) => url === "/api/v1/assistant/ask")).toBe(false);
     // Nothing to ask is nothing to open.
     fireEvent.keyDown(document, { key: "Escape" });
