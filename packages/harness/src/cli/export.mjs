@@ -58,6 +58,8 @@ export function conversationOf(run, { tools = baseTools } = {}) {
 /**
  * Records for the book: each example's run as one conversation, this machine's names hidden.
  * `names` adds to the host's own name and the account running this.
+ * @param {ReturnType<typeof import("./store.mjs").openStore>} store
+ * @param {{ names?: { hosts?: string[], users?: string[], domains?: string[] }, limit?: number }} [options]
  */
 export function exportRecords(store, { names = {}, limit = 1_000 } = {}) {
   const standIns = createStandIns({ hosts: [os.hostname(), ...(names.hosts ?? [])], users: [os.userInfo().username, ...(names.users ?? [])], domains: names.domains ?? [] });

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 // Password hashing runs at production scrypt cost; CI runners need more than the 5 s default.
 vi.setConfig({ testTimeout: 30_000 });
-import { createAuthService, hashPassword, securityInternals, verifyPassword, parseCookies } from "./security.mjs";
+import { createAuthService, hashPassword, newPasswordProblem, passwordRule, securityInternals, verifyPassword, parseCookies } from "./security.mjs";
+import { passwordRule as pagePasswordRule, tooShort } from "../src/passwordRule.ts";
 
 describe("owner security", () => {
   it("hashes passwords with scrypt and verifies without plaintext storage", async () => {
@@ -60,5 +61,21 @@ describe("what a wrong password reveals", () => {
     // Generous bounds: the point is the same order of magnitude, not a stopwatch. Before this the
     // gap was ~370x.
     expect(Math.max(known.ms, unknown.ms)).toBeLessThan(Math.min(known.ms, unknown.ms) * 5 + 25);
+  });
+});
+
+describe("one rule for how long a password is (M62)", () => {
+  it("is the same on the server and in the pages, and every door says it the same way", () => {
+    expect(pagePasswordRule).toEqual(passwordRule);
+    expect(passwordRule).toEqual({ min: 12, max: 256 });
+    expect(newPasswordProblem("x".repeat(11))).toBe("The new password must be 12 to 256 characters");
+    expect(newPasswordProblem("x".repeat(12))).toBeNull();
+    expect(newPasswordProblem("x".repeat(256))).toBeNull();
+    expect(newPasswordProblem("x".repeat(257))).toBe("The new password must be 12 to 256 characters");
+    // The first account's password, set at setup, takes the same rule (it stopped at 128 before).
+    expect(securityInternals.validateCredentials("owner", "x".repeat(200))).toEqual([]);
+    expect(securityInternals.validateCredentials("owner", "short")).toEqual(["Password must be 12 to 256 characters"]);
+    expect(tooShort("x".repeat(11))).toBe(true);
+    expect(tooShort("x".repeat(12))).toBe(false);
   });
 });

@@ -33,7 +33,7 @@ describe("leave to carry out operations", () => {
   it("lets the owner give leave to ask, then raise a low risk one to run", () => {
     render(<Form canGrant />);
     fireEvent.change(screen.getByLabelText("An operation to give it leave for"), { target: { value: "app.action" } });
-    fireEvent.click(screen.getByRole("button", { name: "Give leave to ask" }));
+    fireEvent.click(screen.getByRole("button", { name: "Give leave, with approval" }));
     expect(screen.getByTestId("grants").textContent).toBe(JSON.stringify({ "app.action": "ask" }));
     fireEvent.change(screen.getByLabelText("What it may do with app.action"), { target: { value: "run" } });
     expect(screen.getByTestId("grants").textContent).toBe(JSON.stringify({ "app.action": "run" }));

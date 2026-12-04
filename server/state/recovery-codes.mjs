@@ -26,12 +26,13 @@ export function createRecoveryCodeStore({ database, timestamp, recordAudit, find
 
   /**
    * Spend a recovery code: mark the matching unused row used, in one statement so a code cannot be
-   * spent twice by a race. Returns the owner id it belonged to, or null.
+   * spent twice by a race. Returns the owner id it belonged to, or null. With `ownerId`, a code of
+   * any other account is left unspent.
    */
-  function consumeRecoveryCode(codeHash) {
+  function consumeRecoveryCode(codeHash, { ownerId = null } = {}) {
     if (typeof codeHash !== "string") return null;
     const row = database.prepare("SELECT owner_id FROM recovery_codes WHERE code_hash = ? AND used_at IS NULL").get(codeHash);
-    if (!row) return null;
+    if (!row || (ownerId !== null && row.owner_id !== ownerId)) return null;
     const changes = Number(database.prepare("UPDATE recovery_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL").run(timestamp(), codeHash).changes);
     if (changes === 0) return null; // lost the race; another request just spent it
     recordAudit("recovery-code.used", { actorId: row.owner_id, subjectId: row.owner_id });

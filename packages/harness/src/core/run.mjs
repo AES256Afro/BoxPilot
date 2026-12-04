@@ -40,6 +40,10 @@ export function toolsAnswer(reason, outputs) {
 const codeOf = (error) => String(error?.code ?? "").replace(/^model_/, "");
 
 /**
+ * A step of a run's trace: `system` steps name what happened, `model` steps carry the model's words
+ * and calls, tool steps what a tool returned.
+ * @typedef {{ kind: string, name?: string, detail?: string, state?: string, text?: string | null, toolCalls?: Array<{ name: string, arguments?: string }> } & Record<string, unknown>} TraceStep
+ *
  * @typedef {{ provider: import("../provider.mjs").Provider, model: string, settings?: { temperature?: number, maxTokens?: number, extra?: object }, contextTokens?: number | null, speed?: { promptPerSecond: number, generatePerSecond: number } | null }} RunModel
  *
  * @param {{
@@ -48,19 +52,21 @@ const codeOf = (error) => String(error?.code ?? "").replace(/^model_/, "");
  *   toolbox: ReturnType<typeof import("./tools.mjs").createToolbox>,
  *   models: { local?: RunModel | null, remote?: RunModel | null },
  *   route?: "local" | "remote" | "auto",
- *   limits?: Partial<typeof runDefaults>,
+ *   limits?: Partial<Record<keyof typeof runDefaults, number>>,
  *   history?: import("../messages.mjs").Message[],
  *   fields?: Array<{ name: string, description?: string }> | null,
  *   now?: () => number,
  *   signal?: AbortSignal | null,
- *   trace?: (step: object) => unknown,
+ *   trace?: (step: TraceStep) => unknown,
  *   pace?: typeof paceDefaults,
  *   contextShare?: number,
- * }} options `history`: messages of an earlier conversation, between the rules and the task.
+ *   host?: string,
+ * }} options `history`: messages of an earlier conversation, between the rules and the task. `host`:
+ * the name the run's own notes to the model go under.
  */
 export async function runTask({
   task, system, toolbox, models, route = "local", limits = {}, history = [], fields = null, now = () => Date.now(), signal = null,
-  trace = () => {}, pace = paceDefaults, contextShare = routerDefaults.contextShare,
+  trace = () => {}, pace = paceDefaults, contextShare = routerDefaults.contextShare, host = "BoxPilot",
 }) {
   const limit = { ...runDefaults, ...limits };
   const deadline = now() + limit.seconds * 1000;
@@ -132,7 +138,7 @@ export async function runTask({
     use(start.start);
     await note("model", `On ${models[on].model} (${on})`);
     acted = await act({
-      session, run, conversation, limits: limit, signal: controller.signal, fields,
+      session, run, conversation, limits: limit, signal: controller.signal, fields, host,
       tokensUsed: () => used.readTokens + used.completionTokens,
       answerNow: answerNowNote,
       callTool: async (call) => {
@@ -161,6 +167,7 @@ export async function runTask({
   }
 
   const routeUsed = moved || fellBack ? "both" : on;
+  /** @param {string} outcome @param {{ answer?: string | null, degradedReason?: string | null, error?: string, citations?: ReturnType<typeof checkCitations>, refusal?: { category: string | null } }} [extra] */
   const result = (outcome, extra = {}) => ({
     outcome, answer: null, degradedReason: null, route: routeUsed, model: on ? models[on].model : null,
     usage: { ...used, ...(acted.check ? { check: acted.check } : {}) }, speeds: Object.fromEntries(Object.entries(speeds).map(([side, speed]) => [side, speed.get()])),

@@ -15,6 +15,8 @@ declare global {
       expiresAt: string;
       elevatedUntil: string | null;
       address: string | null;
+      /** How it was signed in: "password", "password+authenticator", "passkey", "recovery-code", ... */
+      method: string | null;
     }
   }
 }

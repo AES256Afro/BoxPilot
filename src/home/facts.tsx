@@ -41,6 +41,8 @@ export interface AppFact {
   /** A helper container that is down or restarting, which makes the app broken however alive it looks. */
   troubledSidecar: { id: string; status: string } | null;
   updateAvailable: boolean;
+  /** Why no update is offered though the catalog has a newer version (M59): held at its version, or that version skipped. */
+  updatePassed?: { held: boolean; skipped: string | null } | null;
   folderProblems: number;
   vpnLeaked: boolean;
   url: string | null;
@@ -51,6 +53,8 @@ export interface AppFact {
   drill: { verified: boolean; checkedAt: string | null } | null;
   /** Stopped from BoxPilot by the owner (app.action stop), so a choice rather than a fault. */
   stoppedOnPurpose: boolean;
+  /** Whether the owner's rule gives this app to the person looking (M63); false keeps it off their Home. Absent is theirs. */
+  forYou?: boolean;
 }
 
 export interface CatalogFacts {
@@ -154,8 +158,9 @@ export interface ScheduleFact {
 }
 
 export interface OffBoxFacts { verdict: OffBoxVerdict; inputs: OffBoxInputs }
-export interface ChecklistItem { id: string; title: string; detail: string; done: boolean; known?: boolean; optional: boolean; view: ViewName }
-export interface ChecklistFacts { items: ChecklistItem[]; done: number; total: number }
+export interface ChecklistItem { id: string; title: string; detail: string; done: boolean; known?: boolean; optional: boolean; view: ViewName; /** "protect": a step of Setup's "Protect this server in ten minutes" (M61). */ group?: string; /** The app a step is about (the restore rehearsal's). */ appId?: string }
+/** `protect`: the steps of "Protect this server in ten minutes", in order, and how many are done (M61). */
+export interface ChecklistFacts { items: ChecklistItem[]; done: number; total: number; protect?: { steps: string[]; done: number } }
 /**
  * The update's database copies that predate the secret scrub (M36): still on disk, still holding
  * secrets. `removable` counts those the default rule lets go of; the newest copies always stay.
@@ -208,9 +213,12 @@ const number = (value: unknown): number | null => (typeof value === "number" && 
 
 type RawLive = {
   installed?: boolean;
+  forYou?: boolean;
   container?: { running?: boolean; status?: string; health?: string };
   sidecars?: Array<{ id?: string; running?: boolean; status?: string }>;
   updateAvailable?: boolean;
+  updateHold?: { at?: string } | null;
+  skippedVersion?: { version?: string | null } | null;
   folderProblems?: unknown[];
   killSwitchDrill?: { leaked?: boolean } | null;
   stoppedOnPurpose?: { at?: string | null } | null;
@@ -223,6 +231,14 @@ type RawCatalog = {
   host?: { lanAddress?: string | null };
 };
 type ServeAnswer = { available?: boolean; serves?: TailnetServe[] };
+
+/**
+ * The apps a Home draws (M63): the ones the owner's rule gives the person looking, so each person's
+ * launcher holds their own. Ops, Apps and the needs keep every app, for whoever looks after them.
+ */
+export function appsForYou(apps: readonly AppFact[] | undefined): AppFact[] {
+  return (apps ?? []).filter((app) => app.forYou !== false);
+}
 
 export function appFactsFrom(body: RawCatalog, serves: TailnetServe[]): CatalogFacts {
   if (!Array.isArray(body?.applications)) throw new Error("The catalog's answer had no list of apps");
@@ -248,9 +264,11 @@ export function appFactsFrom(body: RawCatalog, serves: TailnetServe[]): CatalogF
       health: text(live.container?.health, "none"),
       troubledSidecar: troubled ? { id: text(troubled.id, "a helper"), status: text(troubled.status, "down") } : null,
       updateAvailable: Boolean(live.updateAvailable),
+      updatePassed: live.updateHold || live.skippedVersion ? { held: Boolean(live.updateHold), skipped: live.skippedVersion ? text(live.skippedVersion.version, "a version") : null } : null,
       folderProblems: list(live.folderProblems).length,
       vpnLeaked: Boolean(live.killSwitchDrill?.leaked),
       stoppedOnPurpose: Boolean(live.stoppedOnPurpose),
+      forYou: live.forYou !== false,
       url: web ? appUrl(web, { lanAddress, serves }) : null,
       port: web ? web.host : null,
       exposure: web ? web.exposure : null,
@@ -510,9 +528,11 @@ async function loadSetup(): Promise<{ firstRun: boolean }> {
 }
 
 async function loadChecklist(): Promise<ChecklistFacts> {
-  const body = await getJson<{ items?: ChecklistItem[]; done?: number; total?: number }>("/api/v1/setup/checklist");
+  const body = await getJson<{ items?: ChecklistItem[]; done?: number; total?: number; protect?: { steps?: unknown; done?: unknown } }>("/api/v1/setup/checklist");
   if (!Array.isArray(body?.items)) throw new Error("The setup checklist was missing");
-  return { items: body.items, done: body.done ?? body.items.filter((item) => item.done).length, total: body.total ?? body.items.length };
+  const steps = Array.isArray(body.protect?.steps) ? body.protect.steps.filter((step): step is string => typeof step === "string") : null;
+  const protect = steps?.length ? { steps, done: typeof body.protect?.done === "number" ? body.protect.done : 0 } : undefined;
+  return { items: body.items, done: body.done ?? body.items.filter((item) => item.done).length, total: body.total ?? body.items.length, ...(protect ? { protect } : {}) };
 }
 
 type RawDomains = { domains?: Array<{ name?: string; state?: string; vcpus?: number; memoryKiB?: number }> };

@@ -14,7 +14,7 @@
 :root[data-look="cockpit"] {
   color-scheme: dark;
 
-  --ck-em: clamp(12px, calc(100vw / 74), 22px);
+  --ck-em: clamp(12px, calc(100 * var(--viewport-w) / 74), 22px);
   /* The bar (padding, the annunciator row, the gap) and the soft keys' strip, for the screen between. */
   --ck-top: calc(var(--ck-em) * 3.85);
   --ck-keys-h: calc(var(--ck-em) * 1.78);
@@ -118,7 +118,7 @@
    frame that stays put. ── */
 :root[data-look="cockpit"] #content {
   display: block;
-  min-height: calc(100vh - var(--ck-top) - var(--ck-bottom));
+  min-height: calc(100 * var(--viewport-h) - var(--ck-top) - var(--ck-bottom));
   margin: 0 var(--ck-side) var(--ck-bottom);
   background: var(--ck-scr);
   box-shadow: inset calc(var(--ck-em) * 0.3) 0 0 var(--ck-edge), inset calc(var(--ck-em) * -0.3) 0 0 var(--ck-edge), inset 0 0 calc(var(--ck-em) * 3) rgba(63, 215, 242, 0.06);
@@ -504,7 +504,7 @@
   :root[data-look="cockpit"] .topbar-right { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
   :root[data-look="cockpit"] :is(.bar-button, .command-trigger) { height: 40px; padding: 0 10px; }
   :root[data-look="cockpit"] .cc-crumb { flex: 1 1 auto; min-height: 36px; }
-  :root[data-look="cockpit"] #content { min-height: calc(100vh - 150px - var(--ck-bottom)); }
+  :root[data-look="cockpit"] #content { min-height: calc(100 * var(--viewport-h) - 150px - var(--ck-bottom)); }
   :root[data-look="cockpit"] #content > .content { padding: 14px 12px 18px; }
   :root[data-look="cockpit"] .shell-dock.shell-dock--keys { padding: 6px var(--ck-side) 10px; }
   :root[data-look="cockpit"] .shell-dock--keys li:is([data-area="catalog"], [data-area="storage"], [data-area="network"], [data-area="system"], [data-area="settings"]) { display: none; }

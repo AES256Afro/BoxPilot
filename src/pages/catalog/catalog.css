@@ -59,6 +59,14 @@
 .catalog-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
 .catalog-inset { margin: 8px 12px; }
 
+/* A new version's release notes, inside its update preview (M59): someone else's text, kept plain and bounded. */
+.catalog-release-notes { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 13px; }
+.catalog-release-notes__head { margin: 0; }
+.catalog-release-notes a { color: var(--accent); text-underline-offset: 2px; }
+.catalog-release-notes__date { color: var(--text-muted); font-family: var(--font-condensed); font-size: 12.5px; }
+.catalog-release-notes__text { max-height: 16rem; margin: 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; color: var(--text); background: var(--surface); font-family: var(--font-mono); font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.catalog-release-notes__none { margin: 8px 0 0; color: var(--text-muted); font-size: 13px; }
+
 /* Lists inside the sheet's panels: addresses, the reachability check, wiring, files, versions. */
 .catalog-rows { display: grid; margin: 0; padding: 0; list-style: none; }
 .catalog-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 12px; min-width: 0; padding: 7px 12px; border-top: 1px solid var(--border); }
@@ -89,6 +97,9 @@
 .catalog-form__section:first-of-type { padding-top: 0; border-top: 0; }
 .catalog-form__legend { padding: 0 0 6px; color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; }
 .catalog-form__fields { display: grid; gap: 10px; min-width: 0; }
+/* A folder's path, then the way to move its data, kept to the start of the line. */
+.catalog-form__folder { display: grid; gap: 4px; justify-items: start; min-width: 0; }
+.catalog-form__folder > .ui-field { justify-self: stretch; }
 .catalog-form__hint { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.45; }
 .catalog-form__hint code { font-size: 12px; overflow-wrap: anywhere; }
 .catalog-form__blocker { margin-right: auto; color: var(--text-muted); font-family: var(--font-condensed); font-size: 12.5px; line-height: 1.35; }
@@ -127,3 +138,16 @@
 /* A secret setting: its box and, when one is saved, the Clear button beside it. */
 .catalog-secret { display: flex; gap: 8px; align-items: center; }
 .catalog-secret > :first-child { flex: 1; min-width: 0; }
+
+/* Find in an app's log (M60): the matches, the lines between them counted, the words marked. */
+.catalog-logs__find { margin-top: 8px; }
+.catalog-logs__query { flex: 1 1 14rem; max-width: 22rem; }
+.catalog-logs__count { color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.catalog-logs__found { display: grid; gap: 8px; margin-top: 8px; min-width: 0; }
+.catalog-logs__lines { max-height: calc(100 * var(--viewport-h) - 400px); min-height: 6rem; margin: 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; color: var(--text); background: var(--surface-terminal, var(--surface)); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.catalog-logs__line { display: block; }
+.catalog-logs__line--around { color: var(--text-muted); }
+.catalog-logs__line mark { padding: 0 1px; border-radius: 2px; color: inherit; background: var(--status-warning-bg); box-shadow: inset 0 -1px 0 var(--status-warning-text); }
+.catalog-logs__gap { display: block; margin: 2px 0; color: var(--text-muted); font-family: var(--font-sans, inherit); font-size: 11.5px; text-align: center; }
+.catalog-logs__foot { justify-content: space-between; }
+.catalog-logs__note { color: var(--text-muted); font-size: 12.5px; }

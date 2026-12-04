@@ -107,4 +107,20 @@ describe("user operations", () => {
     expect(validateParameters(operations["users.remove"].parameters, { username: "sam", removeHome: "yes" }, "t")).toContain("boolean");
     expect(validateParameters(operations["users.lock"].parameters, { username: "../root" }, "t")).toContain("invalid value");
   });
+
+  // M63: an operator may see whose keys open which account; only an owner may take one away.
+  it("lists a user's keys for operators and removes one by fingerprint, high", async () => {
+    const runUnit = { runTask: vi.fn(async () => ({ ok: true })) };
+    const fingerprint = "SHA256:bRG3Z2X6cjyoVUTxuVrrcbUfVRuJmitY/1tYlWINc38";
+    expect(operations["users.keys.inspect"]).toMatchObject({ readOnly: true, minimumRole: "operator", risk: "low" });
+    await operations["users.keys.inspect"].run({ username: "sam" }, { runUnit, jobLog: null });
+    expect(runUnit.runTask).toHaveBeenCalledWith("users.keys-list", { username: "sam" }, expect.anything());
+    expect(operations["users.keys.remove"].risk).toBe("high");
+    await operations["users.keys.remove"].run({ username: "sam", fingerprint }, { runUnit, jobLog: null });
+    expect(runUnit.runTask).toHaveBeenCalledWith("users.keys-remove", { username: "sam", fingerprint }, expect.anything());
+    expect(validateParameters(operations["users.keys.remove"].parameters, { username: "sam", fingerprint }, "t")).toBeNull();
+    for (const bad of ["MD5:aa:bb", `${fingerprint}=`, `${fingerprint}\nx`, "SHA256:short", 7]) {
+      expect(validateParameters(operations["users.keys.remove"].parameters, { username: "sam", fingerprint: bad }, "t"), String(bad)).not.toBeNull();
+    }
+  });
 });

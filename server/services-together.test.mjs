@@ -131,7 +131,8 @@ const reconnected = { remounted: true, name: "media", mountpoint: "/mnt/media", 
 
 describe("upgrading a database v1.121.0 left", () => {
   // v1.121.0's tables, as its state.mjs created and migrated them. 1.130 adds jobs.timeout_json and
-  // flows.trigger_drive, and its CREATE TABLE statements are otherwise the same as v1.121.0's.
+  // flows.trigger_drive, M64 adds flows.trigger_alert, and the CREATE TABLE statements are otherwise
+  // the same as v1.121.0's.
   const v121Columns = {
     jobs: ["id", "type", "title", "state", "risk", "parameters_json", "recovery_json", "result_json", "error", "created_by", "created_at", "updated_at"],
     flows: ["id", "name", "steps_json", "created_by", "created_at", "updated_at", "last_run_at", "last_result", "last_job_ids_json", "frequency", "minute", "hour", "weekday", "enabled", "next_due_at", "trigger_flow_id", "webhook_hash"],
@@ -173,7 +174,7 @@ describe("upgrading a database v1.121.0 left", () => {
     webhookTarget(store);
     store.close();
     const raw = new DatabaseSync(databasePath);
-    raw.exec("ALTER TABLE jobs DROP COLUMN timeout_json; ALTER TABLE flows DROP COLUMN trigger_drive;");
+    raw.exec("ALTER TABLE jobs DROP COLUMN timeout_json; ALTER TABLE flows DROP COLUMN trigger_drive; ALTER TABLE flows DROP COLUMN trigger_alert;");
     raw.close();
     expect(columnsOf(databasePath, "jobs")).toEqual(v121Columns.jobs);
     expect(columnsOf(databasePath, "flows")).toEqual(v121Columns.flows);
@@ -186,8 +187,9 @@ describe("upgrading a database v1.121.0 left", () => {
     const store = openStore(databasePath, now);
     expect(columnsOf(databasePath, "jobs").filter((name) => name === "timeout_json")).toHaveLength(1);
     expect(columnsOf(databasePath, "flows").filter((name) => name === "trigger_drive")).toHaveLength(1);
+    expect(columnsOf(databasePath, "flows").filter((name) => name === "trigger_alert")).toHaveLength(1);
     expect(store.getJob(ids.refreshJob)).toMatchObject({ state: "applying", timeout: null });
-    expect(store.getFlow(ids.flow)).toMatchObject({ triggerDrive: null, lastResult: "running step 1 of 1 (Clean up Docker disk space)" });
+    expect(store.getFlow(ids.flow)).toMatchObject({ triggerDrive: null, triggerAlert: null, lastResult: "running step 1 of 1 (Clean up Docker disk space)" });
 
     const inventory = { inspect: async () => ({ storage: { root: { usedPercent: 92 } }, maintenance: { available: true, system: { failedServiceCount: 0 }, reboot: { required: true } } }) };
     const services = await startServices(store, { now, inventory });
@@ -234,6 +236,7 @@ describe("upgrading a database v1.121.0 left", () => {
     createStateStore({ databasePath, now }).close();
     expect(columnsOf(databasePath, "jobs").filter((name) => name === "timeout_json")).toHaveLength(1);
     expect(columnsOf(databasePath, "flows").filter((name) => name === "trigger_drive")).toHaveLength(1);
+    expect(columnsOf(databasePath, "flows").filter((name) => name === "trigger_alert")).toHaveLength(1);
     await services.settled();
   });
 });

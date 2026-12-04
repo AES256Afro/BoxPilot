@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Job } from "../operations";
-import type { AppFact, FactValues } from "./facts";
+import type { AppFact, ChecklistItem, FactValues } from "./facts";
 import { appFactsFrom, inventoryFactsFrom, outagesFrom, watchFactsFrom } from "./facts";
 import { elapsed, greeting, relativeTime, shortAge, size } from "./format";
 import { appHealth, buildNeeds, groupByTier, needsLabel, reachOf, sortNeeds, verdictFor, type Need } from "./needs";
@@ -173,6 +173,26 @@ describe("what needs you", () => {
     expect(needs.find((need) => need.id === "database")?.action).toMatchObject({ operationId: "controller.backup.create", risk: "low" });
     expect(needs.find((need) => need.id === "off-box")?.action).toBeNull(); // nowhere to copy to yet
     expect(needs.find((need) => need.id === "job:f")?.title).toBe("Failed: Update Immich");
+  });
+
+  it("says the steps of protecting the server as one row that opens Setup, and the owner's missing recovery codes as their own (M61)", () => {
+    const item = (id: string, title: string, done: boolean, extra: Partial<ChecklistItem> = {}): ChecklistItem => ({ id, title, detail: "", done, optional: false, view: "backups", ...extra });
+    const checklist = (items: ChecklistItem[], done: number) => ({ done: 0, total: items.length, items, protect: { steps: ["backups", "first-backup", "restore-drill", "notifications", "recovery-kit"], done } });
+    const steps = [
+      item("backups", "Keep a copy of your backups off this box", true, { group: "protect" }),
+      item("first-backup", "Back up your apps", false, { group: "protect" }),
+      item("restore-drill", "Rehearse a restore", false, { group: "protect" }),
+      item("notifications", "Get alerts on your phone", true, { group: "protect", view: "settings" }),
+      item("recovery-kit", "Save the recovery kit", false, { group: "protect", view: "repairs" }),
+      item("recovery-codes", "Save recovery codes for your account", false, { view: "settings" }),
+    ];
+    const needs = buildNeeds(facts({ checklist: checklist(steps, 2) }), { now, role: "owner" });
+    expect(ids(needs)).toEqual(["checklist:recovery-codes", "checklist:protect"]);
+    expect(needs.find((need) => need.id === "checklist:protect")).toMatchObject({ title: "Protect this server in ten minutes", detail: "2 of 5 done. Next: back up your apps", view: "setup", action: null });
+    // Every step done, or only those another row already says: no row.
+    expect(ids(buildNeeds(facts({ checklist: checklist(steps.map((entry) => ({ ...entry, done: true })), 5) }), { now, role: "owner" }))).toEqual([]);
+    // A step not read is not called undone.
+    expect(ids(buildNeeds(facts({ checklist: checklist(steps.map((entry) => (entry.group ? { ...entry, known: entry.done } : { ...entry, done: true })), 2) }), { now, role: "owner" }))).toEqual([]);
   });
 
   // M36: a failure fixed or tried again since used to stay on Home as something that needs you.

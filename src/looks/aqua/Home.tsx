@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { openActivity, openNotifications } from "../../activityEvents";
 import { sentenceList } from "../../data";
 import { AppSheet } from "../../home/AppSheet";
-import { useFacts, valuesOf, type InventoryFacts, type MountFact } from "../../home/facts";
+import { appsForYou, useFacts, valuesOf, type InventoryFacts, type MountFact } from "../../home/facts";
 import { greeting, size } from "../../home/format";
 import type { HomeProps } from "../../home/Home";
 import { actionsOf, appHealth, buildNeeds, runs, verdictFor, verdictSources, type Need, type NeedAction } from "../../home/needs";
@@ -138,7 +138,7 @@ export default function AquaHome({ csrfToken, role, onNavigate, now = Date.now }
   ].filter(Boolean).join(", ");
 
   const catalog = facts.catalog.value;
-  const apps = catalog?.apps ?? [];
+  const apps = appsForYou(catalog?.apps);
   const protectionById = new Map((values.protection ?? []).map((entry) => [entry.id, entry]));
   const healths = apps.map((app) => ({ app, health: appHealth(app, protectionById.get(app.id), clock) }));
   const inDock = apps.filter((app) => app.running && !app.paused).slice(0, docked);

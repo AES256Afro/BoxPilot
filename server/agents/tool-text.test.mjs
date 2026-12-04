@@ -57,8 +57,11 @@ describe("storage.health, on a server like the owner's", () => {
     expect(describeStorage({ storage })).toMatch(/SMART: spun down to save power, which is normal for an idle disk; its health was not read so as not to wake it\./);
     // Every disk asleep: the scan read none, and says why.
     expect(describeStorage({ storage: { ...ownerLikeStorage(), smart: { available: false, status: "unavailable", reason: "disks-asleep", summary: {}, disks: [] } } })).toMatch(/Drive health \(SMART\): not read, because every disk was spun down to save power, which is normal/);
-    // The agents that read drives are told the same in their rules.
-    for (const id of ["environment-scout", "storage-watch"]) expect(templateById(id).spec.prompt.rules.join("\n"), id).toMatch(/spun down to save power[^\n]*normal[^\n]*not a (problem|fault)/i);
+    // Every agent that reads drives is told the same in the tool's own description (M110), and the
+    // ones that rank problems say it in a rule too.
+    expect(toolById("storage.health").description).toMatch(/spun down to save power shows its last reading/);
+    expect(templateById("environment-scout").spec.prompt.rules.join("\n")).toMatch(/spun down is normal: list it under Fine/);
+    expect(templateById("storage-watch").spec.prompt.rules.join("\n")).toMatch(/spun down to save power[^\n]*normal[^\n]*not a (problem|fault)/i);
   });
 
   it("says where each other filesystem is, through what, its type, size, use and free space, on one line", () => {
@@ -199,9 +202,11 @@ describe("the tool a request's words point at", () => {
   });
 
   it("is carried with the plan's tools, and named in the plan when the plan left it out", () => {
-    const offeredIds = ["memory.search", "plan.propose", "apps.list", "where.runs", "server.facts"];
-    expect(actToolIds(offeredIds, { planned: ["apps.list"], hinted: ["where.runs"] })).toEqual(["memory.search", "plan.propose", "apps.list", "where.runs"]);
-    expect(actToolIds(offeredIds, { planned: null, hinted: ["where.runs"] })).toContain("where.runs");
+    const offeredIds = ["memory.search", "plan.propose", "apps.list", "where.runs", "server.facts", "logs.query", "jobs.recent", "records.query", "backups.status", "docs.search", "pihole.stats", "storage.health"];
+    const carried = actToolIds(offeredIds, { planned: ["apps.list"], hinted: ["pihole.stats"] });
+    expect(carried).toHaveLength(10);
+    expect(carried).toEqual(expect.arrayContaining(["apps.list", "pihole.stats"]));
+    expect(actToolIds(offeredIds, { planned: null, hinted: ["pihole.stats"] })).toContain("pihole.stats");
     const told = planMessage({ plan: [{ step: "List the apps", tool: "apps.list" }, { step: "Answer", tool: null }] }, { hinted: ["where.runs"] });
     expect(told).toMatch(/1\. List the apps \(apps_list\)\n2\. Answer\n\nThe request's words fit where_runs \(Where does it run\?\) too: use it if the plan's tools do not answer it directly\./);
     expect(planMessage({ plan: [{ step: "Find it", tool: "where.runs" }] }, { hinted: ["where.runs"] })).not.toMatch(/words fit/);

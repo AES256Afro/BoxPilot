@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { Button, CodeBlock, Field, Notice, Panel, SecretInput, Select, TextInput, Textarea } from "../../ui";
+import { Button, CodeBlock, Field, Notice, Panel, SecretInput, Select, TextInput, Textarea, saveFile } from "../../ui";
+import { passwordRule } from "../../passwordRule";
 
 /*
  * Prepare a new server (M4.3, rebuilt in M33.12): the NoCloud user-data and meta-data for an
@@ -8,16 +9,6 @@ import { Button, CodeBlock, Field, Notice, Panel, SecretInput, Select, TextInput
  */
 
 interface Rendered { userData: string; metaData: string; ref: string; filename: string }
-
-function saveFile(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  // Revoking in the same tick can cancel the download before the browser has read the blob.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
 
 export function Autoinstall({ csrfToken, canGenerate = true }: { csrfToken: string; canGenerate?: boolean }) {
   const [hostname, setHostname] = useState("");
@@ -94,7 +85,7 @@ export function Autoinstall({ csrfToken, canGenerate = true }: { csrfToken: stri
               <TextInput mono value={username} onValueChange={setUsername} placeholder="owner" pattern="[a-z_][a-z0-9_-]{0,31}" required autoComplete="off" />
             </Field>
             <Field label="Password" required hint="12 or more characters. Hashed here, never stored.">
-              <SecretInput value={password} onValueChange={setPassword} minLength={12} autoComplete="new-password" required />
+              <SecretInput value={password} onValueChange={setPassword} minLength={passwordRule.min} maxLength={passwordRule.max} autoComplete="new-password" required />
             </Field>
             <Field label="Time zone">
               <TextInput mono value={timezone} onValueChange={setTimezone} placeholder="Etc/UTC" autoComplete="off" />

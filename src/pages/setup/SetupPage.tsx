@@ -5,6 +5,7 @@ import { adviseRetry } from "../../retryAdvice";
 import { useShellHost } from "../../shell/TopBarSlot";
 import { Button, EmptyState, Field, Notice, PageHeader, Panel, Progress, SecretInput, StatusChip, Tabs, Tag, appHue, mayStart, riskOf, useUrlParam, type RiskTier, type Status } from "../../ui";
 import { Autoinstall } from "./Autoinstall";
+import { ProtectPath } from "./ProtectPath";
 import "./setup.css";
 
 /*
@@ -306,6 +307,7 @@ export default function SetupPage({ csrfToken, role = "owner", onDone }: SetupPa
                 })}
               </ul>
             )}
+            <ProtectPath role={role} />
           </section>
         ) : (
           <>

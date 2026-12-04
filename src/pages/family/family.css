@@ -1,0 +1,31 @@
+/* The family status page (M63): one column, large enough to read on a phone across the room, on the
+   base tokens only, since it opens outside the console and without a look. The list is shared with
+   the owner's preview in Settings. Every selector starts with .family- (docs/UI-PAGES.md). */
+
+.family-page {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  width: min(100%, 40rem);
+  min-height: calc(100 * var(--viewport-dh));
+  margin: 0 auto;
+  padding: 28px 16px 40px;
+  color: var(--text);
+}
+.family-head { display: grid; gap: 10px; }
+.family-title { margin: 0; color: var(--text-strong); font-size: 26px; font-weight: 650; line-height: 1.2; overflow-wrap: anywhere; }
+/* The page's one line, larger than a chip: it is what someone glancing at a phone reads. */
+.family-verdict { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--text-strong); font-size: 19px; font-weight: 600; line-height: 1.3; }
+.family-verdict .ui-mark { width: 13px; height: 13px; }
+.family-quiet { margin: 0; color: var(--text-muted); font-size: 14px; line-height: 1.45; }
+.family-foot { padding-top: 4px; }
+
+.family-trouble { display: grid; gap: 6px; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface-raised); }
+.family-trouble h2 { margin: 0; color: var(--text-strong); font-size: 17px; }
+.family-trouble p { margin: 0; color: var(--text-muted); font-size: 14px; line-height: 1.45; }
+
+.family-apps { display: grid; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); list-style: none; overflow: hidden; }
+.family-app { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 12px 14px; border-top: 1px solid var(--border-subtle); }
+.family-app:first-child { border-top: 0; }
+.family-app__name { min-width: 0; color: var(--text-strong); font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.family-app__week { grid-column: 1 / -1; color: var(--text-muted); font-size: 13px; }

@@ -14,7 +14,7 @@
   padding-top: 0.2em;
   color: var(--g);
   font-family: "VT323", ui-monospace, monospace;
-  font-size: clamp(17px, 1.62vw, 26px);
+  font-size: clamp(17px, 1.62 * var(--viewport-w), 26px);
   font-size-adjust: none;
   line-height: 1.12;
   text-shadow: 0 0 0.35em rgba(98, 255, 150, 0.4);
@@ -37,7 +37,8 @@
 
 .phosphor-inv { color: var(--ink); background: var(--g); text-shadow: none; }
 .phosphor-dim { color: var(--dim); }
-.phosphor-line { display: flex; gap: 1ch; min-width: 0; white-space: pre; }
+/* A line too long for the screen (larger text) carries its last part to the next line rather than off the edge. */
+.phosphor-line { display: flex; flex-wrap: wrap; gap: 0 1ch; min-width: 0; white-space: pre; }
 .phosphor-right { margin-left: auto; }
 
 /* The host line, in the top bar where the page's name goes. */
@@ -50,7 +51,7 @@
   margin: 0;
   overflow: hidden;
   color: #62ff96;
-  font: 400 clamp(17px, 1.62vw, 26px) / 1.12 "VT323", ui-monospace, monospace;
+  font: 400 clamp(17px, 1.62 * var(--viewport-w), 26px) / 1.12 "VT323", ui-monospace, monospace;
   font-size-adjust: none;
   text-shadow: 0 0 0.35em rgba(98, 255, 150, 0.4);
   white-space: pre;

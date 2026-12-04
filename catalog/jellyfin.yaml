@@ -9,6 +9,7 @@ risk: medium
 image:
   reference: jellyfin/jellyfin:10.11.11@sha256:aefb67e6a7ff1debdd154a78a7bbb780fd0c873d8639210a7f6a2016ad2b35db
   version: 10.11.11
+  releaseNotes: https://github.com/jellyfin/jellyfin/releases/tag/v{version}
 ports:
   - id: web
     label: Web UI

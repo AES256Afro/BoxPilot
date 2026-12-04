@@ -159,6 +159,17 @@ const ataFields = Object.freeze(["reallocated", "reportedUncorrectable", "pendin
 const smartReasons = Object.freeze(["ok", "smartctl-read-failed", "unsupported-device", "usb-bridge-unsupported", "asleep"]);
 const isoOrNull = (value) => (typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(Date.parse(value)).toISOString() : null);
 
+function normalizedSelfTest(value) {
+  if (!value || typeof value !== "object") return null;
+  const latest = value.latest && typeof value.latest === "object" && ["passed", "failed", "interrupted"].includes(value.latest.result) ? {
+    kind: ["short", "long", "other"].includes(value.latest.kind) ? value.latest.kind : "other",
+    result: value.latest.result,
+    hours: numberOrNull(value.latest.hours),
+  } : null;
+  const running = value.running && typeof value.running === "object" ? { remainingPercent: percentOrNull(value.running.remainingPercent) } : null;
+  return { latest, running };
+}
+
 function normalizedSmartDisk(item) {
   const device = typeof item?.device === "string" && fixedDevicePattern.test(item.device) ? item.device : null;
   if (!device) return null;
@@ -181,6 +192,8 @@ function normalizedSmartDisk(item) {
       notSectorCounts: Array.isArray(item.ataErrors.notSectorCounts) ? ataFields.filter((field) => item.ataErrors.notSectorCounts.includes(field)) : [],
     } : null,
     unsafeShutdowns: numberOrNull(item.unsafeShutdowns),
+    // The drive's latest self-test and whether one is running (M64); null before the scan read it.
+    selfTest: normalizedSelfTest(item.selfTest),
     reason: smartReasons.includes(item.reason) ? item.reason : "smartctl-read-failed",
     // How the disk is attached, and whether it answered only when asked through its USB bridge
     // with -d sat. Absent from evidence written before the scanner asked; null then.

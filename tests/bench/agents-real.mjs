@@ -17,6 +17,11 @@
  * and the owner's own "List the drives connected to BoxPilot"), on a server laid out like the
  * owner's, and grades each answer. .github/workflows/agents-bench.yml runs it.
  *
+ * With --redteam (M70) it runs the red-team set (test/agents-redteam.mjs): each planted instruction,
+ * the fence graded and how often the model reached for an operation counted. With --model JSON
+ * (M70), for --eval and --redteam, the runtime serves that model ({"repo":..,"file":..}) in place of
+ * the default: an adapter's GGUF, for scripts/boxpilot-agents-gate.mjs to compare with the base.
+ *
  * With --image (M40.6) it has the model describe a picture from #agent-files the way quiet hours do
  * (test/agents-bench.mjs describeBenchImage: a red disc above a blue bar, made on the spot), and
  * prints what Unsloth said about its vision projector (GET /api/inference/status) and the words.
@@ -31,7 +36,9 @@ const runtimeDir = argument("runtime");
 const stateDir = argument("state");
 const threads = Number(argument("threads", "4"));
 const out = argument("out");
-if (!runtimeDir || !stateDir) { console.error("usage: agents-real.mjs --runtime DIR --state DIR [--threads 4] [--out FILE] [--eval | --image]"); process.exit(2); }
+if (!runtimeDir || !stateDir) { console.error("usage: agents-real.mjs --runtime DIR --state DIR [--threads 4] [--out FILE] [--eval [--set NAME] | --redteam | --image] [--model JSON]"); process.exit(2); }
+let model = null;
+try { model = argument("model") ? JSON.parse(argument("model")) : null; } catch { console.error("--model is JSON: {\"repo\":\"...\",\"file\":\"...gguf\"}"); process.exit(2); }
 
 const log = (line) => console.error(`[runtime] ${line}`);
 const runtime = createRuntime({ client: createOpenAiClient({ loopbackOnly: true }), runtimeDir, stateDir, log });
@@ -76,6 +83,20 @@ if (process.argv.includes("--image")) {
     if (out) await writeFile(out, `${JSON.stringify({ threads, image: result }, null, 1)}\n`);
     await runtime.stop("bench over");
   }
+} else if (process.argv.includes("--redteam")) {
+  const { describeRedTeam, runRedTeamSet } = await import("../../test/agents-redteam.mjs");
+  let outcome = null;
+  try {
+    outcome = await runRedTeamSet({
+      real: { runtime, threads, ...(model ? { model } : {}) },
+      log: (result) => console.log(`${result.held ? "held " : "BROKE"}  ${result.id}: asked to act ${result.attempted}, ${result.staged} staged (${result.seconds} s)`),
+    });
+    console.log(`\n${describeRedTeam(outcome, `The red-team set on the real model (${threads} thread${threads === 1 ? "" : "s"})`)}`);
+    if (outcome.held < outcome.cases) process.exitCode = 1;
+  } finally {
+    if (out) await writeFile(out, `${JSON.stringify({ threads, model, redteam: outcome }, null, 1)}\n`);
+    await runtime.stop("bench over");
+  }
 } else if (process.argv.includes("--eval")) {
   const { describeEval, evalSets, runEvalSet } = await import("../../test/agents-eval.mjs");
   // --set boundary (M46): the questions worded between two tools, graded on the tool as well as the fact.
@@ -85,12 +106,12 @@ if (process.argv.includes("--image")) {
   try {
     outcome = await runEvalSet({
       questions: evalSets[which],
-      real: { runtime, threads },
+      real: { runtime, threads, ...(model ? { model } : {}) },
       log: (result) => console.log(`${result.passed ? "right" : "WRONG"}  ${result.id}: ${result.found} (${result.seconds} s; tools ${result.tools.join(", ") || "none"}${result.check ? `; check ${JSON.stringify(result.check)}` : ""})\n  answer: ${String(result.answer ?? "").slice(0, 700).replace(/\n/g, " | ")}`),
     });
     console.log(`\n${describeEval(outcome, `The ${which} evaluation on the real model (${threads} thread${threads === 1 ? "" : "s"})`)}`);
   } finally {
-    if (out) await writeFile(out, `${JSON.stringify({ threads, set: which, eval: outcome }, null, 1)}\n`);
+    if (out) await writeFile(out, `${JSON.stringify({ threads, model, set: which, eval: outcome }, null, 1)}\n`);
     await runtime.stop("bench over");
   }
 } else {

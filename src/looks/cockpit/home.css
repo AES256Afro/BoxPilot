@@ -15,7 +15,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   gap: 1em;
-  min-height: calc(100vh - var(--ck-top, 75px) - var(--ck-bottom, 64px) - 2em);
+  min-height: calc(100 * var(--viewport-h) - var(--ck-top, 75px) - var(--ck-bottom, 64px) - 2em);
   color: var(--ck-w);
   font-family: "B612", "Arial", sans-serif;
   font-size: var(--ck-em, 19.46px);
@@ -120,7 +120,7 @@
 
 /* A narrower screen: the memo under the gauges; a phone, the gauges two by two at its width. */
 @media (max-width: 1100px) {
-  .cockpit-home { grid-template-columns: minmax(0, 1fr); min-height: 0; font-size: clamp(14px, 1.9vw, 19px); }
+  .cockpit-home { grid-template-columns: minmax(0, 1fr); min-height: 0; font-size: clamp(14px, 1.9 * var(--viewport-w), 19px); }
   .cockpit-gauges { grid-template-rows: none; }
   .cockpit-memo { padding: 0.8em 0 0; border-top: 0.12em solid #1c2530; border-left: 0; }
 }

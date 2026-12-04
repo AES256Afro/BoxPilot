@@ -422,3 +422,40 @@ describe("the owner's weekly read of a drive that is always asleep", () => {
     expect(scan.mock.calls[1][0]).toMatchObject({ wake: false, previous: { generatedAt: at.toISOString() } });
   });
 });
+
+describe("a disk's own self-test, as the scan reads it (M64)", () => {
+  const sata = (log, now = { value: 0, string: "completed without error", passed: true }) => JSON.stringify({ smart_status: { passed: true }, power_on_time: { hours: 5000 }, ata_smart_data: { self_test: { status: now } }, ata_smart_self_test_log: { standard: { table: log } } });
+  it("reads the latest SATA test, and marks the disk critical when it failed", () => {
+    const passed = parseSmartctlEvidence("/dev/sda", sata([{ type: { string: "Short offline" }, status: { value: 0, string: "Completed without error", passed: true }, lifetime_hours: 4990 }, { type: { string: "Extended offline" }, status: { value: 7, passed: false }, lifetime_hours: 100 }]));
+    expect(passed.selfTest).toEqual({ latest: { kind: "short", result: "passed", hours: 4990 }, running: null });
+    expect(passed.health).toBe("healthy");
+    const failed = parseSmartctlEvidence("/dev/sda", sata([{ type: { string: "Extended offline" }, status: { value: 7, string: "Completed: read failure", passed: false }, lifetime_hours: 4999 }]));
+    expect(failed.selfTest.latest).toEqual({ kind: "long", result: "failed", hours: 4999 });
+    expect(failed.health).toBe("critical");
+    const aborted = parseSmartctlEvidence("/dev/sda", sata([{ type: { string: "Short offline" }, status: { value: 1, string: "Aborted by host" }, lifetime_hours: 4999 }]));
+    expect(aborted.selfTest.latest.result).toBe("interrupted");
+    expect(aborted.health).toBe("healthy");
+  });
+
+  it("says a test is running, with how much is left", () => {
+    const running = parseSmartctlEvidence("/dev/sda", sata([], { value: 249, string: "in progress, 90% remaining", remaining_percent: 90 }));
+    expect(running.selfTest).toEqual({ latest: null, running: { remainingPercent: 90 } });
+  });
+
+  it("reads an NVMe drive's log, leaving out unused entries", () => {
+    const nvme = (table, current = 0, done = undefined) => JSON.stringify({ smart_status: { passed: true }, nvme_self_test_log: { current_self_test_operation: { value: current }, current_self_test_completion_percent: done, table } });
+    expect(parseSmartctlEvidence("/dev/nvme0n1", nvme([{ self_test_code: { string: "Short" }, self_test_result: { value: 0 }, power_on_hours: 12 }])).selfTest.latest).toEqual({ kind: "short", result: "passed", hours: 12 });
+    expect(parseSmartctlEvidence("/dev/nvme0n1", nvme([{ self_test_code: { string: "Extended" }, self_test_result: { value: 7 }, power_on_hours: 12 }])).health).toBe("critical");
+    expect(parseSmartctlEvidence("/dev/nvme0n1", nvme([{ self_test_result: { value: 15 } }])).selfTest.latest).toBeNull();
+    expect(parseSmartctlEvidence("/dev/nvme0n1", nvme([], 2, 30)).selfTest.running).toEqual({ remainingPercent: 70 });
+  });
+
+  it("keeps only the shape it knows through to the page", () => {
+    const evidence = normalizeSmartEvidence({ schemaVersion: 2, generatedAt: "2026-12-04T00:00:00.000Z", available: true, disks: [
+      { device: "/dev/sda", health: "healthy", reason: "ok", selfTest: { latest: { kind: "short", result: "passed", hours: 4, note: "<script>" }, running: { remainingPercent: 400 } } },
+      { device: "/dev/sdb", health: "healthy", reason: "ok", selfTest: { latest: { kind: "x", result: "exploded" } } },
+    ] }, { now: () => new Date("2026-12-04T01:00:00.000Z") });
+    expect(evidence.disks[0].selfTest).toEqual({ latest: { kind: "short", result: "passed", hours: 4 }, running: { remainingPercent: null } });
+    expect(evidence.disks[1].selfTest).toEqual({ latest: null, running: null });
+  });
+});

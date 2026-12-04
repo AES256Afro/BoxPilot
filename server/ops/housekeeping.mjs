@@ -50,6 +50,14 @@ export function housekeepingOperations() {
       run: (parameters, { housekeeping, progress }) => housekeeping.removeDatabaseCopies({ keep: parameters.keep, keepDays: parameters.keepDays, names: parameters.names, progress }),
     }),
     defineOperation({
+      // Owner only, as the removal is. The rule is kept in the helper's own state and applied each
+      // time the helper starts, which every update makes it do (M62).
+      id: "housekeeping.database-copies.automatic", title: "Remove old database copies on their own", risk: "medium", minimumRole: "owner", timeoutMs: 2 * 60_000,
+      description: "Keeps a rule for the database copies updates take, or none, and applies it now: every copy but the newest few and any younger than a number of days goes, now and each time an update restarts BoxPilot. The live database is never touched.",
+      parameters: { fields: { enabled: { type: "boolean" }, keep: { ...rule.keep, optional: true }, keepDays: { ...rule.keepDays, optional: true } } },
+      run: (parameters, { housekeeping, progress }) => housekeeping.setStandingRule({ enabled: parameters.enabled, keep: parameters.keep, keepDays: parameters.keepDays, progress }),
+    }),
+    defineOperation({
       // High and owner only: it replaces everything BoxPilot knows (accounts, settings, history) with
       // what the copy held, and stops BoxPilot while it does.
       id: "housekeeping.database-copies.restore", title: "Put back a database copy", risk: "high", minimumRole: "owner", timeoutMs: 5 * 60_000, restartsService: true, runsRootTask: true,

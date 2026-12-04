@@ -5,6 +5,7 @@ import { openViewEvent, viewIsShowing, type OpenViewOptions } from "./activityEv
 import { viewCopy } from "./pageCopy";
 import SignInPage, { SignInLoading, SignInUnavailable } from "./pages/signin/SignInPage";
 import ActivityDrawer from "./shell/ActivityDrawer";
+import { useReadCardsWaiting } from "./shell/cardsWaiting";
 import { useOperation } from "./shell/ApproveDialog";
 import { SessionControls, signOut } from "./shell/SessionControls";
 import { AccountMenu } from "./shell/AccountMenu";
@@ -32,10 +33,12 @@ import { LookBar } from "./looks/LookBar";
 import { LookHome } from "./looks/LookHome";
 import { lookById, type LookId } from "./looks/looks";
 import { applyLook, applyLookChoice, useLook } from "./looks/useLook";
+import { useFit } from "./ui/useFit";
 import { ShellHost } from "./shell/ShellHost";
 import { TopBarSlotProvider } from "./shell/TopBarSlot";
 import { PageHeader } from "./ui/PageHeader";
 import { SessionProvider } from "./ownerPassword";
+import { LeaveSheet, unsavedChanges } from "./shell/unsaved";
 
 // Every page is its own chunk, fetched the first time it is opened. All eighteen used to ride in
 // the one bundle: 688 KB of JavaScript to show the first page, about sixty percent of it pages the
@@ -50,6 +53,7 @@ const NetworkPage = lazy(() => import("./pages/network/NetworkPage"));
 const HostedPage = lazy(() => import("./pages/hosted/HostedPage"));
 const RepairCenter = lazy(() => import("./RepairCenter"));
 const LogsPage = lazy(() => import("./pages/logs/LogsPage"));
+const ChangesPage = lazy(() => import("./pages/changes/ChangesPage"));
 const UpdatesPage = lazy(() => import("./pages/updates/UpdatesPage"));
 const CatalogPage = lazy(() => import("./pages/catalog/CatalogPage"));
 const AutomationsPage = lazy(() => import("./pages/automations/AutomationsPage"));
@@ -67,12 +71,15 @@ const Gallery = lazy(() => import("./ui/Gallery"));
 
 const Settings = lazy(() => import("./pages/settings/SettingsPage"));
 
+/** The steps the top bar takes when it runs out (useFit): drop what the account menu holds, then the phone's bar. */
+const topBarFitLevels = ["compact", "narrow"] as const;
+
 /**
  * Pages that draw their own PageHeader (src/ui/PageHeader.tsx): Home its greeting, every other
  * page its verdict and facts; since M33.14 that is all of them. A page not listed would get a
  * plain one from the shell, its name in the bar and what it is for behind the info toggle.
  */
-const ownHeader = new Set<ViewName>(["home", "ops", "today", "services", "logs", "repairs", "network", "hosted", "firewall", "users", "github", "settings", "virtualization", "system", "setup", "storage", "backups", "updates", "catalog", "automations", "performance", "agents"]);
+const ownHeader = new Set<ViewName>(["home", "ops", "today", "services", "logs", "changes", "repairs", "network", "hosted", "firewall", "users", "github", "settings", "virtualization", "system", "setup", "storage", "backups", "updates", "catalog", "automations", "performance", "agents"]);
 
 /**
  * Deep link: /?view=firewall opens that page, and a reload keeps the page you were on (Setup
@@ -118,10 +125,15 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
   // The page showing now, for setView to tell a change of page from a change within one.
   const shown = useRef(view);
   shown.current = view;
-  const setView = useCallback((asked: ViewName, options: OpenViewOptions = {}) => {
+  // Another page asked for while this one holds changes not saved (M111): where it would go, and
+  // what leaving drops. `href` is set when Back or Forward asked, and is the address to go on to.
+  const [leaving, setLeaving] = useState<{ words: string; go: () => void } | null>(null);
+  const goTo = useCallback((asked: ViewName, options: OpenViewOptions, force: boolean) => {
     // A link to a page that is gone (an older server's "Open Overview") lands on Home.
     const next: ViewName = Object.hasOwn(viewCopy, asked) ? asked : "home";
     const changedPage = next !== shown.current;
+    const unsaved = changedPage && !force ? unsavedChanges() : null;
+    if (unsaved) { setLeaving({ words: unsaved.words, go: () => goTo(asked, options, true) }); return; }
     shown.current = next;
     // A page reads its tab from the address as it opens. Asked for another tab while it is already
     // showing (the command bar's "Schedules" on System), it opens again, at that tab. Asked for the
@@ -138,6 +150,8 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
     // The app's sheet at one of its tabs, and what that tab starts with (Apps reads both as it opens).
     if (options.app && options.sheet) url.searchParams.set("sheet", options.sheet);
     if (options.app && options.sheet && options.publish) url.searchParams.set("publish", options.publish);
+    if (next === "agents" && options.agent) url.searchParams.set("agent", options.agent);
+    if (next === "agents" && options.run) url.searchParams.set("run", options.run);
     // A tabbed page opens at this tab. Setup keeps its two halves under ?mode=.
     if (options.tab) url.searchParams.set(next === "setup" ? "mode" : "tab", options.tab);
     // A change of page is a step the browser's Back button undoes; a tab, an app or a sheet on the
@@ -149,9 +163,19 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
     // went on showing it, until any later render jumped to Account, in the middle of trying a look.
     if (next === "settings") openSection((options.tab ?? "account") as SettingsSection);
   }, []);
+  const setView = useCallback((asked: ViewName, options: OpenViewOptions = {}) => goTo(asked, options, false), [goTo]);
   // Back and Forward: the address says which page (and app, and tab), and nothing is pushed again.
   useEffect(() => {
-    const onPop = () => {
+    const onPop = (force: boolean) => {
+      // The browser has moved already: with changes not saved, the page's address goes back on, and
+      // the one asked for waits for "Drop the changes".
+      const unsaved = !force && viewFromLocation() !== shown.current ? unsavedChanges() : null;
+      if (unsaved) {
+        const asked = window.location.href;
+        window.history.pushState(null, "", unsaved.href);
+        setLeaving({ words: unsaved.words, go: () => { window.history.pushState(null, "", asked); onPop(true); } });
+        return;
+      }
       const params = new URLSearchParams(window.location.search);
       const next = viewFromLocation();
       const app = params.get("app");
@@ -162,8 +186,9 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
       setGalleryAsked(params.has("gallery"));
       if (next === "settings") openSection((params.get("tab") ?? "account") as SettingsSection);
     };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    const listener = () => onPop(false);
+    window.addEventListener("popstate", listener);
+    return () => window.removeEventListener("popstate", listener);
   }, []);
   // A page asked for from anywhere (M49): a button deep in Settings opens Updates, or the page a
   // watched condition belongs to, as a tile on Home would.
@@ -210,6 +235,8 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
   const role = authStatus.owner?.role ?? "owner";
   const csrfToken = authStatus.csrfToken ?? "";
   const accountId = authStatus.owner?.id ?? null;
+  // The Agents item's count of cards waiting, read once signed in (M108).
+  useReadCardsWaiting(authStatus.owner ? role : null);
 
   const copy = viewCopy[view];
   const showGallery = galleryAsked && apiMode === "demo";
@@ -223,8 +250,12 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
   const shell = onHome && drawnLook === "launcher" ? "launcher" : "console";
   const nav = shell === "launcher" ? "dock" : lookById(drawnLook).nav;
   useLayoutEffect(() => { applyLook(drawnLook); }, [drawnLook]);
-  const { accent, wallpaper, solid } = lookChoice;
-  useLayoutEffect(() => { applyLookChoice({ ...lookChoice, accent, wallpaper, solid }); }, [accent, wallpaper, solid]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The bar hides its own light/dark, Activity and Sign out (the account menu holds all three)
+  // wherever they would push it past the window, whatever the media queries guessed.
+  const topBar = useRef<HTMLElement>(null);
+  useFit(topBar, topBar, topBarFitLevels, `${drawnLook}:${shell}:${role}`);
+  const { accent, wallpaper, solid, textSize, contrast, palette } = lookChoice;
+  useLayoutEffect(() => { applyLookChoice({ ...lookChoice, accent, wallpaper, solid, textSize, contrast, palette }); }, [accent, wallpaper, solid, textSize, contrast, palette]); // eslint-disable-line react-hooks/exhaustive-deps
   // The look is set on the page's root too, so what opens over the page (a sheet, Activity, the
   // command bar, the approval dialog) is drawn in the same look as the page under it.
   useLayoutEffect(() => {
@@ -268,6 +299,7 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
     if (view === "backups") return <BackupsPage csrfToken={csrfToken} role={role} onNavigate={setView} />;
     if (view === "github") return <GitHubPage />;
     if (view === "logs") return <LogsPage csrfToken={csrfToken} role={role} />;
+    if (view === "changes") return <ChangesPage onNavigate={setView} />;
     if (view === "agents") return <AgentsPage csrfToken={csrfToken} role={role} />;
     return <Settings csrfToken={csrfToken} role={role} />;
   }, [accountId, csrfToken, drawnLook, focusApp, focusRequest, role, setView, view]);
@@ -287,7 +319,7 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
       <DrawnLookProvider value={drawnLook}>
       <div className="app-shell" data-view={showGallery ? "gallery" : view} data-shell={shell} data-nav={nav}>
         <a className="skip-link" href="#content">Skip to the page</a>
-        <header className="topbar">
+        <header ref={topBar} className="topbar">
           <LookBar look={drawnLook} role={role} onNavigate={setView} />
           <div className="topbar-left">
             <div className="brand" title={`BoxPilot ${__BOXPILOT_VERSION__}`}><span aria-hidden="true">B</span><div>BoxPilot<small>v{__BOXPILOT_VERSION__}</small></div></div>
@@ -328,6 +360,7 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
           </div>
         </main>
         {operationDialog}
+        {leaving && <LeaveSheet words={leaving.words} onStay={() => setLeaving(null)} onLeave={() => { const { go } = leaving; setLeaving(null); go(); }} />}
         {approving && <DeepLinkApproval key={approving} jobId={approving} csrfToken={csrfToken} onClose={() => setApproving(null)} />}
       </div>
       </DrawnLookProvider>

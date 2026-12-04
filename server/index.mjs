@@ -1,5 +1,9 @@
 import express from "express";
 import { createSourceLimit } from "./rate-limit.mjs";
+import { createFamilyStatus, familyStatusDoor } from "./family-status.mjs";
+import { createApiTokens } from "./api-tokens.mjs";
+import { createReadApiRouter } from "./read-api.mjs";
+import { createAppAccess } from "./app-access.mjs";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { createReadStream, readFileSync } from "node:fs";
@@ -15,7 +19,6 @@ import { archivedComposeRisk } from "./ops/apps.mjs";
 import { adminAccountRisk, escalationRiskHooks, higherOf, homepageHostRisk, serveWithdrawRisk } from "./ops/escalation.mjs";
 import { createJobLogReader } from "./job-log.mjs";
 import { createActionCenterService } from "./action-center.mjs";
-import { createAuditLog } from "./audit.mjs";
 import { createControllerProtectionService } from "./controller-protection.mjs";
 import { createControllerRetentionService } from "./controller-retention.mjs";
 import { createGithubProvenanceService } from "./github-provenance.mjs";
@@ -88,6 +91,7 @@ import { createSchedulerService } from "./scheduler.mjs";
 import { scrubStoredSecrets } from "./secret-scrub.mjs";
 import { createFlowService } from "./flows.mjs";
 import { createAutoReconnect } from "./auto-reconnect.mjs";
+import { createAlertTriggers } from "./alert-triggers.mjs";
 import { loadFlowLibrary } from "./flow-library.mjs";
 import { createStateStore } from "./state.mjs";
 import { createSupportBundleService } from "./support-bundle.mjs";
@@ -101,6 +105,8 @@ import { createVmRetentionService } from "./vm-retention.mjs";
 import { createVmRestoreDrillService } from "./vm-restore-drill.mjs";
 import { foldVerdict, verdictFrom } from "./backup-verdicts.mjs";
 import { appStopClearingOperations, foldAppStop, seedAppStops } from "./app-stops.mjs";
+import { createUpdateTrials } from "./update-trials.mjs";
+import { createRebootNight, rebootNightRecord, rebootNightSetting } from "./reboot-night.mjs";
 import { jsonGzip, precompressedAssets } from "./compress.mjs";
 import { rootFileHeaders, securityHeaders } from "./security-headers.mjs";
 import { serveSocketPath, startServeSocketListener } from "./serve-socket.mjs";
@@ -118,7 +124,6 @@ const dist = path.join(root, "dist");
 // Services. Everything that mutates the host does so through registry operations
 // executed by the root helper; the web process stays unprivileged.
 const vmPlanner = createVmPlanner();
-const audit = createAuditLog();
 const state = createStateStore();
 // The identity service is created below; the throttle asks it who the caller is, lazily, so the
 // two can be wired without ordering them.
@@ -154,7 +159,7 @@ const vmRestoreDrills = createVmRestoreDrillService({ store: state, helper });
 const recoveryKit = createRecoveryKitService({ store: state, prerequisites, helper, libvirt });
 // Anyone but the owner is shown only their own jobs, so their failed-job count is of their own (M29.4).
 const actionCenter = createActionCenterService({ recoveryKit, inventory, listJobs: (createdBy) => state.listJobs(100, { createdBy }) });
-const supportBundle = createSupportBundleService({ inventory, prerequisites, actionCenter, audit, helper, store: state });
+const supportBundle = createSupportBundleService({ inventory, prerequisites, actionCenter, helper, store: state });
 const catalogService = createCatalogService();
 // Device globs in manifests are resolved by this process: the helper's sandbox has no real /dev.
 const withResolvedDevices = createDeviceResolver({ catalog: catalogService });
@@ -258,6 +263,11 @@ const jobs = createJobService(state, helper, {
     "notifications.ntfy.connect": (job, result) => { notifications.adoptLocalNtfy(result, { updatedBy: job.createdBy }); },
     // M37: the helper checked the model is downloaded whole; the runner uses it from its next run.
     "agents.model.switch": (job, result) => agents.useModel(result, { actorId: job.createdBy }),
+    // M59: which apps were running before the reboot night restarted the server, for its report after.
+    "system.reboot.when-needed": (job, result) => {
+      const record = rebootNightRecord(result, new Date());
+      if (record) state.setSetting(rebootNightSetting, record, { updatedBy: job.createdBy });
+    },
     "agents.runtime.install": (job, result) => agents.noteRuntimeInstalled(result, { actorId: job.createdBy }),
     // M37: a connector's documents, read in the root task with its credential, into the library.
     "agents.connector.sync": (job, result) => agents.ingestConnector(result, { actorId: job.createdBy }),
@@ -373,6 +383,11 @@ const flows = createFlowService({ store: state, jobs, secretEnvNamesFor, library
 // M26.5: a drive somebody armed is reconnected when a health round finds it dead or read-only,
 // through its own flow and within a cooldown, a daily cap and a hold after any failure.
 const autoReconnect = createAutoReconnect({ store: state, flows, alerts: healthAlerts });
+// M64: a flow armed for a health condition runs when a round finds it newly bad.
+const alertFlowTriggers = createAlertTriggers({ store: state, flows });
+// The last round's live conditions, for the read API's counts (M64); null until a round has run.
+let lastActiveAlerts = null;
+healthAlerts.afterRound((round) => { alertFlowTriggers.round(round); lastActiveAlerts = Array.isArray(round?.active) ? round.active : null; });
 notifications.start();
 // A run the restart stopped between two steps goes on from the step that had not begun (sweep 5).
 flows.start({ interrupted: interruptedJobs });
@@ -416,6 +431,14 @@ const weeklyReport = createWeeklyReport({
 });
 weeklyReport.start();
 healthAlerts.start();
+// M59: an app that falls over in the day after its update is put back, and the reboot night says
+// which apps came back once the server is up again.
+const readAppsForWatch = () => helper.request("app.inspect", {}, { timeoutMs: 60_000 });
+createUpdateTrials({ readApps: readAppsForWatch, store: state, jobs, alerts: healthAlerts }).start();
+// M63: whether each app was working, every five minutes, for the page the family can open.
+const familyStatus = createFamilyStatus({ store: state, readApps: readAppsForWatch });
+familyStatus.start();
+createRebootNight({ store: state, readApps: readAppsForWatch, alerts: healthAlerts, bootedAt: () => new Date(Date.now() - os.uptime() * 1000) }).start();
 // How the boot before this one ended (2026-09-29): a power cut that took Pi-hole, and the house's
 // DNS, down with the server for 3.6 hours left nothing on the server saying so. Said once, on Home
 // and through the health ledger, until someone says "Got it".
@@ -461,9 +484,14 @@ const agentsCloud = createAgentsCloud({ state });
 // this process (the helper has no network), and the same reader behind the agents' tool.
 const appGlances = createAppGlances({ helper });
 const agents = createAgentService({
-  state, store: agentStore, registry, helper, inventory, knowledge: assistant.index, secretEnvNamesFor, healthAlerts, productVersion, cloud: agentsCloud, appGlances,
+  state, store: agentStore, registry, helper, inventory, knowledge: assistant.index, appCatalog: catalogService, secretEnvNamesFor, healthAlerts, productVersion, cloud: agentsCloud, appGlances,
+  // The runbook service is made further down, with the routes; this is only read once a run starts.
+  runbookSection: (sectionId) => runbook.viewerSection(sectionId),
   // M45.5: an agent with leave to act stages its jobs here, in its maker's name.
   jobs,
+  // M69: setup.status reads the Overview's setup list, dns.status the Network page's DNS check.
+  setupChecklist: () => gatherChecklistEvidence({ state, helper, notifications, inventory, network, storage: storageRead }).then(buildChecklist),
+  dnsResilience,
   // M47: repair.findings runs the Repair page's own scan, as the run's person.
   repairScan: ({ operatorReads, visibleJobs }) => scanRemediations({ helper, state, catalogService, inventory, collect: collectStorage, fileExists: (file) => access(file).then(() => true, () => false), readListeners: listListeners, notifications, dnsResilience, operatorReadsWanted: operatorReads, visibleJobsGiven: visibleJobs }),
   // The daily look for a newer small Qwen reads Hugging Face's public model list; it never switches anything.
@@ -522,7 +550,9 @@ app.get("/ca.crt", async (_request, response) => {
 
 const identity = createIdentityService({ store: state });
 const passkeys = createPasskeyService({ store: state });
-const oidc = createOidcService({ store: state });
+// Who uses which app (M63): Home's tiles for each person, and who may sign in to each app's client.
+const appAccess = createAppAccess({ store: state });
+const oidc = createOidcService({ store: state, allows: (clientId, account) => appAccess.maySignIn(clientId, account) });
 // The one token-gated door (ADR-002 addendum): fire a flow by webhook. Before the session wall
 // on purpose; the token is the auth, a wrong one is indistinguishable from a missing flow, and
 // nothing from the request reaches any step.
@@ -553,6 +583,17 @@ app.post("/api/v1/hooks/agents/:id/:token", async (request, response) => {
   if (outcome === "rate-limited") return response.status(429).json({ error: "This agent's webhook is being fired too often; wait a minute" });
   return response.status(404).json({ error: "Not found" });
 });
+// The family status page (M63): the one read that needs no sign-in. The key comes in a header, so
+// it is in no access log; a wrong key, a replaced one and no link at all answer alike. Thirty looks a
+// minute per source before any key is compared, and the apps are read at most once a minute however
+// many look (family-status.mjs).
+const statusLooks = createSourceLimit({ count: 30, perMs: 60_000, prefix: "status", clientAddress: (request) => identity.clientAddress(request) });
+app.get("/api/v1/family-status", familyStatusDoor({ familyStatus, allowed: statusLooks }));
+// The read API (M64, docs/READ-API.md): a read-only token, never a session, opens it. Thirty tries a
+// minute per source before any key is compared; a known token then reads up to sixty times a minute.
+const apiTokens = createApiTokens({ store: state });
+const readApiTries = createSourceLimit({ count: 30, perMs: 60_000, prefix: "read-api", clientAddress: (request) => identity.clientAddress(request) });
+app.use(createReadApiRouter({ tokens: apiTokens, inventory, activeAlerts: () => lastActiveAlerts, version: productVersion, allowed: readApiTries, perToken: createRateLimit({ capacity: 60, refillPerSecond: 1 }) }));
 // The agents runner's own door (M37), also before the session wall: one scoped key, loopback only,
 // and its routes can only take work, report it and ask for read-only tools (routes/access.mjs).
 app.use("/api/v1", createAgentRunnerRouter({ agents, limit: createRateLimit({ capacity: 100, refillPerSecond: 40 }) }));
@@ -588,15 +629,15 @@ app.use("/api/v1/people", auth.requireRole("owner"));
 app.use("/api/v1", createPeopleRouter({ state, auth }));
 app.use("/api/v1", createOperationsRouter({ state, helper, jobs, prerequisites, recoveryKit, actionCenter, auth }));
 app.use("/api/v1", createJobsRouter({ state, jobs, scheduler, flows, autoReconnect, helper, jobLogReader, auth }));
-app.use("/api/v1", createVirtualizationRouter({ libvirt, libvirtFoundation, vmPlanner, vmMedia, vmCreation, vmExports, vmProtection, vmRetention, vmRecoveries, audit, auth }));
-app.use("/api/v1", createSettingsRouter({ state, notifications, notificationHistory, weeklyReport, healthAlerts, auth }));
+app.use("/api/v1", createVirtualizationRouter({ libvirt, libvirtFoundation, vmPlanner, vmMedia, vmCreation, vmExports, vmProtection, vmRetention, vmRecoveries, recordAudit: (type, entry) => state.recordAudit(type, entry), auth }));
+app.use("/api/v1", createSettingsRouter({ state, notifications, notificationHistory, weeklyReport, healthAlerts, familyStatus, appAccess, apiTokens, auth }));
 app.use("/api/v1", createPushRouter({ push: pushApprovals, auth }));
 app.use("/api/v1", createFirewallRouter({ state, helper, catalogService, webPort: port, webHost: host }));
 app.use("/api/v1", createStorageRouter({ auth, helper, inventory, state }));
 app.use("/api/v1", createPowerRouter({ state, alerts: healthAlerts, auth }));
 app.use("/api/v1", createChecklistRouter({ state, helper, notifications, inventory, network, storage: storageRead }));
 app.use("/api/v1", createHostedDomainsRouter({ hostedDomains, auth }));
-app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, audit, auth, identity, webHost: host, webPort: port }));
+app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, auth, identity, webHost: host, webPort: port }));
 app.use("/api/v1", createOidcAdminRouter({ oidc, auth }));
 // The runbook for this server (M34.4), from the same services the pages read.
 const runbook = createRunbookService({ store: state, helper, catalogService, inventory, network, notifications, autoReconnect, identity, secretEnvNamesFor, collect: storageRead, webHost: host, webPort: port, tlsDir });

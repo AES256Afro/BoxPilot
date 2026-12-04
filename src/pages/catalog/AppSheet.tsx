@@ -11,6 +11,8 @@ import { ReachTab, reachOf } from "./ReachTab";
 import { TunnelTab } from "./TunnelTab";
 import { appStatus, drillFailed, installTier, isPaused, isRunning, shortImage, troubledSidecar } from "./appState";
 import type { CatalogContext, Entry } from "./types";
+import { AskTechSupport } from "../agents/AskTechSupport";
+import { ReleaseNotes } from "./ReleaseNotes";
 
 /*
  * An app's sheet (M33.11): everything about one app, opened from its tile, its card, Home's app
@@ -108,6 +110,9 @@ export function AppSheet({ entry, ctx, tab: firstTab = "overview", onTab, onClos
         <AppIcon id={manifest.id} name={manifest.name} icon={manifest.icon} size="lg" />
         <div className="catalog-sheet__lead">
           <StatusChip status={status.status}>{status.label}</StatusChip>
+          {live?.installed && (status.status === "danger" || status.status === "warning") && (
+            <AskTechSupport csrfToken={ctx.csrfToken} question={`${manifest.name} says “${stateWords(entry)}”. Why, and what should I do?`} />
+          )}
           <p className="catalog-sheet__meta"><code title={manifest.image.reference}>{shortImage(manifest.image.reference)}</code>{manifest.image.digestPinned ? " · digest pinned" : ""}</p>
           <p className="catalog-sheet__description">{manifest.description}</p>
         </div>
@@ -142,11 +147,23 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
   const verification = live?.backupVerification ?? null;
   const reach = installed && live ? reachOf(entry) : null;
   const history = (live?.updateHistory ?? []).filter((update) => update.from?.[manifest.id]);
+  // M59: how this app's updates stand, said as the version fact's hint and a notice when it matters.
+  const held = Boolean(installed && live?.updateHold);
+  const skipped = installed ? live?.skippedVersion ?? null : null;
+  const trial = installed ? live?.trial ?? null : null;
+  const catalogVersion = manifest.image.version ?? shortImage(manifest.image.reference);
+  const versionHint = !installed ? undefined
+    : held ? (live?.newerInCatalog ? `held at this version; ${catalogVersion} is out` : "held at this version")
+      : skipped ? `${skipped.version ?? catalogVersion} skipped`
+        : live?.updateAvailable ? `update ready: ${live.installedImage ? shortImage(live.installedImage) : "installed image"} → ${shortImage(manifest.image.reference)}`
+          : "up to date";
 
   const facts: KeyValueItem[] = [
     // The container's own state here; a folder it cannot write to is said above, in its notice.
     { id: "state", label: "State", value: stateWords(entry), status: appStatus(live ? { ...live, folderProblems: [] } : live).status, hint: live && installed && live.container.restarts > 0 ? `${live.container.restarts} restarts` : undefined },
-    { id: "version", label: "Version", mono: true, value: manifest.image.version ?? shortImage(manifest.image.reference), hint: live?.updateAvailable ? `update ready: ${live.installedImage ? shortImage(live.installedImage) : "installed image"} → ${shortImage(manifest.image.reference)}` : installed ? "up to date" : undefined },
+    // Once the catalog has moved on (an update ready, held, or skipped), the version that runs is the installed image, not the catalog's.
+    { id: "version", label: "Version", mono: true, value: installed && (live?.updateAvailable || live?.newerInCatalog) && live?.installedImage ? shortImage(live.installedImage) : catalogVersion, hint: versionHint },
+    ...(trial ? [{ id: "watch", label: "Since its update", value: `Watched until ${new Date(trial.until).toLocaleString()}`, hint: "put back on the version before by itself if it keeps restarting or stops" }] : []),
     ...(reach ? [{ id: "reach", label: "Reach", value: reach.tailnetOnly ? "Tailscale only" : "Your home network", hint: live!.urls.length ? live!.urls.map((url) => `${url.label} ${url.host}`).join(" · ") : "No web page" }] : []),
     ...(!installed && manifest.ports.length ? [{ id: "ports", label: "Ports", mono: true, value: manifest.ports.map((port) => `${port.label} ${port.host}/${port.protocol}`).join(" · ") }] : []),
     ...(folders.length ? [{ id: "data", label: "Data", mono: true, value: <span className="catalog-paths">{folders.map((folder) => <code key={folder.path} title={folder.label}>{folder.path}</code>)}</span> }] : []),
@@ -183,6 +200,17 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
         </Notice>
       )}
 
+      {held && (
+        <Notice tone="info" title={`${name} is held at its version`} action={may("app.update.hold") ? <Button risk={riskOf("app.update.hold")} onClick={() => act({ operationId: "app.update.hold", title: `Release the hold on ${name}`, parameters: { id: manifest.id, hold: false }, preview: <span>{name} is offered the catalog's version again{live?.newerInCatalog ? <> ({catalogVersion})</> : null}, and Update all and the nightly updates include it. Nothing about the app changes now.</span> })}>Release hold</Button> : undefined}>
+          Update, Update all and the nightly updates leave it alone{live?.updateHold?.at ? <> (held since {new Date(live.updateHold.at).toLocaleDateString()})</> : null}.
+        </Notice>
+      )}
+      {skipped && !held && (
+        <Notice tone="warning" title={`${skipped.version ?? catalogVersion} is skipped`} action={may("app.update.skip") ? <Button risk={riskOf("app.update.skip")} onClick={() => act({ operationId: "app.update.skip", title: `Offer ${name} ${skipped.version ?? catalogVersion} again`, parameters: { id: manifest.id, skip: false }, preview: <span>{name} is offered {skipped.version ?? catalogVersion} again, and Update all and the nightly updates include it. Nothing about the app changes now.</span> })}>Offer it again</Button> : undefined}>
+          {skipped.why ? <>Skipped because {skipped.why}{skipped.at ? <>, {new Date(skipped.at).toLocaleDateString()}</> : null}. </> : null}The version after it will be offered as usual.
+        </Notice>
+      )}
+
       <div className="catalog-sheet__actions">
         {installed && live && live.urls.map((port, index) => (
           <a key={port.id} className={`ui-button ui-button--${index === 0 ? "primary" : "secondary"}`} href={ctx.openUrl(port, manifest)} target="_blank" rel="noreferrer"><span className="ui-button__label">Open {port.label}</span></a>
@@ -199,10 +227,13 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
               <Button risk={riskOf("app.action")} onClick={() => lifecycle("stop", `Stop ${name}`, <span>Stops {name} and frees its memory. Its data and settings are kept, and it stays stopped until you start it again.</span>)}>Stop</Button>
             </>
             : <Button risk={riskOf("app.action")} onClick={() => lifecycle("start", `Start ${name}`)}>Start</Button>)}
-        {installed && may("app.update") && (
-          <Button variant={live?.updateAvailable ? "primary" : "secondary"} risk={riskOf("app.update")} onClick={() => act({ operationId: "app.update", title: `Update ${name}`, parameters: { id: manifest.id }, preview: <span>{live?.updateAvailable ? <>Updates from <code title={live.installedImage ?? undefined}>{shortImage(live.installedImage)}</code> to <code title={manifest.image.reference}>{shortImage(manifest.image.reference)}</code>. </> : null}Pulls the image and recreates the container. The previous image is restored if the new one fails to become healthy.</span> })}>
+        {installed && !held && may("app.update") && (
+          <Button variant={live?.updateAvailable ? "primary" : "secondary"} risk={riskOf("app.update")} onClick={() => act({ operationId: "app.update", title: `Update ${name}`, parameters: { id: manifest.id }, preview: <div><p>{live?.updateAvailable ? <>Updates from <code title={live.installedImage ?? undefined}>{shortImage(live.installedImage)}</code> to <code title={manifest.image.reference}>{shortImage(manifest.image.reference)}</code>. </> : null}Pulls the image and recreates the container. The previous image is restored if the new one fails to become healthy, and for a day after, BoxPilot puts it back by itself if it keeps restarting or stops.</p>{live?.updateAvailable ? <ReleaseNotes id={manifest.id} version={manifest.image.version} /> : null}</div> })}>
             {live?.updateAvailable ? "Update now" : "Update"}
           </Button>
+        )}
+        {installed && live?.updateAvailable && may("app.update.skip") && (
+          <Button risk={riskOf("app.update.skip")} onClick={() => act({ operationId: "app.update.skip", title: `Skip ${name} ${catalogVersion}`, parameters: { id: manifest.id, skip: true }, preview: <div><p>{name} stays on its version, and Update all and the nightly updates pass {catalogVersion} by. The version after it will be offered as usual.</p><ReleaseNotes id={manifest.id} version={manifest.image.version} /></div> })}>Skip this version</Button>
         )}
         {installed && may("app.reconfigure") && <Button onClick={() => ctx.configure(entry, "reconfigure")}>Settings</Button>}
         {installed && may("app.backup") && (
@@ -264,6 +295,9 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
         <div className="catalog-sheet__more">
           {installed && manifest.id === "homepage" && may("homepage.sync") && (
             <Button risk={riskOf("homepage.sync")} onClick={() => act({ operationId: "homepage.sync", title: "Sync Homepage with installed apps", parameters: { host: window.location.hostname }, preview: <span>Writes a <strong>BoxPilot</strong> group into Homepage's <code>services.yaml</code> with every installed app, links via <code>{window.location.hostname}</code>, descriptions, icons, and live container status. Groups you wrote yourself are kept. Repeats by itself after installs and uninstalls.</span> })}>Sync dashboard</Button>
+          )}
+          {installed && !held && may("app.update.hold") && (
+            <Button risk={riskOf("app.update.hold")} onClick={() => act({ operationId: "app.update.hold", title: `Hold ${name} at its version`, parameters: { id: manifest.id, hold: true }, preview: <span>{name} keeps the version it runs: Update, Update all and the nightly updates leave it alone until you release the hold here. Nothing about the app changes now.</span> })}>Hold at this version</Button>
           )}
           {installed && may("app.uninstall") && (
             <Button risk={riskOf("app.uninstall")} onClick={() => act({ operationId: "app.uninstall", title: `Uninstall ${name}`, parameters: { id: manifest.id }, preview: <span>Stops and removes the container. Data under the app directory is kept so you can reinstall later.</span> })}>Uninstall</Button>

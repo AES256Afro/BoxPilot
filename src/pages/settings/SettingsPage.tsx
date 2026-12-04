@@ -2,9 +2,13 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useDrawnLookInShell } from "../../looks/drawnLook";
 import { lookById } from "../../looks/looks";
 import { PageHeader, Tabs, type Status, type TabItem } from "../../ui";
+import AppAccessPanel from "./AppAccessPanel";
 import ApprovalsPanel from "./ApprovalsPanel";
 import AppearancePanel from "./AppearancePanel";
+import AuthenticatorPanel from "./AuthenticatorPanel";
 import CredentialsPanel from "./CredentialsPanel";
+import ApiTokensPanel from "./ApiTokensPanel";
+import FamilyStatusPanel from "./FamilyStatusPanel";
 import NotificationsPanel from "./NotificationsPanel";
 import PasskeysPanel from "./PasskeysPanel";
 import PasswordPanel from "./PasswordPanel";
@@ -79,11 +83,11 @@ export default function SettingsPage({ csrfToken, role = "owner" }: { csrfToken:
           : { status: "warning", label: "No notification target" };
 
   const section = (current: TabId) => {
-    if (current === "people") return <div className="settings-grid"><PeoplePanel csrfToken={csrfToken} /></div>;
-    if (current === "notifications") return <div className="settings-grid"><NotificationsPanel csrfToken={csrfToken} onChange={() => void readSummary()} /></div>;
+    if (current === "people") return <div className="settings-grid"><PeoplePanel csrfToken={csrfToken} /><AppAccessPanel csrfToken={csrfToken} /><FamilyStatusPanel csrfToken={csrfToken} /></div>;
+    if (current === "notifications") return <div className="settings-grid"><NotificationsPanel csrfToken={csrfToken} decides={owner} onChange={() => void readSummary()} /></div>;
     if (current === "approvals") return <div className="settings-grid"><ApprovalsPanel csrfToken={csrfToken} onChange={() => void readSummary()} /></div>;
     if (current === "sso") return <div className="settings-grid"><SingleSignOnPanel csrfToken={csrfToken} /></div>;
-    if (current === "credentials") return <div className="settings-grid"><CredentialsPanel csrfToken={csrfToken} /></div>;
+    if (current === "credentials") return <div className="settings-grid"><CredentialsPanel csrfToken={csrfToken} /><ApiTokensPanel csrfToken={csrfToken} /></div>;
     if (current === "appearance") return <AppearancePanel />;
     return (
       <div className="settings-grid">
@@ -92,6 +96,7 @@ export default function SettingsPage({ csrfToken, role = "owner" }: { csrfToken:
             is their own password, passkeys and sessions (ADR-003). */}
         {role !== "viewer" && <SignInMethodsPanel csrfToken={csrfToken} />}
         <PasskeysPanel csrfToken={csrfToken} />
+        <AuthenticatorPanel csrfToken={csrfToken} />
         <SessionsPanel csrfToken={csrfToken} />
       </div>
     );

@@ -97,7 +97,7 @@ describe("Backups page", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Backups" })).toBeTruthy();
     expect(screen.getByText("Protected").closest(".ui-chip")?.getAttribute("data-status")).toBe("good");
     expect(document.querySelector(".ui-page-header__meta")?.textContent).toBe("1 apps with data · 1 nightly · 1 database backups · 1 machine snapshots · off this server today");
-    expect(screen.getAllByRole("tab").map((tab) => /^[A-Za-z -]+/.exec(tab.textContent ?? "")?.[0].trim())).toEqual(["Apps", "This server", "Off this server", "Restore"]);
+    expect(screen.getAllByRole("tab").map((tab) => /^[A-Za-z -]+/.exec(tab.textContent ?? "")?.[0].trim())).toEqual(["Apps", "This server", "Off this server", "Policy", "Restore"]);
     fireEvent.click(screen.getByRole("button", { name: "About Backups" }));
     expect(screen.getByText(/an app with no backup comes back installed and empty/).closest("[hidden]")).toBeNull();
   });
@@ -769,5 +769,68 @@ describe("Backups page", () => {
       expect(screen.getByText("Restoring needs an operator or the owner")).toBeTruthy();
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes("host.snapshot.sources"))).toBe(false);
     });
+  });
+});
+
+describe("Backups → Policy (M20.1)", () => {
+  it("lays the whole policy out in one table, and says an unread schedule list as not read", async () => {
+    mockFetch({ apps: [{ id: "vaultwarden", name: "Vaultwarden", protectable: true, backups: 3, newestAt: daysAgo(0.5) }], extra: (url) => (url.endsWith("/operations/app.backup.protection/inspect") ? json({ result: { available: true, keepPerApp: 5, apps: [{ id: "vaultwarden", name: "Vaultwarden", protectable: true, backups: 3, newestAt: daysAgo(0.5) }] } }) : null) });
+    render(<BackupsPage csrfToken="csrf-token" />);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Policy/ }));
+    const table = await screen.findByRole("table", { name: /how many are kept/ });
+    const rowOf = (name: string) => within(table).getByText(name).closest("tr")!;
+    expect(rowOf("Each app's data").textContent).toContain("the newest 5 of each app");
+    expect(rowOf("Each app's data").textContent).toContain("for 1 of 1 apps");
+    expect(rowOf("BoxPilot's database").textContent).toContain("not scheduled");
+    expect(rowOf("Copy to the backup drive").textContent).toContain("/mnt/boxpilot/backup/boxpilot-local-mirror");
+    expect(rowOf("Copy to the cloud").textContent).toContain("not set up");
+    cleanup();
+    mockFetch({ extra: (url, init) => (url.endsWith("/api/v1/schedules") && init?.method !== "POST" ? json({ error: "no" }, 500) : null) });
+    render(<BackupsPage csrfToken="csrf-token" />);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Policy/ }));
+    const unread = await screen.findByRole("table", { name: /how many are kept/ });
+    expect(within(unread).getByText("BoxPilot's database").closest("tr")!.textContent).toContain("not read");
+    expect(within(unread).queryByText("not scheduled")).toBeNull();
+  });
+});
+
+describe("Backups → Restore: applying a restore's settings with a way back (M64)", () => {
+  const restores = [{ name: "20260825T140000Z", stagedAt: "/x", files: [
+    { path: "system/netplan/50-cloud-init.yaml", area: "system", sizeBytes: 64, content: "network:\n  version: 2\n" },
+    { path: "system/ufw/user.rules", area: "system", sizeBytes: 64, content: "*filter\nCOMMIT\n" },
+    { path: "system/fstab", area: "system", sizeBytes: 64, content: "UUID=1 / ext4 defaults 0 1\n" },
+  ] }];
+
+  it("offers the network settings, the firewall rules or both to the owner, and stages the one chosen", async () => {
+    const { bodies } = mockFetch({ extra: (url) => (url.endsWith("/operations/host.snapshot.restores/inspect") ? json({ result: { restores, pending: null } }) : null) });
+    render(<SessionProvider value={{ elevatedUntil: null, accountId: "o1" }}><BackupsPage csrfToken="csrf-token" /></SessionProvider>);
+    await screen.findByRole("tab", { name: /^Restore/ });
+    openTab(/^Restore/);
+    expect(await screen.findByRole("button", { name: /^Apply both from the restore of/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Apply the network settings from the restore of/ }));
+    await waitFor(() => expect(JSON.parse(bodies["host.snapshot.restores.apply"] ?? "{}")).toEqual({ parameters: { name: "20260825T140000Z", network: true, firewall: false } }));
+  });
+
+  it("is not offered to an operator, whose tier stops short of it", async () => {
+    mockFetch({ extra: (url) => (url.endsWith("/operations/host.snapshot.restores/inspect") ? json({ result: { restores, pending: null } }) : null) });
+    render(<BackupsPage csrfToken="csrf-token" role="operator" />);
+    await screen.findByRole("tab", { name: /^Restore/ });
+    openTab(/^Restore/);
+    await screen.findByText("System configuration");
+    expect(screen.queryByRole("button", { name: /^Apply/ })).toBeNull();
+  });
+
+  it("counts down to the way back while applied settings wait, and keeps them on request", async () => {
+    const pending = { name: "20260825T140000Z", network: true, firewall: false, revertAt: new Date(Date.now() + 120_000).toISOString() };
+    const { bodies } = mockFetch({ extra: (url) => (url.endsWith("/operations/host.snapshot.restores/inspect") ? json({ result: { restores, pending } }) : null) });
+    render(<BackupsPage csrfToken="csrf-token" />);
+    await screen.findByRole("tab", { name: /^Restore/ });
+    openTab(/^Restore/);
+    expect(await screen.findByText("Keep the applied network settings?")).toBeTruthy();
+    expect(screen.getByText(/come back in 1[12]\d seconds/)).toBeTruthy();
+    // Nothing else is applied while one change waits.
+    expect(screen.queryByRole("button", { name: /^Apply both/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Keep these settings/ }));
+    await waitFor(() => expect(JSON.parse(bodies["host.snapshot.restores.keep"] ?? "{}")).toEqual({ parameters: {} }));
   });
 });

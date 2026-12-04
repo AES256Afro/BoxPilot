@@ -12,11 +12,14 @@
 #   --port <n>                web port, 1024-65535 (default 8787)
 #   --node-version <v24.x.y>  pin the Node.js release to install (default: latest v24 LTS)
 #   --no-token                do not print the one-time setup code at the end
+#   --check                   only check whether this machine can take BoxPilot (no sudo needed)
+#   --ignore-preflight        install even where the check says stop
 #
 # Re-running it upgrades in place. An option not given again keeps what /etc/boxpilot/boxpilot.env
 # already says: the port and access the box was installed with, and a LAN choice made in Settings.
 #
-# What it does: installs curl/tar/xz, Node.js 24 under /opt/node-v<ver> (+ /usr/local/bin symlinks),
+# What it does: checks the machine first (release, processor, memory, free space, the port) and says
+# every problem at once before anything is downloaded or changed; installs curl/tar/xz, Node.js 24 under /opt/node-v<ver> (+ /usr/local/bin symlinks),
 # creates the boxpilot system user and /etc/boxpilot, builds the chosen ref into /opt/boxpilot with
 # scripts/boxpilot-upgrade.sh, installs and enables the systemd units, configures access, checks
 # health, and prints the URL plus a one-time setup code for the first owner.
@@ -25,7 +28,7 @@ set -eu
 umask 022
 
 REPO="${BOXPILOT_REPO:-AES256Afro/BoxPilot}"
-REF="main"; ACCESS=""; PORT=""; PORT_GIVEN=0; NODE_PIN=""; PRINT_TOKEN=1
+REF="main"; ACCESS=""; PORT=""; PORT_GIVEN=0; NODE_PIN=""; PRINT_TOKEN=1; CHECK_ONLY=0; IGNORE_PREFLIGHT=0
 
 # Reading help out of "$0" fails under `curl | sh`, where $0 is "sh".
 usage() {
@@ -40,6 +43,10 @@ Install BoxPilot on a fresh Ubuntu Server.
                          current one)
   --node-version <ver>   pin a Node.js 24 release instead of the newest
   --no-token             do not print the one-time owner token
+  --check                only check whether this machine can take BoxPilot
+                         (release, processor, memory, free space, the port);
+                         changes nothing and needs no sudo
+  --ignore-preflight     install even where the check says stop
   -h, --help             show this message
 
 Re-run this installer at any time to upgrade an existing install.
@@ -56,6 +63,8 @@ while [ $# -gt 0 ]; do
     --port) need_value "$@"; PORT="$2"; PORT_GIVEN=1; shift 2 ;;
     --node-version) need_value "$@"; NODE_PIN="$2"; shift 2 ;;
     --no-token) PRINT_TOKEN=0; shift ;;
+    --check) CHECK_ONLY=1; shift ;;
+    --ignore-preflight) IGNORE_PREFLIGHT=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; exit 64 ;;
   esac
@@ -64,9 +73,6 @@ done
 log() { printf '[boxpilot-install] %s\n' "$*"; }
 fail() { printf '[boxpilot-install] ERROR: %s\n' "$*" >&2; exit 1; }
 
-[ "$(id -u)" -eq 0 ] || fail "run with sudo"
-[ -f /etc/debian_version ] || fail "this installer targets Ubuntu/Debian"
-command -v systemctl >/dev/null 2>&1 || fail "systemd is required"
 # Both checked before anything is downloaded or changed. The web service runs as the boxpilot user
 # with no capabilities, so it cannot listen below 1024; --port 80 (or 0, or 70000) used to be
 # written to the env file anyway, leaving a service that could not start.
@@ -75,6 +81,102 @@ port_ok() { # port_ok N: N is a port the web service can listen on
 }
 [ "$PORT_GIVEN" -eq 0 ] || port_ok "$PORT" || fail "--port must be a number from 1024 to 65535 (got '${PORT}')"
 case "$ACCESS" in ''|tailscale|lan|local) ;; *) fail "--access must be tailscale, lan, or local" ;; esac
+
+# 0. Preflight: every reason this machine cannot take BoxPilot, said at once, before anything is
+# downloaded or changed. Without it a box short of memory got Node.js and the service user before
+# the build failed, and a port someone else held came out only when the health check failed, after
+# the upgrade had begun. "stop" is what the install would fail on part way, "warn" what it gets
+# through but the owner should know about.
+PF_STOPS=0
+pf() { # pf ok|warn|stop <words>
+  printf '  %-5s %s\n' "$1" "$2"
+  if [ "$1" = stop ]; then PF_STOPS=$((PF_STOPS + 1)); fi
+}
+pf_os() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" /etc/os-release 2>/dev/null | head -n 1; }
+pf_kb() { sed -n "s/^$1:[[:space:]]*\([0-9][0-9]*\) kB\$/\1/p" /proc/meminfo 2>/dev/null | head -n 1; }
+pf_gib() { awk -v k="$1" 'BEGIN { printf "%.1f GiB", k / 1048576 }'; }
+# The nearest folder that exists: on a new box /opt may hold nothing yet, and df needs a path.
+pf_existing() { pf_p="$1"; while [ ! -e "$pf_p" ] && [ "$pf_p" != / ]; do pf_p="$(dirname "$pf_p")"; done; printf '%s' "$pf_p"; }
+log "checking this machine"
+if [ ! -f /etc/debian_version ]; then
+  pf stop "this is not Ubuntu or Debian: the installer uses apt and Ubuntu's layout"
+else
+  PF_ID="$(pf_os ID)"; PF_VERSION="$(pf_os VERSION_ID)"
+  case "${PF_ID}:${PF_VERSION}" in
+    ubuntu:22.04|ubuntu:24.04|ubuntu:26.04) pf ok "Ubuntu ${PF_VERSION} LTS" ;;
+    ubuntu:*) pf warn "Ubuntu ${PF_VERSION:-of a release it does not name}: BoxPilot is tested on 22.04, 24.04 and 26.04 LTS" ;;
+    *) pf warn "${PF_ID:-a system that does not name itself} ${PF_VERSION}: BoxPilot is tested on Ubuntu 22.04, 24.04 and 26.04 LTS only" ;;
+  esac
+fi
+command -v systemctl >/dev/null 2>&1 || pf stop "no systemd: BoxPilot's services are systemd units"
+PF_ARCH="$(uname -m)"
+case "$PF_ARCH" in
+  x86_64|aarch64|arm64) pf ok "${PF_ARCH} processor" ;;
+  *) pf stop "${PF_ARCH} processor: Node.js 24 is installed for x86_64 and arm64 only" ;;
+esac
+PF_MEM="$(pf_kb MemTotal)"; PF_SWAP="$(pf_kb SwapTotal)"
+if [ -z "$PF_MEM" ]; then
+  pf warn "could not read how much memory this machine has"
+elif [ $((PF_MEM + ${PF_SWAP:-0})) -lt 921600 ]; then
+  pf stop "$(pf_gib "$PF_MEM") of memory and $(pf_gib "${PF_SWAP:-0}") of swap: building BoxPilot needs 1 GiB between them (add swap)"
+elif [ "$PF_MEM" -lt 1843200 ]; then
+  pf warn "$(pf_gib "$PF_MEM") of memory: enough to install, tight once apps run (2 GiB or more is better)"
+else
+  pf ok "$(pf_gib "$PF_MEM") of memory"
+fi
+PF_SEEN=""
+for PF_DIR in /opt /var/lib; do
+  PF_LINE="$(df -Pk "$(pf_existing "$PF_DIR")" 2>/dev/null | tail -n 1)"
+  PF_FS="$(printf '%s\n' "$PF_LINE" | awk '{ print $1 }')"; PF_FREE="$(printf '%s\n' "$PF_LINE" | awk '{ print $4 }')"
+  case "$PF_FREE" in ''|*[!0-9]*) pf warn "could not read the free space for ${PF_DIR}"; continue ;; esac
+  # /opt and /var/lib are one filesystem on most boxes: said once.
+  case " ${PF_SEEN} " in *" ${PF_FS} "*) continue ;; esac
+  PF_SEEN="${PF_SEEN} ${PF_FS}"
+  if [ "$PF_FREE" -lt 2097152 ]; then
+    pf stop "$(pf_gib "$PF_FREE") free for ${PF_DIR}: the install needs 2 GiB (Node.js, the build, and the copy an update keeps)"
+  elif [ "$PF_FREE" -lt 10485760 ]; then
+    pf warn "$(pf_gib "$PF_FREE") free for ${PF_DIR}: enough to install; apps and their backups need more"
+  else
+    pf ok "$(pf_gib "$PF_FREE") free for ${PF_DIR}"
+  fi
+done
+PF_PORT="${PORT:-8787}"
+if [ "$PORT_GIVEN" -eq 0 ] && [ -f /etc/boxpilot/boxpilot.env ]; then
+  : # A re-run keeps the port BoxPilot listens on now, which BoxPilot itself holds.
+elif ! command -v ss >/dev/null 2>&1; then
+  pf warn "could not check whether port ${PF_PORT} is free (no ss here)"
+else
+  PF_HOLDERS="$(ss -ltnpH "sport = :${PF_PORT}" 2>/dev/null || true)"
+  PF_MAIN="$(systemctl show -p MainPID --value boxpilot.service 2>/dev/null || true)"
+  PF_WHO="$(printf '%s\n' "$PF_HOLDERS" | sed -n 's/.*users:(("\([^"]*\)",pid=\([0-9]*\),.*/\1 (pid \2)/p' | head -n 1)"
+  if [ -z "$PF_HOLDERS" ]; then
+    pf ok "port ${PF_PORT} is free"
+  elif [ -n "$PF_MAIN" ] && [ "$PF_MAIN" != 0 ] && printf '%s\n' "$PF_HOLDERS" | grep -q "pid=${PF_MAIN},"; then
+    pf ok "port ${PF_PORT} is BoxPilot's own"
+  elif [ -z "$PF_WHO" ]; then
+    # Without sudo, ss does not say whose a socket is: it may be BoxPilot's own.
+    pf warn "port ${PF_PORT} is in use by something this account cannot see (run the check with sudo to see what)"
+  else
+    pf stop "port ${PF_PORT} is taken by ${PF_WHO}: pass --port with a free one, 1024 to 65535"
+  fi
+fi
+if command -v getent >/dev/null 2>&1; then
+  PF_UNRESOLVED=""
+  for PF_HOST in github.com nodejs.org; do getent hosts "$PF_HOST" >/dev/null 2>&1 || PF_UNRESOLVED="${PF_UNRESOLVED} ${PF_HOST}"; done
+  if [ -z "$PF_UNRESOLVED" ]; then pf ok "github.com and nodejs.org resolve"
+  else pf warn "could not look up${PF_UNRESOLVED}: the install downloads from them (fine if a proxy looks them up)"; fi
+fi
+if [ "$PF_STOPS" -gt 0 ]; then
+  [ "$CHECK_ONLY" -eq 0 ] || { log "not ready: ${PF_STOPS} to fix above"; exit 1; }
+  [ "$IGNORE_PREFLIGHT" -eq 1 ] || fail "not ready: ${PF_STOPS} to fix above, or pass --ignore-preflight to install anyway"
+  log "installing anyway (--ignore-preflight)"
+fi
+if [ "$CHECK_ONLY" -eq 1 ]; then log "ready for BoxPilot"; exit 0; fi
+
+[ "$(id -u)" -eq 0 ] || fail "run with sudo"
+# Not overridden by --ignore-preflight: nothing past here works without them.
+[ -f /etc/debian_version ] || fail "this installer targets Ubuntu/Debian"
+command -v systemctl >/dev/null 2>&1 || fail "systemd is required"
 
 # 1. Base packages
 export DEBIAN_FRONTEND=noninteractive

@@ -9,9 +9,10 @@ export interface ManifestEnv { name: string; label: string; description: string 
 export interface Manifest {
   id: string; name: string; category: string; description: string; website: string | null; icon: string | null; risk: "low" | "medium" | "high"; notes: string | null;
   connections?: Array<{ app: string; role: string; where: string; note: string | null }>;
-  image: { reference: string; version: string | null; digestPinned: boolean };
+  /** releaseNotes: where this version's release notes are (M59), shown in the update preview. */
+  image: { reference: string; version: string | null; digestPinned: boolean; releaseNotes?: string | null };
   ports: ManifestPort[]; volumes: ManifestVolume[]; env: ManifestEnv[];
-  health: { kind: string; stableSeconds: number; timeoutSeconds: number };
+  health: { kind: string; stableSeconds: number; timeoutSeconds: number; port?: string; path?: string };
   setup?: ManifestSetup | null;
   signIn?: { path: string | null; port: string | null; username: string | null; usernameEnv: string | null; passwordEnv: string; note: string | null } | null;
   network?: string;
@@ -39,7 +40,16 @@ export interface LiveState {
   urls: LiveUrl[];
   /** Each host port it publishes and the address it binds ("*" on the host's own network), from its deployed compose file. */
   published?: Array<{ id: string | null; host: number; protocol: string; bind: string; fixed: boolean; web: boolean; hostNetwork?: boolean }>;
+  /** A newer catalog version is offered: not held, and that version not skipped (M59). */
   updateAvailable?: boolean;
+  /** The catalog has a newer version, offered or not. */
+  newerInCatalog?: boolean;
+  /** Held at its version: no update moves it until released (M59). */
+  updateHold?: { at: string | null } | null;
+  /** The catalog's version, skipped: it failed to start, someone went back from it, or chose to (M59). */
+  skippedVersion?: { reference: string; version: string | null; at: string | null; why: string | null } | null;
+  /** Watched after its last update until `until`: it is put back if it keeps restarting (M59). */
+  trial?: { since: string; until: string; version: string | null; from: string | null; restarts: number } | null;
   updateHistory?: Array<{ at: string; from: Record<string, string>; to: Record<string, string>; rolledBack?: boolean }>;
   installedImage?: string | null;
   folderProblems?: Array<{ path: string; volume: string; reason: string }>;

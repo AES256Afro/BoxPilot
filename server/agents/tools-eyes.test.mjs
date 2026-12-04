@@ -96,7 +96,9 @@ describe("the templates and the evaluation", () => {
     // The Keeper gets four: the accounts and the tunnel are the Security Reviewer's, so the Keeper's planner list stays short.
     expect(templateById("server-keeper").spec.tools).toMatchObject({ "firewall.status": "auto", "updates.status": "auto", "repair.findings": "auto", "protection.status": "auto", "users.access": "off", "tunnel.exposure": "off" });
     expect(templateById("environment-scout").spec.tools).toMatchObject({ "firewall.status": "auto", "repair.findings": "auto" });
-    expect(templateById("it-support").spec.tools).toMatchObject({ "firewall.status": "auto", "updates.status": "auto", "repair.findings": "auto" });
+    // M110: packages and Repair are the owner's questions, not a person's with a problem; M68: so is
+    // the firewall, whose place help.where took.
+    expect(templateById("it-support").spec.tools).toMatchObject({ "firewall.status": "off", "help.where": "auto", "updates.status": "off", "repair.findings": "off" });
     expect(templateById("environment-scout").spec.prompt.rules.some((rule) => /cannot see the firewall/.test(rule))).toBe(false);
     expect(templateQuestions["environment-scout"].find((question) => question.id === "firewall")).toMatchObject({ expect: { fact: "firewallEnabled" } });
     const reviewer = templateById("security-reviewer");

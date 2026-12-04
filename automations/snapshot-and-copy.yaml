@@ -1,0 +1,7 @@
+name: Snapshot and second copy
+description: Take a machine snapshot (every app's settings and secrets, the network and firewall setup, a fresh database backup) and copy it with the other local backups to the backup drive. The weekly pair that makes a rebuild possible.
+steps:
+  - operationId: host.snapshot.create
+    parameters: {}
+  - operationId: backup.sync
+    parameters: {}

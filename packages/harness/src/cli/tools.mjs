@@ -106,7 +106,7 @@ export async function publicUrl(given, { lookup = dnsLookup } = {}) {
  *   folder: ReturnType<typeof createFolder>,
  *   store?: ReturnType<typeof import("./store.mjs").openStore> | null,
  *   runId?: string | null,
- *   programs?: string[],
+ *   programs?: readonly string[],
  *   web?: boolean,
  *   fetch?: typeof globalThis.fetch,
  *   lookup?: typeof dnsLookup,

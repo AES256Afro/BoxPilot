@@ -15,10 +15,10 @@
 .logs-toolbar { padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .logs-toolbar__filter { flex: 1 1 12rem; max-width: 22rem; }
 .logs-output .ui-code { border: 0; border-radius: 0; }
-.logs-output .ui-code__text { min-height: 18rem; max-height: calc(100vh - 330px); }
+.logs-output .ui-code__text { min-height: 18rem; max-height: calc(100 * var(--viewport-h) - 330px); }
 
 @media (max-width: 640px) {
   .logs-source__unit { max-width: none; }
   .logs-source__container { flex-basis: 100%; }
-  .logs-output .ui-code__text { max-height: 70vh; }
+  .logs-output .ui-code__text { max-height: calc(70 * var(--viewport-h)); }
 }

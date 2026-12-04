@@ -371,8 +371,10 @@ untrusted text and decides what to do next.
    process installed from Unsloth's own installer on the owner's server; BoxPilot ships none of its
    code. That reading should be confirmed before M37 ships; it is not legal advice.
 4. **A scoped identity, not a session.** The runner reaches the web service on
-   `/api/v1/agent-runner/*` with one key, handed to it by systemd (`LoadCredential`) from a file
-   only the web service and root can read, accepted only from loopback and never through a proxy.
+   `/api/v1/agent-runner/*` with one key, handed to it at each start from a file only the web
+   service and root can read (by systemd's `LoadCredential` until M62, which read it as root through
+   any link; now by `scripts/boxpilot-agents-token.mjs`, reading it as the web service's account),
+   accepted only from loopback and never through a proxy.
    The key opens nothing else; every other route asks for a session. On its own routes the runner
    can take work, report steps, ask for a read-only tool by name on a run whose lease it holds, and
    finish. It never talks to the root helper.
@@ -1360,7 +1362,7 @@ sign-in with a captured device cookie.
 
 ## ADR-018: an app's backups deduplicate against each other instead of a full archive a night
 
-**Date:** 2026-10-24 · **Status:** Proposed (needs the owner's decision)
+**Date:** 2026-10-24 · **Status:** Accepted 2026-12-04, for large apps only (see Decision)
 
 ### Context
 
@@ -1430,6 +1432,27 @@ taken, and the catalog says so in Backrest's own description.
 Accept 1–5, or accept it only for apps whose data passes a size threshold (the eighteen small apps
 gain nothing and would carry the key risk for no reason), or keep tarballs and answer only the
 off-box growth with a lifecycle rule at the destination.
+
+### Decision (2026-12-04)
+
+The owner accepted the threshold variant, as recommended in M64:
+
+- **Only an app whose last archive was over 256 MB** moves to a restic repository. On the server
+  measured above that is five apps and 99% of the bytes; the eighteen small apps keep tarballs and
+  carry no key risk. The test is made at each backup, so an app that grows past it moves then, and
+  one that shrinks stays where it is (moving back gains nothing).
+- **The newest backup of every app stays a plain tarball** beside the repository, so one copy of
+  each app always needs only `tar`. A repository app's older backups are its snapshots.
+- **The key** is generated once into `/etc/boxpilot/secrets` (root, 0600), is one more line in the
+  printable recovery kit (M61), and is never in BoxPilot's database or a machine snapshot. A server
+  restored without the kit restores every app from its newest tarball and says the older snapshots
+  need the kit.
+- **`restic check` runs weekly** under the restore rehearsal's schedule (M20.3), and a failed check
+  is a health alert, as a failed rehearsal is.
+- Points 3 to 5 of the proposal stand as written. Existing archives are not migrated.
+
+The work is its own milestone (listed under "Later" in ROADMAP-V2.md), since it changes the backup,
+restore, verify, single-path restore and retention paths together and each needs its own tests.
 
 ## ADR-019: private apps come from a catalog on the server, and pull with a root-only registry sign-in
 
@@ -1510,3 +1533,50 @@ manifest decides how hard installing it is.
   leaves nothing usable in the file is refused rather than half kept.
 - Viewers see private apps' manifests through `/catalog`, as they see catalog apps'. A manifest
   holds no secrets; an app's secrets are settings entered at install and kept in its `.env`.
+
+## ADR-020: a recovery-code session sets a new password with a second code; an authenticator app guards the password path only
+
+**Date:** 2026-12-04 · **Status:** Accepted · **Settles:** the recovery-code question M57.2 left open
+
+### Context
+
+A recovery code signed the owner in, and then left them stuck: changing the password in Settings
+asks for the old one, which is the thing they had forgotten. The only way on was the server's
+console (`boxpilot-owner.mjs reset-password`). The audit ledger of 2026-11-04 offered two designs:
+(A) a session opened with a recovery code may set a password without the old one for ten minutes,
+or (B) a second recovery code of the same account is the proof. Under A a stolen session cookie
+(or an unlocked browser) is enough to take the account for ten minutes; under B the attacker also
+needs a second code, which is only on the owner's paper or in their password manager.
+
+Separately, M19.2 asked for a second step on the password path. Passkeys already are two factors
+(the device and its unlock), and recovery codes are a deliberate way around a lost factor.
+
+### Decision
+
+- **B.** `POST /auth/password/recover` sets a new password only from a session whose `method` is
+  `recovery-code`, with a second, different, unused recovery code of the same account. The new
+  password is checked against the password rule before the code is spent, so a refused password
+  costs nothing. Another account's code is refused and stays unspent. Afterwards the password
+  throttles for that account are cleared, so the new password works at once, and the change is
+  audited as `auth.password.reset-with-recovery-code`. Failures go through their own throttle (10
+  failures per account and caller).
+- **The console keeps the last word.** `reset-password` stays for when no codes are left, and
+  `remove-authenticator <user name>` removes a lost authenticator app, both as root on the server.
+- **An authenticator app (TOTP, RFC 6238) is asked for after the right password, and only then.**
+  SHA-1, 6 digits, 30-second steps, one step either side; a code is good once (`last_step` is moved
+  forward in one UPDATE, so two requests with the same code cannot both pass). A wrong code is
+  counted on its own throttle (5 per account and caller, 50 per account across callers), since a
+  right password clears the password throttle, and sends a high-priority notice at most once an
+  hour. Passkey, identity-provider and recovery-code sign-ins are not asked for it, and neither is
+  elevation (a password re-entered within a signed-in session).
+- **Adding one needs the password and a code from the app** within 15 minutes of the key being
+  shown; removing one needs the password.
+
+### Consequences
+
+- A forgotten password no longer needs the console while the owner has two recovery codes left.
+- The TOTP key is kept in the database as it is, since checking a code needs the key itself. A
+  database backup holds it, beside the password hashes it already holds; anyone with that file can
+  make codes, and still needs the password.
+- Losing the phone with the authenticator on it is a recovery-code or passkey sign-in, then
+  "Remove the authenticator app" in Settings, or the console command.

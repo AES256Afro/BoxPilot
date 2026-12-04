@@ -67,7 +67,7 @@ export function AppSheet({ app, protection, now, role, onClose, onNavigate, onSt
       <KeyValue layout="rows" items={[
         { id: "state", label: "State", value: state },
         { id: "reach", label: "Reach", value: app.port === null ? "No web page" : `${reachOf(app)}, port ${app.port}` },
-        { id: "update", label: "Update", value: app.updateAvailable ? "A new version is ready" : "Up to date" },
+        { id: "update", label: "Update", value: app.updateAvailable ? "A new version is ready" : app.updatePassed?.held ? "Held at its version" : app.updatePassed?.skipped ? `Skipped ${app.updatePassed.skipped}` : "Up to date" },
         { id: "backups", label: "Backups", value: backups },
         { id: "drill", label: "Restore drill", value: drill },
       ]} />

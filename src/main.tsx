@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { watchSessionRenewals } from "./auth";
@@ -10,9 +10,14 @@ import "./looks/skins";
 
 watchSessionRenewals();
 
+// The family status page (M63) opens from a shared link with no sign-in, so it stands apart from the
+// console: none of App's session checks, and its own small chunk.
+const FamilyStatusPage = lazy(() => import("./pages/family/FamilyStatusPage"));
+const familyPage = /^\/status\/?$/.test(window.location.pathname);
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    {familyPage ? <Suspense fallback={null}><FamilyStatusPage /></Suspense> : <App />}
   </StrictMode>,
 );
 

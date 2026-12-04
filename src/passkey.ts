@@ -31,7 +31,8 @@ export function passkeysSupported(): boolean {
 }
 
 export interface PasskeyInfo { id: string; rpId: string; label: string; transports: string[]; createdAt: string; lastUsedAt: string | null }
-export interface PasskeyStatus { passkeys: PasskeyInfo[]; recoveryCodesRemaining: number }
+export interface AuthenticatorState { enabled: boolean; addedAt: string | null }
+export interface PasskeyStatus { passkeys: PasskeyInfo[]; recoveryCodesRemaining: number; authenticator?: AuthenticatorState; signedInWith?: string | null }
 
 interface RegisterOptions {
   challenge: string;
@@ -160,6 +161,31 @@ export async function deletePasskey(csrfToken: string, id: string, password: str
 
 export async function generateRecoveryCodes(csrfToken: string, password: string): Promise<{ codes: string[]; count: number }> {
   return postJson<{ codes: string[]; count: number }>("/api/v1/auth/passkey/recovery-codes", { password }, csrfToken);
+}
+
+/** A new authenticator key for this account, waiting for its first code (M61). */
+export function startAuthenticator(csrfToken: string, password: string): Promise<{ secret: string; uri: string; waitMinutes: number }> {
+  return postJson("/api/v1/auth/authenticator", { password }, csrfToken);
+}
+
+export function confirmAuthenticator(csrfToken: string, authenticatorCode: string): Promise<AuthenticatorState> {
+  return postJson("/api/v1/auth/authenticator/confirm", { authenticatorCode }, csrfToken);
+}
+
+export async function removeAuthenticator(csrfToken: string, password: string): Promise<AuthenticatorState> {
+  const response = await fetch("/api/v1/auth/authenticator", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", "X-BoxPilot-CSRF": csrfToken },
+    body: JSON.stringify({ password }),
+  });
+  const result = (await response.json().catch(() => ({}))) as AuthenticatorState & { error?: string; code?: string };
+  if (!response.ok) throw new AuthError(result.error ?? "Could not remove the authenticator app", result.code ?? null);
+  return result;
+}
+
+/** A new password from a session that began with a recovery code, proved by a second code (M61). */
+export function recoverPassword(csrfToken: string, recoveryCode: string, newPassword: string): Promise<{ changed: boolean; recoveryCodesRemaining: number }> {
+  return postJson("/api/v1/auth/password/recover", { recoveryCode, newPassword }, csrfToken);
 }
 
 // Turn the DOMExceptions the platform throws into something a person can act on.

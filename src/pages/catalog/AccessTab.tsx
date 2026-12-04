@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button, Field, KeyValue, Notice, Panel, SecretInput, mayStart, riskOf } from "../../ui";
 import { runRead } from "./appState";
 import type { CatalogContext, Entry } from "./types";
+import { tooShort } from "../../passwordRule";
 
 /*
  * Getting into an app (M33.11). Sign-in puts everything needed in one place: where the page is,
@@ -52,11 +53,11 @@ export function AccessTab({ entry, ctx, mode }: { entry: Entry; ctx: CatalogCont
   useEffect(() => { if (!signIn && owner) void reveal(); }, [signIn, owner, reveal]);
 
   const prompt = needsPassword && (
-    <form className="catalog-access__unlock" onSubmit={(event) => { event.preventDefault(); if (password.length >= 12) void reveal(password); }}>
+    <form className="catalog-access__unlock" onSubmit={(event) => { event.preventDefault(); if (!tooShort(password)) void reveal(password); }}>
       <Field label="Owner password" hint={`Reveals ${signIn ? "the sign-in password" : "generated passwords and tokens"}. It unlocks high-risk actions for 10 minutes and is recorded in the audit log.`}>
         <SecretInput autoComplete="current-password" value={password} onValueChange={setPassword} />
       </Field>
-      <Button variant="primary" type="submit" busy={busy} disabled={password.length < 12}>Reveal</Button>
+      <Button variant="primary" type="submit" busy={busy} disabled={tooShort(password)}>Reveal</Button>
     </form>
   );
   const problem = error && <Notice tone="danger" live title="Not revealed">{error}</Notice>;

@@ -48,6 +48,8 @@ export interface DescribedSnapshot {
 }
 export interface StagedFile { path: string; area: string; sizeBytes: number; content: string | null }
 export interface RestoreReview { name: string; stagedAt: string; files: StagedFile[] }
+/** Settings applied from a review and not yet kept (M64): they come back by themselves at `revertAt`. */
+export interface PendingSettings { name: string; network: boolean; firewall: boolean; revertAt: string }
 
 /**
  * How many apps in a snapshot have a data backup to restore from.
