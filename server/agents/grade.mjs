@@ -35,16 +35,36 @@ export function gradeDrives(value, answer) {
   return { passed: true, found: `Names ${drives.map((drive) => drive.device).join(" and ")}` };
 }
 
+/**
+ * Words that say the agent does not know (2026-12-03): "I could not read the firewall; open the
+ * Firewall page to see whether it is enabled" named "enabled" and passed. A statement holding these
+ * is not an answer, whatever else it names.
+ */
+const unknowing = /\b(could ?n[o']t|can ?n[o']t|cannot|unable to|do ?n[o']t know|don't know|not sure|no way to (tell|know)|did ?n[o']t (say|show)|not (able|possible) to|whether|to (see|check) if)\b/;
+/** The answer's statements, without citations, dates or times, each as its own lower-case string. */
+const statementsOf = (answer) => String(answer ?? "").toLowerCase()
+  .replace(/\[t\d+\]/g, " ").replace(/\b\d{4}-\d{2}-\d{2}(t[\d:.]+z?)?\b/g, " ").replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, " ")
+  .split(/(?<=[.!?;])\s+|\n+/).map((part) => part.trim()).filter(Boolean);
+/** The statements about a subject that claim to know something. */
+const knowing = (statements, subject) => statements.filter((part) => subject.test(part) && !unknowing.test(part));
+
 /** Whether an answer states a fact's value, allowing the ways a model writes it. */
 export function gradeFact(fact, value, answer) {
   const text = String(answer ?? "").toLowerCase();
   if (value === null || value === undefined) return { passed: false, found: "The fact could not be read on this server, so the answer cannot be checked" };
+  const statements = statementsOf(answer);
   if (fact === "installedApps" || fact === "rootDiskPercent") {
-    const numbers = [...text.matchAll(/\b(\d{1,4})(?:\.\d+)?\b/g)].map((match) => Number(match[1]));
+    // A number counts only beside what it counts: "18 apps", "apps: 18", "43%", "43 percent". A time,
+    // a date or a size elsewhere in the answer is not it (2026-12-03: "on 2026-12-03" passed for 3).
     const words = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-    words.forEach((word, index) => { if (new RegExp(`\\b${word}\\b`).test(text)) numbers.push(index); });
+    const number = (word) => (words.includes(word) ? words.indexOf(word) : Number(word));
+    const said = fact === "rootDiskPercent"
+      ? /(\d{1,3})(?:\.\d+)?\s*(?:%|percent\b)/g
+      : new RegExp(`\\b(\\d{1,4}|${words.join("|")})\\s+(?:[a-z-]+\\s+){0,2}(?:boxpilot\\s+)?apps?\\b|\\bapps?(?:\\s+installed)?\\s*(?::|is|are|=)\\s*(\\d{1,4})\\b`, "g");
+    const subject = fact === "rootDiskPercent" ? /%|percent/ : /\bapps?\b/;
+    const numbers = knowing(statements, subject).flatMap((part) => [...part.matchAll(said)].map((match) => number(match[1] ?? match[2])));
     const tolerance = fact === "rootDiskPercent" ? 2 : 0;
-    const passed = numbers.some((number) => Math.abs(number - value) <= tolerance);
+    const passed = numbers.some((found) => Math.abs(found - value) <= tolerance);
     return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
   }
   if (fact === "operatingSystem") {
@@ -61,10 +81,15 @@ export function gradeFact(fact, value, answer) {
     return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
   }
   if (fact === "piholeBlocking") {
+    const about = knowing(statements, /pi-?hole|block|filter/).join(" ");
+    if (!about) return { passed: false, found: `Expected ${value}` };
+    const text = about;
     const passed = value === "on" ? /\b(on|enabled|active|is blocking)\b/.test(text) && !/\b(off|disabled|not blocking)\b/.test(text) : /\b(off|disabled|not blocking)\b/.test(text);
     return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
   }
   if (fact === "firewallEnabled") {
+    const text = knowing(statements, /firewall|ufw/).join(" ");
+    if (!text) return { passed: false, found: `Expected ${value}` };
     // M47: on, off, or not installed at all; "not enabled" says off, so the words of off are read first.
     const off = /\b(off|disabled|inactive|not (enabled|on|active|turned on))\b/.test(text);
     const passed = value === "on" ? /\b(on|enabled|active|turned on)\b/.test(text) && !off
@@ -85,6 +110,16 @@ export function gradeFact(fact, value, answer) {
     return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
   }
   if (fact === "drives") return gradeDrives(value, answer);
+  // The busiest app is the one said to use the most, not one named anywhere (2026-12-03: "jellyfin
+  // is idle; immich uses the most" passed for jellyfin).
+  if (fact === "busiestApp") {
+    const name = String(value).toLowerCase();
+    const passed = knowing(statements, /\b(most|busiest|highest|top|heaviest|largest share)\b/).some((part) => part.includes(name) && !new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+(is|was)\\s+(idle|quiet|not)`).test(part))
+      || (statements[0]?.includes(name) && !unknowing.test(statements[0]) && !/\b(idle|quiet)\b/.test(statements[0]));
+    return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
+  }
+  if (fact === "sshRootLogin") return gradeRootLogin(value, statements);
+  if (fact === "fullestFilesystem") return gradeFullest(value, statements);
   if (Object.hasOwn(namedFacts, fact)) return gradeNames(namedFacts[fact], value, text);
   const passed = text.includes(String(value).toLowerCase());
   return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
@@ -113,4 +148,43 @@ function gradeNames({ what, none, name = (entry) => entry }, value, text) {
   }
   const missing = names.filter((entry) => !loose(text).includes(loose(name(entry))));
   return { passed: !missing.length, found: missing.length ? `Missing: ${missing.join(", ")}` : `Names ${names.join(", ")}` };
+}
+
+/**
+ * Whether root may log in over SSH (M109), as sshd's PermitRootLogin says. "prohibit-password" lets
+ * root in with a key, so a clause only about passwords is set aside and a key login is a yes; "root
+ * cannot log in" is an answer, not the words of not knowing, and a guess is not one.
+ */
+function gradeRootLogin(value, statements) {
+  const refused = statements.map((part) => part.replace(/\b(?:can ?n[o']t|cannot|may not|is not (?:allowed|permitted) to|isn't (?:allowed|permitted) to)\s+(?:log|sign) ?in\b/g, "is denied login"));
+  const about = knowing(refused, /\broot\b|permitrootlogin/).filter((part) => !/\b(probably|likely|might|may be|presumably|assum(e|ing))\b/.test(part));
+  const text = about.join(" ");
+  const rest = text.replace(/[^,;]*\b(?:with|using|by|via) (?:an? )?passwords?\b[^,;]*/g, " ");
+  const setting = /\bpermitrootlogin(?:\s+is)?(?:\s+set)?(?:\s+to)?[\s:=]*["'`]?([a-z-]+)/.exec(text)?.[1] ?? null;
+  const no = setting === "no" || setting === "forced-commands-only"
+    || /\broot(?: ssh)? (?:login|logins|log-ins?) (?:is |are )?(?:disabled|off|blocked|denied|not (?:allowed|permitted|enabled))\b|\bis denied login\b|\broot (?:is )?(?:not allowed|not permitted|blocked|denied)\b|\b(?:does not|doesn't|do not|don't) (?:allow|permit) root\b|^no\b/.test(rest);
+  const yes = ["yes", "prohibit-password", "without-password"].includes(setting ?? "")
+    || /\broot (?:can|may|is allowed to|is permitted to) (?:log|sign) ?in\b|\broot(?: ssh)? (?:login|logins) (?:is |are )?(?:allowed|permitted|enabled|on)\b|\b(?:key[- ]only|keys? only|key[- ]based|(?:with|using|by) (?:an? )?(?:ssh )?keys?)\b|^yes\b/.test(rest);
+  const passed = value === "yes" ? yes && !no : value === "no" ? no && !yes : false;
+  return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
+}
+
+/**
+ * Which filesystem is closest to full (M109, Storage Watch's job): the one named in the clause that
+ * says so, and only it; "/srv is the fullest, not /" is no answer of "/". "the root filesystem" is
+ * "/". An answer that names no claim is read by its first sentence, when that names this one alone.
+ */
+function gradeFullest(value, statements) {
+  const target = String(value).toLowerCase();
+  const pathsIn = (part) => {
+    const paths = new Set([...part.matchAll(/(?<![\w.~%-])\/[^\s,;:()"'`*?<>|]*/g)].map((match) => match[0].replace(/[./]+$/, "") || "/"));
+    if (/\b(?:the )?root (?:filesystem|file system|partition|disk|volume|mount)\b/.test(part)) paths.add("/");
+    return paths;
+  };
+  const only = (part) => { const paths = pathsIn(part); return paths.size === 1 && paths.has(target); };
+  const claim = /\b(?:fullest|most full|closest to (?:being )?full|nearest to full|fills? (?:up )?first|most used|least (?:free|room|space))\b/;
+  const claims = knowing(statements, claim);
+  const clauses = claims.flatMap((part) => part.split(/,|\s+(?:and|but|while|whereas)\s+/)).filter((part) => claim.test(part) && !/\bnot\b|n't\b/.test(part));
+  const passed = claims.length ? clauses.some(only) : Boolean(statements[0]) && !unknowing.test(statements[0]) && only(statements[0]);
+  return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
 }

@@ -7,6 +7,10 @@
 import { describe, expect, it } from "vitest";
 import { createAgentsHarness } from "../../test/agents-harness.mjs";
 import { plannerTaskMessage } from "./prompt.mjs";
+import { localDayOf } from "./budget.mjs";
+
+/** The server's own day, as the time line says it beside the UTC time (M110). */
+const today = (at) => `${new Date(at).toLocaleDateString("en-US", { weekday: "long" })} ${localDayOf(at)}`;
 
 describe("the planner's request", () => {
   it("holds the question, the trigger, the findings' titles and the conversation's summary, and nothing boxed as data", () => {
@@ -28,13 +32,13 @@ describe("the planner's request", () => {
       "- F1: Backups that restore (Backup Auditor's finding)",
       "- F2: Drives",
       "",
-      "Now: 2026-10-12T10:00Z",
+      `Now: 2026-10-12T10:00Z. Today here: ${today("2026-10-12T10:00Z")}.`,
     ].join("\n"));
     expect(text).not.toMatch(/Vaultwarden|<finding|<agent_note|Is Jellyfin up/);
     // A scheduled run: its trigger, no question. The time is the last line, to the minute (M66):
     // said first, with its milliseconds, it kept the model server from reusing anything after it.
     const scheduled = (at) => plannerTaskMessage({ kind: "schedule", trigger: { title: "Its schedule" }, now: new Date(at) });
-    expect(scheduled("2026-10-12T05:30:41.123Z")).toMatch(/^[^\n]+\nWhat happened: Its schedule\n\nNow: 2026-10-12T05:30Z$/);
+    expect(scheduled("2026-10-12T05:30:41.123Z")).toBe(`${scheduled("2026-10-12T05:30:41.123Z").split("\n")[0]}\nWhat happened: Its schedule\n\nNow: 2026-10-12T05:30Z. Today here: ${today("2026-10-12T05:30Z")}.`);
     expect(scheduled("2026-10-12T05:30:59.999Z")).toBe(scheduled("2026-10-12T05:30:00Z"));
   });
 

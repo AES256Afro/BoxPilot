@@ -388,7 +388,10 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
       const hinted = toolsForQuestion(claim.run?.question ?? "", (claim.tools ?? []).map((tool) => tool.id));
       // 1. Intent and plan, as JSON against a schema, before any tool is called: a small conversation of its own.
       // What the router reads of it (M45.4): null when there was no plan to make or the call never answered.
-      let planned = null;
+      // A run its steps planned (M66.2) is read as a plan of the tools they name, for the router's
+      // move to the stronger model when it proposes or carries out a change.
+      /** @type {{ read: boolean, confidence?: number | null, changes?: boolean } | null} */
+      let planned = claim.plannedBySteps ? { read: true, confidence: null, changes: (claim.toolsNamed ?? []).some((id) => changingTools.has(id)) } : null;
       let shown = [];
       let queryVector = null;
       if (session.model && claim.understand) {
@@ -423,10 +426,10 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
       }
 
       // 2. Act, then check, in the harness's loop (M45.8): one conversation that only grows, carrying
-      // the tools the plan named and the always-on ones. A plan that did not fit in the time or the
+      // the agent's fixed set of tools for this kind of run, with any the plan named that it lacks. A plan that did not fit in the time or the
       // budget left leaves nothing for acting either.
       if (session.model && !clarify && !["budget", "timeout"].includes(state.degraded)) {
-        const ids = actToolIds((claim.tools ?? []).map((tool) => tool.id), { planned: understanding?.tools?.length ? understanding.tools : null, hinted, kind: run.kind });
+        const ids = actToolIds((claim.tools ?? []).map((tool) => tool.id), { planned: understanding?.tools?.length ? understanding.tools : null, hinted, named: claim.toolsNamed ?? [], fill: !claim.plannedBySteps, kind: run.kind });
         const byId = new Map((claim.tools ?? []).map(({ id, ...tool }) => [id, tool]));
         const messages = claim.messages.map((message) => ({ ...message }));
         const lastUser = messages.findLastIndex((message) => message.role === "user");

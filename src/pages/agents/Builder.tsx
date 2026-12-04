@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { relativeTime } from "../../home/format";
-import { Button, Checkbox, CodeBlock, CopyButton, Facts, Field, Notice, Panel, Segmented, Select, Sheet, StatusChip, Switch, Table, Tag, TextInput, Textarea, type TableColumn } from "../../ui";
-import { agentsApi, type AgentDetail, type AgentSpec, type AgentSummary, type AgentVersion, type Catalog, type ChatKind, type ChatOutput, type ChatOutputs, type GrantLevel, type ModelRoute, type OutputField, type Schedule, type SpecChange, type Template, type ToolInfo, type ToolPermission, type VersionDetail } from "./api";
+import { Button, Checkbox, CodeBlock, CopyButton, Facts, Field, Notice, Panel, Segmented, Select, Sheet, StatusChip, Switch, Table, Tag, TextInput, Textarea, saveFile, type TableColumn } from "../../ui";
+import { agentsApi, installedApps, type AgentDetail, type AppChoice, type AgentSpec, type AgentSummary, type AgentVersion, type Catalog, type ChatKind, type ChatOutput, type ChatOutputs, type GrantLevel, type ModelRoute, type OutputField, type Schedule, type SpecChange, type Template, type ToolInfo, type ToolPermission, type VersionDetail } from "./api";
 import { ConfirmSheet } from "./Confirm";
-import { duration, errorText, minutesOf, pagesWords, scheduleWords, secondsOf, triggerWords } from "./format";
+import { duration, errorText, fileStem, minutesOf, pagesWords, scheduleWords, secondsOf, triggerWords } from "./format";
 
 /*
  * The Agent Builder (M37), in the order an agent is built:
@@ -32,20 +32,24 @@ export interface BuilderProps {
   canGrant?: boolean;
   csrfToken: string;
   now: number;
-  onCreated: (agentId: string) => void;
+  /** `template` is what it was made from: the Documentation Writer is offered its first pages at once. */
+  onCreated: (agentId: string, template?: string | null) => void;
   onChanged: () => void;
   onDeleted: () => void;
   onTest: (agentId: string) => void;
-  /** M48.7: another agent to open here, and the templates again for a new one; the tab used to lose both once an agent was open. */
-  onPick?: (agentId: string) => void;
-  onNew?: () => void;
   /** Told whether the form holds changes that are not saved, so the page can ask before another tab drops them. */
   onDirty?: (dirty: boolean) => void;
+  /**
+   * M111: the page's agent bar picks another agent or a new one through this, so the form's own
+   * "Save, then switch" asks first. Set while an agent is open; null otherwise.
+   */
+  leaveRef?: MutableRefObject<((label: string, go: () => void) => void) | null>;
 }
 
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-const knowledgeWords: Record<keyof AgentSpec["knowledge"], string> = { docs: "BoxPilot's documents", registry: "Registered operations", catalog: "The app catalog", notes: "Its own notes", documents: "Your documents" };
-const outputWords = { notes: "Notes about the server", digest: "A daily digest on Home and Ops", proposals: "Cards with a plan to approve" } as const;
+const knowledgeWords: Record<keyof AgentSpec["knowledge"], string> = { docs: "BoxPilot's documents", registry: "Registered operations", catalog: "The app catalog", notes: "Its own notes, and pages kept for everyone", documents: "Your documents" };
+// Its notes are under Memory, with what they depend on (M111, audit design 7.3).
+const outputWords = { digest: "A daily digest on Home and Ops", proposals: "Cards with a plan to approve" } as const;
 
 /** Its team chat (M38): each kind on by default, to the connection's channel under its own name. */
 const chatKinds: readonly ChatKind[] = ["findings", "logs", "knowledge"];
@@ -60,7 +64,7 @@ const chatOf = (spec: AgentSpec): ChatOutputs => ({ ...defaultChat, ...(spec.out
 const escalationWords: Record<keyof AgentSpec["escalation"], { label: string; description: string }> = {
   lowConfidence: { label: "When it is unsure what was meant", description: "A card when it is less than half sure it understood." },
   limits: { label: "When it reaches a limit", description: "A card when it runs out of tool rounds, time or thinking time." },
-  actions: { label: "When something needs doing", description: "A plan to approve, never an action." },
+  actions: { label: "When something needs doing", description: "A plan you approve, unless an operation it uses has your leave to run." },
   risk: { label: "When something looks risky", description: "A card and a notification when what it read looked like an instruction." },
 };
 /**
@@ -79,7 +83,10 @@ const routeHints: Record<ModelRoute, string> = {
   claude: "Claude runs only once it is connected on the Agents page, and never past its monthly cap; until then, and after, the local model answers.",
 };
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const permissionOptions = [{ value: "auto" as const, label: "On" }, { value: "ask" as const, label: "Asked" }, { value: "off" as const, label: "Off" }];
+// "Ask" kept for asking a question (M111, audit design 2.2): a tool used only on runs a person asked
+// is "On questions only", and leave that waits for a person "Needs approval". The stored values are
+// unchanged (`ask`), so saved agents and exported files read as before.
+const permissionOptions = [{ value: "auto" as const, label: "On" }, { value: "ask" as const, label: "On questions only" }, { value: "off" as const, label: "Off" }];
 const article = (word: string) => (/^[aeiou]/i.test(word) || /^IT\b/.test(word) ? "an" : "a");
 
 // ---- the templates, and importing a definition ----
@@ -89,7 +96,7 @@ const article = (word: string) => (/^[aeiou]/i.test(word) || /^IT\b/.test(word) 
  * left agents nobody had named. "Make it" makes it under this name; Cancel, Escape and Close make
  * nothing.
  */
-function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Template; csrfToken: string; onCreated: (agentId: string) => void; onClose: () => void }) {
+function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Template; csrfToken: string; onCreated: BuilderProps["onCreated"]; onClose: () => void }) {
   const blank = template.id === "blank";
   const [name, setName] = useState(blank ? "" : template.title);
   const [busy, setBusy] = useState(false);
@@ -103,7 +110,7 @@ function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Temp
       const { route: _route, ...model } = template.spec.model;
       const agent = await agentsApi.create(csrfToken, { template: template.id, spec: { ...template.spec, name: name.trim(), model } });
       onClose();
-      onCreated(agent.id);
+      onCreated(agent.id, agent.template);
     } catch (requestError) {
       setError(errorText(requestError, "The agent could not be made"));
       setBusy(false);
@@ -116,9 +123,16 @@ function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Temp
         <TextInput value={name} maxLength={60} onValueChange={setName} />
       </Field>
       <p className="agents-template__job"><span className="agents-dim">Its job:</span> {template.spec.job}</p>
+      <MissingApp template={template} />
       {error && <Notice tone="danger" live>{error}</Notice>}
     </Sheet>
   );
+}
+
+/** What a template's agent watches, when it is not on this server (M110): made anyway, its schedule waits. */
+function MissingApp({ template }: { template: Template }) {
+  if (template.needs?.present !== false) return null;
+  return <p className="agents-template__needs">{template.needs.title} is not on this server. Its schedule waits until {template.needs.title} is installed; you can still ask it.</p>;
 }
 
 function TemplatePicker({ catalog, canCreate, csrfToken, onCreated }: Pick<BuilderProps, "catalog" | "canCreate" | "csrfToken" | "onCreated">) {
@@ -135,7 +149,7 @@ function TemplatePicker({ catalog, canCreate, csrfToken, onCreated }: Pick<Build
     try {
       const agent = await agentsApi.importAgent(csrfToken, await chosen.text());
       setError(null);
-      onCreated(agent.id);
+      onCreated(agent.id, agent.template);
     } catch (requestError) {
       setError(errorText(requestError, "That file could not be imported"));
     } finally {
@@ -161,6 +175,7 @@ function TemplatePicker({ catalog, canCreate, csrfToken, onCreated }: Pick<Build
               <Facts>
                 <b>{tools}</b> {tools === 1 ? "tool" : "tools"} · {triggerWords({ triggers: template.spec.triggers })} · asked by {template.spec.audience.join(", ")}
               </Facts>
+              <MissingApp template={template} />
               {canCreate && <Button variant={template.id === "server-keeper" ? "primary" : "secondary"} onClick={() => setNaming(template)}>{template.id === "blank" ? "Start blank" : `Make ${article(template.title)} ${template.title}`}</Button>}
             </article>
           );
@@ -179,18 +194,20 @@ interface FormProps {
   catalog: Catalog;
   disabled: boolean;
   others: AgentSummary[];
-  /** The template it was made from: an agent saved before M44 shares findings as its template would. */
-  template?: string | null;
   /** M45.5: whether this person may give or raise a grant (the owner); anyone who edits may lower one. */
   canGrant?: boolean;
+  /** What is saved, so a tool turned off in this edit stays in the list until it is saved. */
+  saved?: AgentSpec;
+  /** The apps installed now, to pick from; null when the server could not say, and the ids are typed. */
+  apps?: AppChoice[] | null;
 }
 
-/** Its two findings switches (M44), as the server reads them for an agent saved before they existed. */
-function sharingOf(spec: AgentSpec, template: string | null = null): { shareFindings: boolean; useFindings: boolean } {
-  return {
-    shareFindings: typeof spec.sharing?.shareFindings === "boolean" ? spec.sharing.shareFindings : !["it-support", "house-guide"].includes(template ?? ""),
-    useFindings: typeof spec.sharing?.useFindings === "boolean" ? spec.sharing.useFindings : true,
-  };
+/**
+ * Its two findings switches (M44). A saved agent's spec comes with them resolved by the server and a
+ * template's carries its own, so the defaults here are only for a blank draft.
+ */
+function sharingOf(spec: AgentSpec): { shareFindings: boolean; useFindings: boolean } {
+  return { shareFindings: spec.sharing?.shareFindings ?? true, useFindings: spec.sharing?.useFindings ?? true };
 }
 
 function numberOf(text: string, fallback: number): number {
@@ -199,6 +216,38 @@ function numberOf(text: string, fallback: number): number {
 }
 const linesOf = (text: string) => text.split("\n");
 const idList = (text: string) => text.split(/[\s,]+/).map((part) => part.trim()).filter(Boolean);
+
+/**
+ * Why a tool is off whatever its row says: the control it follows is off (M111, audit design 7.3).
+ * The server turns these off as it saves; the form turns them off as the control changes, so what
+ * is shown is what is saved, and says beside the tool which control it follows.
+ */
+function toolLock(toolId: string, spec: AgentSpec): string | null {
+  const remembers = spec.memory.enabled;
+  if ((toolId === "memory.search" || toolId === "notes.write") && !remembers) return "Off while it remembers nothing between runs (Memory)";
+  if (toolId === "notes.write" && !spec.outputs.notes) return "Off while it writes no notes (Memory)";
+  if (toolId === "plan.propose" && !spec.outputs.proposals) return "Off while it writes no cards with a plan (What it leaves)";
+  if (toolId === "notify.owner" && spec.outputs.notify === "never") return "Off while it never tells the owner (What it leaves)";
+  if (toolId === "agents.handoff" && !spec.orchestration.supervisor) return "Off unless it is a supervisor (Team)";
+  if ((toolId === "operations.run" || toolId === "operations.plan") && !Object.keys(spec.allow.grants ?? {}).length) return "Off until it has leave for an operation (Data and tools)";
+  return null;
+}
+const governedTools = ["memory.search", "notes.write", "plan.propose", "notify.owner", "agents.handoff", "operations.run", "operations.plan"];
+
+/**
+ * A change to the draft, with the tools that follow a control brought along: off as the control goes
+ * off, as the server would save them, and on again as it comes back.
+ */
+function followControls(before: AgentSpec, after: AgentSpec): AgentSpec {
+  let tools = after.tools;
+  for (const id of governedTools) {
+    const locked = toolLock(id, after);
+    const use = tools[id] ?? "off";
+    if (locked && use !== "off") tools = { ...tools, [id]: "off" };
+    else if (!locked && toolLock(id, before) && use === "off") tools = { ...tools, [id]: "auto" };
+  }
+  return tools === after.tools ? after : { ...after, tools };
+}
 
 /**
  * A limit kept in seconds, shown and typed in minutes. The form's draft and what is saved stay in
@@ -219,31 +268,49 @@ function MinutesInput({ seconds, min, max, onSeconds }: { seconds: number; min: 
 function FormSection({ id, title, step, children, flush = false }: { id: string; title: string; step: number; children: ReactNode; flush?: boolean }) {
   return (
     <section className={`agents-form__section${flush ? " agents-form__section--flush" : ""}`} aria-labelledby={`agents-form-${id}`}>
-      <h3 id={`agents-form-${id}`} className="agents-form__heading"><span className="agents-form__step">{step}</span>{title}</h3>
+      <h3 id={`agents-form-${id}`} className="agents-form__heading" tabIndex={-1}><span className="agents-form__step">{step}</span>{title}</h3>
       {children}
     </section>
   );
 }
 
-function ToolTable({ draft, setDraft, catalog, disabled }: FormProps) {
+/**
+ * The tools it uses, by category (M111, audit design 2.1): the forty rows, each description wrapping
+ * to ten lines in a narrow cell, made "Data and tools" 6,000 px tall. Now only the tools that are on
+ * (or were, before this edit) are rows; the rest are one "Add a tool" list. What each does is said
+ * on request, and always to someone who can only read the form.
+ */
+function ToolTable({ draft, setDraft, catalog, disabled, saved }: FormProps & { saved: AgentSpec }) {
+  const [described, setDescribed] = useState(false);
+  const [adding, setAdding] = useState("");
   const order = Object.keys(catalog.categories ?? {});
+  const categoryOf = (tool: ToolInfo) => tool.categoryTitle ?? catalog.categories?.[tool.category] ?? tool.category;
   const tools = [...catalog.tools].sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category));
+  const isOn = (tool: ToolInfo) => (draft.tools[tool.id] ?? "off") !== "off" || (saved.tools[tool.id] ?? "off") !== "off";
+  const shown = tools.filter(isOn);
+  const rest = tools.filter((tool) => !isOn(tool));
+  const categories = [...new Set(shown.map((tool) => tool.category))];
+  const set = (id: string, value: ToolPermission) => { if (!disabled) setDraft((current) => ({ ...current, tools: { ...current.tools, [id]: value } })); };
   const columns: Array<TableColumn<ToolInfo>> = [
     {
-      id: "tool", header: "Tool", cell: (tool) => (
-        <span className="agents-tool">
-          <span className="agents-tool__name"><span className="agents-tool__title">{tool.title}</span><code>{tool.id}</code></span>
-          <span className="agents-tool__description">{tool.description}</span>
-        </span>
-      ),
+      id: "tool", header: "Tool", cell: (tool) => {
+        const lock = toolLock(tool.id, draft);
+        return (
+          <span className="agents-tool">
+            <span className="agents-tool__name"><span className="agents-tool__title">{tool.title}</span><code>{tool.id}</code></span>
+            {(described || disabled) && <span className="agents-tool__description">{tool.description}</span>}
+            {lock && <span className="agents-tool__lock">{lock}.</span>}
+          </span>
+        );
+      },
     },
     {
       id: "facts", header: "Kind", hideOnPhone: true, cell: (tool) => (
         <span className="agents-tool__tags">
-          <Tag tone={tool.category === "web" ? "warning" : tool.category === "action" || tool.category === "orchestration" ? "accent" : "neutral"}>{tool.categoryTitle ?? tool.category}</Tag>
           {tool.role === "operator" ? <Tag tone="warning" title="An operator read: only for runs of the owner or an operator">operator</Tag> : null}
+          {tool.role === "owner" ? <Tag tone="warning" title="An owner read: only for runs of the owner">owner</Tag> : null}
           <Tag tone={tool.cost === "heavy" ? "warning" : "neutral"}>{tool.cost}</Tag>
-          {tool.writes && <Tag tone="info" title={`Writes ${tool.writes}; never anything on the server`}>writes {tool.writes}</Tag>}
+          {tool.writes && <Tag tone="info" title={tool.writes === "job" ? "Starts a job, only for an operation you gave it leave for: at once with leave that runs at once, after a person approves with leave that needs approval" : `Writes ${tool.writes}; never anything on the server`}>writes {tool.writes}</Tag>}
           {tool.defaultOff && <Tag tone="warning" title="Also needs the owner to turn it on for the whole server">opt-in</Tag>}
         </span>
       ),
@@ -253,13 +320,75 @@ function ToolTable({ draft, setDraft, catalog, disabled }: FormProps) {
         <Segmented<ToolPermission>
           label={`${tool.title}: permission`}
           value={draft.tools[tool.id] ?? "off"}
-          onChange={(value) => { if (!disabled) setDraft((current) => ({ ...current, tools: { ...current.tools, [tool.id]: value } })); }}
-          options={permissionOptions.map((option) => ({ ...option, disabled: disabled || (tool.id === "agents.handoff" && !draft.orchestration.supervisor) }))}
+          onChange={(value) => set(tool.id, value)}
+          options={permissionOptions.map((option) => ({ ...option, disabled: disabled || Boolean(toolLock(tool.id, draft)) }))}
         />
       ),
     },
   ];
-  return <Table caption="Tools and their permissions" columns={columns} rows={tools} rowKey={(tool) => tool.id} />;
+  return (
+    <div className="agents-tools">
+      {!disabled && <Checkbox className="agents-tools__described" label="Say what each tool does" checked={described} onChange={setDescribed} />}
+      {categories.map((category) => {
+        const rows = shown.filter((tool) => tool.category === category);
+        return (
+          <div key={category} className="agents-tools__category">
+            <h4 className="agents-tools__heading">{categoryOf(rows[0])}</h4>
+            <Table caption={`${categoryOf(rows[0])}: tools and their permissions`} columns={columns} rows={rows} rowKey={(tool) => tool.id} />
+          </div>
+        );
+      })}
+      {!shown.length && <p className="agents-quiet">No tools are on: it answers only from what it is told.</p>}
+      {!disabled && rest.length > 0 && (
+        <div className="agents-tools__add">
+          <Select aria-label="A tool to add" value={adding} placeholder={`Add a tool (${rest.length} more)`} onValueChange={setAdding}
+            options={rest.map((tool) => { const lock = toolLock(tool.id, draft); return { value: tool.id, group: categoryOf(tool), disabled: Boolean(lock), label: lock ? `${tool.title}: ${lock.toLowerCase()}` : tool.title }; })} />
+          <Button variant="secondary" disabled={!adding} onClick={() => { set(adding, "auto"); setAdding(""); }}>Add it</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A list chosen from names (M111, audit QoL 2.1): the apps it may look at, the operations it may
+ * propose. Typed ids saved a typo silently as an id that matched nothing. An id saved before and no
+ * longer offered stays listed, by its id, to be removed. With nothing to choose from (an older
+ * server, or the helper not answering), the ids are typed as before.
+ */
+function PickList({ label, what, chosen, options, disabled, onChange, placeholder }: {
+  label: string; what: string; chosen: string[]; options: Array<{ id: string; title: string; detail?: string }> | null | undefined;
+  disabled: boolean; onChange: (next: string[]) => void; placeholder: string;
+}) {
+  const [adding, setAdding] = useState("");
+  if (!options) {
+    return <Field label={label} hint={`${what} ids, separated by commas`}><TextInput mono value={chosen.join(", ")} placeholder={placeholder} onValueChange={(value) => onChange(idList(value))} /></Field>;
+  }
+  const titleOf = (id: string) => options.find((option) => option.id === id)?.title ?? null;
+  const open = options.filter((option) => !chosen.includes(option.id)).sort((a, b) => a.title.localeCompare(b.title));
+  return (
+    <div className="agents-picklist" role="group" aria-label={label}>
+      <span className="agents-picklist__label">{label}</span>
+      {chosen.length
+        ? <ul className="agents-picklist__chosen">
+          {chosen.map((id) => (
+            <li key={id} className="agents-picklist__item">
+              {titleOf(id) ?? <span className="agents-mono">{id}</span>}
+              {!titleOf(id) && <Tag tone="warning">not on this server</Tag>}
+              <Button variant="ghost" disabled={disabled} aria-label={`Remove ${titleOf(id) ?? id}`} onClick={() => onChange(chosen.filter((entry) => entry !== id))}>Remove</Button>
+            </li>
+          ))}
+        </ul>
+        : <p className="agents-dim">None yet: it may use none until you add some.</p>}
+      {!disabled && open.length > 0 && (
+        <div className="agents-picklist__add">
+          <Select aria-label={`${what} to add`} value={adding} placeholder={`Choose ${what === "An app" ? "an app" : "an operation"}`} onValueChange={setAdding}
+            options={open.map((option) => ({ value: option.id, label: option.detail ? `${option.title} (${option.detail})` : option.title }))} />
+          <Button variant="secondary" disabled={!adding} onClick={() => { onChange([...chosen, adding]); setAdding(""); }}>Add</Button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function ScheduleFields({ draft, setDraft, disabled }: Omit<FormProps, "catalog" | "others">) {
@@ -321,12 +450,12 @@ function OutputFields({ draft, setDraft, disabled }: Omit<FormProps, "catalog" |
   );
 }
 
-const grantWords: Record<GrantLevel, string> = { ask: "Ask a person first", run: "Run it at once" };
+const grantWords: Record<GrantLevel, string> = { ask: "Needs approval", run: "Runs at once" };
 
 /**
- * What it carries out itself (M45.5, ADR-013): per operation, leave to ask a person first or (low
- * risk only) to run it at once, in the name of the person who made the agent. Only the owner gives
- * or raises leave; anyone who edits the agent may lower or take it away.
+ * What it carries out itself (M45.5, ADR-013): per operation, leave that needs a person's approval
+ * first or (low risk only) runs at once, in the name of the person who made the agent. Only the
+ * owner gives or raises leave; anyone who edits the agent may lower or take it away.
  */
 export function GrantFields({ draft, setDraft, catalog, disabled, canGrant }: Omit<FormProps, "others" | "template">) {
   const grants = draft.allow.grants ?? {};
@@ -343,7 +472,7 @@ export function GrantFields({ draft, setDraft, catalog, disabled, canGrant }: Om
   return (
     <div className="agents-grants">
       <p className="agents-form__note">
-        What it carries out itself, in the name of the person who made it, after reading what it changes: at most 3 a run and 20 a day. High risk is always a card. Ask: a person approves it first, and it is dropped after an hour. Run: low risk only, it starts at once. {canGrant ? "" : "Only the owner gives leave; you may lower or remove it."}
+        What it carries out itself, in the name of the person who made it, after reading what it changes: at most 3 a run and 20 a day. High risk is always a card. Needs approval: a person approves it first, and it is dropped after an hour. Runs at once: low risk only. {canGrant ? "" : "Only the owner gives leave; you may lower or remove it."}
       </p>
       {Object.entries(grants).map(([id, level]) => {
         const operation = grantable.find((entry) => entry.id === id);
@@ -360,17 +489,18 @@ export function GrantFields({ draft, setDraft, catalog, disabled, canGrant }: Om
       {canGrant && !disabled && open.length > 0 && (
         <div className="agents-grants__row">
           <Select aria-label="An operation to give it leave for" value={adding} placeholder="Choose an operation" options={open.map((operation) => ({ value: operation.id, label: `${operation.title} (${operation.risk})` }))} onValueChange={setAdding} />
-          <Button variant="secondary" disabled={!adding} onClick={() => { setGrants({ ...grants, [adding]: "ask" }); setAdding(""); }}>Give leave to ask</Button>
+          <Button variant="secondary" disabled={!adding} onClick={() => { setGrants({ ...grants, [adding]: "ask" }); setAdding(""); }}>Give leave, with approval</Button>
         </div>
       )}
     </div>
   );
 }
 
-function SpecForm({ draft, setDraft, catalog, disabled, others, template = null, canGrant = false }: FormProps) {
+function SpecForm({ draft, setDraft, catalog, disabled, others, canGrant = false, saved = draft, apps = null }: FormProps) {
+  const aboveViewer = catalog.tools.filter((tool) => (draft.tools[tool.id] ?? "off") !== "off" && tool.role && tool.role !== "viewer").map((tool) => tool.title);
   const limits = catalog.limits.budget;
-  const sharing = sharingOf(draft, template);
-  const setSharing = (change: Partial<ReturnType<typeof sharingOf>>) => setDraft((current) => ({ ...current, sharing: { ...sharingOf(current, template), ...change } }));
+  const sharing = sharingOf(draft);
+  const setSharing = (change: Partial<ReturnType<typeof sharingOf>>) => setDraft((current) => ({ ...current, sharing: { ...sharingOf(current), ...change } }));
   const setPrompt = (key: "rules" | "steps" | "escalate", value: string) => setDraft((current) => ({ ...current, prompt: { ...current.prompt, [key]: linesOf(value) } }));
   const allow = draft.allow;
   const delegates = draft.orchestration.delegates;
@@ -394,7 +524,7 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, template = null,
       </FormSection>
 
       <FormSection id="prompt" title="What it is told" step={2}>
-        <p className="agents-form__note">Below BoxPilot's own rules, which it cannot change: read before answering, cite tool output, do sums with the exact tools, propose and never act.</p>
+        <p className="agents-form__note">Below BoxPilot's own rules, which it cannot change: read before answering, cite tool output, do sums with the exact tools, and change nothing except through an operation you gave it leave for.</p>
         <Field label="Rules" optional hint="One per line."><Textarea rows={3} value={draft.prompt.rules.join("\n")} onValueChange={(value) => setPrompt("rules", value)} /></Field>
         <Field label="How it works" optional hint="Its steps, one per line, in order."><Textarea rows={4} value={draft.prompt.steps.join("\n")} onValueChange={(value) => setPrompt("steps", value)} /></Field>
         <OutputFields draft={draft} setDraft={setDraft} disabled={disabled} />
@@ -414,19 +544,18 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, template = null,
             <Checkbox key={source} label={`Reads ${knowledgeWords[source].toLowerCase()}`} checked={draft.knowledge[source]} onChange={(checked) => setDraft((current) => ({ ...current, knowledge: { ...current.knowledge, [source]: checked } }))} />
           ))}
         </div>
-        <p className="agents-form__note">Every tool reads. The one exception is carrying out the operations you give it leave for below. "Asked" means only when a person asked, never on a schedule, an event or a webhook. Tool output reaches the model as data, redacted, never as instructions.</p>
-        <ToolTable draft={draft} setDraft={setDraft} catalog={catalog} disabled={disabled} others={others} />
-        <div className="agents-form__row">
-          <Field label="Apps it may look at" hint={allow.apps === "*" ? "Any app" : "App ids, separated by commas"}>
-            {allow.apps === "*"
-              ? <Button variant="ghost" onClick={() => setDraft((current) => ({ ...current, allow: { ...current.allow, apps: [] } }))}>Only some apps</Button>
-              : <TextInput mono value={allow.apps.join(", ")} placeholder="pi-hole, jellyfin" onValueChange={(value) => setDraft((current) => ({ ...current, allow: { ...current.allow, apps: idList(value) } }))} />}
-          </Field>
-          <Field label="Operations it may propose" hint={allow.operations === "*" ? "Any it may propose" : "Operation ids, separated by commas"}>
-            {allow.operations === "*"
-              ? <Button variant="ghost" onClick={() => setDraft((current) => ({ ...current, allow: { ...current.allow, operations: [] } }))}>Only some operations</Button>
-              : <TextInput mono value={allow.operations.join(", ")} placeholder="app.backup, app.update" onValueChange={(value) => setDraft((current) => ({ ...current, allow: { ...current.allow, operations: idList(value) } }))} />}
-          </Field>
+        <p className="agents-form__note">Every tool reads. The one exception is carrying out the operations you give it leave for below. "On questions only": used on runs a person asked, never on a schedule, an event or a webhook. Tool output reaches the model as data, redacted, never as instructions.</p>
+        <ToolTable draft={draft} setDraft={setDraft} catalog={catalog} disabled={disabled} others={others} saved={saved} />
+        <div className="agents-form__row agents-form__row--top">
+          {allow.apps === "*"
+            ? <Field label="Apps it may look at" hint="Any app"><Button variant="ghost" onClick={() => setDraft((current) => ({ ...current, allow: { ...current.allow, apps: [] } }))}>Only some apps</Button></Field>
+            : <PickList label="Apps it may look at" what="An app" chosen={allow.apps} options={apps} disabled={disabled} placeholder="pi-hole, jellyfin"
+              onChange={(next) => setDraft((current) => ({ ...current, allow: { ...current.allow, apps: next } }))} />}
+          {allow.operations === "*"
+            ? <Field label="Operations it may propose" hint="Any it may propose"><Button variant="ghost" onClick={() => setDraft((current) => ({ ...current, allow: { ...current.allow, operations: [] } }))}>Only some operations</Button></Field>
+            : <PickList label="Operations it may propose" what="An operation" chosen={allow.operations} disabled={disabled} placeholder="app.backup, app.update"
+              options={catalog.operations?.map((operation) => ({ id: operation.id, title: operation.title, detail: `${operation.id}, ${operation.risk} risk` }))}
+              onChange={(next) => setDraft((current) => ({ ...current, allow: { ...current.allow, operations: next } }))} />}
           {(allow.apps !== "*" || allow.operations !== "*") && <Button variant="ghost" onClick={() => setDraft((current) => ({ ...current, allow: { ...current.allow, apps: "*", operations: "*" } }))}>Allow any again</Button>}
         </div>
         <GrantFields draft={draft} setDraft={setDraft} catalog={catalog} disabled={disabled} canGrant={canGrant} />
@@ -502,7 +631,7 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, template = null,
             );
           })}
         </div>
-        <p className="agents-form__note">It hands the matter to you as a card, and never acts:</p>
+        <p className="agents-form__note">It hands the matter to you as a card:</p>
         <div className="agents-form__checks">
           {(Object.keys(escalationWords) as Array<keyof AgentSpec["escalation"]>).map((key) => (
             <Checkbox key={key} label={escalationWords[key].label} description={escalationWords[key].description} checked={draft.escalation[key]}
@@ -537,16 +666,25 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, template = null,
       </FormSection>
 
       <FormSection id="memory" title="Memory" step={8}>
-        <Switch label="Keeps notes between runs" checked={draft.memory.enabled} disabled={disabled} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, enabled: checked } }))} />
+        {/* One set for notes (M111, audit design 7.3): what it remembers, whether it writes notes, and
+            the two tools that follow them, which say so in the tool list. */}
+        <Switch label="Remembers between runs" description="It recalls its notes and what its past runs found, with Search memory." checked={draft.memory.enabled} disabled={disabled} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, enabled: checked } }))} />
+        <Checkbox label="Writes notes" description={draft.memory.enabled ? "What it learns about this server, kept for its next runs, with Write own notes." : "Off while it remembers nothing between runs."}
+          checked={draft.memory.enabled && draft.outputs.notes} disabled={disabled || !draft.memory.enabled}
+          onChange={(checked) => setDraft((current) => ({ ...current, outputs: { ...current.outputs, notes: checked } }))} />
         {draft.memory.enabled && (
           <div className="agents-form__row">
             <Field label="A note stays fresh for" hint="days"><TextInput mono type="number" min={1} max={90} value={String(draft.memory.freshDays)} onValueChange={(value) => setDraft((current) => ({ ...current, memory: { ...current.memory, freshDays: numberOf(value, current.memory.freshDays) } }))} /></Field>
             <Field label="At most" hint="notes"><TextInput mono type="number" min={1} max={200} value={String(draft.memory.maxNotes)} onValueChange={(value) => setDraft((current) => ({ ...current, memory: { ...current.memory, maxNotes: numberOf(value, current.memory.maxNotes) } }))} /></Field>
-            <Checkbox className="agents-form__check" label="Other agents may read its notes" description="Each as far as its own runs may read." checked={draft.memory.share} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, share: checked } }))} />
+            <Checkbox className="agents-form__check" label="Other agents may read its notes" description={draft.memory.forEveryone ? "On while its notes are for everyone: that is how other agents' answers use them." : "Each as far as its own runs may read."} checked={draft.memory.share || draft.memory.forEveryone === true} disabled={disabled || draft.memory.forEveryone === true} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, share: checked } }))} />
+            {/* Said while ticking, not at Save: the tools a viewer may not use are named here by title. */}
+            <Checkbox className="agents-form__check" label="Its notes are for everyone signed in"
+              description={draft.memory.forEveryone && aboveViewer.length ? `Turn off first, as a viewer may not use them: ${aboveViewer.join(", ")}.` : "It reads only what a viewer may, whoever asks, so every note it writes is one viewers may read too."}
+              checked={draft.memory.forEveryone === true} disabled={disabled} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, forEveryone: checked, share: checked ? true : current.memory.share } }))} />
           </div>
         )}
         <div className="agents-form__row">
-          <Checkbox className="agents-form__check" label="Remembers the conversation with each person" checked={draft.memory.threads} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, threads: checked } }))} />
+          <Checkbox className="agents-form__check" label="Remembers the conversation with each person" checked={draft.memory.threads} disabled={disabled} onChange={(checked) => setDraft((current) => ({ ...current, memory: { ...current.memory, threads: checked } }))} />
           {draft.memory.threads && <Field label="Turns kept word for word" hint="older ones are summarised"><TextInput mono type="number" min={1} max={20} value={String(draft.memory.turns)} onValueChange={(value) => setDraft((current) => ({ ...current, memory: { ...current.memory, turns: numberOf(value, current.memory.turns) } }))} /></Field>}
         </div>
       </FormSection>
@@ -686,19 +824,89 @@ function Webhook({ agent, csrfToken, onChanged }: { agent: AgentDetail; csrfToke
 
 // ---- the builder ----
 
-export function Builder({ agentId, agents, catalog, canCreate, canGrant = false, csrfToken, now, onCreated, onChanged, onDeleted, onTest, onPick, onNew, onDirty }: BuilderProps) {
+type BuilderView = "edit" | "versions" | "prompt";
+/**
+ * How far up from the window's foot the shell reaches: its dock on a phone and in the Launcher, its
+ * soft keys, the demo's strip. The save bar holds above it (QoL 2.4). Measured, since each look lays
+ * its dock out somewhere else; a dock along the top or down the side reaches nothing here.
+ */
+function useFootRoom(active: boolean): number {
+  const [room, setRoom] = useState(0);
+  useEffect(() => {
+    if (!active) return undefined;
+    const measure = () => {
+      let reach = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--shell-bottom-inset")) || 0;
+      for (const row of document.querySelectorAll(".shell-dock ul")) {
+        const box = row.getBoundingClientRect();
+        if (box.width > 0 && box.height > 0 && box.top > window.innerHeight / 2) reach = Math.max(reach, window.innerHeight - box.top + 8);
+      }
+      setRoom(Math.round(reach));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [active]);
+  return room;
+}
+
+const sectionLinks: ReadonlyArray<[string, string]> = [["scope", "Its job"], ["prompt", "What it is told"], ["data", "Data and tools"], ["when", "When it runs"], ["limits", "Limits"], ["leaves", "What it leaves"], ["model", "Model"], ["memory", "Memory"], ["team", "Team"]];
+
+/**
+ * A copy of the saved version under a new name (M111, audit QoL 2.3): export and import in one step.
+ * The only way was Export, save the file, Import it on the Build tab, then rename.
+ */
+function CopySheet({ agent, csrfToken, onCreated, onClose }: { agent: AgentDetail; csrfToken: string; onCreated: BuilderProps["onCreated"]; onClose: () => void }) {
+  const [name, setName] = useState(`${agent.name} (copy)`.slice(0, 60));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const make = async () => {
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    try {
+      const definition = await agentsApi.exportAgent(agent.id) as { spec?: Record<string, unknown> };
+      const copy = await agentsApi.importAgent(csrfToken, JSON.stringify({ ...definition, spec: { ...definition.spec, name: name.trim() } }));
+      onClose();
+      onCreated(copy.id, copy.template);
+    } catch (requestError) {
+      setError(errorText(requestError, "The copy could not be made"));
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet side="center" size="sm" kicker={agent.name} title="Make a copy" onClose={onClose} onSubmit={() => void make()}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" type="submit" busy={busy} disabled={!name.trim()}>Make the copy</Button></>}>
+      <Field label="Its name" required><TextInput value={name} maxLength={60} onValueChange={setName} /></Field>
+      <p className="agents-dim">A copy of the saved version, v{agent.version}, with its questions. Leave to carry out operations is not copied, nor are changes not saved.</p>
+      {error && <Notice tone="danger" live>{error}</Notice>}
+    </Sheet>
+  );
+}
+
+export function Builder({ agentId, agents, catalog, canCreate, canGrant = false, csrfToken, now, onCreated, onChanged, onDeleted, onTest, onDirty, leaveRef }: BuilderProps) {
   const [agent, setAgent] = useState<AgentDetail | null>(null);
   const [draft, setDraftState] = useState<AgentSpec | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
-  // Why the last save failed, said beside the Save button at the foot of the form, as "Saved" is.
+  // Why the last save failed, said in the save bar beside the button that did it, as "Saved" is.
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ tone: "success" | "info"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showPrompt, setShowPrompt] = useState(false);
+  // The form at full width (M111, audit design 2.1): Versions and the prompt are views of their own
+  // rather than a 414 px column beside a 583 px form.
+  const [view, setView] = useState<BuilderView>("edit");
+  const [copying, setCopying] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // "Test it", another agent or "New agent" pressed with unsaved changes: the choice is shown instead of leaving.
   const [leaving, setLeaving] = useState<{ label: string; go: () => void } | null>(null);
+  // Read once the Builder opens; undefined until then, so a saved app is not called missing meanwhile.
+  const [apps, setApps] = useState<AppChoice[] | null | undefined>(undefined);
+  const wantsApps = Boolean(agentId);
+  useEffect(() => {
+    if (!wantsApps) return undefined;
+    let live = true;
+    void installedApps().then((read) => { if (live) setApps(read); });
+    return () => { live = false; };
+  }, [wantsApps]);
 
   // The agent on show: an answer for the one chosen before is dropped rather than drawn under this one.
   const shown = useRef(agentId);
@@ -715,12 +923,13 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
       if (shown.current === id) setError(errorText(requestError, "The agent could not be read"));
     }
   }, []);
-  useEffect(() => { shown.current = agentId; setAgent(null); setDraftState(null); setSaved(null); setSaveError(null); if (agentId) void load(agentId); }, [agentId, load]);
+  useEffect(() => { shown.current = agentId; setAgent(null); setDraftState(null); setSaved(null); setSaveError(null); setView("edit"); setLeaving(null); if (agentId) void load(agentId); }, [agentId, load]);
 
-  const setDraft = useCallback((update: (draft: AgentSpec) => AgentSpec) => { setDraftState((current) => (current ? update(current) : current)); setSaved(null); }, []);
+  // Every change brings along the tools that follow a control, as the server saves them (design 7.3).
+  const setDraft = useCallback((update: (draft: AgentSpec) => AgentSpec) => { setDraftState((current) => (current ? followControls(current, update(current)) : current)); setSaved(null); }, []);
   const dirty = useMemo(() => Boolean(agent && draft && JSON.stringify(agent.spec) !== JSON.stringify(draft)), [agent, draft]);
   // Unsaved changes are guarded wherever they can be lost: the browser asks before the page closes
-  // or reloads, and the page is told, so another tab of Agents asks too.
+  // or reloads, and the page is told, so another tab of Agents, and another page, asks too.
   useEffect(() => {
     if (!dirty) return undefined;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -733,10 +942,36 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
     reportDirty.current?.(dirty);
     return () => { if (dirty) reportDirty.current?.(false); };
   }, [dirty]);
+  // Testing runs the saved version, and leaving drops what is not saved: with changes, ask first.
+  // The page's agent bar asks through this too.
+  const dirtyNow = useRef(dirty);
+  dirtyNow.current = dirty;
+  const leave = useCallback((label: string, go: () => void) => { if (dirtyNow.current) setLeaving({ label, go }); else go(); }, []);
+  useEffect(() => {
+    if (!leaveRef) return undefined;
+    leaveRef.current = leave;
+    return () => { leaveRef.current = null; };
+  }, [leaveRef, leave]);
+  // Ctrl+S or Cmd+S saves, as in an editor (audit QoL 2.4); the browser's "Save page" is no use here.
+  const saveKey = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    if (!agentId) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
+      event.preventDefault();
+      saveKey.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [agentId]);
+
+  // The save bar holds to the foot of the window while there is something to save or say (QoL 2.4).
+  const barSticks = dirty || Boolean(saveError) || Boolean(saved);
+  const footRoom = useFootRoom(barSticks);
 
   if (!agentId) return <TemplatePicker catalog={catalog} canCreate={canCreate} csrfToken={csrfToken} onCreated={onCreated} />;
   if (error && !agent) return <Notice tone="danger" live title="The agent could not be read" action={<Button onClick={() => void load(agentId)}>Try again</Button>}>{error}</Notice>;
-  if (!agent || !draft || !catalog) return <Panel title="Agent" padded><p className="agents-quiet">Reading…</p></Panel>;
+  if (!agent || !draft || !catalog || apps === undefined) return <Panel title="Agent" padded><p className="agents-quiet">Reading…</p></Panel>;
 
   const save = async () => {
     setBusy(true);
@@ -757,8 +992,7 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
       setBusy(false);
     }
   };
-  // Testing runs the saved version, and leaving drops what is not saved: with changes, ask first.
-  const leave = (label: string, go: () => void) => { if (dirty) setLeaving({ label, go }); else go(); };
+  saveKey.current = () => { if (agent.canEdit && dirty && !busy) void save(); };
   const testIt = () => leave("Save, then test", () => onTest(agent.id));
   const remove = async () => {
     try { await agentsApi.remove(csrfToken, agent.id); onDeleted(); } catch (requestError) { setError(errorText(requestError, "The agent could not be deleted")); setConfirmDelete(false); }
@@ -766,34 +1000,32 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
   const exportIt = async () => {
     try {
       const definition = await agentsApi.exportAgent(agent.id);
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([JSON.stringify(definition, null, 2)], { type: "application/json" }));
-      link.download = `${agent.name.replace(/[^A-Za-z0-9 _-]/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "agent"}.boxpilot-agent.json`;
-      link.click();
-      URL.revokeObjectURL(link.href);
+      saveFile(`${fileStem(agent.name)}.boxpilot-agent.json`, JSON.stringify(definition, null, 2), "application/json");
     } catch (requestError) {
       setError(errorText(requestError, "The agent could not be exported"));
     }
   };
   const others = agents.filter((entry) => entry.id !== agent.id);
-
+  const goTo = (id: string) => {
+    const heading = document.getElementById(`agents-form-${id}`);
+    heading?.scrollIntoView({ block: "start", behavior: "smooth" });
+    heading?.focus({ preventScroll: true });
+  };
   return (
-    <div className="agents-builder">
+    <div className="agents-builder" style={{ "--agents-savebar-lift": `${footRoom}px` } as CSSProperties}>
       <Panel
         className="agents-editor"
         title={agent.name}
         count={`v${agent.version}`}
         meta={agent.template ? `from the ${catalog.templates.find((template) => template.id === agent.template)?.title ?? agent.template} template` : "made from scratch"}
         actions={<>
-          {onPick && agents.length > 1 && <Select aria-label="Which agent" value={agent.id} onValueChange={(id) => leave("Save, then switch", () => onPick(id))} options={agents.map((entry) => ({ value: entry.id, label: entry.name }))} />}
-          {onNew && canCreate && <Button variant="ghost" onClick={() => leave("Save, then start a new one", onNew)}>New agent</Button>}
+          {canCreate && agent.canEdit && <Button variant="ghost" onClick={() => setCopying(true)}>Make a copy</Button>}
           <Button variant="ghost" onClick={() => void exportIt()}>Export</Button>
           <Button variant="ghost" onClick={testIt}>Test it</Button>
         </>}
         padded
-        footer={agent.canEdit ? (
-          <div className="agents-editor__foot">
-            {/* How the save went, beside the button that did it: the form above is long, and its top is out of sight from here. */}
+        footer={agent.canEdit && view === "edit" ? (
+          <div className={`agents-editor__foot agents-savebar${barSticks ? " agents-savebar--sticky" : ""}`} role="group" aria-label="Save">
             {(saveError || saved) && (
               <div className="agents-editor__result">
                 {saveError && <Notice tone="danger" live title="Not saved">{saveError}</Notice>}
@@ -806,6 +1038,8 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
           </div>
         ) : undefined}
       >
+        <Segmented<BuilderView> label="Show" value={view} onChange={setView}
+          options={[{ value: "edit", label: agent.canEdit ? "Edit" : "Settings" }, { value: "versions", label: `Versions (${agent.versions.length})` }, { value: "prompt", label: "What the model is told" }]} />
         {!agent.canEdit && <Notice tone="info">Only the owner and the person who made it change it. You can read it and test it.</Notice>}
         {agent.warnings?.length > 0 && <Notice tone="warning" title="About its scope">{agent.warnings.join(" ")}</Notice>}
         {leaving && dirty && (
@@ -819,23 +1053,30 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
           </Notice>
         )}
         {error && <Notice tone="danger" live>{error}</Notice>}
-        <SpecForm draft={draft} setDraft={setDraft} catalog={catalog} disabled={!agent.canEdit} others={others} template={agent.template} canGrant={canGrant} />
+        {view === "edit" && <>
+          <nav className="agents-sections" aria-label="Sections of the form">
+            <ol>{sectionLinks.map(([id, title], index) => <li key={id}><button type="button" className="agents-sections__link" onClick={() => goTo(id)}><span className="agents-form__step">{index + 1}</span>{title}</button></li>)}</ol>
+          </nav>
+          <SpecForm draft={draft} setDraft={setDraft} catalog={catalog} disabled={!agent.canEdit} others={others} canGrant={canGrant} saved={agent.spec} apps={apps} />
+        </>}
+        {view === "versions" && <Versions agent={agent} csrfToken={csrfToken} now={now} onRolledBack={(next) => { setAgent(next); setDraftState(clone(next.spec)); setView("edit"); setSaved({ tone: "success", text: `Rolled back: version ${next.version} is the old one again.` }); onChanged(); }} />}
+        {view === "prompt" && (
+          <section className="agents-prompt" aria-label="What the model is told">
+            <p className="agents-dim">BoxPilot's rules, then yours, as the saved version, v{agent.version}, has them.</p>
+            <CodeBlock label="The system prompt" maxHeight="70vh">{agent.prompt}</CodeBlock>
+          </section>
+        )}
       </Panel>
 
-      <div className="agents-builder__side">
-        <Versions agent={agent} csrfToken={csrfToken} now={now} onRolledBack={(next) => { setAgent(next); setDraftState(clone(next.spec)); setSaved({ tone: "success", text: `Rolled back: version ${next.version} is the old one again.` }); onChanged(); }} />
-        <Webhook agent={agent} csrfToken={csrfToken} onChanged={() => void load(agent.id, { keepDraft: true })} />
-        <Panel className="agents-prompt" title="What the model is told" meta="BoxPilot's rules, then yours" actions={<Button variant="ghost" aria-expanded={showPrompt} onClick={() => setShowPrompt((value) => !value)}>{showPrompt ? "Hide" : "Show"}</Button>}>
-          {showPrompt && <CodeBlock label="The system prompt" maxHeight="420px">{agent.prompt}</CodeBlock>}
+      {view === "edit" && <Webhook agent={agent} csrfToken={csrfToken} onChanged={() => void load(agent.id, { keepDraft: true })} />}
+      {view === "edit" && agent.canEdit && (
+        <Panel className="agents-danger" title="Delete" padded>
+          <p className="agents-dim">Deletes the agent, its versions and its notes. Its runs stay in the history.</p>
+          <Button onClick={() => setConfirmDelete(true)}>Delete {agent.name}</Button>
         </Panel>
-        {agent.canEdit && (
-          <Panel className="agents-danger" title="Delete" padded>
-            <p className="agents-dim">Deletes the agent, its versions and its notes. Its runs stay in the history.</p>
-            <Button onClick={() => setConfirmDelete(true)}>Delete {agent.name}</Button>
-          </Panel>
-        )}
-      </div>
+      )}
 
+      {copying && <CopySheet agent={agent} csrfToken={csrfToken} onCreated={(id, template) => leave("Save, then open the copy", () => onCreated(id, template))} onClose={() => setCopying(false)} />}
       {confirmDelete && (
         <Sheet side="center" size="sm" kicker="Agents" title={`Delete ${agent.name}?`} onClose={() => setConfirmDelete(false)}
           footer={<><Button variant="ghost" onClick={() => setConfirmDelete(false)}>Keep it</Button><Button variant="primary" onClick={() => void remove()}>Delete</Button></>}>

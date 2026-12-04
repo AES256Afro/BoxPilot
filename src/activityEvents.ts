@@ -22,6 +22,9 @@ export interface OpenViewOptions {
   sheet?: string;
   /** With `app` and `sheet: "tunnel"`: the app to publish, chosen already in the tunnel's form. */
   publish?: string;
+  /** On Agents: the agent and the run the page opens at (it reads ?agent= and ?run= as it opens). */
+  agent?: string;
+  run?: string;
 }
 
 export function openView(view: string, options: OpenViewOptions = {}): void {
