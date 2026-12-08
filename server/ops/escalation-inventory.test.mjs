@@ -45,6 +45,7 @@ const reviewed = {
   "app.financialauthority.restorepoint.make": "its one field is an enum of the app's own id; the app copies its database beside its other copies",
   "app.financialauthority.backups.check": "its one field is an enum of the app's own id; SQLite reads that database and its newest copies",
   "firewall.rule.add": "SSH, Tailscale and BoxPilot's own ports are refused in the task",
+  "firewall.rule.narrow": "narrows only: the new source must be a private LAN range, and SSH, Tailscale and BoxPilot's own ports are refused in the task",
   "firewall.rule.delete": "the same protected ports are refused",
   "storage.fs-snapshot.create": "creates a snapshot; nothing is removed",
   "storage.check": "a managed drive by name; fsck after the holders are stopped",

@@ -59,7 +59,7 @@ describe("failed-job notifications", () => {
     const { store, owner, service, requests } = await setup();
     expect(service.describe()).toMatchObject({ configured: false });
     service.setTarget({ kind: "gotify", url: "http://127.0.0.1:8091", token: "secret-token" }, { updatedBy: owner.id });
-    expect(service.describe()).toEqual({ configured: true, kind: "gotify", url: "http://127.0.0.1:8091", topic: null, hasToken: true, second: { configured: false, kind: null, url: null, topic: null, hasToken: false } });
+    expect(service.describe()).toEqual({ configured: true, kind: "gotify", url: "http://127.0.0.1:8091", topic: null, hasToken: true, guessable: false, second: { configured: false, kind: null, url: null, topic: null, hasToken: false } });
     expect(JSON.stringify(service.describe())).not.toContain("secret-token");
     await expect(service.send({ title: "T", message: "M" })).resolves.toEqual({ sent: true, kind: "gotify" });
     expect(requests).toHaveLength(1);
@@ -273,8 +273,8 @@ describe("Discord, Telegram and Matrix, and a second target (M63)", () => {
     service.setTarget({ kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot" }, { updatedBy: owner.id });
     service.setTarget(telegram, { updatedBy: owner.id, slot: "second" });
     expect(service.describe()).toEqual({
-      configured: true, kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot", hasToken: false,
-      second: { configured: true, kind: "telegram", url: "https://api.telegram.org", topic: null, hasToken: true, chatId: "-1001234567890" },
+      configured: true, kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot", hasToken: false, guessable: false,
+      second: { configured: true, kind: "telegram", url: "https://api.telegram.org", topic: null, hasToken: true, guessable: false, chatId: "-1001234567890" },
     });
     expect(JSON.stringify(service.describe())).not.toContain(telegram.token);
     // A change to the second that sends no token keeps the saved one, as the first's does.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adviseFirewall, buildPlan, isProtected, lanSubnets, mergeRuleFamilies, parseUserRules, profiles, protectedRules, ruleTarget, services, sshPortsFromSshdT } from "./firewall-profiles.mjs";
+import { adviseFirewall, buildPlan, isProtected, lanSourceProblem, lanSubnets, mergeRuleFamilies, parseUserRules, profiles, protectedRules, ruleTarget, services, sshPortsFromSshdT } from "./firewall-profiles.mjs";
 
 describe("firewall profiles", () => {
   it("always protects SSH and Tailscale, and opens the web port only when BoxPilot is served on the LAN", () => {
@@ -326,5 +326,86 @@ describe("what a profile may never close (M90 review)", () => {
     expect(plan.notes[0]).toContain("SSH port could not be read");
     // Known, the same 2222 allow is an ordinary rule again.
     expect(deletes(buildPlan({ profileId: "tailscale-only", sshPorts: [22], existing }))).toContain("--force delete allow 2222/tcp");
+  });
+});
+
+// M103 (audit S18 / FH3): rules from anywhere written before M90 stayed, and nothing said so.
+describe("rules from anywhere, after the upgrade", () => {
+  const lan = "192.168.1.0/24";
+  const rule = (port, extra = {}) => ({ action: "allow", protocol: "tcp", port, app: null, source: null, destination: null, direction: "in", interface: null, comment: null, family: "both", ...extra });
+  const report = (rules, sshPorts = [22]) => ({ installed: true, enabled: true, defaults: { incoming: "drop", outgoing: "accept", routed: "reject" }, rules, sshPorts, dockerRules: true });
+  const jellyfin = { id: "jellyfin", name: "Jellyfin", ports: [{ port: 8096, protocol: "tcp", label: "Web UI" }] };
+  const listening = [{ port: 8096, protocol: "tcp", scope: "all" }, { port: 3000, protocol: "tcp", scope: "all" }];
+
+  it("offers to limit Jellyfin's allow from anywhere to this LAN, naming the app and IPv6", () => {
+    // The probe's case: default drop, Jellyfin on 8096, the LAN known, `allow 8096/tcp` from anywhere.
+    // The old advice gave only the SSH rate-limit.
+    const advice = adviseFirewall({ report: report([rule(22), rule(8096)]), listeners: listening, apps: [jellyfin], lan });
+    const narrow = advice.filter((entry) => entry.operationId === "firewall.rule.narrow");
+    expect(narrow).toEqual([expect.objectContaining({
+      id: "narrow-8096-tcp", level: "warn", title: "Jellyfin's port 8096 is open to anywhere", actionLabel: "Limit to this LAN",
+      parameters: { port: 8096, protocol: "tcp", source: lan },
+    })]);
+    expect(narrow[0].detail).toContain("including the internet over IPv6 if this server has a public address");
+  });
+
+  it("gives one item per port, names no app it does not know, and drops the IPv6 words for an IPv4-only rule", () => {
+    const advice = adviseFirewall({ report: report([rule(3000, { family: "v4" }), rule(3000, { family: "v4", comment: "dup" })]), listeners: listening, lan });
+    const narrow = advice.filter((entry) => entry.operationId === "firewall.rule.narrow");
+    expect(narrow.map((entry) => entry.title)).toEqual(["Port 3000 is open to anywhere"]);
+    expect(narrow[0].detail).not.toContain("IPv6");
+  });
+
+  it("leaves SSH (its real port too), Tailscale, BoxPilot, LAN-only rules, risky and orphaned ports alone, and says nothing without a LAN", () => {
+    const rules = [rule(22), rule(2222), rule(41641, { protocol: "udp" }), rule(8787), rule(8443), rule(8096, { source: lan }), rule(3306), rule(9999), rule(3000, { action: "deny" })];
+    const advice = adviseFirewall({ report: report(rules, [2222]), listeners: [...listening, { port: 3306, protocol: "tcp", scope: "all" }], webPort: 8787, webHost: "0.0.0.0", tlsPort: 8443, lan });
+    expect(advice.filter((entry) => entry.operationId === "firewall.rule.narrow")).toEqual([]);
+    expect(advice.some((entry) => entry.id === "risky-allow-3306-tcp")).toBe(true);
+    expect(advice.some((entry) => entry.id === "orphan-9999-tcp")).toBe(true);
+    expect(adviseFirewall({ report: report([rule(8096)]), listeners: listening, apps: [jellyfin], lan: null }).some((entry) => entry.operationId === "firewall.rule.narrow")).toBe(false);
+  });
+
+  it("accepts only a private IPv4 range from its network address as this LAN", () => {
+    for (const good of ["192.168.1.0/24", "10.0.0.0/8", "10.20.0.0/16", "172.16.0.0/12", "172.31.255.0/24"]) expect(lanSourceProblem(good), good).toBeNull();
+    for (const bad of ["100.64.0.0/10", "172.0.0.0/8", "192.0.0.0/8", "8.8.8.0/24", "192.168.1.5/24", "192.168.1.0", "192.168.1.0/024", "fd00::/64", null]) expect(lanSourceProblem(bad), String(bad)).not.toBeNull();
+  });
+
+  it("writes a profile's services from this LAN when it is known, and keeps a LAN-only service rule", () => {
+    const plan = buildPlan({ profileId: "home-server", serviceIds: ["samba"], lan });
+    const argv = plan.steps.map((step) => step.args.join(" "));
+    expect(argv).toContain("allow from 192.168.1.0/24 to any port 445 proto tcp comment BoxPilot service: Windows file sharing (SMB)");
+    expect(argv).toContain("allow from 192.168.1.0/24 to any port 139 proto tcp comment BoxPilot service: Windows file sharing (SMB)");
+    expect(argv.some((args) => args.startsWith("allow 445/tcp"))).toBe(false);
+    // Unknown, or not a private range: from anywhere, as before.
+    expect(buildPlan({ profileId: "home-server", serviceIds: ["samba"] }).steps.map((step) => step.args.join(" "))).toContain("allow 445/tcp comment BoxPilot service: Windows file sharing (SMB)");
+    expect(buildPlan({ profileId: "home-server", serviceIds: ["samba"], lan: "100.64.0.0/10" }).steps.map((step) => step.args.join(" "))).toContain("allow 445/tcp comment BoxPilot service: Windows file sharing (SMB)");
+    // Re-applying with Samba still chosen closed the LAN-only rule as "no longer chosen".
+    const existing = [rule(445, { source: lan, comment: "BoxPilot service: Windows file sharing (SMB)", family: "v4" }), rule(139, { comment: "BoxPilot service: Windows file sharing (SMB)" })];
+    expect(buildPlan({ profileId: "home-server", serviceIds: ["samba"], lan, existing }).steps.filter((step) => step.removes)).toEqual([]);
+    // Unticked, both go.
+    expect(buildPlan({ profileId: "home-server", serviceIds: [], lan, existing }).steps.filter((step) => step.removes).map((step) => step.removes.port)).toEqual([445, 139]);
+  });
+});
+
+// Review of M103: a port forward keeps the client's own address, so a LAN-only rule shuts out
+// WireGuard, a reverse proxy, Plex remote access and a game server reached from outside.
+describe("services reached from outside through a port forward", () => {
+  it("are opened from anywhere by a profile, and the rest from this LAN", () => {
+    const plan = buildPlan({ profileId: "home-server", serviceIds: ["wireguard", "web", "plex", "minecraft", "syncthing", "jellyfin", "samba"], replace: true, lan: "192.168.1.0/24" });
+    const allows = plan.steps.map((step) => step.args.join(" ")).filter((args) => args.startsWith("allow") && args.includes("BoxPilot service"));
+    for (const port of ["51820/udp", "80/tcp", "443/tcp", "32400/tcp", "25565/tcp", "22000/tcp"]) expect(allows.some((args) => args.startsWith(`allow ${port} `)), port).toBe(true);
+    for (const port of ["8096", "445"]) expect(allows.some((args) => args.startsWith(`allow from 192.168.1.0/24 to any port ${port} `)), port).toBe(true);
+  });
+
+  it("are said, not pressed, when a rule leaves one open to anywhere", () => {
+    const rule = (port, protocol) => ({ action: "allow", protocol, port, app: null, source: null, destination: null, direction: "in", interface: null, comment: null, family: "both" });
+    const advice = adviseFirewall({
+      report: { installed: true, enabled: true, defaults: { incoming: "drop", outgoing: "accept", routed: "reject" }, rules: [rule(22, "tcp"), rule(51820, "udp"), rule(8096, "tcp")], sshPorts: [22], dockerRules: true },
+      listeners: [{ port: 51820, protocol: "udp", scope: "all" }, { port: 8096, protocol: "tcp", scope: "all" }], apps: [], lan: "192.168.1.0/24",
+    });
+    const wireguard = advice.find((entry) => entry.id === "narrow-51820-udp");
+    expect(wireguard).toMatchObject({ level: "info", operationId: "firewall.rule.narrow" });
+    expect(wireguard.detail).toContain("port forward");
+    expect(advice.find((entry) => entry.id === "narrow-8096-tcp")).toMatchObject({ level: "warn" });
   });
 });

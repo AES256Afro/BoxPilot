@@ -60,7 +60,7 @@ export function dnsServerFrom(live, manifests = []) {
   return { name: manifests.find((manifest) => manifest.id === app.id)?.name ?? app.id, address: bound, running: containerRunning(app.container) };
 }
 
-export async function scanRemediations({ helper, state, catalogService, inventory = null, collect, fileExists, readListeners, notifications = null, dnsResilience = null, inspectNames = inspectNameLookups, hostname = os.hostname(), operatorReadsWanted = false, visibleJobsGiven = [], now = () => Date.now() }) {
+export async function scanRemediations({ helper, state, catalogService, inventory = null, collect, fileExists, readListeners, notifications = null, raisedAgents = null, dnsResilience = null, inspectNames = inspectNameLookups, hostname = os.hostname(), operatorReadsWanted = false, visibleJobsGiven = [], now = () => Date.now() }) {
   const facts = { mounts: [], devices: [], containers: [], shares: [], sambaShares: [], apps: [], samba: null, now: now() };
   // File sharing (share folder owners, stat'd as root) and USB history (the kernel's journal) are
   // operator reads (ADR-003). A viewer is not handed what they hold as findings: they are not read
@@ -79,7 +79,7 @@ export async function scanRemediations({ helper, state, catalogService, inventor
   const namesRead = Promise.resolve().then(() => inspectNames({
     dnsServer: async () => dnsServerFrom(await reading, await catalogService.all().then(({ manifests }) => manifests).catch(() => [])),
   })).catch(() => ({ available: false }));
-  const [storage, live, samba, usb, unclean, volumes, protection, releaseSigner, managedFilesRead] = await Promise.all([
+  const [storage, live, samba, usb, unclean, volumes, protection, releaseSigner, managedFilesRead, nfs] = await Promise.all([
     collect().catch(() => null),
     reading,
     operatorReads ? ask("samba.inspect", { timeoutMs: 30_000 }) : null,
@@ -96,7 +96,10 @@ export async function scanRemediations({ helper, state, catalogService, inventor
     operatorReads ? ask("system.update.signer", { timeoutMs: 15_000 }) : null,
     // Whether the files BoxPilot writes whole are still what it wrote (M60); the helper reads /etc.
     operatorReads ? ask("managed-files.inspect", { timeoutMs: 15_000 }) : null,
+    // The NFS exports BoxPilot manages, for one that serves the backups (M103); the same read the Storage page makes.
+    operatorReads ? ask("nfs.inspect", { timeoutMs: 30_000 }) : null,
   ]);
+  facts.nfsExports = (nfs?.config?.exports ?? []).filter((entry) => typeof entry?.path === "string").map((entry) => ({ path: entry.path }));
   facts.usb = usb;
   facts.unclean = unclean;
   facts.volumes = volumes;
@@ -243,7 +246,15 @@ export async function scanRemediations({ helper, state, catalogService, inventor
     .map((drive) => drive.mountpoint);
   // Every finding here, and every health condition the watcher tracks, ends at a notification
   // target. Whether there is one is therefore part of whether any of this reaches anybody.
-  try { facts.notifications = { configured: notifications?.describe?.().configured === true }; } catch { facts.notifications = null; }
+  try {
+    const described = notifications?.describe?.();
+    // Either target (M63 added a second) may be the readable one.
+    const readable = [described, described?.second].find((target) => target?.configured && target.guessable === true) ?? null;
+    facts.notifications = { configured: described?.configured === true, guessable: Boolean(readable), url: readable?.url ?? null };
+  } catch { facts.notifications = null; }
+  // Agents an operator pointed at Claude before 1.255.0 made that the owner's (M103). Read for an
+  // operator's scan as for the owner's (operators see every agent already); only the owner can run the fix.
+  try { facts.raisedAgents = operatorReads && typeof raisedAgents === "function" ? raisedAgents() ?? [] : []; } catch { facts.raisedAgents = []; }
   // Whether the house leans on this server for its DNS (M39.2): the kept answer, or a fresh one
   // bounded so a resolver that does not answer cannot hold Home up. Not having it is not a finding.
   if (dnsResilience) {

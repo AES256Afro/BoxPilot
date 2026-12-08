@@ -82,20 +82,23 @@ export const riskyPorts = Object.freeze([
 ]);
 
 /** Common services the owner can open with one checkbox when applying a profile. */
+// `fromOutside`: a service people usually reach from beyond this LAN, through a port forward on the
+// router (a VPN endpoint, a reverse proxy and its certificate checks, Plex remote access, a game
+// server). A forward keeps the client's own address, so a LAN-only rule would shut them out (M103).
 export const services = Object.freeze([
-  { id: "web", name: "Web (HTTP/HTTPS)", hint: "Reverse proxies, dashboards, Nextcloud", ports: [{ port: 80, protocol: "tcp" }, { port: 443, protocol: "tcp" }] },
+  { id: "web", name: "Web (HTTP/HTTPS)", hint: "Reverse proxies, dashboards, Nextcloud", ports: [{ port: 80, protocol: "tcp" }, { port: 443, protocol: "tcp" }], fromOutside: true },
   { id: "dns", name: "DNS server", hint: "Pi-hole or AdGuard Home answering for the LAN", ports: [{ port: 53, protocol: "tcp" }, { port: 53, protocol: "udp" }] },
   { id: "dhcp", name: "DHCP server", hint: "Only if Pi-hole / AdGuard hands out addresses instead of the router", ports: [{ port: 67, protocol: "udp" }] },
   { id: "jellyfin", name: "Jellyfin", hint: "Web player plus client discovery", ports: [{ port: 8096, protocol: "tcp" }, { port: 8920, protocol: "tcp" }, { port: 7359, protocol: "udp" }] },
-  { id: "plex", name: "Plex", hint: "Plex Media Server", ports: [{ port: 32400, protocol: "tcp" }] },
+  { id: "plex", name: "Plex", hint: "Plex Media Server", ports: [{ port: 32400, protocol: "tcp" }], fromOutside: true },
   { id: "home-assistant", name: "Home Assistant", hint: "The Home Assistant web UI", ports: [{ port: 8123, protocol: "tcp" }] },
   { id: "samba", name: "Windows file sharing (SMB)", hint: "Trusted LAN only; never on a shared network", ports: [{ port: 445, protocol: "tcp" }, { port: 139, protocol: "tcp" }] },
   { id: "nfs", name: "NFS file sharing", hint: "Linux/macOS network mounts", ports: [{ port: 2049, protocol: "tcp" }, { port: 2049, protocol: "udp" }] },
   { id: "mdns", name: "Bonjour / mDNS discovery", hint: "Lets devices find services by name (AirPlay, printers, Home Assistant discovery)", ports: [{ port: 5353, protocol: "udp" }] },
-  { id: "wireguard", name: "WireGuard VPN", hint: "Self-hosted VPN endpoint (wg-easy)", ports: [{ port: 51820, protocol: "udp" }] },
-  { id: "syncthing", name: "Syncthing", hint: "File sync between your own devices", ports: [{ port: 22000, protocol: "tcp" }, { port: 22000, protocol: "udp" }, { port: 21027, protocol: "udp" }] },
+  { id: "wireguard", name: "WireGuard VPN", hint: "Self-hosted VPN endpoint (wg-easy)", ports: [{ port: 51820, protocol: "udp" }], fromOutside: true },
+  { id: "syncthing", name: "Syncthing", hint: "File sync between your own devices", ports: [{ port: 22000, protocol: "tcp" }, { port: 22000, protocol: "udp" }, { port: 21027, protocol: "udp" }], fromOutside: true },
   { id: "printing", name: "Printing (CUPS / IPP)", hint: "Shared printers", ports: [{ port: 631, protocol: "tcp" }] },
-  { id: "minecraft", name: "Minecraft server", hint: "Java edition default port", ports: [{ port: 25565, protocol: "tcp" }] },
+  { id: "minecraft", name: "Minecraft server", hint: "Java edition default port", ports: [{ port: 25565, protocol: "tcp" }], fromOutside: true },
 ]);
 
 /**
@@ -197,6 +200,24 @@ export function lanSubnets(interfaces) {
   return subnets;
 }
 
+/**
+ * Whether a source is one private IPv4 network range (M103): 10/8, 172.16/12 or 192.168/16, or a
+ * range inside one, written from its network address. "Limit to this LAN" and a profile's service
+ * rules write only such a range, never the tailnet or a public one, which would widen what they say.
+ * @returns {string | null} what is wrong, or null
+ */
+export function lanSourceProblem(source) {
+  const words = "must be a private LAN range such as 192.168.1.0/24";
+  const match = typeof source === "string" ? source.match(/^(\d{1,3}(?:\.\d{1,3}){3})\/([1-9]\d?)$/) : null;
+  if (!match) return words;
+  const address = ipv4Number(match[1]);
+  const prefix = Number(match[2]);
+  if (address === null || prefix > 32) return words;
+  if (((address & maskOf(prefix)) >>> 0) !== address) return "must start at its network address, such as 192.168.1.0/24";
+  const block = (address >>> 24) === 10 ? 8 : (address >>> 20) === ((172 << 4) | 1) ? 12 : (address >>> 16) === ((192 << 8) | 168) ? 16 : null;
+  return block !== null && prefix >= block ? null : words;
+}
+
 /** ufw's "from anywhere", in either family. */
 const anywhere = new Set(["0.0.0.0/0", "::/0", "any"]);
 
@@ -282,10 +303,12 @@ const removable = (rule) => !rule.raw && Number.isInteger(rule.port) && !rule.ap
 const commonSshPorts = Object.freeze([22, 222, 2022, 2200, 2222, 22222]);
 const couldBeSsh = (rule) => rule.action === "limit" || /ssh/i.test(String(rule.comment ?? "")) || commonSshPorts.includes(rule.port);
 
-function closingRules({ profile, chosen, protectedList, existing, sshUnknown = false }) {
+function closingRules({ profile, chosen, protectedList, existing, sshUnknown = false, lan = null }) {
   const chosenNames = new Set(chosen.map((id) => services.find((entry) => entry.id === id)?.name));
   const chosenPorts = chosen.flatMap((id) => services.find((entry) => entry.id === id)?.ports ?? []);
-  const keptByChoice = (rule) => chosenPorts.some((entry) => entry.port === rule.port && entry.protocol === rule.protocol) && !rule.source;
+  // M103: the service rule a profile writes is from this LAN when the server knows it, so that one
+  // is kept too; only accepting no source closed it as "no longer chosen" on the next apply.
+  const keptByChoice = (rule) => chosenPorts.some((entry) => entry.port === rule.port && entry.protocol === rule.protocol) && (!rule.source || (lan !== null && rule.source === lan));
   const profileComments = new Set(profile.rules.map((rule) => rule.comment));
   const closing = [];
   for (const rule of existing ?? []) {
@@ -322,9 +345,14 @@ function closingRules({ profile, chosen, protectedList, existing, sshUnknown = f
  * `sshPorts` is what `sshd -T` reports (null: unknown, so 22 is kept and nothing that could be SSH's
  * closes) and `tlsPort` the HTTPS port while a certificate is set (null: none); see protectedRules.
  *
- * @param {{ profileId?: string, serviceIds?: string[], replace?: boolean, sshRateLimit?: boolean, webPort?: number, webHost?: string, tlsPort?: number | null, sshPorts?: number[] | null, existing?: any[] }} [options]
+ * `lan` is this LAN's range (lanSubnets): the chosen services are opened from it (M103). They were
+ * opened from anywhere, which on a box with a global IPv6 address is the internet. Null (not known,
+ * or not a private range) keeps the old rule from anywhere.
+ *
+ * @param {{ profileId?: string, serviceIds?: string[], replace?: boolean, sshRateLimit?: boolean, webPort?: number, webHost?: string, tlsPort?: number | null, sshPorts?: number[] | null, existing?: any[], lan?: string | null }} [options]
  */
-export function buildPlan({ profileId, serviceIds: chosen = [], replace = false, sshRateLimit = false, webPort = defaultWebPort, webHost = "127.0.0.1", tlsPort = null, sshPorts = null, existing = [] } = {}) {
+export function buildPlan({ profileId, serviceIds: chosen = [], replace = false, sshRateLimit = false, webPort = defaultWebPort, webHost = "127.0.0.1", tlsPort = null, sshPorts = null, existing = [], lan: lanGiven = null } = {}) {
+  const lan = lanGiven && !lanSourceProblem(lanGiven) ? lanGiven : null;
   const profile = profiles.find((entry) => entry.id === profileId);
   if (!profile) throw new Error(`Unknown firewall profile: ${profileId}`);
   const unknown = chosen.filter((id) => !serviceIds.includes(id));
@@ -351,14 +379,15 @@ export function buildPlan({ profileId, serviceIds: chosen = [], replace = false,
   const tailnetIsTheOnlyWayIn = !protectedList.some((entry) => entry.label === "BoxPilot" && entry.allow);
   steps.push({ args: ["allow", "in", "on", "tailscale0", "comment", "BoxPilot keeps the tailnet reachable"], label: "Keep the tailnet interface reachable", tolerateFailure: !tailnetIsTheOnlyWayIn });
   const effectiveServices = profile.lockServices ? [] : chosen;
-  const closing = replace ? [] : closingRules({ profile, chosen: effectiveServices, protectedList, existing, sshUnknown });
+  const closing = replace ? [] : closingRules({ profile, chosen: effectiveServices, protectedList, existing, sshUnknown, lan });
   steps.push(...closing.filter((step) => step.removes.action !== "deny"));
   for (const rule of profile.rules) {
     steps.push({ args: [rule.action, spec(rule), ...(rule.comment ? ["comment", rule.comment] : [])], label: `${rule.action} ${spec(rule)}${rule.comment ? ` (${rule.comment.replace(/^BoxPilot profile: /, "")})` : ""}` });
   }
   for (const id of effectiveServices) {
     const service = services.find((entry) => entry.id === id);
-    for (const port of service.ports) steps.push({ args: ["allow", spec(port), "comment", `BoxPilot service: ${service.name}`], label: `Allow ${service.name} (${spec(port)})` });
+    const source = service.fromOutside ? null : lan;
+    for (const port of service.ports) steps.push({ args: ["allow", ...ruleTarget({ ...port, source }), "comment", `BoxPilot service: ${service.name}`], label: `Allow ${service.name} (${spec(port)})${source ? ` from this LAN (${source})` : service.fromOutside && lan ? " from anywhere, for a port forward" : ""}` });
   }
   steps.push({ args: ["default", profile.defaults.incoming, "incoming"], label: `Default incoming: ${profile.defaults.incoming}` });
   if (profile.defaults.incoming === "deny") steps.push(...closing.filter((step) => step.removes.action === "deny"));
@@ -503,6 +532,38 @@ export function adviseFirewall({ report, listeners = [], apps = [], current = nu
       operationId: "firewall.rule.delete",
       parameters: { action: rule.action, port: rule.port, protocol: rule.protocol },
     });
+  }
+
+  // M103: a plain allow from anywhere. 1.254.0's "Allow <app>" and every profile service rule wrote
+  // one; M90 made new ones LAN-only, but those already written stayed, and the advice above skips a
+  // port a rule allows, so the upgrade said nothing about them. One item per port, offering the one
+  // job that swaps the rule for the same allow from this LAN. A risky port already has its own
+  // advice (remove it), and so does a rule nothing listens on.
+  if (lan && !lanSourceProblem(lan)) {
+    const offered = new Set();
+    for (const rule of rules) {
+      if (rule.action !== "allow" || rule.direction === "out" || rule.raw || !Number.isInteger(rule.port) || narrowed(rule)) continue;
+      const protocol = rule.protocol ?? "any";
+      if (isProtected({ port: rule.port, protocol }, protectedList)) continue;
+      if (riskyPorts.some((entry) => entry.port === rule.port && (protocol === "any" || entry.protocol === protocol))) continue;
+      if (advice.some((entry) => entry.id === `orphan-${rule.port}-${rule.protocol}`)) continue;
+      const key = `${rule.port}/${protocol}`;
+      if (offered.has(key)) continue;
+      offered.add(key);
+      const families = new Set(rules.filter((other) => other.action === "allow" && other.port === rule.port && (other.protocol ?? "any") === protocol && !narrowed(other) && other.direction !== "out").map((other) => other.family));
+      const ipv6 = families.has("both") || families.has("v6");
+      const app = apps.find((entry) => (entry.ports ?? []).some((port) => port.port === rule.port && (protocol === "any" || port.protocol === protocol)));
+      const what = app ? `${app.name}'s port ${rule.port}` : `Port ${rule.port}`;
+      // A port a service is usually reached on from outside (a port forward) is said, not pressed:
+      // limiting it would end remote access for whoever set that up on purpose.
+      const outside = services.find((service) => service.fromOutside && service.ports.some((port) => port.port === rule.port && (protocol === "any" || port.protocol === protocol)));
+      advice.push({
+        id: `narrow-${rule.port}-${protocol}`, level: outside ? "info" : "warn",
+        title: `${what} is open to anywhere`,
+        detail: `A rule allows ${spec({ port: rule.port, protocol })} from anywhere${ipv6 ? ", including the internet over IPv6 if this server has a public address" : ""}. Limiting it to this LAN (${lan}) keeps it reachable for devices here and nothing from further away. The LAN rule is added and checked before the old one is removed.${outside ? ` ${outside.name} is often reached from outside through a port forward on the router; if you set that up, keep this rule as it is.` : ""}`,
+        operationId: "firewall.rule.narrow", parameters: { port: rule.port, protocol, source: lan }, actionLabel: "Limit to this LAN",
+      });
+    }
   }
 
   const tailscaleAllowed = rules.some((rule) => ruleAllows(rule, tailscalePort, "udp")) || rules.some((rule) => rule.interface === "tailscale0");

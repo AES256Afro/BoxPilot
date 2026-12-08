@@ -44,6 +44,41 @@ const failureAlreadyHandled = (job) => (job?.steps ?? []).some((step) => (step.n
   // Dismissing an old failure writes a step too: pressed after a restart, it pushed "X failed" for a failure the owner had just waved away.
   || (step.name === "dismissed" && step.state === "completed"));
 
+/** Shorter than this, a topic on a public ntfy is a name someone can guess (the panel's new topics are 25). */
+const guessableTopicLength = 16;
+
+/**
+ * Whether an ntfy URL is one only this house reaches: loopback, a private or link-local address, a
+ * tailnet name or address, or a name with no public domain. Anything else, ntfy.sh among them, is
+ * public. The Settings panel holds the same rule for the form; this is it for a target already saved.
+ * @param {string} url
+ */
+function privateNtfyServer(url) {
+  let host;
+  try { host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, ""); } catch { return true; }
+  if (!host.includes(".") && !host.includes(":")) return true;
+  if (/\.(local|lan|home\.arpa|internal|ts\.net)$/.test(host)) return true;
+  // The address ranges are for addresses only: "10.example.com" and "fd.example.com" are names on
+  // the internet. An IPv4 address written inside IPv6 (::ffff:192.168.1.5) is judged as itself.
+  const mapped = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  const v4 = mapped ? [parseInt(mapped[1], 16) >> 8, parseInt(mapped[1], 16) & 255, parseInt(mapped[2], 16) >> 8, parseInt(mapped[2], 16) & 255].join(".") : host.replace(/^::ffff:/, "");
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v4)) return /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(v4);
+  if (host.includes(":")) return host === "::1" || /^(fc|fd|fe80)/.test(host);
+  return false;
+}
+
+/**
+ * A saved ntfy target anyone can read (M103): a public server and a topic short enough to guess, or
+ * the "boxpilot" the form once filled in. Changing the form's starting value protected nobody who
+ * had already saved it, and those are the servers that were exposed.
+ * @param {{ kind?: string, url?: string | null, topic?: string | null } | null} target
+ */
+export function guessableNtfyTarget(target) {
+  if (target?.kind !== "ntfy" || typeof target.url !== "string") return false;
+  const topic = String(target.topic ?? "");
+  return !privateNtfyServer(target.url) && (topic.length < guessableTopicLength || topic.toLowerCase() === "boxpilot");
+}
+
 export function validateTarget(target) {
   if (!target || typeof target !== "object") return "Target must be an object";
   if (!notificationKinds.includes(target.kind)) return `kind must be one of ${notificationKinds.join(", ")}`;
@@ -225,7 +260,7 @@ export function createNotificationService({ store, fetcher = fetch, lookup = dns
   }
 
   const describeOne = (target) => (target
-    ? { configured: true, kind: target.kind, url: target.url, topic: target.topic ?? null, hasToken: Boolean(target.token), ...(target.kind === "telegram" ? { chatId: target.chatId ?? null } : {}), ...(target.kind === "matrix" ? { room: target.room ?? null } : {}) }
+    ? { configured: true, kind: target.kind, url: target.url, topic: target.topic ?? null, hasToken: Boolean(target.token), guessable: guessableNtfyTarget(target), ...(target.kind === "telegram" ? { chatId: target.chatId ?? null } : {}), ...(target.kind === "matrix" ? { room: target.room ?? null } : {}) }
     : { configured: false, kind: null, url: null, topic: null, hasToken: false });
 
   /** Redacted view for the UI: never returns a token. The first target, with the second beside it. */

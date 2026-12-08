@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { onWindows } from "../../test/platform.mjs";
-import { createCatalogService, defaultCatalogDirectory, defaultPrivateCatalogDirectory, loadCatalog, privateDeployRiskLookup, privateIdPrefix, privateManifestProblems } from "./index.mjs";
+import { createCatalogService, defaultCatalogDirectory, defaultPrivateCatalogDirectory, loadCatalog, privateDeployRiskLookup, privateIdPrefix, privateManifestProblems, privateUpdateAvailableRiskLookup } from "./index.mjs";
 import YAML from "yaml";
 import { validateManifest } from "./schema.mjs";
 
@@ -144,6 +144,20 @@ describe("the private catalog, merged by the catalog service", () => {
     expect(await lookup({ id: "jellyfin" })).toBeNull();
     expect(await lookup({ ids: ["jellyfin", "private-plain", "private-socket"] })).toBe("high");
     expect(await lookup({ ids: ["missing"] })).toBeNull();
+  });
+
+  // M103: "Update every app that has an update" decides its apps when it runs, so it had no hook and an
+  // operator approved it alone at medium while it deployed a private manifest that asks for high.
+  it("asks the highest tier of every installed private app to update every app that has an update", async () => {
+    const manifests = { "private-socket": { id: "private-socket", source: "private", risk: "high" }, "private-plain": { id: "private-plain", source: "private", risk: "medium" }, jellyfin: { id: "jellyfin", source: "built-in", risk: "high" } };
+    const catalog = { get: async (id) => manifests[id] ?? null, all: async () => ({ manifests: Object.values(manifests) }) };
+    const lookupWith = (installed) => privateUpdateAvailableRiskLookup(catalog, async () => installed);
+    expect(await lookupWith(["jellyfin", "private-socket"])({})).toBe("high");
+    expect(await lookupWith(["jellyfin", "private-socket"])({ exclude: ["private-socket"] })).toBeNull();
+    expect(await lookupWith(["jellyfin", "private-plain"])({})).toBe("medium");
+    expect(await lookupWith(["jellyfin"])({})).toBeNull();
+    // Installed apps unread: it says so rather than guess, so staging fails closed and a schedule only skips a run.
+    await expect(privateUpdateAvailableRiskLookup(catalog, async () => { throw new Error("helper_unavailable"); })({})).rejects.toThrow("could not read which apps are installed");
   });
 
   it("keeps the built-in app when a private manifest takes its id", async () => {

@@ -11,7 +11,7 @@ import { plannerMessages, planMessage } from "./intent.mjs";
 import { actToolIds, plannerLine, toolById, toolCatalog, toolsForQuestion } from "./tool-catalog.mjs";
 import { templateById } from "./templates.mjs";
 import { createToolRunner } from "./tools.mjs";
-import { describeApps, describeServer, describeStorage, drivesOf, locate, osVersion, sizeWords, stopReasonOf, stoppedAppsOf, storageModel } from "./tool-text.mjs";
+import { describeApps, describeServer, describeStorage, describeUsers, drivesOf, locate, osVersion, sizeWords, stopReasonOf, stoppedAppsOf, storageModel } from "./tool-text.mjs";
 
 const snapshot = {
   host: { hostname: "example-box", operatingSystem: "Ubuntu 24.04.3 LTS", kernel: "6.8.0-64-generic", architecture: "x64", uptimeSeconds: 19 * 86_400 + 4 * 3_600 },
@@ -210,5 +210,17 @@ describe("the tool a request's words point at", () => {
     const told = planMessage({ plan: [{ step: "List the apps", tool: "apps.list" }, { step: "Answer", tool: null }] }, { hinted: ["where.runs"] });
     expect(told).toMatch(/1\. List the apps \(apps_list\)\n2\. Answer\n\nThe request's words fit where_runs \(Where does it run\?\) too: use it if the plan's tools do not answer it directly\./);
     expect(planMessage({ plan: [{ step: "Find it", tool: "where.runs" }] }, { hinted: ["where.runs"] })).not.toMatch(/words fit/);
+  });
+});
+
+describe("describeUsers", () => {
+  const sshd = { pubkeyAuthentication: true, permitRootLogin: "prohibit-password", port: 22 };
+  const line = (settings) => describeUsers({ users: [], sshd: { ...sshd, ...settings }, sshActive: true }).split("\n")[1];
+
+  // Audit B12: sshd still takes a password through keyboard-interactive with PasswordAuthentication off.
+  it("says password login is off only when keyboard-interactive is off too", () => {
+    expect(line({ passwordAuthentication: false, keyboardInteractive: true })).toBe("SSH (running) on port 22: password login off but passwords are still accepted through keyboard-interactive, keys allowed, root login prohibit-password.");
+    expect(line({ passwordAuthentication: false, keyboardInteractive: false })).toBe("SSH (running) on port 22: password login off, keys allowed, root login prohibit-password.");
+    expect(line({ passwordAuthentication: true, keyboardInteractive: true })).toMatch(/: password login allowed, keys allowed/);
   });
 });

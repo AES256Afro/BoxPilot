@@ -2371,8 +2371,9 @@ export function createAgentService({
   });
 
   // ---- agents: create, edit, versions; feedback; export and import; webhooks, agent-admin.mjs ----
-  const { createAgent, updateAgent, rollbackAgent, deleteAgent, versionDetail, nextRunFor, giveFeedback, exportAgent, importAgent, mintAgentWebhook, clearAgentWebhook, fireAgentWebhook } = createAgentAdmin({
+  const { createAgent, updateAgent, rollbackAgent, deleteAgent, versionDetail, nextRunFor, giveFeedback, exportAgent, importAgent, mintAgentWebhook, clearAgentWebhook, fireAgentWebhook, agentsRaisedByOperators, lowerRaisedModel } = createAgentAdmin({
     store, registry, cloud, limits, now, audit, redact, productVersion, personOf, agentFor, canEdit, canSeeRun, ownActor, presentAgent, runEnded, enqueueSystem, sharingFor, seedAgentExamples, normalizeQuestions, rememberExample,
+    accountOf: (id) => { const account = state.findOwnerById?.(id); return account ? { username: account.username, role: account.role } : null; },
   });
 
   // ---- a card's steps and the jobs staged for them (2026-10 sweep 3), card-steps.mjs ----
@@ -2435,7 +2436,7 @@ export function createAgentService({
 
   return {
     // people
-    overview, catalog, getAgent, createAgent, updateAgent, rollbackAgent, deleteAgent, versionDetail,
+    overview, catalog, getAgent, createAgent, updateAgent, rollbackAgent, deleteAgent, versionDetail, agentsRaisedByOperators, lowerRaisedModel,
     settleTemplate: templateSync.settleTemplate, syncTemplates: templateSync.sync,
     pauseAgent, resumeAgent, pauseModule, resumeModule, killSwitch, saveModule,
     startRun, cancelRun, listRuns, getRun, subscribeRun, sendToOwner, ownConversation,

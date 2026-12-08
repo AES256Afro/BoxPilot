@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { startTlsListener } from "./tls-listener.mjs";
 import { productVersion } from "./version.mjs";
 import { webHostOf, webPortOf } from "./env-file.mjs";
-import { createCatalogService, installRiskLookup, privateDeployRiskLookup, secretEnvNamesLookup } from "./catalog/index.mjs";
+import { createCatalogService, installRiskLookup, privateDeployRiskLookup, privateUpdateAvailableRiskLookup, secretEnvNamesLookup } from "./catalog/index.mjs";
 import { archivedComposeRisk } from "./ops/apps.mjs";
 import { adminAccountRisk, escalationRiskHooks, higherOf, homepageHostRisk, serveWithdrawRisk } from "./ops/escalation.mjs";
 import { createJobLogReader } from "./job-log.mjs";
@@ -191,7 +191,7 @@ const secretEnvNamesFor = secretEnvNamesLookup(catalogService);
 // identity is made further down; the hook reads it only when a job is staged.
 // The web service cannot read /etc/sudoers; the helper's users.inspect can (M94).
 const adminRiskThroughHelper = adminAccountRisk({ inspect: () => helper.request("users.inspect", {}, { timeoutMs: 60_000 }) });
-const operationRiskHooks = { ...escalationRiskHooks, "app.serve.withdraw": serveWithdrawRisk(() => identity.servedOrigins()), "homepage.sync": homepageHostRisk(() => identity.servedOrigins()), "app.install": higherOf(escalationRiskHooks["app.install"], installRiskLookup(catalogService)), "app.update": privateDeployRiskLookup(catalogService), "app.update.many": privateDeployRiskLookup(catalogService), "app.reinstall": privateDeployRiskLookup(catalogService), "app.backup.restore": archivedComposeRisk, "host.snapshot.restore": archivedComposeRisk, "users.lock": adminRiskThroughHelper, "users.unlock": adminRiskThroughHelper };
+const operationRiskHooks = { ...escalationRiskHooks, "app.serve.withdraw": serveWithdrawRisk(() => identity.servedOrigins()), "homepage.sync": homepageHostRisk(() => identity.servedOrigins()), "app.install": higherOf(escalationRiskHooks["app.install"], installRiskLookup(catalogService)), "app.update": privateDeployRiskLookup(catalogService), "app.update.many": privateDeployRiskLookup(catalogService), "app.update.available": privateUpdateAvailableRiskLookup(catalogService, async () => ((await helper.request("app.inspect", {}, { timeoutMs: 30_000 }))?.applications ?? []).filter((app) => app?.installed).map((app) => app.id)), "app.reinstall": privateDeployRiskLookup(catalogService), "app.backup.restore": archivedComposeRisk, "host.snapshot.restore": archivedComposeRisk, "users.lock": adminRiskThroughHelper, "users.unlock": adminRiskThroughHelper };
 registry.useRiskHooks(operationRiskHooks);
 // Where alerts go, and the one ledger of what was announced and what could not be (M27.2). A failed
 // scheduled run, an automation's step, or a result that could not be saved is announced through the
@@ -251,6 +251,7 @@ const jobs = createJobService(state, helper, {
     // Editing rules by hand moves the box away from the profile, so the page stops claiming one is
     // in force rather than naming a profile whose rules are no longer what is loaded.
     "firewall.rule.add": (job) => markProfileEdited(job),
+    "firewall.rule.narrow": (job) => markProfileEdited(job),
     "firewall.rule.delete": (job) => markProfileEdited(job),
     "backup.cloud.setup": (job, result) => state.setSetting("cloudDestination", result.destination, { updatedBy: job.createdBy }),
     // M91: with what the mirror read back afterwards; the last time one was read back survives a failure.
@@ -268,6 +269,7 @@ const jobs = createJobService(state, helper, {
       const record = rebootNightRecord(result, new Date());
       if (record) state.setSetting(rebootNightSetting, record, { updatedBy: job.createdBy });
     },
+    "agents.model.lower": (job, result) => agents.lowerRaisedModel({ id: job.createdBy, role: state.findOwnerById(job.createdBy)?.role ?? "disabled" }, result.agentId),
     "agents.runtime.install": (job, result) => agents.noteRuntimeInstalled(result, { actorId: job.createdBy }),
     // M37: a connector's documents, read in the root task with its credential, into the library.
     "agents.connector.sync": (job, result) => agents.ingestConnector(result, { actorId: job.createdBy }),
@@ -493,7 +495,7 @@ const agents = createAgentService({
   setupChecklist: () => gatherChecklistEvidence({ state, helper, notifications, inventory, network, storage: storageRead }).then(buildChecklist),
   dnsResilience,
   // M47: repair.findings runs the Repair page's own scan, as the run's person.
-  repairScan: ({ operatorReads, visibleJobs }) => scanRemediations({ helper, state, catalogService, inventory, collect: collectStorage, fileExists: (file) => access(file).then(() => true, () => false), readListeners: listListeners, notifications, dnsResilience, operatorReadsWanted: operatorReads, visibleJobsGiven: visibleJobs }),
+  repairScan: ({ operatorReads, visibleJobs }) => scanRemediations({ helper, state, catalogService, inventory, collect: collectStorage, fileExists: (file) => access(file).then(() => true, () => false), readListeners: listListeners, notifications, raisedAgents: () => agents.agentsRaisedByOperators(), dnsResilience, operatorReadsWanted: operatorReads, visibleJobsGiven: visibleJobs }),
   // The daily look for a newer small Qwen reads Hugging Face's public model list; it never switches anything.
   fetchJson: (url) => fetch(url, { headers: { Accept: "application/json", "User-Agent": `BoxPilot/${productVersion}` }, signal: AbortSignal.timeout(15_000), redirect: "error" }).then((response) => (response.ok ? response.json() : null)),
 });
@@ -637,7 +639,7 @@ app.use("/api/v1", createStorageRouter({ auth, helper, inventory, state }));
 app.use("/api/v1", createPowerRouter({ state, alerts: healthAlerts, auth }));
 app.use("/api/v1", createChecklistRouter({ state, helper, notifications, inventory, network, storage: storageRead }));
 app.use("/api/v1", createHostedDomainsRouter({ hostedDomains, auth }));
-app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, auth, identity, webHost: host, webPort: port }));
+app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, raisedAgents: () => agents.agentsRaisedByOperators(), controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, auth, identity, webHost: host, webPort: port }));
 app.use("/api/v1", createOidcAdminRouter({ oidc, auth }));
 // The runbook for this server (M34.4), from the same services the pages read.
 const runbook = createRunbookService({ store: state, helper, catalogService, inventory, network, notifications, autoReconnect, identity, secretEnvNamesFor, collect: storageRead, webHost: host, webPort: port, tlsDir });

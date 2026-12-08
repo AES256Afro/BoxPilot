@@ -298,6 +298,18 @@ export function createSchedulerService({ store, jobs, secretEnvNamesFor = async 
         // The same code the job layer gives a password-gated approval, which is what the skip below tests.
         if (jobs.approvalPolicy && approvalMode() === "always-password") throw Object.assign(new Error("Enter the owner password to run this: approvals are set to always ask"), { code: "password_required" });
         job = await jobs.createOperationJob(schedule.operationId, schedule.parameters ?? {}, schedule.createdBy, { role: creatorRole });
+        // A schedule cannot be high (checked when it is made), but what it acts on can become high
+        // after: an update of a private app whose manifest now reaches the server (M72). Every run then
+        // failed asking for a password and said it would try again, which it never could (M103).
+        if (job.risk === "high") {
+          if (typeof jobs.cancelJob === "function") { try { jobs.cancelJob(job.id, schedule.createdBy, { role: "owner", reason: "Scheduled run is high risk now, which a schedule cannot run" }); } catch { /* already moved on */ } }
+          store.setScheduleEnabled(schedule.id, false, { actorId: schedule.createdBy, nextDueAt: null });
+          store.markScheduleRun(schedule.id, { jobId: job.id, result: "paused: it is high risk now, which a schedule cannot run", nextDueAt: null });
+          store.recordAudit("schedule.paused", { actorId: schedule.createdBy, subjectId: schedule.id, details: { reason: "high risk", operationId: schedule.operationId } });
+          const title = registry.get(schedule.operationId)?.title ?? schedule.operationId;
+          announce(schedule, "Scheduled task paused", `${title} is high risk now for what it acts on (for a private app, its manifest reaches the server), and only the owner can approve that, with a password. So it was switched off rather than fail at every run. Run it by hand from where it lives.`);
+          continue;
+        }
         // Before it starts: a job can fail before approveAndStart has even returned.
         remember(job.id, schedule.id);
         await jobs.approveAndStart(job.id, schedule.createdBy, {});

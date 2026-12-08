@@ -9,7 +9,7 @@ import { tooShort } from "../../passwordRule";
 type Kind = "ntfy" | "gotify" | "webhook" | "discord" | "telegram" | "matrix";
 type Slot = "first" | "second";
 /** One target as the server describes it (server/notifications.mjs): never its token. */
-interface TargetView { configured: boolean; kind: Kind | null; url: string | null; topic: string | null; chatId?: string | null; room?: string | null; hasToken: boolean }
+interface TargetView { configured: boolean; kind: Kind | null; url: string | null; topic: string | null; chatId?: string | null; room?: string | null; hasToken: boolean; guessable?: boolean }
 /** The first target, with the second beside it (M63); a server from before then sends no second. */
 interface NotificationState extends TargetView { second?: TargetView }
 interface WatchCondition { key: string; label: string; active: boolean; details: Array<{ title: string; since: string | null; muted?: boolean }>; enabled?: boolean; snoozedUntil?: string | null }
@@ -306,7 +306,8 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
     setEditing(slot);
     setKind(view?.kind ?? "ntfy");
     setUrl(view?.url ?? "");
-    setTopic(view?.topic || newTopic());
+    // A saved topic anyone can read is replaced, not offered again (M103).
+    setTopic(view?.guessable || !view?.topic ? newTopic() : view.topic);
     setChatId(view?.chatId ?? "");
     setRoom(view?.room ?? "");
     setToken("");
@@ -358,6 +359,13 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
 
   const configured = current?.configured === true;
   const second = current?.second?.configured ? current.second : null;
+  // M103: a saved ntfy topic anyone can read, on either target (the server judges it).
+  const readable = Boolean(current?.guessable || second?.guessable);
+  const readableNotice = (
+    <Notice tone="warning" title="Anyone can read these alerts">
+      This topic is short enough to guess on a public ntfy server, so anyone who subscribes to it gets every push, sign-ins included. Press Change: it fills in a new topic nobody can guess. Then subscribe to that topic in the ntfy app.
+    </Notice>
+  );
   const form = !configured || editing === "first";
   const offerLocal = Boolean(localServer && form && url !== localServer.sendUrl);
   // The server keeps the saved token when none is sent for the same service.
@@ -436,13 +444,14 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
       <div className="settings-column">
         <Panel
           title="Where alerts go"
-          count={current ? { status: configured ? "good" : "neutral", label: configured ? `On · ${serviceLabel(current.kind)}${second ? ` and ${serviceLabel(second.kind)}` : ""}` : "Off" } : undefined}
+          count={current ? { status: configured ? (readable ? "warning" : "good") : "neutral", label: configured ? `On · ${serviceLabel(current.kind)}${second ? ` and ${serviceLabel(second.kind)}` : ""}${readable ? " · readable by anyone" : ""}` : "Off" } : undefined}
           padded
           className="settings-panel"
           footer="A push for a failed job, a new BoxPilot release, a sign-in from a new address, a watched condition turning bad and clearing, and the weekly report."
         >
           {configured && editing !== "first" && current && (
             <>
+              {current.guessable && readableNotice}
               <KeyValue layout="rows" items={facts(current)} />
               <div className="settings-actions">
                 <Button disabled={busy} onClick={() => void test("first")}>Send a test</Button>
@@ -471,6 +480,7 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
               <h3 id="settings-second-target-title" className="settings-sub__title">Also send to</h3>
               {second && editing !== "second" ? (
                 <>
+                  {second.guessable && readableNotice}
                   <KeyValue layout="rows" items={facts(second)} />
                   <div className="settings-actions">
                     <Button disabled={busy} onClick={() => void test("second")} aria-label="Send a test to the second target">Send a test</Button>
