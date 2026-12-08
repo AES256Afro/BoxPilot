@@ -500,6 +500,19 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     return { runs: rows.length, nightlyEvals, modelMs, tokens };
   }
 
+  /** An agent's runs since `since` that people asked, and their model time, by the person who asked (M113). */
+  function usageByAskerSince(agentId, since) {
+    const byAsker = new Map();
+    for (const row of prepare("SELECT usage_json, requested_by FROM agent_runs WHERE agent_id = ? AND started_at >= ? AND requested_by IS NOT NULL").all(agentId, since)) {
+      const usage = parse(row.usage_json, {});
+      const used = byAsker.get(row.requested_by) ?? { runs: 0, modelMs: 0 };
+      used.runs += 1;
+      used.modelMs += (Number(usage.modelMs) || 0) + (Number(usage.loadMs) || 0);
+      byAsker.set(row.requested_by, used);
+    }
+    return byAsker;
+  }
+
   /**
    * What other agents' findings did since `since` (M44): the hand-offs answered from a specialist's
    * finding instead of a run, and the answers that cited a finding.
@@ -1080,7 +1093,7 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   return {
     databasePath, transaction,
     createAgent, getAgent, listAgents, getVersion, listVersions, addVersion, setPaused, setNextRun, noteEvent, deleteAgent, setWebhook,
-    enqueueRun, getRun, listRuns, listChildren, listTree, activeRuns, claimNext, holdsLease, extendLease, releaseRun, finishRun, mergeRunFlags, setEvalInfo, markAgentRan, usageSince, findingsUseSince,
+    enqueueRun, getRun, listRuns, listChildren, listTree, activeRuns, claimNext, holdsLease, extendLease, releaseRun, finishRun, mergeRunFlags, setEvalInfo, markAgentRan, usageSince, usageByAskerSince, findingsUseSince,
     addStep, listSteps, countSteps, actionSteps, runForJob, countActionsSince, actionsSince,
     createPlan, getPlan, openPlans, savePlan,
     writeNote, listNotes, getNote, listSharedNotes, deleteNote, updateNote,
