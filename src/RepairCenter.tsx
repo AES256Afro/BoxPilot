@@ -8,6 +8,7 @@ import { ApproveDialog, useOperation } from "./shell/ApproveDialog";
 import { onPageRefresh } from "./shell/refresh";
 import { openActivity } from "./activityEvents";
 import { JobActions } from "./JobActions";
+import { AskTechSupport } from "./pages/agents/AskTechSupport";
 import { useAutoReconnect } from "./AutoReconnect";
 import { inspectOperation, type Job as ActivityJob } from "./operations";
 import { stateWords, stepWords } from "./JobLogView";
@@ -707,6 +708,7 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
                 <div className="rp-job__actions">
                   <JobActions job={job as unknown as ActivityJob} role={role} csrfToken={csrfToken} onReview={setReviewing} onRetry={setAgain} />
                   <Button variant="ghost" onClick={() => openActivity(job.id)}>Open in Activity</Button>
+                  {job.state === "failed" && <AskTechSupport csrfToken={csrfToken} about={{ jobId: job.id }} question={`Why did “${job.title}” fail, and what should I do?`} />}
                 </div>
               </details>
             ))}

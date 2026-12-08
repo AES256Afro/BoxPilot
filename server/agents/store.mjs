@@ -420,14 +420,23 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     return runOf(prepare("SELECT * FROM agent_runs WHERE id = ?").get(String(id ?? "")));
   }
 
-  function listRuns({ agentId = null, limit = 50, states = null, kind = null, requestedBy = undefined } = {}) {
+  /**
+   * Runs, newest first. `before` pages back: runs queued before that run (M107: the list stopped at
+   * thirty, and a night's evaluation filled it); `kinds` keeps some kinds; `text` keeps runs whose
+   * question holds those words, as typed (a LIKE pattern's own characters are matched as themselves).
+   */
+  function listRuns({ agentId = null, limit = 50, states = null, kind = null, kinds = null, requestedBy = undefined, before = null, text = null } = {}) {
     const safe = Math.min(Math.max(Number.parseInt(String(limit), 10) || 50, 1), 200);
     const clauses = [];
     const values = [];
     if (agentId) { clauses.push("agent_id = ?"); values.push(agentId); }
     if (states?.length) { clauses.push(`state IN (${states.map(() => "?").join(", ")})`); values.push(...states); }
     if (kind) { clauses.push("kind = ?"); values.push(kind); }
+    if (kinds?.length) { clauses.push(`kind IN (${kinds.map(() => "?").join(", ")})`); values.push(...kinds); }
     if (requestedBy !== undefined) { clauses.push("requested_by IS ?"); values.push(requestedBy); }
+    const cursor = before ? prepare("SELECT queued_at, rowid FROM agent_runs WHERE id = ?").get(String(before)) : null;
+    if (cursor) { clauses.push("(queued_at < ? OR (queued_at = ? AND rowid < ?))"); values.push(cursor.queued_at, cursor.queued_at, cursor.rowid); }
+    if (text) { clauses.push("question LIKE ? ESCAPE '\\'"); values.push(`%${String(text).replace(/[\\%_]/g, (character) => `\\${character}`)}%`); }
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     return prepare(`SELECT * FROM agent_runs ${where} ORDER BY queued_at DESC, rowid DESC LIMIT ?`).all(...values, safe).map(runOf);
   }

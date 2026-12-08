@@ -132,6 +132,22 @@ export function createAgentMemoryTab({ store, now, audit, redact, personOf, agen
     };
   }
 
+  /**
+   * A person's own conversation with an agent (M107): what it keeps of their earlier questions and
+   * its answers, which the next question reads. Anyone who may ask the agent sees their own, and
+   * forgets it with forgetMemory's "thread"; no one sees another's.
+   */
+  function ownConversation(caller, agentId) {
+    const person = personOf(caller);
+    const agent = agentFor(person, agentId);
+    const thread = store.getThread(agent.id, person.id);
+    return {
+      kept: Boolean(agent.spec.memory.threads),
+      turns: agent.spec.memory.turns,
+      thread: thread ? { summary: thread.summary, turns: thread.turns, updatedAt: thread.updatedAt } : null,
+    };
+  }
+
   /** Forget: a fact, a past run's episode, or the whole conversation. Really deleted, embedding and all. */
   /**
    * @param {any} caller
@@ -155,5 +171,5 @@ export function createAgentMemoryTab({ store, now, audit, redact, personOf, agen
     return { forgotten: true };
   }
 
-  return { memoryOf, docsOf, editMemory, forgetMemory };
+  return { memoryOf, ownConversation, docsOf, editMemory, forgetMemory };
 }

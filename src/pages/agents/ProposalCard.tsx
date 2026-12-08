@@ -31,6 +31,8 @@ export interface ProposalCardProps {
   onDecided: (proposal: Proposal) => void;
   /** Opens the run the card came from, in the console. */
   onOpenRun?: (agentId: string, runId: string) => void;
+  /** Opens a question about this card to an agent that takes questions (M107). */
+  onAskAbout?: (proposal: Proposal) => void;
   /** The page's clock: given, an open card says when it was left and when it lapses. */
   now?: number;
 }
@@ -65,7 +67,7 @@ function StepState({ step, open, may, onStage, onReview }: { step: PlanStep; ope
   return <Tag tone={status === "approved" ? "good" : "danger"}>{status}</Tag>;
 }
 
-export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, onOpenRun, now }: ProposalCardProps) {
+export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, onOpenRun, onAskAbout, now }: ProposalCardProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const open = proposal.state === "open";
@@ -187,8 +189,10 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
             </p>
           )}
           <span className="agents-card__buttons">
+            {onAskAbout && <Button variant="ghost" aria-haspopup="dialog" onClick={() => onAskAbout(proposal)}>Ask about this</Button>}
             {proposal.runId && proposal.agentId && onOpenRun && <Button variant="ghost" onClick={() => onOpenRun(proposal.agentId!, proposal.runId!)}>Open the run</Button>}
-            <Button variant="ghost" busy={busy} onClick={() => void decide("dismissed")}>{kind === "plan" ? "Dismiss" : "Done"}</Button>
+            {/* Deciding a card is staff's: a viewer's Done was refused by the server (M107). */}
+            {role !== "viewer" && <Button variant="ghost" busy={busy} onClick={() => void decide("dismissed")}>{kind === "plan" ? "Dismiss" : "Done"}</Button>}
           </span>
         </footer>
       )}

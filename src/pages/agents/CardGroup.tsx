@@ -45,12 +45,13 @@ export interface CardGroupProps {
   onStage: (operation: PendingOperation) => void;
   onDecided: (proposal: Proposal) => void;
   onOpenRun?: (agentId: string, runId: string) => void;
+  onAskAbout?: (proposal: Proposal) => void;
   /** How many of "Mark all done" the server refused: the list says it, since this head goes once one card is left. */
   onAllDone: (failed: number) => void;
 }
 
 /** Several cards that read alike: one head, the cards under it when opened, and one answer for them all. */
-export function CardGroup({ cards, csrfToken, role, now, onStage, onDecided, onOpenRun, onAllDone }: CardGroupProps) {
+export function CardGroup({ cards, csrfToken, role, now, onStage, onDecided, onOpenRun, onAskAbout, onAllDone }: CardGroupProps) {
   const [shown, setShown] = useState(false);
   const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
   const first = cards[0];
@@ -93,7 +94,7 @@ export function CardGroup({ cards, csrfToken, role, now, onStage, onDecided, onO
       </footer>
       {shown && (
         <div className="agents-cardgroup__cards">
-          {cards.map((card) => <ProposalCard key={card.id} proposal={card} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onDecided} onOpenRun={onOpenRun} />)}
+          {cards.map((card) => <ProposalCard key={card.id} proposal={card} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onDecided} onOpenRun={onOpenRun} onAskAbout={onAskAbout} />)}
         </div>
       )}
     </section>

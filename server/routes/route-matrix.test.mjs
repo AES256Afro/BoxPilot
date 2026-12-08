@@ -236,7 +236,7 @@ const changeRoutes = [
   "POST /api/v1/agents", "PUT /api/v1/agents/:id", "DELETE /api/v1/agents/:id", "POST /api/v1/agents/:id/rollback",
   "POST /api/v1/agents/:id/pause", "POST /api/v1/agents/:id/resume", "POST /api/v1/agents/:id/runs",
   "DELETE /api/v1/agents/:id/notes/:noteId", "PUT /api/v1/agents/:id/evaluation", "POST /api/v1/agents/:id/evaluation/run",
-  "POST /api/v1/agents/proposals/:proposalId/decide", "POST /api/v1/agents/proposals/:proposalId/steps/:step/job", "POST /api/v1/agents/runs/:runId/cancel", "POST /api/v1/agents/plans/:planId/cancel",
+  "POST /api/v1/agents/proposals/:proposalId/decide", "POST /api/v1/agents/proposals/:proposalId/steps/:step/job", "POST /api/v1/agents/plans/:planId/cancel",
   "POST /api/v1/agents/module/pause", "POST /api/v1/agents/module/resume", "POST /api/v1/agents/module/kill",
   "POST /api/v1/agents/knowledge/documents", "PUT /api/v1/agents/knowledge/documents/:documentId", "DELETE /api/v1/agents/knowledge/documents/:documentId", "POST /api/v1/agents/knowledge/relearn",
   "PUT /api/v1/agents/knowledge/documents/:documentId/pin", "POST /api/v1/agents/knowledge/upload", "POST /api/v1/agents/knowledge/folder/sync", "POST /api/v1/agents/knowledge/reindex",
@@ -269,9 +269,10 @@ const runnerRoutes = [
 const agentAskRoutes = ["POST /api/v1/agents/:id/ask"];
 /**
  * A person's own with an agent (M37): whether an answer was right, and forgetting the conversation
- * with them. Open to viewers by the role policy; the service allows each only on the caller's own.
+ * with them; stopping their own question and sending its answer to the owner (M107). Open to viewers
+ * by the role policy; the service allows each only on the caller's own.
  */
-const agentOwnRoutes = ["POST /api/v1/agents/runs/:runId/feedback", "DELETE /api/v1/agents/:id/memory/thread"];
+const agentOwnRoutes = ["POST /api/v1/agents/runs/:runId/feedback", "POST /api/v1/agents/runs/:runId/cancel", "POST /api/v1/agents/runs/:runId/send", "DELETE /api/v1/agents/:id/memory/thread"];
 const ownerOnlyChange = /^\/api\/v1\/(settings|people|oidc\/clients)(\/|$)/;
 
 /**
@@ -581,6 +582,19 @@ const dataRoutes = {
     viewer: 404, operator: 200, owner: 200,
     params: () => ({ id: fixtures.keeper.id }),
     check: ({ role, body }) => expect(body.runs.map((run) => run.id), role).toEqual(role === "owner" ? [fixtures.ownerRun] : []),
+  }],
+  // M107: a person's own conversation with an agent, and never anyone else's.
+  "GET /api/v1/agents/:id/conversation": [{
+    ...open,
+    params: () => ({ id: fixtures.helper.id }),
+    check: ({ role, body }) => {
+      expect(JSON.stringify(body), role).not.toContain("owner-marker");
+      if (role !== "operator") expect(body.thread, role).toBeNull();
+    },
+  }, {
+    viewer: 404, operator: 200, owner: 200,
+    params: () => ({ id: fixtures.keeper.id }),
+    check: ({ role, body }) => expect(JSON.stringify(body.thread ?? null).includes("owner-marker"), role).toBe(role === "owner"),
   }],
   "GET /api/v1/agents/:id/notes": [{ viewer: 404, operator: 403, owner: 200, params: () => ({ id: fixtures.keeper.id }), check: ({ role, body }) => expect(body.notes.length, role).toBe(1) }],
   "GET /api/v1/agents/:id/evaluation": [{ viewer: 403, operator: 200, owner: 200, params: () => ({ id: fixtures.helper.id }) }],
@@ -1051,5 +1065,23 @@ describe("asking an agent (M37), for every role, as written, in upper case and w
     for (const variant of variantsOf("/api/v1/agents/:id/memory/thread", { id: fixtures.keeper.id })) {
       expect((await call("DELETE", variant.url, sessions.viewer)).status, `viewer ${variant.url}`).toBe(404);
     }
+  });
+
+  it("lets a person stop their own question and send its answer to the owner, once, and nothing of anyone else's (M107)", async () => {
+    const [first, ...others] = variantsOf("/api/v1/agents/runs/:runId/send", { runId: fixtures.operatorRun });
+    for (const variant of [first, ...others]) expect((await call("POST", variant.url, sessions.viewer)).status, `viewer ${variant.url}`).toBe(404);
+    const sent = await call("POST", first.url, sessions.operator);
+    expect(sent.status).toBe(201);
+    expect(sent.body.card).toMatchObject({ kind: "escalation", source: "person", forRole: "owner", title: `${accounts.operator.username} sent you ${sent.body.card.agentName}'s answer` });
+    expect(sent.body.card.reason).toContain("operator-marker question");
+    expect(sent.body.card.reason).not.toContain("operator-marker answer");
+    for (const variant of others) expect((await call("POST", variant.url, sessions.operator)).status, `again ${variant.url}`).toBe(409);
+    // The owner's own answers are on the owner's page already.
+    expect((await call("POST", variantsOf("/api/v1/agents/runs/:runId/send", { runId: fixtures.ownerRun })[0].url, sessions.owner)).status).toBe(409);
+    for (const variant of variantsOf("/api/v1/agents/runs/:runId/cancel", { runId: fixtures.ownerRun })) {
+      for (const role of ["viewer", "operator"]) expect((await call("POST", variant.url, sessions[role])).status, `${role} ${variant.url}`).toBe(404);
+    }
+    // Its own, finished: refused as finished, not as forbidden.
+    expect((await call("POST", variantsOf("/api/v1/agents/runs/:runId/cancel", { runId: fixtures.operatorRun })[0].url, sessions.operator)).status).toBe(409);
   });
 });

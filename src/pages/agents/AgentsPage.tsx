@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useOperation } from "../../shell/ApproveDialog";
 import { Button, Notice, PageHeader, Sheet, Tabs, mayStart, useUrlParam, type TabItem } from "../../ui";
 import { AgentList } from "./AgentList";
-import { agentsApi, type AgentSummary, type Catalog, type Glance, type Overview, type Proposal, type RuntimeState } from "./api";
+import { agentsApi, followRun, type AgentSummary, type Catalog, type Glance, type Overview, type Proposal, type Run, type RuntimeState } from "./api";
 import { Builder } from "./Builder";
 import { ConfirmSheet } from "./Confirm";
 import { Console } from "./Console";
 import { Evaluation } from "./Evaluation";
-import { capsWords, errorText, moduleVerdict, waitingWords } from "./format";
+import { capsWords, errorText, finishedRunStates, moduleVerdict, runState, waitingWords } from "./format";
 import { Knowledge } from "./Knowledge";
 import { Docs } from "./Docs";
 import { Memory } from "./Memory";
@@ -55,12 +55,15 @@ function readRunParam(): string | null {
   const value = new URLSearchParams(window.location.search).get("run");
   return value && /^[0-9a-f-]{36}$/i.test(value) ? value : null;
 }
-function writeAgentParam(id: string | null) {
+function writeParam(name: "agent" | "run", id: string | null) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (id) url.searchParams.set("agent", id); else url.searchParams.delete("agent");
+  if (id) url.searchParams.set(name, id); else url.searchParams.delete(name);
   window.history.replaceState(window.history.state, "", url);
 }
+const writeAgentParam = (id: string | null) => writeParam("agent", id);
+/** The run on show (M107): a reload, or the address copied, opens it again. */
+const writeRunParam = (id: string | null) => writeParam("run", id);
 
 export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }: AgentsPageProps) {
   const staff = role === "owner" || role === "operator";
@@ -89,8 +92,30 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   // So does the owner's settings form on the Usage tab.
   const [usageDirty, setUsageDirty] = useState(false);
   const [leavingFor, setLeavingFor] = useState<Tab | null>(null);
+  // A run the console was showing when another tab opened, followed here until it ends (M107).
+  const [elsewhere, setElsewhere] = useState<{ run: Run; ended: boolean } | null>(null);
 
   const setAgentId = useCallback((id: string | null) => { setAgentIdState(id); writeAgentParam(id); }, []);
+
+  // M107: a run that went on while another tab was open is followed until it ends, then said on the
+  // page and in the browser tab's title: a person who went to read the cards hears of the answer.
+  const elsewhereId = elsewhere && !elsewhere.ended ? elsewhere.run.id : null;
+  useEffect(() => {
+    if (!elsewhereId) return undefined;
+    const ended = (run: Run) => setElsewhere((current) => (current?.run.id === elsewhereId ? { run, ended: true } : current));
+    return followRun(elsewhereId, (event) => {
+      if (event.event === "snapshot" && finishedRunStates.has(event.data.state)) ended(event.data);
+      else if (event.event === "state" && finishedRunStates.has(event.data.state)) setElsewhere((current) => (current?.run.id === elsewhereId ? { run: { ...current.run, state: event.data.state }, ended: true } : current));
+    });
+  }, [elsewhereId]);
+  const answeredElsewhere = elsewhere?.ended ?? false;
+  const titleBefore = useRef<string | null>(null);
+  useEffect(() => {
+    if (!answeredElsewhere || typeof document === "undefined") return undefined;
+    titleBefore.current = document.title;
+    document.title = `Answered · ${document.title}`;
+    return () => { if (titleBefore.current !== null) document.title = titleBefore.current; titleBefore.current = null; };
+  }, [answeredElsewhere]);
 
   const refresh = useCallback(async () => {
     try {
@@ -145,7 +170,16 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
     try { await work(); setNotice(done); await refresh(); } catch (requestError) { setError(errorText(requestError, "That did not work")); }
   };
 
-  const open = (id: string, next: "build" | "test" | "evaluation", run?: string, question?: string) => { setAgentId(id); setRunId(run ?? null); setDraft(question || null); setTab(next); };
+  const open = (id: string, next: "build" | "test" | "evaluation", run?: string, question?: string) => {
+    setAgentId(id); setRunId(run ?? null); writeRunParam(next === "test" ? run ?? null : null); setDraft(question || null); setTab(next);
+    if (next === "test") setElsewhere(null);
+  };
+  /** Off the Test tab, no run is on show. Back on it, a run that went on elsewhere is the one shown. */
+  const leaveFor = (next: Tab) => {
+    setTab(next);
+    if (next === "test" && elsewhere) { setAgentId(elsewhere.run.agentId); setRunId(elsewhere.run.id); writeRunParam(elsewhere.run.id); setElsewhere(null); return; }
+    if (next !== "test") { setRunId(null); writeRunParam(null); }
+  };
   const writePages = async (id: string) => {
     try {
       const run = await agentsApi.test(csrfToken, id, "Write all your pages now, from what your tools show today.");
@@ -252,11 +286,19 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
       {notice && <Notice tone="success" live onDismiss={() => { setNotice(null); setWritable(null); }}
         action={writable ? <Button onClick={() => void writePages(writable)}>Write the pages now</Button> : undefined}>{notice}</Notice>}
 
+      {elsewhere?.ended && shown !== "test" && (
+        <Notice tone={runState(elsewhere.run.state).status === "danger" ? "warning" : "success"} live
+          title={elsewhere.run.state === "completed" || elsewhere.run.state === "degraded" ? `${elsewhere.run.agentName} answered` : `${elsewhere.run.agentName}'s run ended: ${runState(elsewhere.run.state).label}`}
+          action={<Button onClick={() => open(elsewhere.run.agentId, "test", elsewhere.run.id)}>Open it</Button>} onDismiss={() => setElsewhere(null)}>
+          {elsewhere.run.question ? `You asked: “${elsewhere.run.question.length > 120 ? `${elsewhere.run.question.slice(0, 119)}…` : elsewhere.run.question}”` : undefined}
+        </Notice>
+      )}
+
       {leavingFor && ((buildDirty && shown === "build") || (usageDirty && shown === "usage")) && (
         <Notice tone="warning" live title="Your changes are not saved"
           action={<>
             <Button variant="primary" onClick={() => setLeavingFor(null)}>Keep editing</Button>
-            <Button variant="ghost" onClick={() => { const next = leavingFor; setLeavingFor(null); setBuildDirty(false); setUsageDirty(false); setTab(next); if (next !== "test") setRunId(null); }}>Drop the changes</Button>
+            <Button variant="ghost" onClick={() => { const next = leavingFor; setLeavingFor(null); setBuildDirty(false); setUsageDirty(false); leaveFor(next); }}>Drop the changes</Button>
           </>}>
           {shown === "usage"
             ? "Leaving the Usage tab drops them; the settings stay as they were. Save settings is at the foot of the Settings panel."
@@ -266,7 +308,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
 
       <Tabs<Tab> label="Agents" tabs={tabs} value={shown} onChange={(next) => {
         if (((shown === "build" && buildDirty) || (shown === "usage" && usageDirty)) && next !== shown) { setLeavingFor(next); return; }
-        setLeavingFor(null); setTab(next); if (next !== "test") setRunId(null);
+        setLeavingFor(null); leaveFor(next);
       }}>
         {(current) => {
           if (current === "build") {
@@ -285,7 +327,8 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
           if (current === "test") {
             return <Console key={draft ?? ""} agents={agents} agentId={selected} runId={runId} draft={draft} csrfToken={csrfToken} role={role} now={now()} module={module} tools={catalog?.tools ?? null} runnerWait={runnerWait}
               canPause={can.pause} owner={owner} onResumeAll={resumeAll} onResumeAgent={resumeAgent}
-              onSelectAgent={(id) => { setAgentId(id); setRunId(null); }} onStage={start} onRunFinished={() => void refresh()} />;
+              onShowRun={writeRunParam} onLeftRunning={(run) => setElsewhere({ run, ended: false })}
+              onSelectAgent={(id) => { setAgentId(id); setRunId(null); writeRunParam(null); }} onStage={start} onRunFinished={() => void refresh()} />;
           }
           if (current === "docs") return <Docs now={now()} tools={catalog?.tools ?? null} />;
           if (current === "memory") return <Memory agents={agents} agentId={selected} csrfToken={csrfToken} role={role} now={now()} tools={catalog?.tools ?? null} onSelectAgent={setAgentId} onOpenBuild={can.create ? (id) => open(id, "build") : undefined} onWritePages={(id) => void writePages(id)} />;
