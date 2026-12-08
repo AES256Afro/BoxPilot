@@ -124,6 +124,9 @@ describe("an auto agent", () => {
     expect(h.fake.prompts().filter((prompt) => /understanding/.test(JSON.stringify(prompt)))).toHaveLength(0);
     expect(modelSteps(changing)).toContain("Moved to claude-opus-5-5: The plan proposes a change, so the stronger model carries it out.");
     expect(changing.usage.route).toBe("claude");
+    // Claude's context is not this server's: a run on Claude alone says nothing of how full it was (M67.2).
+    expect(changing.usage.contextPeak).toBeUndefined();
+    expect(changing.usage.rounds).toBeGreaterThanOrEqual(1);
     // Steps that only read stay on the local model.
     wire.requests.length = 0;
     withSteps(["Read the apps with apps.list.", "Say which are stopped."]);

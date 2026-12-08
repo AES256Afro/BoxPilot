@@ -236,7 +236,7 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
     }, limits.heartbeatMs ?? 10_000);
     heartbeat.unref?.();
 
-    const used = { modelMs: 0, loadMs: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, readTokens: 0, modelCalls: 0 };
+    const used = { modelMs: 0, loadMs: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, readTokens: 0, modelCalls: 0, rounds: 0, contextPeak: 0 };
     // A supervisor's follow-up starts with its specialists' answers as T1, T2 ... (sweep 3): what the
     // check holds a claim citing one to, and what a degraded answer is made of, rather than other reads.
     const outputs = (Array.isArray(claim.handoffs) ? claim.handoffs : []).map((entry) => ({ id: String(entry.id), title: String(entry.title ?? "A specialist's answer"), summary: String(entry.text ?? "") }));
@@ -292,7 +292,12 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
         const cancelId = driver === "unsloth" || driver === "fake" ? `boxpilot-${randomUUID()}` : null;
         return { cancelId, fields: { cache_prompt: true, ...(driver === "llama-server" ? { id_slot: 0 } : {}), ...(cancelId ? { cancel_id: cancelId } : {}) } };
       },
-      called: () => { if (driver !== "claude") runtime.touch(); },
+      called: (_model, sizes) => {
+        if (driver === "claude") return;
+        runtime.touch();
+        // How full the local model's context was (M67.2): the largest prompt and answer of the run.
+        if (sizes) used.contextPeak = Math.max(used.contextPeak, (sizes.promptTokens ?? 0) + (sizes.completionTokens ?? 0));
+      },
       // Claude did not answer and the local model can (M45.4): the same call again, there.
       recover: async (error) => Boolean(await fallBack(error)),
     });
@@ -473,6 +478,7 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
           record, note: system,
         });
         answer = acted.answer;
+        used.rounds = acted.rounds;
         check = acted.check;
         boxes.push(...acted.boxes);
       }
@@ -514,7 +520,7 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
     /** The run's usage for BoxPilot, with this server's speed when a call measured it. */
     function usageOf() {
       const pace = speeds.local.get();
-      return { ...used, ...(check?.claims ? { check: { ...check } } : {}), ...(pace.samples > 0 ? { speed: { promptPerSecond: pace.promptPerSecond, generatePerSecond: pace.generatePerSecond, source: pace.source, samples: pace.samples, threads: localRuntime?.threads ?? null } } : {}) };
+      return { ...used, ...(used.contextPeak > 0 && localRuntime?.contextTokens > 0 ? { contextTokens: localRuntime.contextTokens } : {}), ...(check?.claims ? { check: { ...check } } : {}), ...(pace.samples > 0 ? { speed: { promptPerSecond: pace.promptPerSecond, generatePerSecond: pace.generatePerSecond, source: pace.source, samples: pace.samples, threads: localRuntime?.threads ?? null } } : {}) };
     }
   }
 

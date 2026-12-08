@@ -80,6 +80,8 @@ export function createAgentsRouter({ agents, state, auth, cloud = noCloud, strea
   // ---- cards ----
   router.get("/agents/proposals/:proposalId", handle((request) => agents.getProposal(callerOf(request), request.params.proposalId)));
   router.post("/agents/proposals/:proposalId/decide", auth.requireCsrf, handle((request) => agents.decideProposal(callerOf(request), request.params.proposalId, request.body ?? {})));
+  // M67.2: the raise on a limit card, saved as a version of the agent.
+  router.post("/agents/proposals/:proposalId/raise", auth.requireCsrf, handle((request) => agents.raiseLimit(callerOf(request), request.params.proposalId)));
   // Which job a step was staged as: kept on the card, which is decided once every step's job is approved.
   router.post("/agents/proposals/:proposalId/steps/:step/job", auth.requireCsrf, handle((request) => agents.stageProposalStep(callerOf(request), request.params.proposalId, request.params.step, request.body ?? {})));
 

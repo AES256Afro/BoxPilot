@@ -409,7 +409,8 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
               onOpen={open} onNew={() => { setAgentId(null); setTab("build"); }}
               onPause={(agent, until) => void agentAction(() => agentsApi.pause(csrfToken, agent.id, until), until ? `${agent.name} is paused until 07:00 tomorrow.` : `${agent.name} is paused.`)}
               onResume={(agent) => void agentAction(() => agentsApi.resume(csrfToken, agent.id), `${agent.name} is running again.`)}
-              onStage={start} onProposalDecided={() => void refresh()} onTurnOn={owner ? () => setTurningOn(true) : null} onUsage={() => setTab("usage")} />
+              onStage={start} onProposalDecided={() => void refresh()} onTurnOn={owner ? () => setTurningOn(true) : null} onUsage={() => setTab("usage")}
+              onRaised={setNotice} onDeleted={(agent) => { setNotice(`${agent.name} was deleted.`); void refresh(); }} />
           </>;
         }}
       </Tabs>

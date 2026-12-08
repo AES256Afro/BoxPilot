@@ -153,3 +153,14 @@ describe("the check line under an answer", () => {
     expect(screen.queryByText("checked")).toBeNull();
   });
 });
+
+describe("how full the context was (M67.2)", () => {
+  it("is a fact of a run on the local model, and none of one that does not say", () => {
+    const { unmount } = render(<RunView run={run({ usage: { modelMs: 8000, promptTokens: 9_000, completionTokens: 300, toolCalls: 2, rounds: 3, contextPeak: 9_800, contextTokens: 16_384 } })} />);
+    expect(screen.getByText("Context")).toBeTruthy();
+    expect(screen.getByText("9,800 of 16,384 (60%)")).toBeTruthy();
+    unmount();
+    render(<RunView run={run({ usage: { modelMs: 9000, route: "claude", model: "claude-opus-5-5", costUsd: 0.01 } })} />);
+    expect(screen.queryByText("Context")).toBeNull();
+  });
+});

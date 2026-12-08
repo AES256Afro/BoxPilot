@@ -159,3 +159,17 @@ describe("the operations the Builder offers by name (M111, audit QoL 2.1)", () =
     expect(body).not.toHaveProperty("apps");
   });
 });
+
+describe("the raise on a limit card, over HTTP (M67.2)", () => {
+  it("raises the limit for whoever may edit the agent, and refuses a viewer", async () => {
+    h.enable();
+    const scout = h.service.createAgent(h.caller("owner"), { template: "environment-scout" });
+    const card = h.store.createProposal({ agentId: scout.id, kind: "escalation", title: "Environment Scout needs you to look", reason: "It reached its limit.", flags: { raise: { field: "stepsPerRun", from: scout.spec.budget.stepsPerRun, to: 20 } }, forRole: "owner", expiresAt: new Date(h.now().getTime() + 86_400_000).toISOString() });
+    expect((await request("POST", `/api/v1/agents/proposals/${card.id}/raise`, { role: "viewer" })).status).toBe(404);
+    const { status, body } = await request("POST", `/api/v1/agents/proposals/${card.id}/raise`);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ raised: true, field: "stepsPerRun", to: 20, card: { state: "dismissed" } });
+    expect(h.store.getAgent(scout.id).spec.budget.stepsPerRun).toBe(20);
+    expect((await request("POST", `/api/v1/agents/proposals/${card.id}/raise`)).status).toBe(409);
+  });
+});

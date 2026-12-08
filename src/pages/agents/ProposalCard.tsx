@@ -3,7 +3,7 @@ import { cancelJob, type Job } from "../../operations";
 import type { PendingOperation } from "../../shell/ApproveDialog";
 import { Button, Notice, RelativeTime, RiskTag, StatusChip, Tag } from "../../ui";
 import { agentsApi, type PlanStep, type Proposal } from "./api";
-import { errorText, uncited } from "./format";
+import { errorText, limitAmount, limitNames, uncited } from "./format";
 import { inline } from "./Prose";
 
 /*
@@ -37,6 +37,8 @@ export interface ProposalCardProps {
   now?: number;
   /** The card a link named (?card=, M108): scrolled to, given the focus and marked. */
   focused?: boolean;
+  /** M67.2: a limit raised from the card, in words for the page to say once the card is gone. */
+  onRaised?: (words: string) => void;
 }
 
 /** Whether this role may stage a step of this tier: the server checks again. */
@@ -70,7 +72,7 @@ function StepState({ step, open, may, onStage, onReview }: { step: PlanStep; ope
   return <Tag tone={status === "approved" ? "good" : "danger"}>{status}</Tag>;
 }
 
-export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, onOpenRun, onAskAbout, now, focused = false }: ProposalCardProps) {
+export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, onOpenRun, onAskAbout, now, focused = false, onRaised }: ProposalCardProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Dismiss asked first when the card holds a step only the owner stages: dismissed, it leaves their page too.
@@ -95,6 +97,24 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
       setError(null);
     } catch (requestError) {
       setError(errorText(requestError, "The card could not be changed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // M67.2: the limit its run reached, raised as the card offers; the server saves it as a version.
+  const raise = async () => {
+    setBusy(true);
+    try {
+      const done = await agentsApi.raise(csrfToken, proposal.id);
+      const name = limitNames[done.field]?.label ?? "Its limit";
+      onRaised?.(done.raised
+        ? `${proposal.agentName}: ${name.toLowerCase()} raised from ${limitAmount(done.field, done.from)} to ${limitAmount(done.field, done.to)}, saved as a new version.`
+        : `${proposal.agentName}: ${name.toLowerCase()} already stands at ${limitAmount(done.field, done.from)}. The card is done.`);
+      onDecided(done.card);
+      setError(null);
+    } catch (requestError) {
+      setError(errorText(requestError, "The limit could not be raised"));
     } finally {
       setBusy(false);
     }
@@ -201,6 +221,12 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
             </p>
           )}
           <span className="agents-card__buttons">
+            {/* The server offers the raise only to whoever may edit the agent, and only while it still raises the limit. */}
+            {role !== "viewer" && proposal.raise && (
+              <Button variant="primary" busy={busy} onClick={() => void raise()}>
+                Raise {(limitNames[proposal.raise.field]?.label ?? "the limit").toLowerCase()} to {limitAmount(proposal.raise.field, proposal.raise.to)}
+              </Button>
+            )}
             {onAskAbout && <Button variant="ghost" aria-haspopup="dialog" onClick={() => onAskAbout(proposal)}>Ask about this</Button>}
             {proposal.runId && proposal.agentId && onOpenRun && <Button variant="ghost" onClick={() => onOpenRun(proposal.agentId!, proposal.runId!)}>Open the run</Button>}
             {/* Deciding a card is staff's: a viewer's Done was refused by the server (M107). */}

@@ -138,7 +138,7 @@ export async function checkAnswer({ session, draft, sources, structured = false,
  *   host may move the run to another model (`session.use`). `limits.contextTokens`: the context of
  *   the model the run is on, or a function that says it, read again at every step, for a host whose
  *   run may move to a model with another context (null: none to keep to).
- * @returns {Promise<{ answer: string | null, toolCalls: number, boxes: string[], check: object | null }>}
+ * @returns {Promise<{ answer: string | null, toolCalls: number, rounds: number, boxes: string[], check: object | null }>}
  */
 export async function act({
   session, run, conversation, callTool, sources, record, note, limits, tokensUsed, signal = null, fields = null,
@@ -197,6 +197,8 @@ export async function act({
   let repeats = 0;
   let answer = null;
   let toolCalls = 0;
+  // The rounds the model was asked in, what the host's limit on steps is measured against.
+  let rounds = 0;
   for (let step = 0; step < limits.steps && !answer; step += 1) {
     if (signal?.aborted) break;
     // First, so the limits below are those of the model this step is asked of: a host that moves
@@ -234,6 +236,7 @@ export async function act({
       purpose: final ? "last answer" : "next step",
     });
     if (!asked) break;
+    rounds += 1;
     const { result } = asked;
     const calls = final ? [] : (result.toolCalls ?? []).slice(0, limits.toolCallsPerStep ?? 3);
     await record(modelStep(asked, result.content, calls));
@@ -312,5 +315,5 @@ export async function act({
     boxes.push(...checked.removed);
   }
   if (!answer && !run.degraded && !signal?.aborted) run.degraded = "model-error";
-  return { answer, toolCalls, boxes, check };
+  return { answer, toolCalls, rounds, boxes, check };
 }

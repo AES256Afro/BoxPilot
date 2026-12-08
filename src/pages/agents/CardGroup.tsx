@@ -50,10 +50,11 @@ export interface CardGroupProps {
   onAllDone: (failed: number) => void;
   /** The card a link named (M108): its group opens on it. */
   focusId?: string | null;
+  onRaised?: (words: string) => void;
 }
 
 /** Several cards that read alike: one head, the cards under it when opened, and one answer for them all. */
-export function CardGroup({ cards, csrfToken, role, now, onStage, onDecided, onOpenRun, onAskAbout, onAllDone, focusId = null }: CardGroupProps) {
+export function CardGroup({ cards, csrfToken, role, now, onStage, onDecided, onOpenRun, onAskAbout, onAllDone, focusId = null, onRaised }: CardGroupProps) {
   const [shown, setShown] = useState(() => cards.some((card) => card.id === focusId));
   const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
   const first = cards[0];
@@ -96,7 +97,7 @@ export function CardGroup({ cards, csrfToken, role, now, onStage, onDecided, onO
       </footer>
       {shown && (
         <div className="agents-cardgroup__cards">
-          {cards.map((card) => <ProposalCard key={card.id} proposal={card} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onDecided} onOpenRun={onOpenRun} onAskAbout={onAskAbout} focused={card.id === focusId} />)}
+          {cards.map((card) => <ProposalCard key={card.id} proposal={card} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onDecided} onOpenRun={onOpenRun} onAskAbout={onAskAbout} focused={card.id === focusId} onRaised={onRaised} />)}
         </div>
       )}
     </section>

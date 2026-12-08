@@ -5,6 +5,7 @@
  */
 
 import { canonicalJson, refuse } from "./common.mjs";
+import { budgetCeilings } from "./spec.mjs";
 
 /**
  * @param {{
@@ -12,9 +13,11 @@ import { canonicalJson, refuse } from "./common.mjs";
  *   personOf: BoxPilot.Agents.PersonOf,
  *   canSeeProposal: (caller: any, proposal: any) => boolean,
  *   presentProposal: (caller: any, proposal: any) => any, rememberProposal: (proposal: any) => any,
+ *   updateAgent: (caller: any, agentId: string, body: { spec?: any, note?: string | null }) => any,
+ *   sharingFor: (agent: any, spec?: any) => any,
  * }} deps
  */
-export function createCardSteps({ store, state, audit, personOf, canSeeProposal, presentProposal, rememberProposal }) {
+export function createCardSteps({ store, state, audit, personOf, canSeeProposal, presentProposal, rememberProposal, updateAgent, sharingFor }) {
   function listProposals(caller) {
     const person = personOf(caller);
     if (person.role === "viewer") return [];
@@ -120,5 +123,33 @@ export function createCardSteps({ store, state, audit, personOf, canSeeProposal,
     return presentProposal(person, proposal);
   }
 
-  return { listProposals, decideProposal, presentStep, settleProposal, stageProposalStep, getProposal };
+  /**
+   * A limit card's raise (M67.2): the limit its run reached, raised as the card offers, saved as a
+   * version by whoever pressed it, and the card done. One that stands at the raise already (raised
+   * on the Build tab since) is only done.
+   */
+  function raiseLimit(caller, proposalId) {
+    const person = personOf(caller);
+    const proposal = person.role === "viewer" ? null : store.getProposal(proposalId);
+    if (!proposal || !canSeeProposal(person, proposal)) refuse(404, "There is no such card", "proposal_not_found");
+    if (proposal.state !== "open") refuse(409, "That card was already decided", "proposal_decided");
+    const raise = proposal.flags?.raise;
+    const ceiling = typeof raise?.field === "string" && Object.hasOwn(budgetCeilings, raise.field) ? budgetCeilings[raise.field] : null;
+    if (!ceiling || !Number.isInteger(raise.to) || raise.to > ceiling.max) refuse(400, "That card has no limit to raise", "invalid_decision");
+    const agent = store.getAgent(proposal.agentId);
+    if (!agent) refuse(404, "That agent was deleted", "agent_not_found");
+    const from = agent.spec.budget?.[raise.field];
+    let raised = false;
+    if (!(typeof from === "number" && from >= raise.to)) {
+      // Saved as the person's own edit, held to the same rules as one on the Build tab: only who may edit it.
+      updateAgent(person, agent.id, { spec: { ...agent.spec, budget: { ...agent.spec.budget, [raise.field]: raise.to }, sharing: sharingFor(agent) }, note: "Raised from a card: its last run reached the limit" });
+      raised = true;
+    }
+    const decided = store.decideProposal(proposal.id, { state: "dismissed", decidedBy: person.id, jobIds: [] });
+    if (!decided) refuse(409, "That card was already decided", "proposal_decided");
+    audit("agents.proposal.decided", { actorId: person.id, subjectId: proposal.id, details: { decision: raised ? "raised" : "dismissed", field: raise.field, to: raise.to } });
+    return { raised, field: raise.field, from, to: raise.to, card: presentProposal(person, decided) };
+  }
+
+  return { listProposals, decideProposal, presentStep, settleProposal, stageProposalStep, getProposal, raiseLimit };
 }

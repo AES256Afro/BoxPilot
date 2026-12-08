@@ -32,7 +32,8 @@ import { decodeVector, episodeOf, foldThread, hybridSearch, memoryTiers, readVec
 import { unslothModelSpec } from "./models.mjs";
 import { agentsNamed, chainOf, checkHandoff, specialistsFor, treeOf } from "./orchestrator.mjs";
 import { plannerTaskMessage, systemMessage, taskMessage } from "./prompt.mjs";
-import { agentEvents, budgetCeilings, normalizeSpec, outputFormats, scopeWarnings } from "./spec.mjs";
+import { agentEvents, budgetCeilings, budgetRaise, normalizeSpec, outputFormats, scopeWarnings } from "./spec.mjs";
+import { limitUse, stoppedAt, workKinds } from "./limit-use.mjs";
 import { finishedStates } from "./store.mjs";
 import { agentTemplates, templateById, templateQuestions } from "./templates.mjs";
 import { describeTools, readToolInput, roleAtLeast, toModelTool, toolAllowed, toolById, toolCatalog, toolCategories, toolsNamedIn } from "./tool-catalog.mjs";
@@ -1571,6 +1572,10 @@ export function createAgentService({
       // hand-off, a plan and an operation are tool calls too (M66: they were left out).
       toolCalls: callsSoFar(run.id),
       wallMs: Math.max(0, now().getTime() - Date.parse(run.startedAt)),
+      // M67.2: the tool rounds it took, and the largest prompt it sent the local model against that
+      // model's context; a run on Claude alone reports neither of the two.
+      ...(Number.isFinite(result.usage?.rounds) ? { rounds: Math.round(finite(result.usage.rounds, 100)) } : {}),
+      ...(result.usage?.contextPeak > 0 && result.usage?.contextTokens > 0 ? { contextPeak: Math.round(finite(result.usage.contextPeak, 1e7)), contextTokens: Math.round(finite(result.usage.contextTokens, 1e7)) } : {}),
       // What the check before answering cost: the text check itself, and the model's correction.
       ...(checked ? { checkMs: Math.round(finite(result.usage?.check?.checkMs, 60_000) * 100) / 100, correctionMs: Math.round(finite(result.usage?.check?.correctionMs, 3_600_000)) } : {}),
     };
@@ -1804,6 +1809,7 @@ export function createAgentService({
       const risky = riskRule && run.flags?.injection && !toldBefore;
       const confidence = run.flags?.confidence;
       const reasons = [];
+      let raise = null;
       // A question asked back is the asker's answer and no card: the runner asks back only on a run a
       // person started and waits on. A card put it on the owner's page too, in words a viewer's
       // question steered, and "Answer it" started an owner run, not a reply to them (M113, security F4).
@@ -1813,7 +1819,10 @@ export function createAgentService({
         // for a limit it reached: the owner's Environment Scout raised one every night its
         // evaluation question ran into its step limit (the owner's server, 2026-10-07 and 2026-10-09), though
         // the answer passed. Evaluations are read on the Evaluation tab, never as cards.
-        if (rules.limits && run.flags?.limitReached && ["ask", "manual", "event", "schedule", "webhook"].includes(run.kind)) reasons.push(limitWords(run.flags, spec));
+        if (rules.limits && run.flags?.limitReached && ["ask", "manual", "event", "schedule", "webhook"].includes(run.kind)) {
+          reasons.push(limitWords(run.flags, spec));
+          raise = limitRaise(agent, run.flags);
+        }
       }
       // A run that asked back is no less one that read something like an instruction: its question
       // may be those words (sweep 3: the card and the warning were skipped for it).
@@ -1824,7 +1833,7 @@ export function createAgentService({
         // an agent that met its step limit every night left a card a night (28 of them on the owner's
         // server, 2026-11-10). The escalation is still audited; a run that read something like an
         // instruction always gets its card.
-        if (risky || !store.findOpenEscalation(agent.id, reasons.join(" "), forRole)) card("escalation", `${agent.name} needs you to look`, reasons.join(" "));
+        if (risky || !store.findOpenEscalation(agent.id, reasons.join(" "), forRole)) card("escalation", `${agent.name} needs you to look`, reasons.join(" "), raise ? { flags: { raise } } : {});
         audit("agents.escalated", { actorId: run.requestedBy, subjectId: run.id, details: { agentId: agent.id, lowConfidence: !clarify && typeof confidence === "number" && confidence < limits.lowConfidence, limit: Boolean(run.flags?.limitReached), risk: Boolean(risky) } });
       }
       // Nothing proves the agent did not act on what it read (it may have proposed a plan or kept a
@@ -1857,6 +1866,20 @@ export function createAgentService({
     if (flags.limit === "answer") return `Its answer stops short: it reached the longest answer the model may write (${runtimeSettings().maxTokens ?? "its"} tokens).`;
     if (flags.limit === "time") return "Its answer stops short: there was too little time left to write the rest.";
     return "It reached a limit before it finished.";
+  }
+
+  /**
+   * The limit a card offers to raise for a run that reached it (M67.2): the field, where it stood,
+   * and half as much again. None for a limit that is no agent's (the context, the longest answer),
+   * one at its ceiling, or a day's model time that ran out for all agents together.
+   */
+  function limitRaise(agent, flags) {
+    const field = stoppedAt(flags);
+    if (!field) return null;
+    if (field === "modelSecondsPerDay" && budgetState(agent.spec.budget, usedToday(agent.id)).modelMsLeft > moduleBudget().modelMsLeft) return null;
+    const from = agent.spec.budget?.[field];
+    const to = budgetRaise(field, from);
+    return to === null ? null : { field, from, to };
   }
 
   /**
@@ -1961,6 +1984,8 @@ export function createAgentService({
     const budget = budgetOf(agent, module);
     const active = store.activeRuns().filter((run) => run.agentId === agent.id);
     const last = store.listRuns({ agentId: agent.id, limit: 10 }).find((run) => finishedStates.has(run.state) && canSeeRun(caller, run, agent));
+    // Its last fourteen runs of work, oldest first, as a strip on its row (M67.2); not its evaluations.
+    const work = store.listRuns({ agentId: agent.id, limit: 40, kinds: workKinds, states: [...finishedStates] }).filter((run) => canSeeRun(caller, run, agent)).slice(0, 14);
     const settings = moduleSettings();
     const status = !settings.enabled ? "off" : modulePaused(settings) ? "module-paused" : agentPaused(agent) ? "paused" : active.some((run) => run.state === "running") ? "running" : active.some((run) => run.state === "queued") ? "queued" : "idle";
     const spec = agent.spec;
@@ -1969,6 +1994,7 @@ export function createAgentService({
       paused: agentPaused(agent), pausedUntil: agentPaused(agent) ? agent.pausedUntil : null, status,
       canEdit: canEdit(caller, agent), canAsk: canAsk(caller, agent) && status !== "off", createdAt: agent.createdAt, updatedAt: agent.updatedAt,
       lastRun: last ? { id: last.id, kind: last.kind, state: last.state, finishedAt: last.finishedAt } : null,
+      recent: work.map((run) => ({ id: run.id, kind: run.kind, state: run.state, finishedAt: run.finishedAt, stoppedAt: stoppedAt(run.flags) })).reverse(),
       nextRunAt: spec.triggers?.schedule ? agent.nextRunAt : null,
       waitsForQuietHours: Boolean(spec.triggers?.schedule?.quietHours),
       budgetToday: { runsUsed: budget.runsUsed, runsPerDay: spec.budget.runsPerDay, modelSecondsUsed: Math.round(budget.modelMsUsed / 1000), modelSecondsPerDay: spec.budget.modelSecondsPerDay, tokensUsed: budget.tokensUsed },
@@ -1979,6 +2005,9 @@ export function createAgentService({
     // Its latest evaluation score and whether it dropped (M40), for the owner and operators; and how
     // its runs ended this week, so the row says whether it has been doing its job (audit Q3.1).
     if (caller.role !== "viewer") {
+      // Made and left as it was (M67.2): one version and no work ever, queued or done, which its row
+      // offers to delete. Three untouched "New agent" rows stood on the owner's server.
+      if (summary.canEdit && agent.version === 1 && !store.listRuns({ agentId: agent.id, limit: 1, kinds: workKinds }).length) summary.neverSetUp = true;
       const ended = store.runStatesSince(agent.id, new Date(now().getTime() - 7 * 86_400_000).toISOString());
       summary.week = { answered: ended.completed ?? 0, factsOnly: ended.degraded ?? 0, failed: (ended.failed ?? 0) + (ended.timeout ?? 0) + (ended.killed ?? 0) + (ended.interrupted ?? 0) };
       const history = historyOf(store.listEvalRuns(agent.id, 6));
@@ -1990,6 +2019,8 @@ export function createAgentService({
       ...summary, spec: { ...spec, sharing: sharingFor(agent) }, versions: store.listVersions(agent.id).map((version) => ({ ...version, createdBy: ownActor(caller, version.createdBy) })), createdBy: ownActor(caller, agent.createdBy),
       prompt: systemMessage(spec, { specialists: specialistsFor(spec, store.listAgents(), agent.id), chat: chat.promptConnection() }),
       warnings: scopeWarnings(spec),
+      // Each limit against what its last runs used (M67.2), and the context those runs filled.
+      use: limitUse(work),
       webhook: { enabled: Boolean(spec.triggers?.webhook), minted: Boolean(agent.webhookHash) },
       specialists: specialistsFor(spec, store.listAgents(), agent.id).map(({ id, name }) => ({ id, name })),
     };
@@ -2025,11 +2056,20 @@ export function createAgentService({
     return jobIds.filter((id) => state.getJob(id)?.createdBy === caller.id);
   }
 
+  /** A limit card's raise as this person is offered it (M67.2): only to whoever may edit the agent, and only while it still raises the limit. */
+  function cardRaise(caller, proposal, agent) {
+    const raise = proposal.flags?.raise;
+    if (proposal.state !== "open" || !raise || !agent || agent.deletedAt || !canEdit(caller, agent)) return null;
+    const ceiling = typeof raise.field === "string" && Object.hasOwn(budgetCeilings, raise.field) ? budgetCeilings[raise.field] : null;
+    const current = ceiling ? agent.spec.budget?.[raise.field] : null;
+    return typeof current === "number" && Number.isInteger(raise.to) && raise.to <= ceiling.max && current < raise.to ? { field: raise.field, from: current, to: raise.to } : null;
+  }
+
   function presentProposal(caller, read) {
     // Settled as it is read: a step approved where nothing told the card is counted here (sweep 3).
     const proposal = settleProposal(read);
     const agent = proposal.agentId ? store.getAgent(proposal.agentId, { includeDeleted: true }) : null;
-    return { ...proposal, jobIds: visibleJobIds(caller, proposal.jobIds), steps: proposal.steps.map((step) => presentStep(caller, step)), agentName: agent?.name ?? (proposal.source === "runtime" ? "BoxPilot" : "A deleted agent"), requestedBy: ownActor(caller, proposal.requestedBy), decidedBy: ownActor(caller, proposal.decidedBy) };
+    return { ...proposal, raise: cardRaise(caller, proposal, agent), jobIds: visibleJobIds(caller, proposal.jobIds), steps: proposal.steps.map((step) => presentStep(caller, step)), agentName: agent?.name ?? (proposal.source === "runtime" ? "BoxPilot" : "A deleted agent"), requestedBy: ownActor(caller, proposal.requestedBy), decidedBy: ownActor(caller, proposal.decidedBy) };
   }
 
   function overview(caller) {
@@ -2269,8 +2309,8 @@ export function createAgentService({
   });
 
   // ---- a card's steps and the jobs staged for them (2026-10 sweep 3), card-steps.mjs ----
-  const { listProposals, decideProposal, presentStep, settleProposal, stageProposalStep, getProposal } = createCardSteps({
-    store, state, audit, personOf, canSeeProposal, presentProposal, rememberProposal,
+  const { listProposals, decideProposal, presentStep, settleProposal, stageProposalStep, getProposal, raiseLimit } = createCardSteps({
+    store, state, audit, personOf, canSeeProposal, presentProposal, rememberProposal, updateAgent, sharingFor,
   });
 
   // ---- the team chat (M38), team-chat.mjs ----
@@ -2325,7 +2365,7 @@ export function createAgentService({
     overview, catalog, getAgent, createAgent, updateAgent, rollbackAgent, deleteAgent, versionDetail,
     pauseAgent, resumeAgent, pauseModule, resumeModule, killSwitch, saveModule,
     startRun, cancelRun, listRuns, getRun, subscribeRun, sendToOwner, ownConversation,
-    listNotes, deleteNote, listProposals, decideProposal, getProposal, stageProposalStep, glance, usage,
+    listNotes, deleteNote, listProposals, decideProposal, getProposal, stageProposalStep, raiseLimit, glance, usage,
     memoryOf, docsOf, editMemory, forgetMemory, giveFeedback, exportAgent, importAgent,
     examplesOf, forgetExample, exportExamples,
     mintAgentWebhook, clearAgentWebhook, fireAgentWebhook,
