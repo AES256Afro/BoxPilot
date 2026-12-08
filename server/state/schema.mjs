@@ -331,9 +331,10 @@ export function applySchema(database) {
     database.prepare("UPDATE sessions SET id = ? WHERE token_hash = ?").run(randomUUID(), row.token_hash);
   }
   // v1.33.0 shipped flows without a cadence; a flow on a clock needs one (ADR-002 addendum). A flow
-  // armed for a drive (M26.5) names the managed mount whose loss starts it.
+  // armed for a drive (M26.5) names the managed mount whose loss starts it; one armed for a health
+  // condition (M64) names the condition that starts it.
   const flowColumns = database.prepare("PRAGMA table_info(flows)").all().map((column) => column.name);
-  for (const [column, definition] of [["frequency", "TEXT"], ["minute", "INTEGER"], ["hour", "INTEGER"], ["weekday", "INTEGER"], ["enabled", "INTEGER NOT NULL DEFAULT 1"], ["next_due_at", "TEXT"], ["trigger_flow_id", "TEXT"], ["webhook_hash", "TEXT"], ["trigger_drive", "TEXT"]]) {
+  for (const [column, definition] of [["frequency", "TEXT"], ["minute", "INTEGER"], ["hour", "INTEGER"], ["weekday", "INTEGER"], ["enabled", "INTEGER NOT NULL DEFAULT 1"], ["next_due_at", "TEXT"], ["trigger_flow_id", "TEXT"], ["webhook_hash", "TEXT"], ["trigger_drive", "TEXT"], ["trigger_alert", "TEXT"]]) {
     if (!flowColumns.includes(column)) database.exec(`ALTER TABLE flows ADD COLUMN ${column} ${definition}`);
   }
   const approvalColumns = database.prepare("PRAGMA table_info(approvals)").all().map((column) => column.name);

@@ -31,6 +31,8 @@ export interface ScheduleLike {
   overdue?: boolean;
   /** Human title from the schedules API (e.g. "Back up application data"). */
   title?: string;
+  /** When it runs, in words, from the schedules API ("every day at 02:00"). */
+  cadence?: string | null;
 }
 
 /** Backup-related schedules that have quietly fallen behind, for the "your backups stopped" banner. */

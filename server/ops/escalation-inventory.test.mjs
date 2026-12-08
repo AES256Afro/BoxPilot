@@ -29,6 +29,8 @@ const reviewed = {
   "homepage.sync": "host is a strict hostname pattern, and one that is not this server's own name or address is high (homepageHostRisk)",
   "app.backup.verify": "backup name pattern; reads an archive BoxPilot wrote",
   "app.backup.restore-path": "relative-path validation, staged extraction, links refused, compose and boxpilot.json reviewed",
+  "storage.smart.selftest": "a whole-disk device pattern or all; starts the drive's own read-only self-test",
+  "app.data.move": "copies the app's own folder into a new or empty folder on a managed drive under /mnt, never the backup drive: a data root app.reconfigure already lets an operator choose; the old folder is kept",
   "app.uninstall": "keeps the app's data folder",
   "app.reinstall": "rebuilds from the saved compose project or the catalog",
   "app.vpn.killswitch.drill": "fixed drill against the app's own VPN sidecar",

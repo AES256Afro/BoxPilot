@@ -1,0 +1,10 @@
+name: Patch and restart when needed
+description: Refresh the package lists, install every update, then restart the server only if an update asks for it (a new kernel, for instance). On a night nothing asks, the server keeps running.
+steps:
+  - operationId: apt.refresh
+    parameters: {}
+  - operationId: apt.upgrade
+    parameters: {}
+    retry: 1
+  - operationId: system.reboot.when-needed
+    parameters: {}

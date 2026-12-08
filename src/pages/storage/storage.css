@@ -174,3 +174,10 @@
 .storage-loss__lines { display: grid; gap: 3px; margin: 0; padding-left: 18px; color: var(--text); font-size: 13px; line-height: 1.45; }
 .storage-loss__lines li[data-lost] { color: var(--status-danger-text); }
 .storage-loss__disk .storage-dim { margin: 0; }
+
+/* Disk self-tests (M64): one line per disk, its last test's result marked. */
+.storage-selftest .ui-panel__body { display: grid; gap: 12px; }
+.storage-selftest__list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.storage-selftest__disk { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; color: var(--text-muted); font-size: 13px; }
+.storage-selftest__disk code { color: var(--text); }
+.storage-selftest__none { margin: 0; color: var(--text-muted); font-size: 13px; }

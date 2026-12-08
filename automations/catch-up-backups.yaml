@@ -1,0 +1,8 @@
+name: Catch up a missed backup
+description: When a scheduled task such as a nightly backup has fallen a whole cycle behind, back up the BoxPilot database now and copy the local backups to the backup drive, so the gap is one night and not a week.
+reactsTo: schedule.overdue
+steps:
+  - operationId: controller.backup.create
+    parameters: {}
+  - operationId: backup.sync
+    parameters: {}

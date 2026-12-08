@@ -55,6 +55,8 @@ import { createJobsRouter } from "./jobs.mjs";
 import { createVirtualizationRouter } from "./virtualization.mjs";
 import { createSettingsRouter } from "./settings.mjs";
 import { createFamilyStatus } from "../family-status.mjs";
+import { createApiTokens } from "../api-tokens.mjs";
+import { createReadApiRouter } from "../read-api.mjs";
 import { createAppAccess } from "../app-access.mjs";
 import { createFirewallRouter } from "./firewall.mjs";
 import { createStorageRouter } from "./storage.mjs";
@@ -94,6 +96,8 @@ const fixtures = {};
 // Agents (M37): the service the routes answer from, and the runner's key.
 let agents;
 let runnerToken;
+// The read API (M64): its token store, and a key the owner makes through Settings below.
+let apiTokens;
 let agentStore;
 const routers = {};
 // The assistant's model (M34): a stand-in on a loopback port, so each test can read what it was shown.
@@ -221,6 +225,8 @@ const changeRoutes = [
   // M38: what a job showed once (Zulip's organization link), to the person who ran it.
   "POST /api/v1/jobs/:id/once",
   "POST /api/v1/flows", "PUT /api/v1/flows/:id", "DELETE /api/v1/flows/:id", "POST /api/v1/flows/:id/webhook", "DELETE /api/v1/flows/:id/webhook", "POST /api/v1/flows/:id/run",
+  // M64: what a run of unsaved steps would do, nothing staged.
+  "POST /api/v1/flows/dry-run",
   "POST /api/v1/schedules", "PUT /api/v1/schedules/:id", "DELETE /api/v1/schedules/:id",
   "POST /api/v1/drives/:name/auto-reconnect", "DELETE /api/v1/drives/:name/auto-reconnect",
   // Repair's memory (M35): a finding or failed job set aside, and which job was fixing which finding.
@@ -235,6 +241,8 @@ const changeRoutes = [
   "PUT /api/v1/settings/approval-mode", "PUT /api/v1/settings/backup-destination", "PUT /api/v1/settings/github-client-id", "PUT /api/v1/settings/assistant",
   "PUT /api/v1/settings/storage-wake",
   "PUT /api/v1/settings/family-status", "POST /api/v1/settings/family-status/link", "DELETE /api/v1/settings/family-status/link", "PUT /api/v1/settings/app-access",
+  // M64: a read-only API token made (with the password) or revoked.
+  "POST /api/v1/settings/api-tokens", "DELETE /api/v1/settings/api-tokens/:id",
   // M61: the recovery kit saved or printed, and the "if I'm not around" sheet printed with it.
   "PUT /api/v1/settings/recovery-kit", "PUT /api/v1/settings/away-sheet",
   // M60: a watched condition snoozed or switched off, for everyone's push.
@@ -268,6 +276,12 @@ const changeRoutes = [
  * The agents runner's own routes (M37): no session, one scoped key, loopback only. Refused to a
  * person's session and to anyone without the key; the key opens nothing else (tested below).
  */
+/**
+ * The read API (M64, docs/READ-API.md): no session, a read-only token. Refused to a person's session
+ * and to anyone without a token; the token opens nothing else (tested below).
+ */
+const tokenRoutes = ["GET /api/v1/read/status", "GET /api/v1/read/apps", "GET /api/v1/read/storage", "GET /metrics"];
+
 const runnerRoutes = [
   "POST /api/v1/agent-runner/hello", "POST /api/v1/agent-runner/next", "POST /api/v1/agent-runner/usage",
   "POST /api/v1/agent-runner/runs/:runId/heartbeat", "POST /api/v1/agent-runner/runs/:runId/steps",
@@ -351,6 +365,17 @@ const dataRoutes = {
       else expect(flow(fixtures.operatorFlow.id)).toMatchObject({ createdBy: accounts.operator.id, lastJobIds: [fixtures.operatorJob.id] });
     },
   }],
+  // M64: what a run would do. Whoever may run a flow asks; a step only the owner may run says only that to anyone else.
+  "GET /api/v1/flows/:id/dry-run": [{
+    ...operatorUp,
+    params: () => ({ id: fixtures.ownerFlow.id }),
+    check: ({ role, body }) => {
+      if (role === "viewer") return;
+      expect(JSON.stringify(body), role).not.toContain("owner-marker-topic");
+      expect(body.dryRun.steps.map((step) => step.title), role).toEqual(["Refresh package lists", expect.any(String), expect.any(String)]);
+      if (role === "operator") expect(body.dryRun.steps[1].problem).toBe("only the owner may run it");
+    },
+  }],
   "GET /api/v1/flows/suggestions": [{ ...open, check: ({ role, calls }) => expect(calls.includes("housekeeping.inspect"), role).toBe(role !== "viewer") }],
   "GET /api/v1/schedules": [{ ...open, check: ({ role, body }) => expect(body.schedules.length, role).toBe({ viewer: 0, operator: 1, owner: 2 }[role]) }],
   "GET /api/v1/virtualization/status": [open],
@@ -417,6 +442,7 @@ const dataRoutes = {
   "GET /api/v1/settings/storage-wake": [open],
   "GET /api/v1/settings/away-sheet": [ownerOnly],
   "GET /api/v1/settings/family-status": [ownerOnly],
+  "GET /api/v1/settings/api-tokens": [ownerOnly],
   "GET /api/v1/settings/app-access": [ownerOnly],
   "GET /api/v1/settings/vpn-profile": [ownerOnly],
   "GET /api/v1/settings/cloud-destination": [open],
@@ -669,7 +695,8 @@ beforeAll(async () => {
   });
   const healthAlerts = createHealthAlerts({ inventory, notifications, store: state });
   const familyStatus = createFamilyStatus({ store: state, readApps: async () => ({ applications: [] }) });
-  routers.createSettingsRouter = createSettingsRouter({ state, notifications, weeklyReport, healthAlerts, familyStatus, appAccess: createAppAccess({ store: state }), auth });
+  apiTokens = createApiTokens({ store: state });
+  routers.createSettingsRouter = createSettingsRouter({ state, notifications, weeklyReport, healthAlerts, familyStatus, appAccess: createAppAccess({ store: state }), apiTokens, auth });
   routers.createFirewallRouter = createFirewallRouter({ state, helper, catalogService, webPort: 8787, webHost: "127.0.0.1", listeners: async () => [] });
   routers.createStorageRouter = createStorageRouter({
     auth, helper, inventory, state,
@@ -696,6 +723,8 @@ beforeAll(async () => {
   routers.createRunbookRouter = createRunbookRouter({ runbook, auth });
   // Mounted at the site root in index.mjs; built here only so its routes can be accounted for.
   routers.createOidcRouter = createOidcRouter({ oidc, auth, store: state });
+  // Also mounted at the site root, for /metrics.
+  routers.createReadApiRouter = createReadApiRouter({ tokens: apiTokens, inventory, activeAlerts: () => ["storage.root.full:/"], version: "0.0.0-test", allowed: async () => true, perToken: { take: () => true } });
   fakeModel = await startFakeOllama({
     models: ["hermes3:8b"],
     answer: 'Refresh package lists failed [S1].\n\n```plan\n[{"operationId": "apt.refresh", "parameters": {}, "why": "Try it again."}]\n```',
@@ -718,6 +747,7 @@ beforeAll(async () => {
   app.use(securityHeaders({}));
   app.use(express.json({ limit: "256kb", strict: true }));
   app.use("/api/v1", routers.createAgentRunnerRouter);
+  app.use(routers.createReadApiRouter);
   app.use("/api/v1", routers.createIdentityRouter);
   app.use("/api/v1", routers.createPasskeyRouter);
   app.get("/api/v1/auth/status", auth.status);
@@ -856,9 +886,9 @@ describe("every route is accounted for", () => {
     const mounted = Object.entries(routers).flatMap(([name, router]) => router.stack
       .filter((layer) => layer.route)
       .flatMap((layer) => [layer.route.path].flat().flatMap((routePath) => Object.keys(layer.route.methods)
-        .map((method) => `${method === "_all" ? "ALL" : method.toUpperCase()} ${name === "createOidcRouter" ? "" : "/api/v1"}${routePath}`))));
+        .map((method) => `${method === "_all" ? "ALL" : method.toUpperCase()} ${name === "createOidcRouter" || name === "createReadApiRouter" ? "" : "/api/v1"}${routePath}`))));
     const routes = [...new Set([...inline, ...mounted])].sort();
-    const classified = [...publicRoutes, ...selfRoutes, ...directRoutes, ...changeRoutes, ...questionRoutes, ...roundRoutes, ...agentAskRoutes, ...agentOwnRoutes, ...runnerRoutes, ...Object.keys(dataRoutes)];
+    const classified = [...publicRoutes, ...selfRoutes, ...directRoutes, ...changeRoutes, ...questionRoutes, ...roundRoutes, ...agentAskRoutes, ...agentOwnRoutes, ...runnerRoutes, ...tokenRoutes, ...Object.keys(dataRoutes)];
     expect(new Set(classified).size, "a route is in two tables").toBe(classified.length);
     const unclassified = routes.filter((route) => !classified.includes(route));
     expect(unclassified, "routes with no entry in route-matrix.test.mjs").toEqual([]);
@@ -1039,12 +1069,67 @@ describe("the agents runner's own door (M37)", () => {
 
   it("opens nothing else: every other route treats its key as no one", async () => {
     const withKey = (method, url) => fetch(`${base}${url}`, { method, headers: { Authorization: `Bearer ${runnerToken}`, "Content-Type": "application/json" }, body: method === "GET" ? undefined : "{}" });
-    for (const route of [...Object.keys(dataRoutes), ...changeRoutes, ...directRoutes, ...questionRoutes, ...roundRoutes, ...agentAskRoutes, ...agentOwnRoutes, ...selfRoutes]) {
+    for (const route of [...Object.keys(dataRoutes), ...changeRoutes, ...directRoutes, ...questionRoutes, ...roundRoutes, ...agentAskRoutes, ...agentOwnRoutes, ...selfRoutes, ...tokenRoutes]) {
       const [method, template] = route.split(" ");
       const response = await withKey(method, variantsOf(template, { id: fixtures.helper.id, runId: fixtures.ownerRun })[0].url);
       expect(response.status, route).toBe(401);
       await response.body?.cancel();
     }
+  });
+});
+
+describe("the read API's own door (M64)", () => {
+  const get = (url, { token = null, session = null } = {}) => fetch(`${base}${url}`, {
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(session ? { Cookie: session.cookie } : {}) },
+  });
+  const settings = (method, url, body) => fetch(`${base}${url}`, {
+    method, headers: { "Content-Type": "application/json", Cookie: sessions.owner.cookie, "X-BoxPilot-CSRF": sessions.owner.csrfToken }, body: body ? JSON.stringify(body) : undefined,
+  });
+
+  it("refuses a session, no token, a wrong one, a malformed one and the runner's key", async () => {
+    for (const route of tokenRoutes) {
+      const [, template] = route.split(" ");
+      for (const variant of variantsOf(template)) {
+        const bare = await get(variant.url);
+        expect(bare.status, `no token ${variant.url}`).toBe(401);
+        expect(bare.headers.get("www-authenticate"), variant.url).toBe("Bearer");
+        expect((await get(variant.url, { session: sessions.owner })).status, `the owner's session ${variant.url}`).toBe(401);
+        expect((await get(variant.url, { token: `bp_${"A".repeat(43)}` })).status, `a wrong token ${variant.url}`).toBe(401);
+        expect((await get(variant.url, { token: "bp_short" })).status, `a malformed token ${variant.url}`).toBe(401);
+        expect((await get(variant.url, { token: runnerToken })).status, `the runner's key ${variant.url}`).toBe(401);
+      }
+    }
+  });
+
+  it("opens with a token the owner made, says what a viewer may read, and opens nothing else", async () => {
+    expect((await settings("POST", "/api/v1/settings/api-tokens", { name: "grafana" })).status, "without the password").toBe(401);
+    const made = await settings("POST", "/api/v1/settings/api-tokens", { name: "grafana", password });
+    expect(made.status).toBe(201);
+    const { secret, token } = await made.json();
+    expect(secret).toMatch(/^bp_[A-Za-z0-9_-]{43}$/);
+    const listed = await (await settings("GET", "/api/v1/settings/api-tokens")).json();
+    expect(JSON.stringify(listed)).not.toContain(secret);
+    expect(JSON.stringify(listed)).not.toContain("digest");
+
+    const status = await get("/api/v1/read/status", { token: secret });
+    expect(status.status).toBe(200);
+    expect(await status.json()).toMatchObject({ version: "0.0.0-test", alerts: { "storage.root.full": 1 }, attention: true });
+    const metrics = await get("/metrics", { token: secret });
+    expect(metrics.status).toBe(200);
+    expect(metrics.headers.get("content-type")).toContain("text/plain; version=0.0.4");
+    expect(await metrics.text()).toContain('boxpilot_info{version="0.0.0-test"} 1');
+    for (const route of ["GET /api/v1/read/apps", "GET /api/v1/read/storage"]) expect((await get(route.split(" ")[1], { token: secret })).status, route).toBe(200);
+
+    // Every route a session opens treats the token as no one.
+    for (const route of [...Object.keys(dataRoutes), ...changeRoutes, ...directRoutes, ...questionRoutes, ...roundRoutes, ...agentAskRoutes, ...agentOwnRoutes, ...selfRoutes, ...runnerRoutes]) {
+      const [method, template] = route.split(" ");
+      const response = await fetch(`${base}${variantsOf(template, { id: fixtures.helper.id, runId: fixtures.ownerRun })[0].url}`, { method, headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" }, body: method === "GET" ? undefined : "{}" });
+      expect(response.status, route).toBe(401);
+      await response.body?.cancel();
+    }
+
+    expect((await settings("DELETE", `/api/v1/settings/api-tokens/${token.id}`)).status).toBe(200);
+    expect((await get("/metrics", { token: secret })).status, "once revoked").toBe(401);
   });
 });
 

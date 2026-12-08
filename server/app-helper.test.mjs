@@ -4154,3 +4154,47 @@ describe("updates you can trust (M59)", () => {
     await expect(without.apps.install({ id: "step" })).rejects.toThrow(/cannot be checked over HTTP here/);
   });
 });
+
+describe("moving an app's data to another drive (M64)", () => {
+  async function mediaApp() {
+    const context = await setup();
+    await writeFile(path.join(context.catalogDirectory, "tun.yaml"), [
+      "schemaVersion: 2", "id: tun", "name: Tun", "category: T", "description: d",
+      "image:", "  reference: nginx:1.27",
+      "ports:", "  - id: web", "    container: 8080", "    host: 8095",
+      "volumes:", "  - id: media", "    container: /data", "    hostPath: /srv/media", "    configurable: true", "    backup: false",
+      "  - id: config", "    container: /config", "    path: config",
+    ].join("\n") + "\n");
+    await context.apps.install({ id: "tun", values: { volumes: { media: "/mnt/old/media" } } });
+    return context;
+  }
+
+  it("stops the app, copies its folder, and starts it on the copy with the old folder kept", async () => {
+    const { apps, catalogRoot, calls } = await mediaApp();
+    const copy = vi.fn(async (spec) => ({ source: spec.source, destination: `/mnt/${spec.drive}/${spec.folder}`, files: 3, bytes: 30 }));
+    calls.length = 0;
+    const moved = await apps.moveData({ id: "tun", volume: "media", drive: "big", folder: "media" }, { copy });
+    expect(copy).toHaveBeenCalledWith({ source: "/mnt/old/media", drive: "big", folder: "media" });
+    expect(calls.some((call) => call.includes("stop"))).toBe(true);
+    expect(moved).toMatchObject({ moved: true, from: "/mnt/old/media", to: "/mnt/big/media", files: 3, bytes: 30, oldFolderKept: "/mnt/old/media", stillUsedBy: [] });
+    expect(await readFile(path.join(catalogRoot, "tun", "compose.yaml"), "utf8")).toContain("/mnt/big/media:/data");
+  });
+
+  it("starts the app again on its old folder when the copy fails, and changes nothing", async () => {
+    const { apps, catalogRoot, containers } = await mediaApp();
+    const copy = vi.fn(async () => { throw new Error("The copy does not match: 2 files and 20 bytes against 3 and 30"); });
+    await expect(apps.moveData({ id: "tun", volume: "media", drive: "big", folder: "media" }, { copy })).rejects.toThrow(/does not match.*started again on \/mnt\/old\/media/);
+    expect(containers.get("bp-tun")).toMatchObject({ running: true });
+    expect(await readFile(path.join(catalogRoot, "tun", "compose.yaml"), "utf8")).toContain("/mnt/old/media:/data");
+  });
+
+  it("refuses a folder BoxPilot keeps for the app, and one the app does not have, before stopping anything", async () => {
+    const { apps, calls } = await mediaApp();
+    const copy = vi.fn();
+    calls.length = 0;
+    await expect(apps.moveData({ id: "tun", volume: "config", drive: "big", folder: "c" }, { copy })).rejects.toThrow("kept in BoxPilot's own folder");
+    await expect(apps.moveData({ id: "tun", volume: "nope", drive: "big", folder: "c" }, { copy })).rejects.toThrow("has no folder called nope");
+    expect(copy).not.toHaveBeenCalled();
+    expect(calls.some((call) => call.includes("stop"))).toBe(false);
+  });
+});

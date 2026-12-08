@@ -31,6 +31,8 @@ export interface ConfigSheetProps {
   appNameFor?: (id: string) => string | null;
   /** The ids of installed apps that run models (Ollama), for a setting whose choices are their models. */
   modelRunnerApps?: string[];
+  /** Settings only: move a folder's data onto another drive (M64), for someone who may. */
+  onMoveData?: (volumeId: string) => void;
 }
 
 /** The port a box holds, or null while it is empty or not a port. */
@@ -51,7 +53,7 @@ function Section({ title, children, hint }: { title: string; children: ReactNode
   );
 }
 
-export function ConfigSheet({ manifest, live, mode, csrfToken, onSubmit, onCancel, seed, appNameFor = () => null, modelRunnerApps = [] }: ConfigSheetProps) {
+export function ConfigSheet({ manifest, live, mode, csrfToken, onSubmit, onCancel, seed, appNameFor = () => null, modelRunnerApps = [], onMoveData }: ConfigSheetProps) {
   const formId = useId();
   const foldersId = useId();
   const [values, setValues] = useState<Values>(() => seed ?? initialValues(manifest, live));
@@ -259,9 +261,15 @@ export function ConfigSheet({ manifest, live, mode, csrfToken, onSubmit, onCance
           <Section title="Folders" hint={mountedFolders.length > 0 ? "Pick one of your mounted drives or network shares, or type a path. A mounted folder needs no credentials here: it was connected once under Storage." : undefined}>
             <datalist id={foldersId}>{mountedFolders.map((folder) => <option value={folder} key={folder} />)}</datalist>
             {editableVolumes.map((volume) => (
-              <Field key={volume.id} label={volume.label} hint={volume.description ?? undefined}>
-                <TextInput mono list={foldersId} value={values.volumes[volume.id] ?? ""} onValueChange={(value) => setVolume(volume.id, value)} placeholder={volume.hostPath ?? "/srv/..."} spellCheck={false} autoCapitalize="off" />
-              </Field>
+              <div key={volume.id} className="catalog-form__folder">
+                <Field label={volume.label} hint={volume.description ?? undefined}>
+                  <TextInput mono list={foldersId} value={values.volumes[volume.id] ?? ""} onValueChange={(value) => setVolume(volume.id, value)} placeholder={volume.hostPath ?? "/srv/..."} spellCheck={false} autoCapitalize="off" />
+                </Field>
+                {/* Typing a new path points the app at another folder; this one brings the data along. */}
+                {mode === "reconfigure" && onMoveData && live?.state && !volume.path && (
+                  <Button type="button" variant="ghost" aria-label={`Move ${volume.label} to another drive`} onClick={() => onMoveData(volume.id)}>Move its data to another drive…</Button>
+                )}
+              </div>
             ))}
           </Section>
         )}

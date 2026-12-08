@@ -8,6 +8,7 @@ import { strandedServes } from "../../strandedServes";
 import { AppIcon, Button, CodeBlock, EmptyState, Notice, PageHeader, Panel, Select, Sheet, StatusChip, Table, Tabs, Tag, Tile, Toolbar, appHue, mayStart, riskOf, useUrlParam, type Status, type TableColumn } from "../../ui";
 import { AppSheet, type SheetTab } from "./AppSheet";
 import { ConfigSheet } from "./ConfigSheet";
+import { MoveDataSheet } from "./MoveDataSheet";
 import { PrivateAppsTab } from "./PrivateAppsTab";
 import { appStatus, installTier, isRunning, runRead, shortImage, tileDetail } from "./appState";
 import type { AppStats, CatalogContext, CatalogResponse, Entry, KillswitchSchedule, Serve, Tunnel, TunnelDraft, Values } from "./types";
@@ -81,6 +82,8 @@ export default function CatalogPage({ csrfToken, focusApp, role = "owner" }: Cat
   const [tab, setTab] = useUrlParam<CatalogTab>("tab", catalogTabs, "installed");
   const [sheet, setSheet] = useState<{ id: string; tab?: SheetTab } | null>(null);
   const [config, setConfig] = useState<ConfigForm | null>(null);
+  // Moving a folder's data onto another drive (M64), opened from the Settings form it returns to.
+  const [moving, setMoving] = useState<{ form: ConfigForm; volumeId: string } | null>(null);
   const focused = useRef(false);
   const canRead = role === "owner" || role === "operator";
 
@@ -498,6 +501,7 @@ export default function CatalogPage({ csrfToken, focusApp, role = "owner" }: Cat
           seed={config.seed}
           appNameFor={(id) => applications.find((entry) => entry.manifest.id === id)?.manifest.name ?? null}
           modelRunnerApps={installedAll.filter((entry) => entry.manifest.modelRunner).map((entry) => entry.manifest.id)}
+          onMoveData={mayStart(role, "app.data.move") ? (volumeId) => { setMoving({ form: config, volumeId }); setConfig(null); } : undefined}
           onCancel={() => { const back = config.back; setConfig(null); if (back) setSheet(back); }}
           onSubmit={(values: Values, form: Values) => {
             const { entry: { manifest }, mode } = config;
@@ -506,6 +510,21 @@ export default function CatalogPage({ csrfToken, focusApp, role = "owner" }: Cat
           }}
         />
       )}
+
+      {moving && (() => {
+        const { manifest, live } = moving.form.entry;
+        const volume = manifest.volumes.find((entry) => entry.id === moving.volumeId);
+        if (!volume) return null;
+        return (
+          <MoveDataSheet manifest={manifest} live={live} volume={volume}
+            onCancel={() => { setConfig(moving.form); setMoving(null); }}
+            onSubmit={({ drive, folder }) => {
+              setMoving(null);
+              act({ operationId: "app.data.move", title: `Move ${manifest.name}'s ${volume.label} to ${drive}`, parameters: { id: manifest.id, volume: volume.id, drive, folder },
+                preview: <span>Stops {manifest.name}, copies its {volume.label} into {folder} on {drive}, counts both sides, and starts it on the copy. The old folder is kept.</span> });
+            }} />
+        );
+      })()}
 
       {foreignLogs && (
         <Sheet kicker="Logs" title={foreignLogs.name} size="lg" focusFirstField={false} onClose={() => setForeignLogs(null)} footer={<Button onClick={() => void showForeignLogs(foreignLogs.name)} busy={foreignLogs.lines === null && !foreignLogs.error}>Check again</Button>}>

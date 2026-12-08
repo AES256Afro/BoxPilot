@@ -1,6 +1,8 @@
 import express from "express";
 import { createSourceLimit } from "./rate-limit.mjs";
 import { createFamilyStatus, familyStatusDoor } from "./family-status.mjs";
+import { createApiTokens } from "./api-tokens.mjs";
+import { createReadApiRouter } from "./read-api.mjs";
 import { createAppAccess } from "./app-access.mjs";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
@@ -89,6 +91,7 @@ import { createSchedulerService } from "./scheduler.mjs";
 import { scrubStoredSecrets } from "./secret-scrub.mjs";
 import { createFlowService } from "./flows.mjs";
 import { createAutoReconnect } from "./auto-reconnect.mjs";
+import { createAlertTriggers } from "./alert-triggers.mjs";
 import { loadFlowLibrary } from "./flow-library.mjs";
 import { createStateStore } from "./state.mjs";
 import { createSupportBundleService } from "./support-bundle.mjs";
@@ -380,6 +383,11 @@ const flows = createFlowService({ store: state, jobs, secretEnvNamesFor, library
 // M26.5: a drive somebody armed is reconnected when a health round finds it dead or read-only,
 // through its own flow and within a cooldown, a daily cap and a hold after any failure.
 const autoReconnect = createAutoReconnect({ store: state, flows, alerts: healthAlerts });
+// M64: a flow armed for a health condition runs when a round finds it newly bad.
+const alertFlowTriggers = createAlertTriggers({ store: state, flows });
+// The last round's live conditions, for the read API's counts (M64); null until a round has run.
+let lastActiveAlerts = null;
+healthAlerts.afterRound((round) => { alertFlowTriggers.round(round); lastActiveAlerts = Array.isArray(round?.active) ? round.active : null; });
 notifications.start();
 // A run the restart stopped between two steps goes on from the step that had not begun (sweep 5).
 flows.start({ interrupted: interruptedJobs });
@@ -581,6 +589,11 @@ app.post("/api/v1/hooks/agents/:id/:token", async (request, response) => {
 // many look (family-status.mjs).
 const statusLooks = createSourceLimit({ count: 30, perMs: 60_000, prefix: "status", clientAddress: (request) => identity.clientAddress(request) });
 app.get("/api/v1/family-status", familyStatusDoor({ familyStatus, allowed: statusLooks }));
+// The read API (M64, docs/READ-API.md): a read-only token, never a session, opens it. Thirty tries a
+// minute per source before any key is compared; a known token then reads up to sixty times a minute.
+const apiTokens = createApiTokens({ store: state });
+const readApiTries = createSourceLimit({ count: 30, perMs: 60_000, prefix: "read-api", clientAddress: (request) => identity.clientAddress(request) });
+app.use(createReadApiRouter({ tokens: apiTokens, inventory, activeAlerts: () => lastActiveAlerts, version: productVersion, allowed: readApiTries, perToken: createRateLimit({ capacity: 60, refillPerSecond: 1 }) }));
 // The agents runner's own door (M37), also before the session wall: one scoped key, loopback only,
 // and its routes can only take work, report it and ask for read-only tools (routes/access.mjs).
 app.use("/api/v1", createAgentRunnerRouter({ agents, limit: createRateLimit({ capacity: 100, refillPerSecond: 40 }) }));
@@ -617,7 +630,7 @@ app.use("/api/v1", createPeopleRouter({ state, auth }));
 app.use("/api/v1", createOperationsRouter({ state, helper, jobs, prerequisites, recoveryKit, actionCenter, auth }));
 app.use("/api/v1", createJobsRouter({ state, jobs, scheduler, flows, autoReconnect, helper, jobLogReader, auth }));
 app.use("/api/v1", createVirtualizationRouter({ libvirt, libvirtFoundation, vmPlanner, vmMedia, vmCreation, vmExports, vmProtection, vmRetention, vmRecoveries, recordAudit: (type, entry) => state.recordAudit(type, entry), auth }));
-app.use("/api/v1", createSettingsRouter({ state, notifications, notificationHistory, weeklyReport, healthAlerts, familyStatus, appAccess, auth }));
+app.use("/api/v1", createSettingsRouter({ state, notifications, notificationHistory, weeklyReport, healthAlerts, familyStatus, appAccess, apiTokens, auth }));
 app.use("/api/v1", createPushRouter({ push: pushApprovals, auth }));
 app.use("/api/v1", createFirewallRouter({ state, helper, catalogService, webPort: port, webHost: host }));
 app.use("/api/v1", createStorageRouter({ auth, helper, inventory, state }));

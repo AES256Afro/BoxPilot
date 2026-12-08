@@ -35,6 +35,7 @@ import { keepsBackupData } from "../server/catalog/schema.mjs";
 import { registry as operationRegistry } from "../server/ops/index.mjs";
 import { createAgentsDemo } from "./demo-agents.mjs";
 import { powerOnGuidance } from "../server/power-on-guidance.mjs";
+import { alertTriggers } from "../server/alert-triggers.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, "dist");
@@ -139,7 +140,7 @@ const inventory = () => ({
       { name: "/dev/sda", parent: null, type: "disk", filesystem: null, sizeBytes: 4000 * GiB, mountTargets: [], rotational: true, readOnly: false, transport: "usb", model: "Example USB HDD 4TB" },
       { name: "/dev/sda1", parent: "/dev/sda", type: "part", filesystem: "ext4", sizeBytes: 4000 * GiB, mountTargets: ["/mnt/media"], rotational: true, readOnly: false, transport: "usb", model: null },
     ] },
-    smart: { available: true, status: "healthy", reason: "fixed-root-scan", generatedAt: ago(2), stale: false, disks: [{ device: "/dev/nvme0n1", health: "healthy", passed: true, temperatureCelsius: 41, powerOnHours: 6120, percentageUsed: 3, mediaErrors: 0, unsafeShutdowns: 2 }, { device: "/dev/sda", health: "healthy", passed: true, temperatureCelsius: 36, powerOnHours: 14800, percentageUsed: null, mediaErrors: 0, unsafeShutdowns: 0, reason: "ok", transport: "usb", deviceType: "sat", readAt: ago(2) },
+    smart: { available: true, status: "healthy", reason: "fixed-root-scan", generatedAt: ago(2), stale: false, disks: [{ device: "/dev/nvme0n1", health: "healthy", passed: true, temperatureCelsius: 41, powerOnHours: 6120, percentageUsed: 3, mediaErrors: 0, unsafeShutdowns: 2, selfTest: { latest: { kind: "short", result: "passed", hours: 6100 }, running: null } }, { device: "/dev/sda", health: "healthy", passed: true, temperatureCelsius: 36, powerOnHours: 14800, percentageUsed: null, mediaErrors: 0, unsafeShutdowns: 0, reason: "ok", transport: "usb", deviceType: "sat", readAt: ago(2) },
       // A data drive that spins down: the scan leaves it asleep and keeps what it last said (M36).
       { device: "/dev/sdb", health: "unavailable", passed: null, temperatureCelsius: null, powerOnHours: null, percentageUsed: null, mediaErrors: null, unsafeShutdowns: null, reason: "asleep", transport: "sata", deviceType: "auto", lastHealth: "healthy", lastReadAt: ago(26) }] },
   },
@@ -471,7 +472,7 @@ export const inspections = {
     { name: "qwen3:30b-a3b", id: "aabbccddeeff", size: "19 GB", modified: "3 weeks ago", bytes: 19e9 },
     { name: "nomic-embed-text:latest", id: "0a109f422b47", size: "274 MB", modified: "3 weeks ago", bytes: 274e6 },
   ] },
-  "app.backup.protection": { available: true, generatedAt: now().toISOString(), apps: [
+  "app.backup.protection": { available: true, generatedAt: now().toISOString(), keepPerApp: 5, apps: [
     { id: "vaultwarden", name: "Vaultwarden", protectable: true, backups: 0, newestAt: null },
     { id: "immich", name: "Immich", protectable: true, backups: 2, newestAt: ago(24 * 63) },
     { id: "nextcloud", name: "Nextcloud", protectable: true, backups: 0, newestAt: null },
@@ -544,7 +545,7 @@ export const inspections = {
       { path: "vms/dev-lab.xml", area: "vms", sizeBytes: 2410, content: "<domain type=\"kvm\">\n  <name>dev-lab</name>\n  <vcpu>4</vcpu>\n  <memory unit=\"GiB\">8</memory>\n</domain>\n" },
       { path: "controller/boxpilot.sqlite3", area: "controller", sizeBytes: 845824, content: null },
     ],
-  }] },
+  }], pending: null },
   "host.snapshot.discover": { locations: [
     { root: "/mnt/backup-drive/boxpilot-local-mirror/machine-snapshots", mount: { target: "/mnt/backup-drive", source: "//nas.local/backups", filesystem: "cifs" },
       snapshots: [{ artifact: "machine-snapshot-20260820T020000Z-9f3c1a77.tar.gz", sizeBytes: 184320, createdAt: ago(30), checksumSha256: "b".repeat(64), apps: 11 }] },
@@ -852,6 +853,22 @@ const demoFamilyApps = [
 const demoFamilyPage = () => ({ title: demoFamily.title, checkedAt: ago(0), read: true, apps: demoFamilyApps.filter((entry) => !demoFamily.apps || demoFamily.apps.includes(entry.id)).map(({ name, state, uptime }) => ({ name, state, uptime })) });
 const demoFamilyOwner = () => ({ ...demoFamily, installed: demoFamilyApps.map(({ id, name }) => ({ id, name })), preview: demoFamilyPage() });
 api.get("/family-status", (request, response) => (demoFamily.link && request.get("x-boxpilot-status-key") === demoFamilyKey ? json(response, demoFamilyPage()) : response.status(404).json({ error: "Not found" })));
+// Read-only API tokens (M64): made and revoked for as long as the demo runs.
+let demoApiTokens = [{ id: "token-grafana", name: "grafana", createdAt: ago(24 * 9), lastUsedAt: ago(0.1) }];
+api.get("/settings/api-tokens", (_request, response) => json(response, { tokens: demoApiTokens }));
+api.post("/settings/api-tokens", (request, response) => {
+  const name = String(request.body?.name ?? "").trim();
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(name)) return response.status(400).json({ error: "Name the token with up to 40 letters, digits, spaces, dots, dashes and underscores, so you can tell later what uses it" });
+  if (demoApiTokens.some((token) => token.name === name)) return response.status(400).json({ error: `A token called ${name} already exists` });
+  const token = { id: `token-${demoApiTokens.length + 1}-${Date.now()}`, name, createdAt: now().toISOString(), lastUsedAt: null };
+  demoApiTokens = [...demoApiTokens, token];
+  return response.status(201).json({ token, secret: `bp_${"demoTokenShownOnce".padEnd(43, "0")}`, tokens: demoApiTokens });
+});
+api.delete("/settings/api-tokens/:id", (request, response) => {
+  if (!demoApiTokens.some((token) => token.id === request.params.id)) return response.status(404).json({ error: "Token not found" });
+  demoApiTokens = demoApiTokens.filter((token) => token.id !== request.params.id);
+  return json(response, { tokens: demoApiTokens });
+});
 api.get("/settings/family-status", (_request, response) => json(response, demoFamilyOwner()));
 api.put("/settings/family-status", (request, response) => { demoFamily = { ...demoFamily, title: String(request.body?.title ?? "").trim() || "Home server", apps: Array.isArray(request.body?.apps) ? request.body.apps : null }; json(response, demoFamilyOwner()); });
 api.post("/settings/family-status/link", (_request, response) => { demoFamily = { ...demoFamily, link: { createdAt: now().toISOString() } }; response.status(201).json({ key: demoFamilyKey, ...demoFamilyOwner() }); });
@@ -995,6 +1012,16 @@ api.get("/virtualization/planning-options", (_request, response) => json(respons
 // Which automation this server in particular should have, with the evidence for it (M24.1).
 // Only what is not already on the list: suggestFlows filters out anything the owner has, so a
 // suggestion sitting next to "on your list" would be a shape the real thing cannot produce.
+// A dry run (M64): each step as the palette names it, with nothing that would stop it.
+const demoDryRun = (name, steps) => ({ name, wouldRun: true, refusals: [], steps: (Array.isArray(steps) ? steps : []).map((step, index) => {
+  const listed = operationRegistry.get(step?.operationId);
+  return { step: index + 1, operationId: step?.operationId ?? null, title: listed?.title ?? String(step?.operationId ?? "Unknown step"), risk: listed?.risk ?? null, fillsIn: [], reads: [], condition: step?.when ?? null, onFailure: step?.onFailure === "continue" ? "continue" : "stop", retry: Number(step?.retry) || 0, problem: null };
+}) });
+api.get("/flows/:id/dry-run", (request, response) => {
+  const flow = { "flow-1": { name: "Update night", steps: [{ operationId: "host.snapshot.create" }, { operationId: "apt.refresh" }, { operationId: "apt.upgrade" }] }, "flow-2": { name: "Belt and braces", steps: [{ operationId: "controller.backup.create" }, { operationId: "backup.sync", when: { value: "{{ steps.backup.changed }}" }, onFailure: "continue" }] }, "flow-3": { name: "Reconnect /mnt/media when it drops", steps: [{ operationId: "storage.remount" }] } }[request.params.id];
+  return flow ? json(response, { dryRun: demoDryRun(flow.name, flow.steps) }) : response.status(404).json({ error: "Flow not found" });
+});
+api.post("/flows/dry-run", (request, response) => json(response, { dryRun: demoDryRun(String(request.body?.name ?? "Draft"), request.body?.steps) }));
 api.get("/flows/suggestions", (_request, response) => json(response, { suggestions: [
   { slug: "tidy-docker", name: "Tidy Docker", description: "Reclaim orphaned image layers and build cache.", because: "9 GB of Docker layers and build cache nothing is using. It comes back on its own if it is ever needed." },
 ] }));
@@ -1014,7 +1041,9 @@ api.get("/flows", (_request, response) => json(response, {
     { slug: "update-night", name: "Update night", description: "Snapshot, refresh, then install every update.", steps: [{ operationId: "host.snapshot.create", parameters: {} }, { operationId: "apt.refresh", parameters: {} }, { operationId: "apt.upgrade", parameters: {}, retry: 1 }] },
     { slug: "belt-and-braces", name: "Belt and braces", description: "Back up the database, then copy it off this server.", steps: [{ operationId: "controller.backup.create", parameters: {} }, { operationId: "backup.sync", parameters: {} }] },
     { slug: "tidy-docker", name: "Tidy up Docker", description: "Reclaim disk from unused images and layers.", steps: [{ operationId: "docker.prune", parameters: {} }] },
+    { slug: "free-space-when-full", name: "Free space when the disk fills", description: "Clean up Docker when the root disk is nearly full.", steps: [{ operationId: "docker.prune", parameters: {} }], reactsTo: "storage.root.full" },
   ],
+  alertTriggers: Object.entries(alertTriggers).map(([id, words]) => ({ id, words })),
   palette: [
     { operationId: "host.snapshot.create", title: "Create a machine snapshot", risk: "medium", description: "", fields: [] },
     { operationId: "apt.refresh", title: "Refresh package lists", risk: "low", description: "", fields: [] },

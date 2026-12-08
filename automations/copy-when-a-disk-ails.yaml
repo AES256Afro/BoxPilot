@@ -1,0 +1,11 @@
+name: Copy everything when a disk ails
+description: When a disk reports SMART problems, take a fresh database backup and machine snapshot and copy every local backup to the backup drive, while the failing disk still reads.
+reactsTo: storage.smart
+steps:
+  - operationId: controller.backup.create
+    parameters: {}
+  - operationId: host.snapshot.create
+    parameters: {}
+    onFailure: continue
+  - operationId: backup.sync
+    parameters: {}

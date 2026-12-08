@@ -53,6 +53,16 @@ People and the house:
 - A second notification target, and presets for Discord, Telegram and Matrix. An alert goes to both targets; one that refuses does not stop the other.
 - Settings, Appearance has larger text (two steps), stronger contrast (also when the device asks for it) and a colour-blind-safe status palette (good in blue), over every look. The dock and top bar drop what does not fit rather than running off the edge.
 
+Data moves and automations that react:
+
+- An automation can run when a health condition arrives (the root disk nearly full, a container that keeps restarting, a disk's SMART problems, and ten more), at most once an hour and six times a day. Six ready-made ones react this way out of the box.
+- A dry run says what an automation would do, step by step, and what would stop it, without running anything: from its card, or from the builder before it is saved.
+- An app's data folder can be moved to another drive from its settings: the app is stopped, the folder copied and counted on both sides, and the app started on the copy. The old folder stays until you remove it; a copy that does not match is taken away and the app starts where it was.
+- Storage, Drives runs a SMART self-test now or every Sunday at 03:30, and shows each disk's latest result. A failed self-test raises the disk's SMART alert.
+- Backups has a Policy tab: for app backups, the database, snapshots, the backup drive, the copy to another machine and the cloud copy, how often each runs, how many are kept, where, and when it last ran.
+- Backups, Restore can apply a restore's network settings and firewall rules. The old files are kept and put back by themselves after three minutes unless you press "Keep these settings", and at once if the server loses its default route.
+- Read-only API tokens (Settings, Credentials) read the server's status, apps and drives, and Prometheus `/metrics`. A token opens nothing else, is shown once, and only its digest is kept. See `docs/READ-API.md`.
+
 Agents:
 
 - The morning digest is two sentences from the agent and a line for each thing it checked. A morning it did not finish shows the last one it wrote, and says why.

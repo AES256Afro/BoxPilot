@@ -1,0 +1,9 @@
+name: Free space when the disk fills
+description: When the root disk is nearly full, remove Docker images and build layers nothing uses, then packages nothing needs. Running containers, their images, volumes and backups are never touched.
+reactsTo: storage.root.full
+steps:
+  - operationId: docker.prune
+    parameters: {}
+  - operationId: apt.autoremove
+    parameters: {}
+    onFailure: continue

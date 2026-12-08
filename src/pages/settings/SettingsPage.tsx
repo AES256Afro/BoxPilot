@@ -7,6 +7,7 @@ import ApprovalsPanel from "./ApprovalsPanel";
 import AppearancePanel from "./AppearancePanel";
 import AuthenticatorPanel from "./AuthenticatorPanel";
 import CredentialsPanel from "./CredentialsPanel";
+import ApiTokensPanel from "./ApiTokensPanel";
 import FamilyStatusPanel from "./FamilyStatusPanel";
 import NotificationsPanel from "./NotificationsPanel";
 import PasskeysPanel from "./PasskeysPanel";
@@ -86,7 +87,7 @@ export default function SettingsPage({ csrfToken, role = "owner" }: { csrfToken:
     if (current === "notifications") return <div className="settings-grid"><NotificationsPanel csrfToken={csrfToken} decides={owner} onChange={() => void readSummary()} /></div>;
     if (current === "approvals") return <div className="settings-grid"><ApprovalsPanel csrfToken={csrfToken} onChange={() => void readSummary()} /></div>;
     if (current === "sso") return <div className="settings-grid"><SingleSignOnPanel csrfToken={csrfToken} /></div>;
-    if (current === "credentials") return <div className="settings-grid"><CredentialsPanel csrfToken={csrfToken} /></div>;
+    if (current === "credentials") return <div className="settings-grid"><CredentialsPanel csrfToken={csrfToken} /><ApiTokensPanel csrfToken={csrfToken} /></div>;
     if (current === "appearance") return <AppearancePanel />;
     return (
       <div className="settings-grid">

@@ -6,6 +6,9 @@ import { coversEveryAddress, serveUrl } from "../ports.mjs";
 
 export { parseServeStatus };
 
+/** How many of an app's backups a backup run keeps when its request names no number; the policy view says it. */
+const appBackupKeep = 5;
+
 /** What Tailscale Serve publishes now; empty when Tailscale cannot say. */
 async function serveStatus(run) {
   const status = await Promise.resolve().then(() => run(tailscaleBinary(), ["serve", "status", "--json"], { timeout: 15_000, maxBuffer: 2 * 1024 * 1024 })).catch(() => null);
@@ -329,7 +332,7 @@ export function appOperations() {
       id: "app.backup", title: "Back up application data", risk: "medium", timeoutMs: minutes(70),
       description: "Stops the app briefly, archives its compose project and the volumes BoxPilot manages, restarts it, and keeps the newest copies. Folders you pointed the app at yourself (a photo or media library, for instance) are not included; back those up the way you back up the rest of that disk.",
       parameters: { fields: { id: idField, keep: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 1 && value <= 30 ? null : "must be a whole number between 1 and 30") } } },
-      run: (parameters, { apps, progress }) => apps.backup({ id: parameters.id, keep: parameters.keep ?? 5 }, { progress }),
+      run: (parameters, { apps, progress }) => apps.backup({ id: parameters.id, keep: parameters.keep ?? appBackupKeep }, { progress }),
     }),
     defineOperation({
       id: "homepage.sync", title: "Sync Homepage with installed apps", risk: "low", timeoutMs: 60_000,
@@ -469,7 +472,7 @@ export function appOperations() {
         ids: { type: "array", validate: (value) => (value.length >= 1 && value.length <= 40 && value.every((entry) => typeof entry === "string" && idField.pattern.test(entry)) && new Set(value).size === value.length ? null : "must list 1 to 40 different app ids") },
         keep: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 1 && value <= 30 ? null : "must be a whole number between 1 and 30") },
       } },
-      run: (parameters, { apps, progress }) => apps.backupMany({ ids: parameters.ids, keep: parameters.keep ?? 5 }, { progress }),
+      run: (parameters, { apps, progress }) => apps.backupMany({ ids: parameters.ids, keep: parameters.keep ?? appBackupKeep }, { progress }),
     }),
     defineOperation({
       id: "app.purge", title: "Uninstall application and delete its data", risk: "high", confirm: (parameters) => parameters.id, timeoutMs: minutes(10),
@@ -625,7 +628,7 @@ export function appOperations() {
     defineOperation({
       id: "app.backup.protection", title: "Read which apps have backups", risk: "low", readOnly: true, timeoutMs: minutes(2),
       description: "For every installed app: whether its data is worth backing up, how many backups exist, and how old the newest one is.",
-      run: (_parameters, { apps }) => apps.backupProtection(),
+      run: async (_parameters, { apps }) => ({ ...await apps.backupProtection(), keepPerApp: appBackupKeep }),
     }),
     defineOperation({
       id: "app.models.inspect", title: "List an application's models", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: minutes(2),
@@ -651,6 +654,25 @@ export function appOperations() {
       description: "Takes a backup of its data first, then applies the new ports, settings and folders and starts the app again. If it does not start properly, the previous settings are put back.",
       parameters: { fields: { id: idField, values: valuesField, checkpoint: { type: "boolean", optional: true }, devices: devicesField } },
       run: (parameters, { apps, progress }) => apps.reconfigure({ id: parameters.id, values: parameters.values ?? {}, devices: parameters.devices ?? null }, { progress, checkpoint: parameters.checkpoint ?? true }),
+    }),
+    defineOperation({
+      id: "app.data.move", title: "Move application data to another drive", risk: "medium", timeoutMs: minutes(3 * 60), maxTimeoutMs: minutes(12 * 60), runsRootTask: true,
+      description: "Stops the app, copies one of its folders into a new folder on a drive BoxPilot manages, counts every file and byte on both sides, then starts the app on the copy. The old folder is kept as it was until you remove it; if the app does not start on the copy, it goes back to the old one.",
+      parameters: { fields: {
+        id: idField,
+        volume: { type: "string", pattern: /^[a-z0-9][a-z0-9-]{0,62}$/ },
+        drive: { type: "string", pattern: /^[a-z0-9][a-z0-9-]{0,62}$/ },
+        folder: { type: "string", maxLength: 260, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){0,3}$/ },
+      } },
+      // The copy is given the job's budget less the time to stop the app and start it on the copy,
+      // and told that budget, so it stops itself in time to take a half copy away (tasks/app-data-move.mjs).
+      run: (parameters, { apps, runUnit, jobLog, progress, timeScale = 1 }) => {
+        const budgetMs = Math.round(minutes(3 * 60 - 25) * timeScale);
+        return apps.moveData(parameters, {
+          progress,
+          copy: (spec) => runUnit.runTask("app.data-move", { ...spec, budgetMs }, { timeoutMs: budgetMs, logPath: jobLog?.path ?? null }),
+        });
+      },
     }),
     defineOperation({
       id: "app.action", title: "Start, stop, pause, or restart application", risk: "low", timeoutMs: minutes(5),

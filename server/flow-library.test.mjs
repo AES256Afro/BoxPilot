@@ -53,9 +53,26 @@ describe("the flow library", () => {
     expect(problems).toEqual([]);
   });
 
+  it("takes a condition to react to from the list and nothing else (M64)", async () => {
+    const step = "steps:\n  - operationId: docker.prune\n    parameters: {}\n";
+    const directory = await libraryWith({
+      "full.yaml": `name: Full\nreactsTo: storage.root.full\n${step}`,
+      "loop.yaml": `name: Loop\nreactsTo: flow.failed\n${step}`,
+      "odd.yaml": `name: Odd\nreactsTo: [storage.root.full]\n${step}`,
+    });
+    const { library, problems } = await loadFlowLibrary({ directory });
+    expect(library.map((entry) => [entry.slug, entry.reactsTo])).toEqual([["full", "storage.root.full"]]);
+    expect(problems.map((problem) => problem.file).sort()).toEqual(["loop.yaml", "odd.yaml"]);
+  });
+
   it("the shipped library loads clean against the live registry", async () => {
     const { library, problems } = await loadFlowLibrary();
     expect(problems).toEqual([]);
     expect(library.map((entry) => entry.slug)).toContain("update-night");
+    // M64's six, three of them armed for the condition they answer.
+    expect(library.filter((entry) => entry.reactsTo).map((entry) => [entry.slug, entry.reactsTo])).toEqual([
+      ["catch-up-backups", "schedule.overdue"], ["copy-when-a-disk-ails", "storage.smart"], ["free-space-when-full", "storage.root.full"],
+    ]);
+    expect(library).toHaveLength(9);
   });
 });

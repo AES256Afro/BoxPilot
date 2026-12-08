@@ -98,6 +98,11 @@ const ataFields: readonly AtaField[] = ["reallocated", "reportedUncorrectable", 
  * `notSectorCounts` the ones the drive names as something else (an MX500's 197 counts ECC events).
  */
 interface AtaErrors { reallocated: number | null; reportedUncorrectable: number | null; pending: number | null; offlineUncorrectable: number | null; notSectorCounts: AtaField[] }
+/** A disk's latest self-test and whether one is running (M64), as the storage scan read its log. */
+export interface SelfTest {
+  latest: { kind: "short" | "long" | "other"; result: "passed" | "failed" | "interrupted"; hours: number | null } | null;
+  running: { remainingPercent: number | null } | null;
+}
 /**
  * One drive's SMART health as the storage scan last read it (`/api/v1/inventory`, storage.smart):
  * `mediaErrors` is an NVMe drive's media errors or a SATA disk's bad sectors summed, `reason` why
@@ -106,9 +111,21 @@ interface AtaErrors { reallocated: number | null; reportedUncorrectable: number 
 export interface DriveHealth {
   device: string; health: string; reason: string | null; passed: boolean | null;
   temperatureCelsius: number | null; percentageUsed: number | null; mediaErrors: number | null; ataErrors: AtaErrors | null; lastHealth: string | null;
+  selfTest?: SelfTest | null;
 }
 
 const count = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
+
+const selfTestFrom = (value: unknown): SelfTest | null => {
+  const test = value && typeof value === "object" ? value as { latest?: Record<string, unknown> | null; running?: Record<string, unknown> | null } : null;
+  if (!test) return null;
+  const latest = test.latest && ["passed", "failed", "interrupted"].includes(String(test.latest.result)) ? {
+    kind: (["short", "long"].includes(String(test.latest.kind)) ? test.latest.kind : "other") as "short" | "long" | "other",
+    result: test.latest.result as "passed" | "failed" | "interrupted",
+    hours: count(test.latest.hours),
+  } : null;
+  return { latest, running: test.running ? { remainingPercent: count(test.running.remainingPercent) } : null };
+};
 
 /** Each drive's health from the inventory's answer; empty when it left SMART out. */
 export function driveHealthFrom(body: unknown): DriveHealth[] {
@@ -128,6 +145,7 @@ export function driveHealthFrom(body: unknown): DriveHealth[] {
         notSectorCounts: Array.isArray(ata.notSectorCounts) ? ataFields.filter((field) => ata.notSectorCounts.includes(field)) : [],
       } : null,
       lastHealth: typeof disk.lastHealth === "string" ? disk.lastHealth : null,
+      selfTest: selfTestFrom(disk.selfTest),
     };
   });
 }

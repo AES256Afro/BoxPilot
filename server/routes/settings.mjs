@@ -16,9 +16,9 @@ import { alertMutesSetting, muteChangeProblem, muteOf, mutesWith } from "../aler
 import { awaySheetFrom } from "../recovery-kit.mjs";
 
 /**
- * @param {{ state: any, notifications: any, notificationHistory?: any, weeklyReport?: any, healthAlerts?: { checkNow: () => Promise<{ checkedAt: string | null, fresh: boolean }> } | null, familyStatus?: ReturnType<typeof import("../family-status.mjs").createFamilyStatus> | null, appAccess?: ReturnType<typeof import("../app-access.mjs").createAppAccess> | null, auth: any }} options
+ * @param {{ state: any, notifications: any, notificationHistory?: any, weeklyReport?: any, healthAlerts?: { checkNow: () => Promise<{ checkedAt: string | null, fresh: boolean }> } | null, familyStatus?: ReturnType<typeof import("../family-status.mjs").createFamilyStatus> | null, appAccess?: ReturnType<typeof import("../app-access.mjs").createAppAccess> | null, apiTokens?: ReturnType<typeof import("../api-tokens.mjs").createApiTokens> | null, auth: any }} options
  */
-export function createSettingsRouter({ state, notifications, notificationHistory = createNotificationHistory({ store: state }), weeklyReport = null, healthAlerts = null, familyStatus = null, appAccess = null, auth }) {
+export function createSettingsRouter({ state, notifications, notificationHistory = createNotificationHistory({ store: state }), weeklyReport = null, healthAlerts = null, familyStatus = null, appAccess = null, apiTokens = null, auth }) {
   const router = Router();
   // Twelve sends a minute per account (M50): each is a request to the owner's notification target.
   const sendLimit = createRateLimit({ count: 12, perMs: 60_000 });
@@ -76,6 +76,32 @@ export function createSettingsRouter({ state, notifications, notificationHistory
     router.delete("/settings/family-status/link", async (request, response) => {
       familyStatus.removeLink(request.boxpilotSession.owner.id);
       response.json(await familyStatus.ownerView());
+    });
+  }
+
+  // Read-only API tokens (M64): the owner's. Making one asks for the password, as the family link
+  // does, because the key reads the server's figures with no sign-in; revoking one asks for nothing.
+  if (apiTokens) {
+    router.get("/settings/api-tokens", auth.requireRole("owner"), (_request, response) => {
+      response.json({ tokens: apiTokens.list() });
+    });
+    router.post("/settings/api-tokens", async (request, response) => {
+      const owner = await ownerWithPassword(request, response, "Making an API token needs your password");
+      if (!owner) return;
+      try {
+        const { token, secret } = apiTokens.create({ name: request.body?.name, createdBy: owner.id });
+        response.status(201).json({ token, secret, tokens: apiTokens.list() });
+      } catch (error) {
+        response.status(400).json({ error: error?.message ?? String(error) });
+      }
+    });
+    router.delete("/settings/api-tokens/:id", (request, response) => {
+      try {
+        apiTokens.revoke({ id: request.params.id, actorId: request.boxpilotSession.owner.id });
+        response.json({ tokens: apiTokens.list() });
+      } catch (error) {
+        response.status(404).json({ error: error?.message ?? String(error) });
+      }
     });
   }
 

@@ -1585,6 +1585,51 @@ export function createAppHelper({
     }
   }
 
+  /**
+   * Move one of an app's folders onto another drive (M64): stop the app, have root copy the folder
+   * into a new folder on a managed drive and count it (tasks/app-data-move.mjs, `copy`), then point
+   * the app's setting at the copy, which starts it there. Only a folder the owner may choose moves
+   * this way; one inside BoxPilot's own folder for the app moves with the app. The old folder is not
+   * touched: it stays as the way back until the owner removes it, and other apps that use it keep
+   * using it. A copy that fails starts the app again where it was; an app that will not start on the
+   * copy is put back on its old folder by reconfigure, and the copy is left to be looked at.
+   * @param {{ id: string, volume: string, drive: string, folder: string }} parameters
+   * @param {{ progress?: ((line: string, stream?: string) => void) | null, copy: (spec: { source: string, drive: string, folder: string }) => Promise<any> }} dependencies
+   */
+  async function moveData({ id, volume: volumeId, drive, folder }, { progress = null, copy }) {
+    const manifest = await ensureManifest(id);
+    const state = await readState(id);
+    if (!state?.installed) throw new Error(`${manifest.name} is not installed`);
+    const volume = manifest.volumes.find((entry) => entry.id === volumeId);
+    if (!volume) throw new Error(`${manifest.name} has no folder called ${volumeId}`);
+    if (!volume.configurable || volume.path) throw new Error(`${manifest.name}'s ${volume.label ?? volume.id} is kept in BoxPilot's own folder for the app, so it is not moved on its own`);
+    const source = state.values?.volumes?.[volume.id] ?? volume.hostPath;
+    if (typeof source !== "string" || !source) throw new Error(`${manifest.name}'s ${volume.label ?? volume.id} has no folder on this server yet`);
+    const others = [];
+    for (const otherId of await installedIds()) {
+      if (otherId === id) continue;
+      const otherManifest = await ensureManifest(otherId).catch(() => null);
+      const otherState = await readState(otherId);
+      if (otherManifest?.volumes?.some((entry) => (otherState?.values?.volumes?.[entry.id] ?? entry.hostPath) === source)) others.push(otherManifest.name);
+    }
+    progress?.(`Stopping ${manifest.name} so its ${volume.label ?? volume.id} holds still while it is copied.`, "stdout");
+    await action({ id, action: "stop" }, { progress });
+    let copied;
+    try {
+      copied = await copy({ source, drive, folder });
+    } catch (error) {
+      await action({ id, action: "start" }, { progress }).catch(() => {});
+      throw new Error(`${error.message}. ${manifest.name} was started again on ${source}, where its data still is.`);
+    }
+    try {
+      await reconfigure({ id, values: { volumes: { [volume.id]: copied.destination } } }, { progress, checkpoint: false });
+    } catch (error) {
+      await action({ id, action: "start" }, { progress }).catch(() => {});
+      throw new Error(`${manifest.name} did not start on the copy, so it stays on ${source}: ${error.message}. The copy at ${copied.destination} was left for you to look at.`);
+    }
+    return { moved: true, id, volume: volume.id, from: source, to: copied.destination, files: copied.files, bytes: copied.bytes, oldFolderKept: source, stillUsedBy: others };
+  }
+
   async function action({ id, action: verb }, { progress = null } = {}) {
     const manifest = await ensureManifest(id);
     if (!actions.includes(verb)) throw new Error("Action must be start, stop, restart, pause, or unpause");
@@ -2059,5 +2104,5 @@ export function createAppHelper({
     return installed;
   }
 
-  return { setUpdatePolicy, syncHomepage, inspect, installedIds, dataUsage: shared(dataUsage), reachabilityFacts, vpnKillSwitchDrill, foreignProjects, foreignProjectAction, foreignProjectLogs, vpnStatus, listModels, pullModel, removeModel, countAppBackups, backupProtection, install, uninstall, reinstall, backupMany, interruptedBackups, waitForDocker, resumeInterruptedBackup, update, reconfigure, action, execIn, logs, config, readComposeConfig, editCompose, secrets, setPassword, backup, listAppBackups, verifyAppBackup, reviewAppBackup, reviewArchive, dataFoldersRefused, restoreAppBackup, rollbackApp, listAppBackupFiles, restoreAppBackupPath, deleteAppBackup, checkUpdates, catalogRoot: root, internals: { imageDeclaredOwner, parseModelList, containerStatus, waitHealthy, writeProject, readState, parseEnvFile } };
+  return { setUpdatePolicy, syncHomepage, inspect, installedIds, moveData, dataUsage: shared(dataUsage), reachabilityFacts, vpnKillSwitchDrill, foreignProjects, foreignProjectAction, foreignProjectLogs, vpnStatus, listModels, pullModel, removeModel, countAppBackups, backupProtection, install, uninstall, reinstall, backupMany, interruptedBackups, waitForDocker, resumeInterruptedBackup, update, reconfigure, action, execIn, logs, config, readComposeConfig, editCompose, secrets, setPassword, backup, listAppBackups, verifyAppBackup, reviewAppBackup, reviewArchive, dataFoldersRefused, restoreAppBackup, rollbackApp, listAppBackupFiles, restoreAppBackupPath, deleteAppBackup, checkUpdates, catalogRoot: root, internals: { imageDeclaredOwner, parseModelList, containerStatus, waitHealthy, writeProject, readState, parseEnvFile } };
 }

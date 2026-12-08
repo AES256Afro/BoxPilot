@@ -7,7 +7,7 @@ import { inspectOperation } from "../../operations";
 import { Button, Checkbox, CodeBlock, EmptyState, Notice, Panel, Sheet, StatusChip, Table, mayStart, riskOf, type TableColumn } from "../../ui";
 import { ComposeAllowance, ComposeRefusal } from "./ComposeReview";
 import { alsoOnWords, restoreOptions, type RestoreOption } from "./restoreRows";
-import { when, type DescribedSnapshot, type DiscoveredSnapshots, type RestoreReview, type SnapshotSources } from "./types";
+import { when, type DescribedSnapshot, type DiscoveredSnapshots, type PendingSettings, type RestoreReview, type SnapshotSources } from "./types";
 
 /*
  * Restore (M33.9): every machine snapshot this server can restore from, this server's own, the
@@ -25,6 +25,8 @@ export interface RestoreTabProps {
   role: string;
   /** What earlier restores staged for review; null when it could not be read. */
   restores: RestoreReview[] | null;
+  /** Settings applied from a review and not yet kept; null when there are none. */
+  pending?: PendingSettings | null;
   onChanged: () => void;
   /** Turns the page to its Apps' data tab, in place. */
   onOpenApps: () => void;
@@ -99,7 +101,7 @@ type Option = RestoreOption;
 const areaGuidance: Record<string, { label: string; guidance: string }> = {
   system: {
     label: "System configuration",
-    guidance: "The old machine's network addresses, firewall rules, and mount table. None of it is applied automatically: a wrong network write takes this box offline. Set addresses by hand if this box takes over the old ones, apply a firewall profile from the Firewall page, and mount drives from the Storage page.",
+    guidance: "The old machine's network addresses, firewall rules, and mount table. None of it is applied unless you apply it here: a wrong network write takes this box offline, so the settings from before come back by themselves unless you keep the new ones within three minutes. Mount drives from the Storage page.",
   },
   vms: {
     label: "Virtual machine definitions",
@@ -117,7 +119,22 @@ const formatStaged = (name: string): string => {
   return new Date(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}Z`).toLocaleString();
 };
 
-export default function RestoreTab({ csrfToken, role, restores, onChanged, onOpenApps }: RestoreTabProps) {
+/** Seconds until a time, counted down once a second; 0 once it has passed. */
+function useSecondsUntil(at: string | null): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!at) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [at]);
+  return at ? Math.max(0, Math.round((Date.parse(at) - now) / 1000)) : 0;
+}
+
+/** What applying a review's settings would change, said before the password is asked for. */
+const appliedWords = (network: boolean, firewall: boolean) => [network ? "network settings" : null, firewall ? "firewall rules" : null].filter(Boolean).join(" and ");
+
+export default function RestoreTab({ csrfToken, role, restores, pending = null, onChanged, onOpenApps }: RestoreTabProps) {
+  const left = useSecondsUntil(pending?.revertAt ?? null);
   const { start, dialog } = useOperation(csrfToken, () => { void refresh(); onChanged(); });
   const canRead = role === "owner" || role === "operator";
   const canRestore = mayStart(role, "host.snapshot.restore");
@@ -278,6 +295,20 @@ export default function RestoreTab({ csrfToken, role, restores, onChanged, onOpe
         )}
       </Panel>
 
+      {pending && (
+        <Notice tone="warning" live title={left > 0 ? `Keep the applied ${appliedWords(pending.network, pending.firewall)}?` : "The settings from before are coming back"}
+          action={left > 0 && mayStart(role, "host.snapshot.restores.keep") ? <Button variant="primary" risk={riskOf("host.snapshot.restores.keep")} onClick={() => start({
+            operationId: "host.snapshot.restores.keep",
+            title: "Keep the applied settings",
+            parameters: {},
+            preview: <span>The {appliedWords(pending.network, pending.firewall)} from the restore of {formatStaged(pending.name)} stay. The ones from before are no longer put back.</span>,
+          })}>Keep these settings</Button> : undefined}>
+          {left > 0
+            ? <>This page still reaches the server, so they work from here. Unless you keep them, the ones from before come back in {left} second{left === 1 ? "" : "s"} ({when(pending.revertAt)}).</>
+            : <>They were not kept in time, so the ones from before are being put back. Check again in a minute.</>}
+        </Notice>
+      )}
+
       {restores && restores.length > 0 && (
         <Panel title="Left for you to review" count={restores.length} meta="staged, never applied: an old machine's network settings can take this one offline">
           {restores.map((review) => {
@@ -300,6 +331,25 @@ export default function RestoreTab({ csrfToken, role, restores, onChanged, onOpe
                   <div key={area} className="backups-review__area">
                     <h3 className="backups-review__label">{areaGuidance[area].label}</h3>
                     <p className="backups-review__guidance">{areaGuidance[area].guidance}</p>
+                    {area === "system" && mayStart(role, "host.snapshot.restores.apply") && !pending && (() => {
+                      const network = review.files.some((file) => file.path.startsWith("system/netplan/"));
+                      const firewall = review.files.some((file) => file.path.startsWith("system/ufw/"));
+                      const offer = (choice: { network: boolean; firewall: boolean }, label: string) => (
+                        <Button risk={riskOf("host.snapshot.restores.apply")} aria-label={`${label} from the restore of ${formatStaged(review.name)}`} onClick={() => start({
+                          operationId: "host.snapshot.restores.apply",
+                          title: `Apply the restored ${appliedWords(choice.network, choice.firewall)}`,
+                          parameters: { name: review.name, ...choice },
+                          preview: <span>Applies the old machine's {appliedWords(choice.network, choice.firewall)} shown below. The current ones are saved first. If this page can still reach the server afterwards, press Keep within three minutes; if it cannot, or you do not, the ones from before come back by themselves.</span>,
+                        })}>{label}</Button>
+                      );
+                      return (network || firewall) ? (
+                        <div className="backups-review__apply">
+                          {network && offer({ network: true, firewall: false }, "Apply the network settings")}
+                          {firewall && offer({ network: false, firewall: true }, "Apply the firewall rules")}
+                          {network && firewall && offer({ network: true, firewall: true }, "Apply both")}
+                        </div>
+                      ) : null;
+                    })()}
                     {review.files.filter((file) => file.area === area).map((file) => (
                       <details key={file.path} className="backups-disclose">
                         <summary><code>{file.path}</code> <span className="backups-dim">{formatBytes(file.sizeBytes)}</span></summary>
