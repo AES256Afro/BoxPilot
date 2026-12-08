@@ -16,7 +16,7 @@ async function serve({ inspect = async () => ({ installed: true, enabled: true, 
     listeners: async () => [],
     getNetworkInterfaces: () => ({ eth0: [{ address: "192.168.1.5", family: "IPv4", internal: false, cidr: "192.168.1.5/24" }] }),
   }));
-  const server = app.listen(0);
+  const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const address = server.address();
   const base = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}/api/v1`;
@@ -74,7 +74,7 @@ describe("the preview keeps BoxPilot's HTTPS port and SSH's port", () => {
       listeners: async () => [], getNetworkInterfaces: () => ({}),
       env: { BOXPILOT_TLS_CERT: "/etc/boxpilot/tls/leaf.crt", BOXPILOT_TLS_KEY: "/etc/boxpilot/tls/leaf.key", BOXPILOT_TLS_PORT: "8443" },
     }));
-    const server = app.listen(0);
+    const server = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     const address = server.address();
     const base = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}/api/v1`;

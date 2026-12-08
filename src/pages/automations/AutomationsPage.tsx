@@ -4,12 +4,13 @@ import { JobLogView } from "../../JobLogView";
 import { countOf } from "../../data";
 import { mountpointFor } from "../../mountpoints";
 import { inspectOperation } from "../../operations";
-import { Button, CodeBlock, EmptyState, KeyValue, Notice, PageHeader, Panel, Sheet, StatusChip, Tabs, Tag, type KeyValueItem, type Status } from "../../ui";
+import { Button, CodeBlock, EmptyState, Field, KeyValue, Notice, PageHeader, Panel, Select, Sheet, StatusChip, Tabs, Tag, type KeyValueItem, type Status } from "../../ui";
 import type { RiskTier } from "../../ui/types";
 import { FlowBuilder } from "./FlowBuilder";
 import { CadenceFields, cadenceOf, startingCadence, type CadenceDraft } from "./CadenceFields";
 import SchedulesPanel, { lastRunOf, useSchedules } from "./SchedulesPanel";
-import { cadenceLabel, flowFailed, flowTierWords, humanize, settingText, type Flow, type OwnerStepToKeep, type PaletteStep, type ShelfItem } from "./flows";
+import { DryRunReport } from "./DryRunReport";
+import { cadenceLabel, flowFailed, flowTierWords, humanize, settingText, type AlertTrigger, type DryRun, type Flow, type OwnerStepToKeep, type PaletteStep, type ShelfItem } from "./flows";
 import "./automations.css";
 
 /*
@@ -35,6 +36,11 @@ export default function AutomationsPage({ csrfToken, role = "owner" }: Automatio
   const [flows, setFlows] = useState<Flow[] | null>(null);
   const [palette, setPalette] = useState<PaletteStep[]>([]);
   const [shelf, setShelf] = useState<ShelfItem[]>([]);
+  const [alertTriggers, setAlertTriggers] = useState<AlertTrigger[]>([]);
+  // M64: a saved automation's dry run, shown in a sheet; and which condition one is being armed for.
+  const [dryRunOf, setDryRunOf] = useState<{ flowId: string; report: DryRun | null; error: string | null } | null>(null);
+  const [reacting, setReacting] = useState<{ flowId: string; value: string } | null>(null);
+  const reactFormId = useId();
   const [suggestions, setSuggestions] = useState<Record<string, string>>({}); // slug -> why this server wants it
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,10 +67,11 @@ export default function AutomationsPage({ csrfToken, role = "owner" }: Automatio
     try {
       const response = await fetch("/api/v1/flows");
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? "Could not read automations");
-      const body = (await response.json()) as { flows: Flow[]; palette: PaletteStep[]; shelf?: ShelfItem[] };
+      const body = (await response.json()) as { flows: Flow[]; palette: PaletteStep[]; shelf?: ShelfItem[]; alertTriggers?: AlertTrigger[] };
       setFlows(body.flows ?? []);
       setPalette(body.palette ?? []);
       setShelf(body.shelf ?? []);
+      setAlertTriggers(Array.isArray(body.alertTriggers) ? body.alertTriggers : []);
       setLoadError(null);
       return body.flows;
     } catch (requestError) {
@@ -124,9 +131,10 @@ export default function AutomationsPage({ csrfToken, role = "owner" }: Automatio
   const installFromShelf = async (item: ShelfItem) => {
     setError(null); setNotice(null); setAbout(null);
     try {
-      await post("/api/v1/flows", { name: item.name, steps: item.steps });
-      // A ready-made flow has no schedule: added, it runs only when someone runs it.
-      setNotice(`${item.name} is on your list of automations. It does not run until you run it or give it a schedule.`);
+      await post("/api/v1/flows", { name: item.name, steps: item.steps, ...(item.reactsTo ? { triggerAlert: item.reactsTo } : {}) });
+      // A ready-made flow has no schedule: added, it runs only when someone runs it, or when what it reacts to goes wrong.
+      const reacts = item.reactsTo ? alertTriggers.find((trigger) => trigger.id === item.reactsTo)?.words ?? null : null;
+      setNotice(reacts ? `${item.name} is on your list of automations. It runs when ${reacts}, or when you run it.` : `${item.name} is on your list of automations. It does not run until you run it or give it a schedule.`);
       await refresh();
     } catch (requestError) { setError(requestError instanceof Error ? requestError.message : "Could not add the automation"); }
   };
@@ -183,7 +191,31 @@ export default function AutomationsPage({ csrfToken, role = "owner" }: Automatio
     catch (requestError) { setError(requestError instanceof Error ? requestError.message : "Could not remove it"); }
   };
 
-  const saveDraft = async (draft: { name: string; steps: Array<Record<string, unknown>>; triggerFlowId?: string }) => {
+  const dryRunDraft = async (draft: { name: string; steps: Array<Record<string, unknown>> }): Promise<DryRun> => {
+    const response = await fetch("/api/v1/flows/dry-run", { method: "POST", headers: { "Content-Type": "application/json", "X-BoxPilot-CSRF": csrfToken }, body: JSON.stringify(draft) });
+    const body = (await response.json().catch(() => ({}))) as { dryRun?: DryRun; error?: string };
+    if (!response.ok || !body.dryRun) throw new Error(body.error ?? "Could not do a dry run");
+    return body.dryRun;
+  };
+
+  const dryRunFlow = async (flow: Flow) => {
+    setDryRunOf({ flowId: flow.id, report: null, error: null });
+    try {
+      const response = await fetch(`/api/v1/flows/${encodeURIComponent(flow.id)}/dry-run`);
+      const body = (await response.json().catch(() => ({}))) as { dryRun?: DryRun; error?: string };
+      if (!response.ok || !body.dryRun) throw new Error(body.error ?? "Could not do a dry run");
+      setDryRunOf({ flowId: flow.id, report: body.dryRun, error: null });
+    } catch (requestError) { setDryRunOf({ flowId: flow.id, report: null, error: requestError instanceof Error ? requestError.message : "Could not do a dry run" }); }
+  };
+
+  const saveReacting = () => {
+    if (!reacting) return;
+    const flow = list.find((entry) => entry.id === reacting.flowId);
+    setReacting(null);
+    if (flow) void change(flow, { triggerAlert: reacting.value || null }, "Could not change what it reacts to");
+  };
+
+  const saveDraft = async (draft: { name: string; steps: Array<Record<string, unknown>>; triggerFlowId?: string; triggerAlert?: string }) => {
     setAbout(null); setError(null); setNotice(null);
     await post("/api/v1/flows", draft);
     setBuilding(false);
@@ -243,6 +275,7 @@ export default function AutomationsPage({ csrfToken, role = "owner" }: Automatio
     });
     if (flow.frequency) facts.push({ id: "schedule", label: "Schedule", value: `${cadenceLabel(flow)}${flow.enabled ? "" : ", paused"}`, hint: `${flow.enabled && flow.nextDueAt ? `next ${new Date(flow.nextDueAt).toLocaleString()} · ` : ""}runs as you, the same as pressing Run` });
     if (flow.triggerFlowId) facts.push({ id: "after", label: "Runs after", value: `${list.find((other) => other.id === flow.triggerFlowId)?.name ?? "another flow"} completes${flow.enabled ? "" : " (paused)"}`, hint: "Under its own creator's account." });
+    if (flow.triggerAlert) facts.push({ id: "alert", label: "Reacts to", value: `${alertTriggers.find((trigger) => trigger.id === flow.triggerAlert)?.words ?? flow.triggerAlert}${flow.enabled ? "" : " (paused)"}`, hint: "Runs when the health check finds it newly wrong, under its creator's account, at most once an hour and six times a day." });
     if (flow.triggerDrive) facts.push({ id: "drive", label: "Runs when", value: <><code>{mountpointFor(flow.triggerDrive)}</code> drops or goes read-only{flow.enabled ? "" : " (paused)"}</>, hint: "Under its creator's account, within the limits shown beside the drive on Storage." });
     if (flow.webhookEnabled) facts.push({ id: "webhook", label: "Webhook", value: "on", mono: true, hint: "The URL was shown once when it was made; regenerate it to get a new one." });
     return facts;
@@ -275,17 +308,20 @@ export default function AutomationsPage({ csrfToken, role = "owner" }: Automatio
                     <Tag tier={flow.risk} />
                     {flow.running && <StatusChip status="neutral">running</StatusChip>}
                     {!flow.running && failedRun && <StatusChip status="danger">last run failed</StatusChip>}
-                    {!flow.enabled && (flow.frequency || flow.triggerFlowId || flow.triggerDrive) && <StatusChip status="neutral">paused</StatusChip>}
+                    {!flow.enabled && (flow.frequency || flow.triggerFlowId || flow.triggerDrive || flow.triggerAlert) && <StatusChip status="neutral">paused</StatusChip>}
                   </div>
                   <p className="automations-flow__steps"><span>{stepsOf(flow.steps)}</span><span className="automations-flow__tier"> · {flowTierWords[flow.risk]}</span></p>
                   <KeyValue layout="columns" className="automations-flow__facts" items={flowFacts(flow)} />
                   <div className="automations-flow__actions">
                     {mayRun && <Button variant="primary" busy={flow.running} onClick={() => runFlow(flow)}>{flow.running ? "Running…" : "Run now"}</Button>}
                     {!flow.lastRunElsewhere && (flow.running || flow.lastJobIds.length > 0) && <Button onClick={() => setRunOf(flow.id)}>{flow.running ? "Watch this run" : "What the last run did"}</Button>}
+                    {mayRun && <Button aria-label={`Dry run: ${flow.name}`} onClick={() => void dryRunFlow(flow)}>Dry run</Button>}
                     {mayManage && flow.triggerDrive && <Button disabled={flow.running} onClick={() => void change(flow, { enabled: !flow.enabled }, "Could not change the schedule")}>{flow.enabled ? "Pause reconnecting" : "Resume reconnecting"}</Button>}
                     {mayManage && !flow.triggerDrive && <Button disabled={flow.running} aria-label={`${flow.frequency ? "Change the schedule" : "Schedule"}: ${flow.name}`} onClick={() => openSchedule(flow)}>{flow.frequency ? "Change the schedule…" : "Schedule…"}</Button>}
                     {mayManage && flow.frequency && <Button disabled={flow.running} onClick={() => void change(flow, { enabled: !flow.enabled }, "Could not change the schedule")}>{flow.enabled ? "Pause the schedule" : "Resume the schedule"}</Button>}
                     {mayManage && flow.frequency && <Button variant="ghost" disabled={flow.running} onClick={() => void change(flow, { cadence: null }, "Could not change the schedule")}>Stop scheduling it</Button>}
+                    {mayManage && !flow.triggerDrive && alertTriggers.length > 0 && <Button disabled={flow.running} aria-label={`What ${flow.name} reacts to`} onClick={() => setReacting({ flowId: flow.id, value: flow.triggerAlert ?? "" })}>{flow.triggerAlert ? "Change what it reacts to…" : "React to a problem…"}</Button>}
+                    {mayManage && flow.triggerAlert && !flow.frequency && <Button disabled={flow.running} onClick={() => void change(flow, { enabled: !flow.enabled }, "Could not change what it reacts to")}>{flow.enabled ? "Pause reacting" : "Resume reacting"}</Button>}
                     {mayManage && <Button variant="ghost" onClick={() => (flow.webhookEnabled ? setConfirming({ flowId: flow.id, action: "regenerate" }) : void mintWebhook(flow))}>{flow.webhookEnabled ? "Regenerate the webhook" : "Create a webhook"}</Button>}
                     {mayManage && flow.webhookEnabled && <Button variant="ghost" onClick={() => setConfirming({ flowId: flow.id, action: "webhook" })}>Remove the webhook</Button>}
                     {mayManage && <Button variant="ghost" disabled={flow.running} onClick={() => setConfirming({ flowId: flow.id, action: "remove" })}>Remove</Button>}
@@ -353,6 +389,7 @@ export default function AutomationsPage({ csrfToken, role = "owner" }: Automatio
                 {/* Why this server in particular wants it, in facts read from this server. */}
                 {because && !added && <p className="automations-card__because ui-marked" data-status="warning"><span className="ui-mark" aria-hidden="true" />{because}</p>}
                 <p className="automations-card__description">{item.description}</p>
+                {item.reactsTo && <p className="automations-card__steps">Reacts when {alertTriggers.find((trigger) => trigger.id === item.reactsTo)?.words ?? item.reactsTo}</p>}
                 <p className="automations-card__steps">{stepsOf(item.steps)}</p>
                 <div className="automations-card__foot">
                   {added
@@ -406,7 +443,25 @@ export default function AutomationsPage({ csrfToken, role = "owner" }: Automatio
           </form>
         </Sheet>
       )}
-      {building && <FlowBuilder palette={palette} flows={list} onClose={() => setBuilding(false)} onSave={saveDraft} />}
+      {reacting && list.some((flow) => flow.id === reacting.flowId) && (
+        <Sheet kicker="Reacts to" title={list.find((flow) => flow.id === reacting.flowId)?.name ?? ""} size="sm" onClose={() => setReacting(null)}
+          footer={<><Button onClick={() => setReacting(null)}>Cancel</Button><Button variant="primary" type="submit" form={reactFormId}>Save</Button></>}>
+          <form id={reactFormId} className="automations-form" onSubmit={(event) => { event.preventDefault(); saveReacting(); }}>
+            <Field label="Runs when">
+              <Select value={reacting.value} onValueChange={(value) => setReacting({ ...reacting, value })} options={[{ value: "", label: "Nothing goes wrong: it does not react" }, ...alertTriggers.map((trigger) => ({ value: trigger.id, label: trigger.words }))]} />
+            </Field>
+            <p className="automations-quiet">BoxPilot's health check looks every 15 minutes. When it finds this newly wrong, the automation runs as you, at most once an hour and six times a day; if it is wrong already, it runs at the next check. Nothing about what went wrong reaches its steps.</p>
+          </form>
+        </Sheet>
+      )}
+      {dryRunOf && (
+        <Sheet kicker="Dry run" title={list.find((flow) => flow.id === dryRunOf.flowId)?.name ?? "Automation"} size="lg" onClose={() => setDryRunOf(null)}>
+          {dryRunOf.error ? <Notice tone="danger" live title="The dry run did not work">{dryRunOf.error}</Notice>
+            : dryRunOf.report ? <DryRunReport report={dryRunOf.report} />
+              : <p className="automations-quiet">Asking the server what a run would do…</p>}
+        </Sheet>
+      )}
+      {building && <FlowBuilder palette={palette} flows={list} alertTriggers={alertTriggers} onDryRun={dryRunDraft} onClose={() => setBuilding(false)} onSave={saveDraft} />}
 
       {runFlowOf && (
         <Sheet kicker={runFlowOf.running ? "This run" : "Last run"} title={runFlowOf.name} size="lg" onClose={() => setRunOf(null)}>

@@ -91,6 +91,10 @@ export const viewCopy: Record<ViewName, { title: string; description: string }> 
     title: "Logs",
     description: "Read and download logs from any service or app.",
   },
+  changes: {
+    title: "Changes",
+    description: "What changed on this server and who changed it, newest first.",
+  },
   settings: {
     title: "Settings",
     description: "Access, alerts, sign-in, approval mode, and theme.",
@@ -119,5 +123,6 @@ export const viewFeatures: Record<ViewName, string[]> = {
   backups: ["Database backups with restore drills", "Encrypted second copies", "Retention", "Machine snapshots", "Mirrors to a drive, SSH host, or cloud", "Restore from a snapshot"],
   github: ["Release and commit metadata", "Asset digests", "No token needed"],
   logs: ["Any unit, container, or journal group", "Tail and follow", "Filter", "Download", "Support bundle"],
+  changes: ["Every job as it ended, with its log", "Schedules, settings and people changed", "Who changed it", "Sign-ins and job steps on request", "Since you last looked, on Today"],
   settings: ["Approval mode", "Alerts: ntfy, Gotify, webhook", "GitHub sign-in", "Tailscale sign-in", "People", "Password", "Theme"],
 };

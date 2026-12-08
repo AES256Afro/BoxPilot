@@ -3,7 +3,7 @@ import { openView } from "../../activityEvents";
 import { onPageRefresh } from "../../shell/refresh";
 import { useOperation } from "../../shell/ApproveDialog";
 import { countOf } from "../../data";
-import { inspectOperation } from "../../operations";
+import { inspectOperation, runReadOperation } from "../../operations";
 import { Button, Checkbox, Field, KeyValue, Notice, PageHeader, Panel, Sheet, Table, Tag, TextInput, Textarea, mayStart, riskOf, type TableColumn } from "../../ui";
 import "./users.css";
 
@@ -13,7 +13,8 @@ import "./users.css";
  * their sudo and their keys. Adding an account and importing keys are forms, so they open in
  * sheets; every action carries its tier, and a role that cannot start one does not see it.
  * An account can be locked (password locked and expired, so a key does not sign it in either) and
- * removed (M90), the home folder kept unless the owner chooses otherwise.
+ * removed (M90), the home folder kept unless the owner chooses otherwise. Its keys sheet (M63) lists
+ * each key it accepts by fingerprint, so one lost laptop's key can go without the others.
  */
 
 /** rootEquivalent: in sudo, admin, wheel, docker, lxd or libvirt, or named in sudoers (or sudoers unread): locking it is the owner's. */
@@ -21,6 +22,9 @@ interface UserRow { name: string; uid: number; shell: string; sudo: boolean; key
 interface SshdConfig { passwordAuthentication: boolean; keyboardInteractive: boolean; pubkeyAuthentication: boolean; permitRootLogin: string | null; port: number }
 /** keyAdmins: administrators who could sign in with a key sshd accepts and use sudo, were passwords off; keyOnlyProblem: why turning passwords off would be refused. */
 interface UsersReport { users: UserRow[]; sshd: SshdConfig | null; sshActive: boolean; keyAdmins?: string[]; keyOnlyProblem?: string | null }
+/** options: the line limits the key (from=, command=, no-pty …). otherLines: lines that are neither keys nor comments. */
+interface AccountKey { type: string; fingerprint: string; comment: string; options: boolean }
+interface AccountKeys { username: string; keys: AccountKey[]; otherLines: number }
 
 export interface UsersPageProps {
   csrfToken: string;
@@ -46,6 +50,8 @@ export default function UsersPage({ csrfToken, role = "owner" }: UsersPageProps)
   const [keysTarget, setKeysTarget] = useState<string | null>(null);
   const [keysGithub, setKeysGithub] = useState("");
   const [keysPasted, setKeysPasted] = useState("");
+  const [accountKeys, setAccountKeys] = useState<AccountKeys | null>(null);
+  const [accountKeysError, setAccountKeysError] = useState<string | null>(null);
 
   const refresh = useCallback(async ({ quiet = false }: { quiet?: boolean } = {}) => {
     if (!canRead) return;
@@ -94,6 +100,7 @@ export default function UsersPage({ csrfToken, role = "owner" }: UsersPageProps)
   const canLock = mayStart(role, "users.lock");
   const canUnlock = mayStart(role, "users.unlock");
   const canRemove = mayStart(role, "users.remove");
+  const canRemoveKey = mayStart(role, "users.keys.remove");
   /** Root and the system accounts are not shown as lockable or removable; the server refuses them too.
    * Locking an administrator is raised to high (server/ops/escalation.mjs), so it goes with the sudo switch. */
   const personal = (user: UserRow) => user.name !== "root" && user.uid >= 1000;
@@ -104,6 +111,32 @@ export default function UsersPage({ csrfToken, role = "owner" }: UsersPageProps)
     if (keysTarget !== name) { setKeysGithub(""); setKeysPasted(""); }
     setKeysTarget(name);
     setSheet("keys");
+  };
+
+  // Read each time the sheet opens: a key added or taken away since must show.
+  useEffect(() => {
+    if (sheet !== "keys" || !keysTarget) return;
+    let current = true;
+    setAccountKeys(null);
+    setAccountKeysError(null);
+    runReadOperation<AccountKeys>("users.keys.inspect", { username: keysTarget }, csrfToken)
+      .then(({ result }) => {
+        if (!Array.isArray(result?.keys)) throw new Error("The keys came back in a shape this page cannot read.");
+        if (current) setAccountKeys(result);
+      })
+      .catch((requestError: unknown) => { if (current) setAccountKeysError(requestError instanceof Error ? requestError.message : "The keys could not be read"); });
+    return () => { current = false; };
+  }, [sheet, keysTarget, csrfToken]);
+
+  const removeKey = (key: AccountKey) => {
+    if (!keysTarget) return;
+    setSheet(null);
+    start({
+      operationId: "users.keys.remove",
+      title: `Remove a key from ${keysTarget}`,
+      parameters: { username: keysTarget, fingerprint: key.fingerprint },
+      preview: <span>Takes the {key.type} key <code>{key.fingerprint}</code>{key.comment ? <> ({key.comment})</> : null} out of {keysTarget}'s <code>authorized_keys</code>; every other line stays. Sessions already open with it stay until they end.</span>,
+    });
   };
 
   // The sheet closes before the approval opens: two modals at once would fight over focus and Escape.
@@ -187,7 +220,7 @@ export default function UsersPage({ csrfToken, role = "owner" }: UsersPageProps)
     {
       id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "Actions", className: "users-actions-cell", cell: (user) => (
         <span className="users-actions">
-          {canImport && <Button variant="ghost" onClick={() => openKeys(user.name)} aria-label={`Import keys for ${user.name}`}>Import keys…</Button>}
+          <Button variant="ghost" onClick={() => openKeys(user.name)} aria-label={`Keys for ${user.name}`}>Keys…</Button>
           {canSudo && user.name !== "root" && (
             <Button risk={riskOf("users.sudo.set")} onClick={() => toggleSudo(user)} aria-label={`${user.sudo ? "Remove sudo from" : "Grant sudo to"} ${user.name}`}>{user.sudo ? "Remove sudo" : "Grant sudo"}</Button>
           )}
@@ -291,23 +324,44 @@ export default function UsersPage({ csrfToken, role = "owner" }: UsersPageProps)
       {sheet === "keys" && keysTarget && (
         <Sheet
           kicker="SSH keys"
-          title={`Import keys for ${keysTarget}`}
+          title={`Keys for ${keysTarget}`}
           side="center"
           size="sm"
           onClose={() => setSheet(null)}
-          onSubmit={() => { if (keysReady) importKeys(); }}
-          footer={<>
+          onSubmit={() => { if (canImport && keysReady) importKeys(); }}
+          footer={canImport ? <>
             <Button variant="ghost" onClick={() => setSheet(null)}>Cancel</Button>
             <Button variant="primary" type="submit" risk={riskOf("users.keys.import")} disabled={!keysReady}>Import</Button>
-          </>}
+          </> : <Button variant="ghost" onClick={() => setSheet(null)}>Done</Button>}
         >
           <div className="users-form">
-            <Field label="From a GitHub account" error={keysGithubProblem} hint="Every public key on github.com/<name>.keys.">
-              <TextInput mono value={keysGithub} onValueChange={(value) => setKeysGithub(value.trim())} placeholder="GitHub username" autoComplete="off" spellCheck={false} />
-            </Field>
-            <Field label="Or paste public keys" hint={keysGithub ? "The GitHub account is used; clear it to paste instead." : "One per line: ssh-ed25519 AAAA… comment. Existing keys are kept."}>
-              <Textarea mono rows={5} value={keysPasted} onValueChange={setKeysPasted} disabled={Boolean(keysGithub)} spellCheck={false} placeholder="ssh-ed25519 AAAA… you@laptop" />
-            </Field>
+            <section className="users-keys" aria-label={`Keys ${keysTarget} accepts`}>
+              {accountKeysError ? <Notice tone="danger" title="The keys could not be read">{accountKeysError}</Notice>
+                : !accountKeys ? <p className="users-dim">Reading {keysTarget}'s keys…</p>
+                  : accountKeys.keys.length === 0 ? <p className="users-dim">{keysTarget} has no key in <code>~/.ssh/authorized_keys</code>.</p>
+                    : (
+                      <ul className="users-keys__list">
+                        {accountKeys.keys.map((key, index) => (
+                          <li key={`${key.fingerprint}-${index}`} className="users-keys__key">
+                            <span className="users-keys__what">
+                              <span className="users-keys__name">{key.comment || "No comment"}{key.options && <Tag tone="neutral" title="The line limits this key: from=, command= or similar">limited</Tag>}</span>
+                              <code className="users-keys__print">{key.type} {key.fingerprint}</code>
+                            </span>
+                            {canRemoveKey && <Button risk={riskOf("users.keys.remove")} onClick={() => removeKey(key)} aria-label={`Remove ${key.comment || key.fingerprint} from ${keysTarget}`}>Remove</Button>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+              {accountKeys && accountKeys.otherLines > 0 && <p className="users-dim">Also in the file: {countOf(accountKeys.otherLines, "line")} this page cannot read as a key. Removing a key leaves {accountKeys.otherLines === 1 ? "it" : "them"} alone.</p>}
+            </section>
+            {canImport && <>
+              <Field label="From a GitHub account" error={keysGithubProblem} hint="Every public key on github.com/<name>.keys.">
+                <TextInput mono value={keysGithub} onValueChange={(value) => setKeysGithub(value.trim())} placeholder="GitHub username" autoComplete="off" spellCheck={false} />
+              </Field>
+              <Field label="Or paste public keys" hint={keysGithub ? "The GitHub account is used; clear it to paste instead." : "One per line: ssh-ed25519 AAAA… comment. Existing keys are kept."}>
+                <Textarea mono rows={5} value={keysPasted} onValueChange={setKeysPasted} disabled={Boolean(keysGithub)} spellCheck={false} placeholder="ssh-ed25519 AAAA… you@laptop" />
+              </Field>
+            </>}
           </div>
         </Sheet>
       )}

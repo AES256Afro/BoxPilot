@@ -4,8 +4,8 @@
  * Keep this list explicit — it is the only thing the template unit will execute.
  */
 import { aptAutoremove, aptInstall, aptRemove, aptRepair, aptUnattendedSet, aptUpdate, aptUpgrade } from "./apt.mjs";
-import { dockerLoggingDefaults, setHostname, setLocale, setSwappiness, setTimezone, systemReboot } from "./system.mjs";
-import { sshPasswordAuthSet, userAdd, userKeysImport, userLock, userRemove, userSudoSet, userUnlock } from "./users.mjs";
+import { dockerLoggingDefaults, setHostname, setLocale, setSwappiness, setTimezone, systemPowerOff, systemReboot } from "./system.mjs";
+import { sshPasswordAuthSet, userAdd, userKeysImport, userKeysList, userKeysRemove, userLock, userRemove, userSudoSet, userUnlock } from "./users.mjs";
 import { firewallProfileApply, firewallRuleAdd, firewallRuleDelete, firewallRuleNarrow, firewallSet } from "./firewall.mjs";
 import { storageCheck, storageClearMark, storageFormat, storageLvmExtend, storageLvmSnapshotCreate, storageLvmSnapshotDelete, storageLvmSnapshotRollback, storageMount, storageRemount, storageUnmount, swapFileSet } from "./storage.mjs";
 import { storageDockerOrder, storageVolumeState } from "./drive-shutdown.mjs";
@@ -13,6 +13,9 @@ import { clearBootPartitionMark } from "./boot-partition.mjs";
 import { storageWritable } from "./drive-writable.mjs";
 import { shareMount, shareReconnect, shareUnmount } from "./shares.mjs";
 import { moveBackupMount } from "./backup-mount-move.mjs";
+import { appDataMove } from "./app-data-move.mjs";
+import { smartSelfTest } from "./smart-selftest.mjs";
+import { restoreConfigApply, restoreConfigKeep } from "./restore-config.mjs";
 import { housekeepingRemoveTrees } from "./housekeeping.mjs";
 import { aptClean, journalVacuum } from "./space.mjs";
 import { routerConnect, routerInspect, routerLeases } from "./router.mjs";
@@ -34,7 +37,7 @@ import { backupRemoteKeygen, backupRemoteSync, backupRemoteTest } from "./backup
 import { networkWake } from "./network.mjs";
 import { webBindSet } from "./web-bind.mjs";
 import { webTlsProvision } from "./web-tls.mjs";
-import { probeAddresses } from "./reachability.mjs";
+import { probeAddresses, waitForAnswer } from "./reachability.mjs";
 import { httpRequest } from "./http-request.mjs";
 import { agentsConnectorSync, agentsDisable, agentsEnable, agentsInstall, agentsModelDownload, agentsModelRemove } from "./agents.mjs";
 import { hostListeners } from "./listeners.mjs";
@@ -54,6 +57,7 @@ export const tasks = Object.freeze({
   "apt.autoremove": aptAutoremove,
   "apt.unattended": aptUnattendedSet,
   "system.reboot": systemReboot,
+  "system.poweroff": systemPowerOff,
   "system.hostname": setHostname,
   "system.timezone": setTimezone,
   "system.swappiness": setSwappiness,
@@ -61,6 +65,8 @@ export const tasks = Object.freeze({
   "docker.logging": dockerLoggingDefaults,
   "users.add": userAdd,
   "users.keys-import": userKeysImport,
+  "users.keys-list": userKeysList,
+  "users.keys-remove": userKeysRemove,
   "users.sudo": userSudoSet,
   "users.lock": userLock,
   "users.unlock": userUnlock,
@@ -81,6 +87,10 @@ export const tasks = Object.freeze({
   "storage.docker-order": storageDockerOrder,
   "storage.volume-state": storageVolumeState,
   "storage.backup-relocate": moveBackupMount,
+  "app.data-move": appDataMove,
+  "storage.smart-selftest": smartSelfTest,
+  "host.restore-config-apply": restoreConfigApply,
+  "host.restore-config-keep": restoreConfigKeep,
   "storage.format": storageFormat,
   "storage.swapfile": swapFileSet,
   "storage.lvm-extend": storageLvmExtend,
@@ -95,6 +105,7 @@ export const tasks = Object.freeze({
   "dns.blocker.verify": (parameters) => dnsBlockerVerify(parameters),
   "dns.lookups-restore": (parameters, context) => restoreNameLookups(parameters, context),
   "app.reachability.probe": (parameters) => probeAddresses(parameters),
+  "app.health.http": (parameters) => waitForAnswer(parameters),
   "host.listeners": (parameters, context) => hostListeners(parameters, context),
   "http.request": (parameters) => httpRequest(parameters),
   "web.bind.set": (parameters) => webBindSet(parameters),

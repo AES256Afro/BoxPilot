@@ -6,6 +6,7 @@
  */
 import { defineOperation } from "./registry.mjs";
 import { parseDockerStats, aggregateAppStats } from "./apps.mjs";
+import { inspectSlowness, parseContainerNames } from "../slowness.mjs";
 
 export function performanceOperations() {
   // The apps' inspection held for ten seconds (M50): Ops asks every 5 s and Performance every 3 s,
@@ -41,6 +42,19 @@ export function performanceOperations() {
         }));
         return { ...host, statsAvailable: stats.ok, apps: runningApps };
       },
+    }),
+    // ADR-003: every process on the server, by name and container, which a viewer cannot read.
+    defineOperation({
+      id: "system.slowness.inspect", title: "Find out why the server is slow", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: 30_000,
+      description: "Reads the processors, memory and disks twice, a second apart, and says what is holding work up and which processes are doing it. Nothing is changed.",
+      parameters: { fields: {} },
+      run: async (_parameters, { run }) => inspectSlowness({
+        containerNames: async () => {
+          const docker = process.env.BOXPILOT_DOCKER_BINARY ?? "/usr/bin/docker";
+          const listed = await run(docker, ["ps", "--no-trunc", "--format", "{{.ID}} {{.Names}}"], { timeout: 10_000, maxBuffer: 512 * 1024 }).catch(() => ({ ok: false, stdout: "" }));
+          return listed.ok ? parseContainerNames(listed.stdout) : new Map();
+        },
+      }),
     }),
   ];
 }

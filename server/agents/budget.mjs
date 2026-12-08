@@ -56,6 +56,12 @@ export function startOfLocalDay(now) {
   return day;
 }
 
+/** `at`'s local day as YYYY-MM-DD: the day a budget counts, and the day a person lives it. */
+export function localDayOf(at) {
+  const day = new Date(at);
+  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+}
+
 /**
  * "Pause until tomorrow": until 07:00 the next morning. Paused in the small hours (before 04:00),
  * "tomorrow" is the morning that is coming, not the one after it.

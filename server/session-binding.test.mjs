@@ -35,7 +35,7 @@ async function serve(resolveClientAddress, extra = () => {}) {
   app.get("/api/v1/auth/sessions", auth.requireSession, auth.listSessions);
   app.use("/api/v1", auth.requireSession);
   app.post("/api/v1/thing", auth.requireCsrf, (_request, response) => response.json({ done: true }));
-  const server = app.listen(0);
+  const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   servers.push(server);
   return { base: `http://127.0.0.1:${server.address().port}`, port: server.address().port, auth };

@@ -91,6 +91,25 @@ export function hostBackupOperations() {
       run: (_parameters, { machineSnapshot }) => machineSnapshot.listRestores(),
     }),
     defineOperation({
+      // M64, finishing M6.4. High and the owner's (ADR-001: network and firewall changes), and typed,
+      // since it can cut off the page it is started from; the task undoes it by itself unless kept.
+      id: "host.snapshot.restores.apply", title: "Apply a restore's network and firewall settings", risk: "high", minimumRole: "owner", timeoutMs: 5 * 60_000,
+      confirm: () => "apply settings",
+      description: "Applies the network settings, the firewall rules, or both, that a restore staged for review. The current ones are saved first and come back by themselves after three minutes unless you press Keep, so a change that cuts this page off undoes itself. netplan checks the network settings before anything changes, and if the server has no default route afterwards they are put back at once.",
+      parameters: { fields: {
+        name: { type: "string", maxLength: 20, pattern: /^\d{8}T\d{6}Z$/ },
+        network: { type: "boolean", optional: true },
+        firewall: { type: "boolean", optional: true },
+      } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("host.restore-config-apply", { name: parameters.name, network: parameters.network === true, firewall: parameters.firewall === true }, { timeoutMs: 4 * 60_000, logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
+      id: "host.snapshot.restores.keep", title: "Keep the applied network and firewall settings", risk: "medium", minimumRole: "owner", timeoutMs: 2 * 60_000,
+      description: "Stops the settings from before coming back: the network and firewall settings applied from a restore stay as they are.",
+      parameters: { fields: {} },
+      run: (_parameters, { runUnit, jobLog }) => runUnit.runTask("host.restore-config-keep", {}, { timeoutMs: 45_000, logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
       id: "host.snapshot.restores.discard", title: "Discard a restore's review files", risk: "medium", timeoutMs: 60_000,
       description: "Removes the staged copies one restore left for review. The restored apps and their data are untouched; this deletes only the review copies of system configuration, VM definitions, and the database backup.",
       parameters: { fields: { name: { type: "string", maxLength: 20, pattern: /^\d{8}T\d{6}Z$/ } } },

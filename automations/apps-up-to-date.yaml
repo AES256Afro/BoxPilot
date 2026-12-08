@@ -1,0 +1,7 @@
+name: Apps up to date
+description: Back up the BoxPilot database, then update every app that has a newer image. Each app is backed up before its update and put back on its previous image if it does not come up healthy; apps you held or skipped are left alone.
+steps:
+  - operationId: controller.backup.create
+    parameters: {}
+  - operationId: app.update.available
+    parameters: {}

@@ -1,12 +1,14 @@
 import { useEffect, useId, useState } from "react";
 import { Button, Field, Notice, Select, Sheet, Tag, TextInput } from "../../ui";
 import type { RiskTier } from "../../ui/types";
-import { areaOf, humanize, type Flow, type PaletteStep } from "./flows";
+import { DryRunReport } from "./DryRunReport";
+import { areaOf, humanize, type AlertTrigger, type DryRun, type Flow, type PaletteStep } from "./flows";
 
 /*
- * Building an automation (M13.2), in a sheet over the page: a name, what it may run after, and its
- * steps from the palette, each with its own fields, what happens if it fails, and how many times
- * it is retried. Whatever is set is checked by the server when it is saved.
+ * Building an automation (M13.2), in a sheet over the page: a name, what it may run after or react
+ * to, and its steps from the palette, each with its own fields, what happens if it fails, and how
+ * many times it is retried. Whatever is set is checked by the server when it is saved, and a dry
+ * run (M64) asks the server what a run would do before anything is saved.
  */
 
 interface DraftStep { operationId: string; onFailure: "stop" | "continue"; retry: number; parameters: Record<string, string> }
@@ -16,15 +18,22 @@ export interface FlowBuilderProps {
   flows: Flow[];
   onClose: () => void;
   /** Saves the flow; throws with the server's words when it is refused. */
-  onSave: (flow: { name: string; steps: Array<Record<string, unknown>>; triggerFlowId?: string }) => Promise<void>;
+  onSave: (flow: { name: string; steps: Array<Record<string, unknown>>; triggerFlowId?: string; triggerAlert?: string }) => Promise<void>;
+  /** The conditions a flow can react to; none offered when empty. */
+  alertTriggers?: AlertTrigger[];
+  /** What a run of these steps would do; throws with the server's words when it cannot say. */
+  onDryRun?: (flow: { name: string; steps: Array<Record<string, unknown>> }) => Promise<DryRun>;
 }
 
 const tierOf = (risk: string): RiskTier | undefined => (risk === "low" || risk === "medium" || risk === "high" ? risk : undefined);
 
-export function FlowBuilder({ palette, flows, onClose, onSave }: FlowBuilderProps) {
+export function FlowBuilder({ palette, flows, onClose, onSave, alertTriggers = [], onDryRun }: FlowBuilderProps) {
   const formId = useId();
   const [name, setName] = useState("");
   const [after, setAfter] = useState("");
+  const [reacts, setReacts] = useState("");
+  const [dryRun, setDryRun] = useState<DryRun | null>(null);
+  const [checking, setChecking] = useState(false);
   const [steps, setSteps] = useState<DraftStep[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -46,24 +55,36 @@ export function FlowBuilder({ palette, flows, onClose, onSave }: FlowBuilderProp
   // Grouped by the part of the server each belongs to, so sixty operations are not one flat list.
   const pickable = [...palette].sort((left, right) => areaOf(left.operationId).localeCompare(areaOf(right.operationId)) || left.title.localeCompare(right.title));
   const titleFor = (operationId: string) => palette.find((step) => step.operationId === operationId)?.title ?? operationId;
-  const change = (index: number, update: (step: DraftStep) => DraftStep) => setSteps((current) => current.map((entry, at) => (at === index ? update(entry) : entry)));
+  // A changed step makes the last dry run about something else, so it goes.
+  const change = (index: number, update: (step: DraftStep) => DraftStep) => { setDryRun(null); setSteps((current) => current.map((entry, at) => (at === index ? update(entry) : entry))); };
+  const editSteps = (update: (current: DraftStep[]) => DraftStep[]) => { setDryRun(null); setSteps(update); };
+
+  const built = () => steps.map((step) => {
+    const fields = palette.find((entry) => entry.operationId === step.operationId)?.fields ?? [];
+    const parameters: Record<string, unknown> = {};
+    for (const field of fields) {
+      const raw = step.parameters[field.name];
+      if (raw === undefined || raw === "") continue; // an unset optional field is simply absent
+      parameters[field.name] = field.type === "number" ? Number(raw) : field.type === "boolean" ? raw === "true" : raw;
+    }
+    return { operationId: step.operationId, parameters, ...(step.onFailure === "continue" ? { onFailure: "continue" as const } : {}), ...(step.retry > 0 ? { retry: step.retry } : {}) };
+  });
+
+  const check = async () => {
+    if (!onDryRun || checking) return;
+    setError(null);
+    setChecking(true);
+    try { setDryRun(await onDryRun({ name, steps: built() })); }
+    catch (checkError) { setError(checkError instanceof Error ? checkError.message : "Could not do a dry run"); }
+    finally { setChecking(false); }
+  };
 
   const save = async () => {
     if (saving) return;
     setError(null);
     setSaving(true);
     try {
-      const built = steps.map((step) => {
-        const fields = palette.find((entry) => entry.operationId === step.operationId)?.fields ?? [];
-        const parameters: Record<string, unknown> = {};
-        for (const field of fields) {
-          const raw = step.parameters[field.name];
-          if (raw === undefined || raw === "") continue; // an unset optional field is simply absent
-          parameters[field.name] = field.type === "number" ? Number(raw) : field.type === "boolean" ? raw === "true" : raw;
-        }
-        return { operationId: step.operationId, parameters, ...(step.onFailure === "continue" ? { onFailure: "continue" as const } : {}), ...(step.retry > 0 ? { retry: step.retry } : {}) };
-      });
-      await onSave({ name, steps: built, ...(after ? { triggerFlowId: after } : {}) });
+      await onSave({ name, steps: built(), ...(after ? { triggerFlowId: after } : {}), ...(reacts ? { triggerAlert: reacts } : {}) });
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Could not save the automation");
       setSaving(false);
@@ -78,6 +99,7 @@ export function FlowBuilder({ palette, flows, onClose, onSave }: FlowBuilderProp
       onClose={onClose}
       footer={<>
         <Button onClick={onClose}>Cancel</Button>
+        {onDryRun && <Button busy={checking} disabled={steps.length === 0} onClick={() => void check()}>Dry run</Button>}
         <Button variant="primary" type="submit" form={formId} busy={saving} disabled={!name.trim() || steps.length === 0}>Save</Button>
       </>}
     >
@@ -91,8 +113,13 @@ export function FlowBuilder({ palette, flows, onClose, onSave }: FlowBuilderProp
             <Select value={after} onValueChange={setAfter} options={[{ value: "", label: "Only when scheduled or run by hand" }, ...flows.map((other) => ({ value: other.id, label: `after ${other.name} completes` }))]} />
           </Field>
         )}
+        {alertTriggers.length > 0 && (
+          <Field label="Reacts to" optional hint="Runs when BoxPilot's health check finds this newly wrong: at most once an hour and six times a day, as you.">
+            <Select value={reacts} onValueChange={setReacts} options={[{ value: "", label: "Nothing; it runs when scheduled, after another, or by hand" }, ...alertTriggers.map((trigger) => ({ value: trigger.id, label: `when ${trigger.words}` }))]} />
+          </Field>
+        )}
         <Field label="Add a step" hint="Each step runs as its own recorded job, in order. A step that fails stops the run unless it says to keep going.">
-          <Select value="" placeholder="Pick an operation…" onValueChange={(chosen) => { if (chosen) setSteps((current) => [...current, { operationId: chosen, onFailure: "stop", retry: 0, parameters: {} }]); }}
+          <Select value="" placeholder="Pick an operation…" onValueChange={(chosen) => { if (chosen) editSteps((current) => [...current, { operationId: chosen, onFailure: "stop", retry: 0, parameters: {} }]); }}
             options={pickable.map((step) => ({ value: step.operationId, label: `${step.title} (${step.risk})`, group: areaOf(step.operationId) }))} />
         </Field>
         <p className="automations-quiet">A run that fails is sent to your notification target; one that works says nothing.</p>
@@ -110,8 +137,8 @@ export function FlowBuilder({ palette, flows, onClose, onSave }: FlowBuilderProp
                     <strong className="automations-step__title">{titleFor(step.operationId)}</strong>
                     {tier && <Tag tier={tier} />}
                     <span className="automations-step__moves">
-                      <Button variant="ghost" aria-label={`Move step ${index + 1} up`} disabled={index === 0} onClick={() => setSteps((current) => { const next = [...current]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}>Up</Button>
-                      <Button variant="ghost" aria-label={`Remove step ${index + 1}`} onClick={() => setSteps((current) => current.filter((_, at) => at !== index))}>Remove</Button>
+                      <Button variant="ghost" aria-label={`Move step ${index + 1} up`} disabled={index === 0} onClick={() => editSteps((current) => { const next = [...current]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}>Up</Button>
+                      <Button variant="ghost" aria-label={`Remove step ${index + 1}`} onClick={() => editSteps((current) => current.filter((_, at) => at !== index))}>Remove</Button>
                     </span>
                   </div>
                   {fields.length > 0 && (
@@ -152,6 +179,7 @@ export function FlowBuilder({ palette, flows, onClose, onSave }: FlowBuilderProp
             })}
           </ol>
         )}
+        {dryRun && <DryRunReport report={dryRun} />}
       </form>
     </Sheet>
   );

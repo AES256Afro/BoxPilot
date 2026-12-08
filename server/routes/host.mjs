@@ -13,6 +13,8 @@ import { findPortConflicts, freePortNear, listListeners } from "../ports.mjs";
 import { keepsBackupData, resolveValues } from "../catalog/schema.mjs";
 import { optionalPortsIn } from "../catalog/compose.mjs";
 import { createAppGlances } from "../app-glances.mjs";
+import { createAppReleaseNotes } from "../app-release-notes.mjs";
+import { readChanges, takeLook } from "../change-log.mjs";
 import { hashPassword, renderAutoinstall, validateAutoinstallInput } from "../autoinstall.mjs";
 import { readTlsStatus } from "../tls-status.mjs";
 import { collectStorage } from "../storage-inventory.mjs";
@@ -25,6 +27,7 @@ import { readBounded } from "../../packages/harness/src/index.mjs";
 import { access, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { accessRulesOf, appAccessKey, mayUse } from "../app-access.mjs";
 
 /**
  * The ports an installed app is already holding, as `port/protocol`, so reconfiguring it does not
@@ -84,7 +87,7 @@ export function buildReachability({ webHost, webPort, lanIp, dnsName, tls, serve
   return { ways, onLan, tlsProvisioned: Boolean(tls?.provisioned), servePublished: Boolean(servePublished), serveOverLoopback: Boolean(servePublished && serveOverLoopback) };
 }
 
-export function createHostRouter({ state, helper, catalogService, inventory, network, appGlances = createAppGlances({ helper }), dnsResilience = null, notifications = null, raisedAgents = null, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, audit, auth, identity = null, webHost = "127.0.0.1", webPort = 8787, tlsDir = process.env.BOXPILOT_TLS_DIR ?? "/etc/boxpilot/tls", collect = collectStorage, fileExists = (file) => access(file).then(() => true, () => false), readListeners = listListeners, inspectNames = inspectNameLookups, hostname = os.hostname() }) {
+export function createHostRouter({ state, helper, catalogService, inventory, network, appGlances = createAppGlances({ helper }), releaseNotes = createAppReleaseNotes(), dnsResilience = null, notifications = null, raisedAgents = null, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, auth, identity = null, now = () => new Date(), webHost = "127.0.0.1", webPort = 8787, tlsDir = process.env.BOXPILOT_TLS_DIR ?? "/etc/boxpilot/tls", collect = collectStorage, fileExists = (file) => access(file).then(() => true, () => false), readListeners = listListeners, inspectNames = inspectNameLookups, hostname = os.hostname() }) {
   const router = Router();
   router.get("/diagnostics/runtime", async (_request, response) => {
     const [web, worker] = await Promise.allSettled([
@@ -124,6 +127,10 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
     const drills = state.getSetting("killSwitchDrills", {}) ?? {};
     // Apps the owner stopped from BoxPilot, so Home can say "Stopped" rather than calling them down.
     const stops = state.getSetting("appStops", {}) ?? {};
+    // Which apps are the caller's (M63): Home draws its tiles from those, so each person's launcher
+    // holds their own apps. Management pages list every app as before.
+    const access = accessRulesOf(state.getSetting(appAccessKey, {}));
+    const caller = request.boxpilotSession?.owner ?? null;
     // Six pages fetch this and five of them read id, name, category, icon and the volumes' host
     // paths - of 442 KB, most of it env definitions, notes and install steps only the catalog page
     // itself shows. ?view=summary hands those five what they use: about a tenth of the bytes, on
@@ -150,7 +157,7 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
     // The verdicts say who ran the drill; only the owner is told when that was another account.
     const applications = manifests.map((manifest, index) => {
       const entry = liveById.get(manifest.id) ?? null;
-      return { manifest: projected[index], live: entry ? { ...entry, backupVerification: withOwnActors(request, verifications[manifest.id] ?? null), killSwitchDrill: withOwnActors(request, drills[manifest.id] ?? null), stoppedOnPurpose: stops[manifest.id] ? { at: stops[manifest.id].at ?? null } : null } : null };
+      return { manifest: projected[index], live: entry ? { ...entry, backupVerification: withOwnActors(request, verifications[manifest.id] ?? null), killSwitchDrill: withOwnActors(request, drills[manifest.id] ?? null), stoppedOnPurpose: stops[manifest.id] ? { at: stops[manifest.id].at ?? null } : null, forYou: mayUse(access, manifest.id, caller) } : null };
     });
     response.json({ applications, // The catalog is read on both sides, so the same file would otherwise be reported twice.
       problems: [...new Map([...problems, ...(live?.problems ?? [])].map((problem) => [problem.file, problem])).values()], liveError, host });
@@ -164,6 +171,15 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
   });
 
   // Precheck an install/reconfigure: validates values against the manifest and reports host port conflicts.
+  // M59: the update preview's "what changes": the catalog version's release notes, public text from
+  // the app's own project, so everyone signed in may read them.
+  router.get("/catalog/:id/release-notes", async (request, response) => {
+    const id = String(request.params.id ?? "");
+    const manifest = /^[a-z0-9][a-z0-9-]{0,63}$/.test(id) ? await catalogService.get(id).catch(() => null) : null;
+    if (!manifest) return response.status(404).json({ error: "No such app in the catalog" });
+    response.json(await releaseNotes.read(manifest));
+  });
+
   router.post("/catalog/:id/precheck", auth.requireCsrf, async (request, response) => {
     const manifest = await catalogService.get(request.params.id);
     if (!manifest) return response.status(404).json({ error: "Application not found", code: "application_not_found" });
@@ -421,11 +437,31 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
   });
 
   // An audit trail is who did what: everyone but the owner reads only their own entries.
-  router.get("/audit", async (request, response) => {
-    const result = await audit.list(request.query.limit);
+  const isoTime = (value) => (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.]{5,15}Z$/.test(value) && Number.isFinite(Date.parse(value)) ? value : null);
+  const cursorOf = (value) => (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.]{5,15}Z~\d{1,15}$/.test(value) ? value : isoTime(value));
+  const ownTrail = (request) => (seesEveryAccount(request) ? null : callerId(request) ?? "nobody");
+  router.get("/audit", (request, response) => {
+    const events = state.listAudit(request.query.limit ?? 50, { actorId: ownTrail(request), before: cursorOf(request.query.before) });
+    response.json({ available: true, persistent: true, events });
+  });
+
+  // The Changes page (M60): the trail in words, a page at a time; routine entries only when asked for.
+  const titleOf = (operationId) => registry.get(operationId)?.title ?? null;
+  router.get("/changes", (request, response) => {
+    const limit = Math.min(Math.max(Number.parseInt(String(request.query.limit ?? "50"), 10) || 50, 1), 100);
+    const page = readChanges(state, { limit, before: cursorOf(request.query.before), actorId: ownTrail(request), everything: request.query.everything === "1", titleOf });
+    response.json({ ...page, everyone: seesEveryAccount(request) });
+  });
+
+  // Today's "since you last looked": what changed since this account's look before this one.
+  router.post("/changes/look", auth.requireCsrf, (request, response) => {
     const self = callerId(request);
-    const visible = seesEveryAccount(request) ? result : { ...result, events: (result.events ?? []).filter((event) => self && event.actorId === self) };
-    response.status(result.available ? 200 : 503).json(visible);
+    if (!self) return response.status(401).json({ error: "Sign in first", code: "auth_required" });
+    const at = now();
+    const look = takeLook(state, self, at);
+    const since = look.since ?? new Date(at.getTime() - 24 * 60 * 60_000).toISOString();
+    const page = readChanges(state, { limit: 12, since, actorId: ownTrail(request), titleOf, maxRead: 600 });
+    response.json({ since, first: look.first, entries: page.entries, more: page.next !== null, everyone: seesEveryAccount(request) });
   });
 
   return router;

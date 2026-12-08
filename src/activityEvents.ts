@@ -22,6 +22,9 @@ export interface OpenViewOptions {
   sheet?: string;
   /** With `app` and `sheet: "tunnel"`: the app to publish, chosen already in the tunnel's form. */
   publish?: string;
+  /** On Agents: the agent and the run the page opens at (it reads ?agent= and ?run= as it opens). */
+  agent?: string;
+  run?: string;
 }
 
 export function openView(view: string, options: OpenViewOptions = {}): void {
@@ -44,4 +47,16 @@ export const openNotificationsEvent = "boxpilot:open-notifications";
 
 export function openNotifications(): void {
   window.dispatchEvent(new Event(openNotificationsEvent));
+}
+
+/**
+ * Asking the assistant from anywhere (M60): a failed job's "Ask the assistant" opens the search bar
+ * with the question asked and the job as its context, so the answer starts from the job and its log.
+ */
+export const askAssistantEvent = "boxpilot:ask-assistant";
+
+export interface AskContext { jobId?: string; alertKey?: string; appId?: string }
+
+export function askAssistant(question: string, context: AskContext = {}): void {
+  window.dispatchEvent(new CustomEvent<{ question: string; context: AskContext }>(askAssistantEvent, { detail: { question, context } }));
 }

@@ -15,6 +15,7 @@ import type { Job } from "../../operations";
 import { onRefresh } from "../../shell/refresh";
 import { Button, Facts, MetricStrip, MetricTile, Notice, PageHeader, Panel, RelativeTime, StatusChip } from "../../ui";
 import { AgentsGlance } from "../agents/AgentsGlance";
+import { SinceLooked } from "../changes/SinceLooked";
 import { AppGlancePanel, useAppGlances } from "./AppGlances";
 import { offlineCopy, todayModel, type RanGroup, type TodayModel } from "./today";
 import "./today.css";
@@ -108,6 +109,7 @@ export default function TodayPage({ csrfToken, role, accountId, onNavigate, now 
       )}
 
       <div className="today-grid">
+        {!stale && <SinceLooked csrfToken={csrfToken} onNavigate={onNavigate} now={now} />}
         <Panel className={approvals === 0 && approvalsState === "ready" ? "today-approvals today-approvals--none" : "today-approvals"} title="Waiting for approval" count={approvals ? { status: "warning", label: String(approvals) } : undefined}>
           {approvals > 0
             ? <ul className="need-list">{model.approvals.map((need) => <NeedRow key={need.id} need={need} onOpen={open} onAct={stale ? () => undefined : act} tier="lead" />)}</ul>

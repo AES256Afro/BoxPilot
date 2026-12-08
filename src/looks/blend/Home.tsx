@@ -3,7 +3,7 @@ import { openActivity, openNotifications } from "../../activityEvents";
 import { countOf, sentenceList } from "../../data";
 import { AppSheet } from "../../home/AppSheet";
 import { backupGlance } from "../../home/backupGlance";
-import { useFacts, valuesOf, type AppFact, type MountFact } from "../../home/facts";
+import { appsForYou, useFacts, valuesOf, type AppFact, type MountFact } from "../../home/facts";
 import { elapsed, greeting, loadStatus, mountStatus, shortAge, size, uptime } from "../../home/format";
 import type { HomeProps } from "../../home/Home";
 import { useJobHistory, useMergedJobs } from "../../home/jobHistory";
@@ -240,7 +240,7 @@ export default function BlendHome({ csrfToken, role, onNavigate, now = Date.now 
 
   // ── The apps: each square with its health, and its numbers or its problem under the name. ──
   const catalog = values.catalog;
-  const apps = catalog?.apps ?? [];
+  const apps = appsForYou(catalog?.apps);
   const protectionById = new Map((values.protection ?? []).map((entry) => [entry.id, entry]));
   const stats = new Map((perf?.statsAvailable ? perf.apps : []).map((entry) => [entry.id, entry]));
   const healths = apps.map((app) => ({ app, health: appHealth(app, protectionById.get(app.id), clock) }));

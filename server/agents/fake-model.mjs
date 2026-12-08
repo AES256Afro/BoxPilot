@@ -39,6 +39,7 @@ import { randomBytes } from "node:crypto";
 import http from "node:http";
 import { Worker } from "node:worker_threads";
 import { setTimeout as sleep } from "node:timers/promises";
+import { untrustedNotice } from "../../packages/harness/src/index.mjs";
 
 /** A tiny deterministic vector: counts of a few letters, so similar words land near each other. */
 export function letterVector(text) {
@@ -60,6 +61,20 @@ const topics = [
   [/\b(reboot|package updates?|system updates?|security updates?|upgradable)\b/i, ["updates.status"]],
   [/\b(called|named|hostname|operating system|kernel|memory|processor|cpu|uptime|address)\b/i, ["server.facts"]],
   [/they ?spy|spyware|stalkerware|indicators?|exploited/i, ["theyspy.status"]],
+  // M58: how the backups grow and what is open to whom, before "backup" and "ports" take them.
+  [/\bbackups?\b.*\b(grow\w*|bigger|how (big|much))\b|\b(grow\w*|bigger|how (big|much))\b.*\bbackups?\b/i, ["backups.growth"]],
+  [/\b(expos\w*|open to|who can reach|internet[- ]facing)\b/i, ["exposure.summary"]],
+  // M69: the reads behind the eight new templates, before the broader words (backup, dns, disk, app).
+  [/\b(set ?up|setup|get(ting)? started|first hour|next step)\b/i, ["setup.status"]],
+  [/\bwhat (has )?(changed|happened)\b|\bsince (i|you) (last )?looked\b/i, ["changes.since"]],
+  [/\b(vms?|virtual machines?|restore drills?)\b/i, ["vms.status"]],
+  [/\b(stray|leftover|orphan\w*)\b|\bcompose (stacks?|projects?)\b|\bdocker (tidy|clean[- ]?up)\b/i, ["compose.projects", "space.reclaimable"]],
+  [/\b(shares?|shared folders?|samba|smb)\b/i, ["shares.status"]],
+  [/\b(library|transcod\w*)\b/i, ["apps.disk"]],
+  [/\b(dns|local names?|fallback|ad[- ]?block\w*)\b/i, ["dns.status"]],
+  [/\b(test[- ]?restore|restore (test|rehears\w*)|checked longest ago)\b/i, ["backups.coverage", "backups.status"]],
+  // M68: where something is in BoxPilot, before "where" as where a thing runs.
+  [/\bwhere (do|can|would|should) (i|we|you)\b|\bwhich (page|tab|screen|menu|setting)\b/i, ["help.where"]],
   [/pi-?hole|dns|block|ads?\b|gravity/i, ["pihole.stats", "where.runs"]],
   [/where|which (container|host)|runs? (on|in)|native/i, ["where.runs"]],
   [/log|journal|error|crash/i, ["logs.query", "alerts.active"]],
@@ -86,7 +101,11 @@ export function pickTools(question, offered) {
 
 const argumentsFor = (tool, question) => {
   if (tool === "docs.search") return { query: question.slice(0, 200) };
+  // The question alone, as a model would put it: the task message around it is not what is asked.
+  if (tool === "help.where") return { task: (/<question>\s*([\s\S]*?)\s*<\/question>/.exec(question)?.[1] ?? question).slice(0, 200) };
   if (tool === "logs.query") return { target: "boxpilot", kind: "group", lines: 50 };
+  if (tool === "apps.disk") return { app: /plex/i.test(question) ? "plex" : /emby/i.test(question) ? "emby" : "jellyfin" };
+  if (tool === "changes.since") return { since: /week/i.test(question) ? "7d" : "1d" };
   if (tool === "where.runs") return { name: /pi-?hole/i.test(question) ? "pihole" : question.split(/\s+/).find((word) => word.length > 3) ?? "docker" };
   return {};
 };
@@ -202,7 +221,8 @@ export function policyReply(body) {
   if (!toolResults.length) return { content: "I have no tool output to go on, so I cannot say anything about this server yet." };
   const lines = toolResults.slice(0, 4).map((message, index) => {
     const text = textOf(message.content).replace(/<\/?tool_output[^>]*>/g, "").replace(/\s+/g, " ").trim();
-    const first = text.replace(/^Data from [^:]*:\s*/i, "").slice(0, 400);
+    // The guard's own notice, not a pattern for it: the demo's answers opened with it when the wording changed.
+    const first = (text.startsWith(untrustedNotice) ? text.slice(untrustedNotice.length) : text).trim().slice(0, 400);
     return `- ${first}${first.length >= 400 ? "…" : ""} [T${index + 1}]`;
   });
   return { content: `Here is what I found.\n\n${lines.join("\n")}` };
@@ -257,36 +277,87 @@ export function renderPrompt(body) {
   return `${out}<|im_start|>assistant\n${thinkingOff(body) ? "<think>\n\n</think>\n\n" : "<think>\n"}`;
 }
 
-/** Where llama-server checkpoints a hybrid model's prompt: the last question's start, and 4 and 516 tokens before the end. */
-function checkpointsOf(prompt, from) {
-  let lastQuestion = -1;
-  for (let at = prompt.lastIndexOf("<|im_start|>user\n"); at >= 0; at = at > 0 ? prompt.lastIndexOf("<|im_start|>user\n", at - 1) : -1) {
-    if (!prompt.startsWith("<tool_response>", at + "<|im_start|>user\n".length)) { lastQuestion = at; break; }
+// llama-server's own numbers (build 11160): checkpoint_min_step, --ctx-checkpoints as the runner
+// starts it, and what --cache-ram 1024 held on the owner's server (369 MiB a 5,400-token prompt).
+const checkpointMinStep = 8_192 * charsPerToken;
+const checkpointsKept = 4;
+const promptCacheTokens = 15_000;
+
+/** Where a prompt's questions start, as llama-server finds a user turn: a tool's output is not one. */
+function questionStarts(prompt) {
+  const starts = [];
+  for (let at = prompt.indexOf("<|im_start|>user\n"); at >= 0; at = prompt.indexOf("<|im_start|>user\n", at + 1)) {
+    if (!prompt.startsWith("<tool_response>", at + "<|im_start|>user\n".length)) starts.push(at);
   }
-  return [lastQuestion, prompt.length - 4 * charsPerToken, prompt.length - 516 * charsPerToken].filter((position) => position > from);
+  return starts;
 }
 
 /**
- * One slot's prompt cache, as `--parallel 1` keeps it for a hybrid model: how many characters of a
- * new prompt it already holds. All of what it holds when the new prompt starts with it; otherwise
- * back to the last checkpoint before the two part, or nothing. At least one token is always read.
+ * One slot's prompt cache, as `--parallel 1` keeps it for a hybrid model, and the earlier prompts
+ * `--cache-ram` keeps beside it (M66.2, after llama-server's server-context.cpp). A new prompt
+ * reuses all of what the slot holds when it starts with it; otherwise only back to a checkpoint
+ * before the two part, from the slot or from the prompt cache, whichever reuses more, or nothing.
+ * Checkpoints are made as a prompt is read: at a question's start when it is the last question or
+ * none is held, and 516 and 4 tokens before the end. When four are held, an earlier call's that lie
+ * within 8,192 tokens of the one before go first, then the oldest: the head of the prompt stays.
+ * At least one token is always read.
  */
-export function createSlot() {
-  const slot = { text: "", checkpoints: [] };
+export function createSlot({ cacheTokens = promptCacheTokens } = {}) {
+  const empty = () => ({ text: "", checkpoints: [] });
+  let slot = empty();
+  let saved = [];
+  let calls = 0;
+  const commonStart = (a, b) => {
+    let common = 0;
+    const limit = Math.min(a.length, b.length);
+    while (common < limit && a.charCodeAt(common) === b.charCodeAt(common)) common += 1;
+    return common;
+  };
+  const reuseOf = (held, prompt) => {
+    const common = commonStart(held.text, prompt);
+    const reused = held.text && common >= held.text.length ? held.text.length : Math.max(0, ...held.checkpoints.map((entry) => entry.at).filter((at) => at <= common));
+    return Math.max(0, Math.min(reused, prompt.length - charsPerToken));
+  };
+  const keep = (call, at) => {
+    let list = slot.checkpoints.filter((entry) => entry.at !== at);
+    if (list.length + 1 >= checkpointsKept) {
+      let last = null;
+      list = list.filter((entry) => {
+        if (entry.call !== call && last !== null && entry.at <= last + checkpointMinStep) return false;
+        last = entry.at;
+        return true;
+      });
+    }
+    while (list.length >= checkpointsKept) list = list.slice(1);
+    slot.checkpoints = [...list, { at, call }];
+  };
   return {
     admit(prompt) {
-      let common = 0;
-      const limit = Math.min(slot.text.length, prompt.length);
-      while (common < limit && slot.text.charCodeAt(common) === prompt.charCodeAt(common)) common += 1;
-      let reused = common >= slot.text.length ? slot.text.length : Math.max(0, ...slot.checkpoints.filter((position) => position <= common));
-      reused = Math.min(reused, prompt.length - charsPerToken);
-      slot.checkpoints = [...slot.checkpoints.filter((position) => position <= reused), ...checkpointsOf(prompt, reused)].sort((a, b) => a - b).slice(-4);
-      return Math.max(0, reused);
+      calls += 1;
+      // What the slot holds goes to the prompt cache unless this prompt carries all of it on.
+      if (slot.text && !prompt.startsWith(slot.text)) {
+        saved = [...saved.filter((entry) => entry.text !== slot.text), { text: slot.text, checkpoints: [...slot.checkpoints] }];
+        while (saved.reduce((sum, entry) => sum + entry.text.length / charsPerToken, 0) > cacheTokens) saved = saved.slice(1);
+      }
+      const best = [slot, ...saved].reduce((winner, held) => (reuseOf(held, prompt) > reuseOf(winner, prompt) ? held : winner), slot);
+      if (best !== slot) slot = { text: best.text, checkpoints: [...best.checkpoints] };
+      const reused = reuseOf(slot, prompt);
+      slot.checkpoints = slot.checkpoints.filter((entry) => entry.at <= reused);
+      const questions = questionStarts(prompt);
+      for (const at of questions.filter((position) => position > reused)) {
+        const last = slot.checkpoints.at(-1)?.at;
+        if (at === questions.at(-1) || last === undefined || at > last + checkpointMinStep) keep(calls, at);
+      }
+      for (const before of [516, 4]) {
+        const at = prompt.length - before * charsPerToken;
+        if (at > reused) keep(calls, at);
+      }
+      return reused;
     },
     /** What the slot holds after an answer: the prompt and what was written after it (or as far as it got). */
     hold(text) { slot.text = text; },
     held: () => slot.text,
-    clear() { slot.text = ""; slot.checkpoints = []; },
+    clear() { slot = empty(); saved = []; },
   };
 }
 

@@ -6,6 +6,7 @@
  */
 import { productVersion } from "./version.mjs";
 import { fixedRun } from "./exec.mjs";
+import { newPasswordProblem } from "./security.mjs";
 
 const hostnamePattern = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const usernamePattern = /^[a-z_][a-z0-9_-]{0,31}$/;
@@ -20,7 +21,8 @@ export function validateAutoinstallInput(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return ["An autoinstall request is required"];
   if (typeof input.hostname !== "string" || !hostnamePattern.test(input.hostname)) errors.push("hostname must be lower-case letters, digits, and hyphens");
   if (typeof input.username !== "string" || !usernamePattern.test(input.username) || input.username === "root") errors.push("username must be a Unix user name (not root)");
-  if (typeof input.password !== "string" || input.password.length < 12 || input.password.length > 256) errors.push("password must be 12 to 256 characters");
+  const passwordProblem = newPasswordProblem(input.password, "password");
+  if (passwordProblem) errors.push(passwordProblem);
   const keys = Array.isArray(input.sshKeys) ? input.sshKeys : [];
   if (!Array.isArray(input.sshKeys) || keys.length > 20 || keys.some((key) => typeof key !== "string" || !sshKeyPattern.test(key.trim()))) errors.push("sshKeys must be a list of OpenSSH public keys");
   if (!["dhcp", "static"].includes(input.network?.mode)) errors.push("network.mode must be dhcp or static");

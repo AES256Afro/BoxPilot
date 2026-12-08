@@ -43,6 +43,13 @@ export function applySchema(database) {
       created_at TEXT NOT NULL,
       used_at TEXT
     );
+    CREATE TABLE IF NOT EXISTS authenticators (
+      owner_id TEXT PRIMARY KEY REFERENCES owners(id) ON DELETE CASCADE,
+      secret TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      confirmed_at TEXT,
+      last_step INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS oidc_clients (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -324,9 +331,10 @@ export function applySchema(database) {
     database.prepare("UPDATE sessions SET id = ? WHERE token_hash = ?").run(randomUUID(), row.token_hash);
   }
   // v1.33.0 shipped flows without a cadence; a flow on a clock needs one (ADR-002 addendum). A flow
-  // armed for a drive (M26.5) names the managed mount whose loss starts it.
+  // armed for a drive (M26.5) names the managed mount whose loss starts it; one armed for a health
+  // condition (M64) names the condition that starts it.
   const flowColumns = database.prepare("PRAGMA table_info(flows)").all().map((column) => column.name);
-  for (const [column, definition] of [["frequency", "TEXT"], ["minute", "INTEGER"], ["hour", "INTEGER"], ["weekday", "INTEGER"], ["enabled", "INTEGER NOT NULL DEFAULT 1"], ["next_due_at", "TEXT"], ["trigger_flow_id", "TEXT"], ["webhook_hash", "TEXT"], ["trigger_drive", "TEXT"]]) {
+  for (const [column, definition] of [["frequency", "TEXT"], ["minute", "INTEGER"], ["hour", "INTEGER"], ["weekday", "INTEGER"], ["enabled", "INTEGER NOT NULL DEFAULT 1"], ["next_due_at", "TEXT"], ["trigger_flow_id", "TEXT"], ["webhook_hash", "TEXT"], ["trigger_drive", "TEXT"], ["trigger_alert", "TEXT"]]) {
     if (!flowColumns.includes(column)) database.exec(`ALTER TABLE flows ADD COLUMN ${column} ${definition}`);
   }
   const approvalColumns = database.prepare("PRAGMA table_info(approvals)").all().map((column) => column.name);

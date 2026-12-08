@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { openActivity, openNotifications } from "../../activityEvents";
 import type { HomeProps } from "../../home/Home";
-import { useFacts, valuesOf, type AppFact, type MountFact } from "../../home/facts";
+import { appsForYou, useFacts, valuesOf, type AppFact, type MountFact } from "../../home/facts";
 import { greeting, size, uptime } from "../../home/format";
 import { actionsOf, appHealth, buildNeeds, runs, verdictFor, verdictSources, type Need, type NeedAction } from "../../home/needs";
 import { usePerformance } from "../../home/Ops";
@@ -206,7 +206,7 @@ export default function PhosphorHome({ csrfToken, role, onNavigate, now = Date.n
   ];
 
   // ── The apps, two columns of rows. ──
-  const apps = values.catalog?.apps ?? [];
+  const apps = appsForYou(values.catalog?.apps);
   const protectionById = new Map((values.protection ?? []).map((entry) => [entry.id, entry]));
   const measured = new Map((perf?.statsAvailable ? perf.apps : []).map((entry) => [entry.id, entry]));
   const appRows = apps.map((app) => {

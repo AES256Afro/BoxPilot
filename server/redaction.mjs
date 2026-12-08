@@ -3,7 +3,7 @@
  * file. The rules themselves are the harness's (packages/harness/src/safety/redaction.mjs).
  */
 import { lstat, readFile } from "node:fs/promises";
-import { redactionRules } from "../packages/harness/src/index.mjs";
+import { redactionRules, redactSecretBlocks } from "../packages/harness/src/index.mjs";
 
 export { createRedactor, redactPrivateKeys, redactSecretBlocks } from "../packages/harness/src/index.mjs";
 
@@ -59,6 +59,17 @@ export function redactLine(value) {
     .replace(/\b(authorization)\b"?\s*[:=]\s*"?(?:(?:bearer|basic|token|digest)\s+)?[^\s,;"]+/gi, "$1=[REDACTED]")
     .replace(/\b(token|password|secret|api[_-]?key)\b"?\s*[:=]\s*"?[^\s,;"]+/gi, "$1=[REDACTED]")
     .replace(/((?:__Host-)?boxpilot_(?:session|device)[A-Za-z_]*)=[^\s;,"'\\]+/g, "$1=[REDACTED]");
+}
+
+/**
+ * A line of a job's own output (M62): every one-line rule the harness has (tokens by their shape,
+ * secret assignments and flags, credentials in a URL, a key on one line) and redactLine's. At full
+ * length: the harness's redact cuts what it returns to 4 KiB, and a job log line runs to 64 KiB.
+ */
+export function redactOutputLine(value) {
+  let text = redactSecretBlocks(String(value ?? ""));
+  for (const [, rule] of redactionRules.stringRules) text = rule(text);
+  return redactLine(text);
 }
 
 export const redactionInternals = { ...redactionRules, defaultConfigPath, validLiteral, validPrefix };

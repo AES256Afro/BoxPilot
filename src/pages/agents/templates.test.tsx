@@ -32,7 +32,7 @@ const catalog: Catalog = {
   tools: describeTools(),
   events: Object.entries(agentEvents as Record<string, string>).map(([id, title]) => ({ id, title })),
   limits: { budget: budgetCeilings, module: { runsPerDay: { min: 10, max: 2_000 }, modelSecondsPerDay: { min: 60, max: 86_400 } } },
-  categories: toolCategories, outputFormats, memoryTiers: { fact: "Facts it learned" },
+  categories: toolCategories, outputFormats, memoryTiers: { fact: "Notes it keeps" },
 };
 const module = { enabled: true, paused: false, pausedUntil: null, killedAt: null, quietHours: { start: "02:00", end: "06:00" }, inQuietHours: false, notify: true };
 const overview = { module, runner: { online: true, lastSeenAt: ago(0) }, agents: [], queue: { queued: 0, running: 0, dropped: 0 }, cardsWaiting: 0, can: { create: true, configure: true, pause: true } } as unknown as Overview;
@@ -127,10 +127,17 @@ describe("the templates on the Build tab", () => {
       expect((screen.getByLabelText("Schedule") as HTMLSelectElement).value, template.id).toBe(schedule?.every ?? "none");
       if (schedule?.every === "weekly") expect((screen.getByLabelText("Day") as HTMLSelectElement).value, template.id).toBe(String(schedule.weekday));
       if (schedule && schedule.hour !== null) expect((screen.getByLabelText("Hour") as HTMLSelectElement).value, template.id).toBe(String(schedule.hour));
-      // Each tool it uses is on (or "Asked") in the table; the rest are off.
+      // Each tool it uses is in the table, on or on questions only; the rest are offered to add (M111).
+      const adding = screen.getByRole("combobox", { name: "A tool to add" });
       for (const tool of catalog.tools) {
+        const permission = spec.tools[tool.id] ?? "off";
+        if (permission === "off") {
+          expect(screen.queryByRole("radiogroup", { name: `${tool.title}: permission` }), `${template.id}: ${tool.id}`).toBeNull();
+          expect(adding.querySelector(`option[value="${tool.id}"]`), `${template.id}: ${tool.id}`).not.toBeNull();
+          continue;
+        }
         const group = screen.getByRole("radiogroup", { name: `${tool.title}: permission` });
-        const want = { auto: "On", ask: "Asked", off: "Off" }[spec.tools[tool.id] ?? "off"];
+        const want = { auto: "On", ask: "On questions only" }[permission];
         expect(within(group).getByRole("radio", { name: want }).getAttribute("aria-checked"), `${template.id}: ${tool.id}`).toBe("true");
       }
       cleanup();

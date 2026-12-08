@@ -17,6 +17,8 @@ export interface Flow {
   enabled: boolean; nextDueAt: string | null; triggerFlowId: string | null; webhookEnabled: boolean;
   // Armed from a drive's row or its Repair notice (M26.5): the managed drive whose loss runs it.
   triggerDrive?: string | null;
+  // M64: the health condition whose arrival runs it (one of the server's alertTriggers), or none.
+  triggerAlert?: string | null;
   // Each step only the owner may run that someone else put in this flow and the owner has not kept,
   // with the names of the steps whose results it uses: the flow does not run until the owner keeps
   // every one, one at a time (Keep step N).
@@ -25,7 +27,17 @@ export interface Flow {
 
 export interface PaletteField { name: string; type: "string" | "number" | "boolean"; optional: boolean; enum: string[] | null; default: string | number | boolean | null }
 export interface PaletteStep { operationId: string; title: string; risk: string; description: string; fields: PaletteField[] }
-export interface ShelfItem { slug: string; name: string; description: string; steps: FlowStep[] }
+export interface ShelfItem { slug: string; name: string; description: string; steps: FlowStep[]; reactsTo?: string }
+/** A health condition a flow can react to (M64), as the server words it. */
+export interface AlertTrigger { id: string; words: string }
+
+/** What a run would do, step by step, with nothing staged (M64; flows.dryRun on the server). */
+export interface DryRunStep {
+  step: number; operationId: string | null; title: string; risk: "low" | "medium" | "high" | null;
+  fillsIn: string[]; reads: string[]; condition: { value: string; equals?: unknown } | null;
+  onFailure: "stop" | "continue"; retry: number; problem: string | null;
+}
+export interface DryRun { name: string; wouldRun: boolean; refusals: string[]; steps: DryRunStep[] }
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const two = (value: number) => String(value).padStart(2, "0");

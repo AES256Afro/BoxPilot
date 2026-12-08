@@ -1,11 +1,13 @@
 /**
  * Budgets that follow the work (M48.6): a scheduled run that ran out of tokens, steps or time as the
- * one before it did raises that field to its template's, once, with a version note; the Usage tab is
+ * one before it did raises that field to its template's, once, with a version note, and past it up to
+ * the most the owner set (M58); the Usage tab is
  * told how many runs this week answered early because what they read filled the model's context.
  * The nightly gate's "only what fits" is in background.test.mjs and evaluation.test.mjs.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentsHarness } from "../../test/agents-harness.mjs";
+import { agentsSettingKey } from "./common.mjs";
 import { templateById } from "./templates.mjs";
 
 let h;
@@ -58,6 +60,50 @@ describe("budgets that follow the work", () => {
     expect(h.service.getAgent(h.caller("owner"), guide.id).spec.budget.tokensPerRun).toBe(4_000);
   });
 
+  it("raises past the template a step at a time up to the most the owner set once, and no further (M58)", async () => {
+    h = await createAgentsHarness();
+    h.enable();
+    const owner = h.caller("owner");
+    const made = h.service.createAgent(owner, { template: "resource-watch" });
+    // Room for the ten runs below in one day.
+    const watch = h.service.updateAgent(owner, made.id, { spec: { ...made.spec, budget: { ...made.spec.budget, runsPerDay: 50 } } });
+    const steps = templateById("resource-watch").spec.budget.stepsPerRun;
+    const versions = () => h.service.getAgent(owner, watch.id).versions;
+    // No figure set: the template's is as far as BoxPilot goes, as before.
+    expect(h.service.saveModule(owner, {}).module.raiseCeiling).toEqual({ stepsPerRun: null, tokensPerRun: null, runSeconds: null });
+    await scheduledRunHitting(watch, { limit: "steps" });
+    await scheduledRunHitting(watch, { limit: "steps" });
+    expect(h.store.getAgent(watch.id).spec.budget.stepsPerRun).toBe(steps);
+    const before = versions().length;
+    // The owner allows up to steps + 3: two runs out raise it a step, the next two to the ceiling.
+    h.service.saveModule(owner, { raiseCeiling: { stepsPerRun: steps + 3 } });
+    await scheduledRunHitting(watch, { limit: "steps" });
+    await scheduledRunHitting(watch, { limit: "steps" });
+    const once = h.store.getAgent(watch.id).spec.budget.stepsPerRun;
+    expect(once).toBeGreaterThan(steps);
+    expect(once).toBeLessThanOrEqual(steps + 3);
+    expect(versions()[0].note).toBe(`BoxPilot raised its tool rounds a run from ${steps} to ${once}, within the most you set on the Usage tab: its last two scheduled runs ran out`);
+    for (let run = 0; run < 4; run += 1) await scheduledRunHitting(watch, { limit: "steps" });
+    expect(h.store.getAgent(watch.id).spec.budget.stepsPerRun).toBe(steps + 3);
+    expect(versions().length).toBeLessThanOrEqual(before + 3);
+    expect(h.state.listAudit(100).filter((event) => event.type === "agents.updated" && event.details?.past === "template").length).toBeGreaterThan(0);
+  });
+
+  it("takes the owner's ceiling only from the owner, and only as a whole figure inside the hard limits", () => {
+    return createAgentsHarness().then((harness) => {
+      h = harness;
+      h.enable();
+      const refused = (caller, input) => { try { h.service.saveModule(caller, input); } catch (error) { return error.status; } return null; };
+      expect(refused(h.caller("operator"), { raiseCeiling: { stepsPerRun: 12 } })).toBe(403);
+      for (const bad of [{ stepsPerRun: 21 }, { stepsPerRun: 0 }, { tokensPerRun: 1.5 }, { runSeconds: "900" }, { tokensPerRun: 200_000 }]) expect(refused(h.caller("owner"), { raiseCeiling: bad }), JSON.stringify(bad)).toBe(400);
+      expect(refused(h.caller("owner"), { raiseCeiling: ["stepsPerRun"] })).toBe(400);
+      // Unknown fields are not kept, and null clears one.
+      h.service.saveModule(h.caller("owner"), { raiseCeiling: { stepsPerRun: 12, runSeconds: 1_800, sneaky: 99 } });
+      h.service.saveModule(h.caller("owner"), { raiseCeiling: { runSeconds: null } });
+      expect(h.state.getSetting(agentsSettingKey, {}).raiseCeiling).toEqual({ stepsPerRun: 12, tokensPerRun: null, runSeconds: null });
+    });
+  });
+
   it("raises nothing for an answer the model server cut short, and the card names the model's setting, not the run's tokens", async () => {
     h = await createAgentsHarness();
     h.enable();
@@ -75,7 +121,8 @@ describe("budgets that follow the work", () => {
     // Cut by the time left to write it, twice running: no budget of tokens either.
     const late = await scheduledRunHitting(scout, { limit: "time" });
     expect(late.flags).toMatchObject({ limitReached: true, limit: "time" });
-    expect(cardOf(late).reason).toBe("Its answer stops short: there was too little time left to write the rest.");
+    // The agent's one rolling card (M58) moved on to this run, the latest reason after its count.
+    expect(cardOf(late).reason).toMatch(/^3 runs since \d{4}-\d{2}-\d{2} needed you\. The latest: Its answer stops short: there was too little time left to write the rest\.$/);
     await scheduledRunHitting(scout, { limit: "time" });
     const after = h.service.getAgent(owner, scout.id);
     expect(after.spec.budget).toMatchObject({ tokensPerRun: 10_000, runSeconds: 600 });

@@ -56,6 +56,11 @@ const gapPhrases = {
   backups: "no second copy of the backups",
   // M26.3's item. Open and known only while smartctl or fsck.exfat is missing.
   "drive-checks": "the drive check tools are not installed",
+  // M61's protect steps and the owner's recovery codes.
+  "first-backup": "no app backed up yet",
+  "restore-drill": "no backup rehearsed yet",
+  "recovery-kit": "the recovery kit not saved",
+  "recovery-codes": "no recovery codes saved",
 };
 
 /** What is not covered yet, from the checklist and the apps with data worth backing up. */

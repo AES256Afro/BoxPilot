@@ -21,6 +21,8 @@ async function serve({ sendFails = false } = {}) {
   const settings = new Map([["backupDestination", { host: "backup.example", port: 22, user: "boxpilot", path: "/srv/backup" }]]);
   const audit = [];
   const sent = [];
+  const changedSlots = [];
+  const testedSlots = [];
   let target = { kind: "ntfy", url: "https://ntfy.example", topic: "secret-topic" };
   const state = {
     findOwnerById: (id) => accounts[id] ?? null,
@@ -30,8 +32,8 @@ async function serve({ sendFails = false } = {}) {
   };
   const notifications = {
     describe: () => ({ configured: Boolean(target), kind: target?.kind ?? null, url: target?.url ?? null, topic: target?.topic ?? null }),
-    setTarget: (next) => { if (next && !/^https:\/\//.test(next.url ?? "")) throw new Error("The URL must start with https://"); target = next; },
-    send: async (message) => { if (sendFails) throw new Error("ntfy answered 500"); sent.push(message.title); return { sent: true }; },
+    setTarget: (next, options) => { if (next && !/^https:\/\//.test(next.url ?? "")) throw new Error("The URL must start with https://"); changedSlots.push(options?.slot); target = next; },
+    send: async (message, options) => { if (sendFails) throw new Error("ntfy answered 500"); sent.push(message.title); testedSlots.push(options?.slot ?? null); return { sent: true }; },
   };
   const auth = {
     requireRole: (...roles) => (request, response, next) => (roles.includes(request.boxpilotSession.owner.role) ? next() : response.status(403).json({ code: "forbidden" })),
@@ -54,7 +56,7 @@ async function serve({ sendFails = false } = {}) {
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
-  return { call, settings, audit, sent, target: () => target };
+  return { call, settings, audit, sent, changedSlots, testedSlots, target: () => target };
 }
 
 const elsewhere = { host: "attacker.example", port: 2222, user: "eve", path: "/loot/" };
@@ -114,6 +116,18 @@ describe("the notification target", () => {
     expect(sent).toHaveLength(12);
     expect(await (await serve({ sendFails: true })).call("POST", "/settings/notifications/test")).toMatchObject({ status: 502, body: { error: "ntfy answered 500" } });
   });
+
+  it("says which target a change or a test is for, and refuses a test for any other (M63)", async () => {
+    const { call, changedSlots, testedSlots } = await serve();
+    const next = { kind: "webhook", url: "https://hooks.example/abc" };
+    expect((await call("PUT", "/settings/notifications", { body: { password: "right password", target: next } })).status).toBe(200);
+    expect((await call("PUT", "/settings/notifications", { body: { password: "right password", target: next, slot: "second" } })).status).toBe(200);
+    expect(changedSlots).toEqual(["first", "second"]);
+    expect((await call("POST", "/settings/notifications/test", { body: { slot: "second" } })).status).toBe(200);
+    expect((await call("POST", "/settings/notifications/test")).status).toBe(200);
+    expect(await call("POST", "/settings/notifications/test", { body: { slot: "everyone" } })).toMatchObject({ status: 400, body: { error: "slot must be first or second" } });
+    expect(testedSlots).toEqual(["second", null]);
+  });
 });
 
 describe("the approval mode", () => {
@@ -146,5 +160,39 @@ describe("the approval mode", () => {
     const { call } = await serve();
     expect((await call("GET", "/settings/vpn-profile", { as: "olly" })).status).toBe(403);
     expect((await call("GET", "/settings/vpn-profile")).status).toBe(200);
+  });
+});
+
+describe("a switch and a snooze per watched condition (M60)", () => {
+  it("lets the owner switch a condition off, snooze it, and end the snooze, each audited", async () => {
+    const { call, settings, audit } = await serve();
+    expect(await call("PUT", "/settings/watch/storage.root.full", { body: { enabled: false } })).toMatchObject({ status: 200, body: { key: "storage.root.full", enabled: false, snoozedUntil: null } });
+    expect(settings.get("healthAlertMutes")["storage.root.full"]).toMatchObject({ off: true, by: "alex" });
+    const snoozed = await call("PUT", "/settings/watch/docker.unhealthy", { body: { snoozeHours: 4 } });
+    expect(snoozed.body.enabled).toBe(true);
+    expect(Date.parse(snoozed.body.snoozedUntil) - Date.now()).toBeGreaterThan(3.9 * 60 * 60_000);
+    expect((await call("PUT", "/settings/watch/docker.unhealthy", { body: { snoozeHours: 0 } })).body.snoozedUntil).toBeNull();
+    expect(settings.get("healthAlertMutes")["docker.unhealthy"]).toBeUndefined();
+    expect(audit.filter(([action]) => action === "settings.watch.changed").map(([, who, details]) => [who, details.enabled])).toEqual([["alex", false], ["alex", true], ["alex", true]]);
+
+    // The list says so, and a muted live condition is not counted as one nobody could be told.
+    settings.set("healthAlertsState", { "storage.root.full": { since: "2026-12-01T00:00:00Z", title: "Root disk is 92% full", notified: false } });
+    const watch = (await call("GET", "/settings/watch")).body;
+    expect(watch.conditions.find((condition) => condition.key === "storage.root.full")).toMatchObject({ active: true, enabled: false, details: [{ muted: true, announced: false }] });
+    expect(watch.unannouncedCount).toBe(0);
+    expect(watch.activeCount).toBe(0);
+  });
+
+  it("is the owner's alone, and refuses what it does not know", async () => {
+    const { call, settings } = await serve();
+    expect((await call("PUT", "/settings/watch/storage.root.full", { as: "olly", body: { enabled: false } })).status).toBe(403);
+    expect((await call("PUT", "/settings/watch/storage.root.full", { as: "vic", body: { enabled: false } })).status).toBe(403);
+    expect((await call("PUT", "/settings/watch/storage.root.full", { body: { enabled: false }, csrf: false })).status).toBe(403);
+    expect((await call("PUT", "/settings/watch/__proto__", { body: { enabled: false } })).status).toBe(404);
+    expect((await call("PUT", "/settings/watch/release.available", { body: { enabled: false } })).status).toBe(404);
+    for (const body of [{}, { enabled: "no" }, { snoozeHours: 3 }, { snoozeHours: -1 }, { snoozeHours: 1e9 }, { enabled: false, until: "2099-01-01" }, ["enabled"]]) {
+      expect((await call("PUT", "/settings/watch/storage.root.full", { body })).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(settings.has("healthAlertMutes")).toBe(false);
   });
 });

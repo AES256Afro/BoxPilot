@@ -29,11 +29,13 @@ const namePattern = /^[a-z][a-z0-9_]{0,63}$/;
  * @param {{
  *   name: string, title?: string, description: string, kind: "read" | "write" | "operation",
  *   parameters?: Record<string, unknown>,
- *   run: (input: object, context: { signal: AbortSignal }) => Promise<string | { text: string, title?: string }> | string | { text: string, title?: string },
- *   describe?: (input: object) => string,
+ *   run: (input: any, context: { signal: AbortSignal }) => Promise<string | { text: string, title?: string }> | string | { text: string, title?: string },
+ *   describe?: (input: any) => string,
  *   asks?: boolean,
  *   sends?: boolean,
- * }} tool `describe` says what one call would do, for the person asked to approve it.
+ * }} tool `describe` says what one call would do, for the person asked to approve it. `input` is the
+ * model's JSON arguments, already checked against `parameters`, so each tool reads the fields its
+ * schema names.
  */
 export function defineTool(tool) {
   if (!namePattern.test(String(tool?.name ?? ""))) throw new TypeError(`A tool's name is lower case letters, digits and _: ${tool?.name}`);
@@ -104,7 +106,7 @@ export function checkInput(schema, value, at = "input") {
  *   timeoutMs?: number,
  *   signal?: AbortSignal | null,
  *   now?: () => number,
- *   onCall?: (entry: { name: string, input: object | null, state: "done" | "refused" | "failed", output: string, index: number | null, flags: object, durationMs: number }) => void,
+ *   onCall?: (entry: { name: string, title?: string | null, input: object | null, state: "done" | "refused" | "failed", output: string, index: number | null, flags: Record<string, unknown>, durationMs: number }) => void,
  * }} options `approve` answers for the person; without one, nothing that changes anything runs.
  */
 export function createToolbox({ tools, approve = async () => false, redact = (text) => text, maxChars = 6_000, maxCalls = 24, timeoutMs = 30_000, signal = null, now = () => Date.now(), onCall = () => {} }) {

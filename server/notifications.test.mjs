@@ -27,7 +27,7 @@ describe("failed-job notifications", () => {
     expect(validateTarget({ kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot" })).toBeNull();
     expect(validateTarget({ kind: "ntfy", url: "http://127.0.0.1:8093", topic: "bad topic!" })).toContain("topic");
     expect(validateTarget({ kind: "gotify", url: "http://127.0.0.1:8091" })).toContain("token");
-    expect(validateTarget({ kind: "telegram", url: "http://x" })).toContain("kind");
+    expect(validateTarget({ kind: "pager", url: "http://x" })).toContain("kind");
 
     const ntfy = buildRequest({ kind: "ntfy", url: "http://127.0.0.1:8093/", topic: "boxpilot" }, { title: "T", message: "M", priority: "high" });
     expect(ntfy.url).toBe("http://127.0.0.1:8093/boxpilot");
@@ -59,7 +59,7 @@ describe("failed-job notifications", () => {
     const { store, owner, service, requests } = await setup();
     expect(service.describe()).toMatchObject({ configured: false });
     service.setTarget({ kind: "gotify", url: "http://127.0.0.1:8091", token: "secret-token" }, { updatedBy: owner.id });
-    expect(service.describe()).toEqual({ configured: true, kind: "gotify", url: "http://127.0.0.1:8091", topic: null, hasToken: true, guessable: false });
+    expect(service.describe()).toEqual({ configured: true, kind: "gotify", url: "http://127.0.0.1:8091", topic: null, hasToken: true, guessable: false, second: { configured: false, kind: null, url: null, topic: null, hasToken: false } });
     expect(JSON.stringify(service.describe())).not.toContain("secret-token");
     await expect(service.send({ title: "T", message: "M" })).resolves.toEqual({ sent: true, kind: "gotify" });
     expect(requests).toHaveLength(1);
@@ -124,7 +124,7 @@ describe("failed-job notifications", () => {
     // A scheduled run, an automation's step, a result not saved: announced once per condition by the
     // health alerts. Pushing the job as well is what made a nightly failure a nightly push.
     const requests = [];
-    const store = { getSetting: () => ({ kind: "webhook", url: "http://127.0.0.1:9000/hook" }), recordAudit: vi.fn() };
+    const store = { getSetting: (key, fallback = null) => (key === "notifications" ? { kind: "webhook", url: "http://127.0.0.1:9000/hook" } : fallback), recordAudit: vi.fn() };
     const claimed = vi.fn((job) => {
       if (job.id === "20000000-0000-4000-8000-000000000003") throw new Error("scheduler is not there yet");
       return job.id === "20000000-0000-4000-8000-000000000001";
@@ -142,7 +142,7 @@ describe("failed-job notifications", () => {
     // whoever owns it, and the rerun planner (M30.2) writes on it whether it ran again; a job that
     // ran out of time gets a step when it is retried with more time (M30.3). Neither is a new failure.
     const requests = [];
-    const store = { getSetting: () => ({ kind: "webhook", url: "http://127.0.0.1:9000/hook" }), recordAudit: vi.fn() };
+    const store = { getSetting: (key, fallback = null) => (key === "notifications" ? { kind: "webhook", url: "http://127.0.0.1:9000/hook" } : fallback), recordAudit: vi.fn() };
     const service = createNotificationService({ store, fetcher: vi.fn(async (url, options) => { requests.push({ url, options }); return { ok: true, status: 200 }; }) });
     const recovery = { name: "recovery", state: "required", detail: "The operation was interrupted by a BoxPilot restart" };
     service.onJob({ id: "30000000-0000-4000-8000-000000000001", state: "failed", title: "Sync Homepage with installed apps", error: "BoxPilot restarted", steps: [recovery, { name: "rerun", state: "started", detail: "Running again as job x" }] });
@@ -197,7 +197,7 @@ describe("failed-job notifications", () => {
 describe("what the second sweep of 2026-11 found", () => {
   it("does not push a failure again when it is dismissed after a restart", async () => {
     const requests = [];
-    const store = { getSetting: () => ({ kind: "webhook", url: "http://127.0.0.1:9000/hook" }), recordAudit: vi.fn() };
+    const store = { getSetting: (key, fallback = null) => (key === "notifications" ? { kind: "webhook", url: "http://127.0.0.1:9000/hook" } : fallback), recordAudit: vi.fn() };
     const service = createNotificationService({ store, fetcher: vi.fn(async (url, options) => { requests.push({ url, options }); return { ok: true, status: 200 }; }) });
     service.onJob({ id: "20000000-0000-4000-8000-000000000009", state: "failed", title: "Back up Vaultwarden", error: "disk full", steps: [{ name: "apply", state: "failed" }, { name: "dismissed", state: "completed" }] });
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -214,5 +214,109 @@ describe("what the second sweep of 2026-11 found", () => {
       expect(sent).toMatch(/^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/);
       expect(Buffer.from(sent.slice(10, -2), "base64").toString("utf8")).toBe(title);
     }
+  });
+});
+
+describe("Discord, Telegram and Matrix, and a second target (M63)", () => {
+  const discord = { kind: "discord", url: "https://discord.com/api/webhooks/123456789012345678/AbC-def_123" };
+  const telegram = { kind: "telegram", url: "https://api.telegram.org", token: "123456789:AAH-example_token_example_token_00", chatId: "-1001234567890" };
+  const matrix = { kind: "matrix", url: "https://matrix.example.org", token: "syt_example_token", room: "!AbCdEf:example.org" };
+
+  it("takes each service's own address and fields, and refuses what would leave its shape", () => {
+    for (const target of [discord, { ...discord, url: "https://ptb.discordapp.com/api/webhooks/1/x" }, telegram, { ...telegram, chatId: "@house_alerts" }, matrix, { ...matrix, room: "!Qx3uJbS8nV2l_JqzX6dPTH1N0aB4cD5eF6gH7iJ8kL9" }]) {
+      expect(validateTarget(target), JSON.stringify(target)).toBeNull();
+    }
+    const refused = [
+      // Another host is a webhook, not Discord, and a Discord address needs no token beside it.
+      [{ ...discord, url: "https://discord.example/api/webhooks/1/x" }, "Discord webhook"],
+      [{ ...discord, url: "http://discord.com/api/webhooks/1/x" }, "Discord webhook"],
+      [{ ...discord, url: "https://discord.com/api/webhooks/1/x?wait=true" }, "Discord webhook"],
+      [{ ...discord, token: "extra" }, "leave the token empty"],
+      // The bot token goes into the path: nothing in it may end the path or start a query.
+      [{ ...telegram, token: "123:abc/../../getMe?x=aaaaaaaaaaaaaaaaaaaaaaaa" }, "bot token"],
+      [{ ...telegram, token: undefined }, "bot token"],
+      [{ ...telegram, chatId: "-100&text=hijack" }, "chatId"],
+      [{ ...telegram, chatId: 12345 }, "chatId"],
+      [{ ...matrix, room: "#alerts:example.org" }, "room ID"],
+      [{ ...matrix, room: "!a/../../admin:example.org" }, "room ID"],
+      [{ ...matrix, token: "" }, "token is required for Matrix"],
+      // A line break in any token: fetch's refusal would quote the header, token and all.
+      [{ kind: "webhook", url: "https://hooks.example/x", token: "abc\r\nX-Injected: 1" }, "token is invalid"],
+      [{ ...matrix, token: "syt token" }, "token is invalid"],
+    ];
+    for (const [target, problem] of refused) expect(validateTarget(target), JSON.stringify(target)).toContain(problem);
+  });
+
+  it("sends each one in its own shape, as plain text, with nobody pinged by a title", () => {
+    const click = "https://homebox.example.ts.net/?approve=1";
+    const toDiscord = buildRequest(discord, { title: "@everyone Back up failed", message: "disk full", click });
+    expect(toDiscord.url).toBe(discord.url);
+    expect(JSON.parse(toDiscord.options.body)).toEqual({ username: "BoxPilot", content: `@everyone Back up failed\n\ndisk full\n\n${click}`, allowed_mentions: { parse: [] } });
+    expect(JSON.parse(buildRequest(discord, { title: "T", message: "x".repeat(5000) }).options.body).content).toHaveLength(2000);
+
+    const toTelegram = buildRequest(telegram, { title: "<b>T</b>", message: "*M*" });
+    expect(toTelegram.url).toBe(`https://api.telegram.org/bot${telegram.token}/sendMessage`);
+    expect(JSON.parse(toTelegram.options.body)).toEqual({ chat_id: "-1001234567890", text: "<b>T</b>\n\n*M*", disable_web_page_preview: true });
+
+    const toMatrix = buildRequest(matrix, { title: "T", message: "M", txn: "txn/1" });
+    expect(toMatrix.url).toBe("https://matrix.example.org/_matrix/client/v3/rooms/!AbCdEf%3Aexample.org/send/m.room.message/txn%2F1");
+    expect(toMatrix.options).toMatchObject({ method: "PUT", headers: { Authorization: "Bearer syt_example_token" } });
+    expect(JSON.parse(toMatrix.options.body)).toEqual({ msgtype: "m.text", body: "T\n\nM" });
+    // Each push its own event: a repeated transaction id would be taken as the same message.
+    expect(buildRequest(matrix, { title: "T", message: "M" }).url).not.toBe(buildRequest(matrix, { title: "T", message: "M" }).url);
+  });
+
+  it("keeps a second target beside the first, sends every push to both, and never shows a token", async () => {
+    const { store, owner, service, requests } = await setup();
+    expect(() => service.setTarget(discord, { updatedBy: owner.id, slot: "second" })).toThrow("Set where alerts go first");
+    expect(() => service.setTarget(discord, { updatedBy: owner.id, slot: "third" })).toThrow("slot must be first or second");
+    service.setTarget({ kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot" }, { updatedBy: owner.id });
+    service.setTarget(telegram, { updatedBy: owner.id, slot: "second" });
+    expect(service.describe()).toEqual({
+      configured: true, kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot", hasToken: false, guessable: false,
+      second: { configured: true, kind: "telegram", url: "https://api.telegram.org", topic: null, hasToken: true, guessable: false, chatId: "-1001234567890" },
+    });
+    expect(JSON.stringify(service.describe())).not.toContain(telegram.token);
+    // A change to the second that sends no token keeps the saved one, as the first's does.
+    expect(service.setTarget({ ...telegram, token: undefined, chatId: "@house_alerts" }, { updatedBy: owner.id, slot: "second" })).toMatchObject({ token: telegram.token, chatId: "@house_alerts" });
+    await expect(service.send({ title: "T", message: "M" })).resolves.toEqual({ sent: true, kind: "ntfy" });
+    expect(requests.map((request) => request.url)).toEqual(["http://127.0.0.1:8093/boxpilot", `https://api.telegram.org/bot${telegram.token}/sendMessage`]);
+    // A test is for one target.
+    await service.send({ title: "Test", message: "M" }, { immediate: true, slot: "second" });
+    expect(requests.at(-1).url).toContain("/sendMessage");
+    expect(requests).toHaveLength(3);
+    expect(store.listAudit().map((entry) => entry.type)).toEqual(expect.arrayContaining(["notifications.configured"]));
+    expect(JSON.stringify(store.listAudit(200))).not.toContain(telegram.token);
+    store.close();
+  });
+
+  it("counts a push sent when one target took it, audits the one that refused, and names both when neither did", async () => {
+    let refuse = (_url) => false;
+    const { store, owner, service } = await setup({ fetcher: vi.fn(async (url) => (refuse(url) ? { ok: false, status: 503 } : { ok: true, status: 200 })) });
+    service.setTarget({ kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot" }, { updatedBy: owner.id });
+    service.setTarget(matrix, { updatedBy: owner.id, slot: "second" });
+    refuse = (url) => url.includes("matrix");
+    await expect(service.send({ title: "T", message: "M" })).resolves.toEqual({ sent: true, kind: "ntfy", failed: [{ slot: "second", kind: "matrix", error: "The notification target answered 503" }] });
+    expect(store.listAudit()).toEqual(expect.arrayContaining([expect.objectContaining({ type: "notifications.failed", details: expect.objectContaining({ slot: "second", kind: "matrix" }) })]));
+    refuse = () => true;
+    await expect(service.send({ title: "T", message: "M" })).rejects.toThrow("The first target: The notification target answered 503; the second target: The notification target answered 503");
+    await expect(service.send({ title: "T", message: "M" }, { slot: "first" })).rejects.toThrow(/^The notification target answered 503$/);
+    expect(JSON.stringify(store.listAudit(200))).not.toContain(matrix.token);
+    store.close();
+  });
+
+  it("moves the second up when the first is turned off, so nothing set goes unread", async () => {
+    const { store, owner, service } = await setup();
+    service.setTarget({ kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot" }, { updatedBy: owner.id });
+    service.setTarget(discord, { updatedBy: owner.id, slot: "second" });
+    service.setTarget(null, { updatedBy: owner.id });
+    expect(service.describe()).toMatchObject({ configured: true, kind: "discord", second: { configured: false } });
+    expect(service.getTarget()).toMatchObject({ kind: "discord" });
+    service.setTarget(telegram, { updatedBy: owner.id, slot: "second" });
+    service.setTarget(null, { updatedBy: owner.id, slot: "second" });
+    expect(service.describe()).toMatchObject({ kind: "discord", second: { configured: false } });
+    service.setTarget(null, { updatedBy: owner.id });
+    expect(service.describe()).toMatchObject({ configured: false, second: { configured: false } });
+    store.close();
   });
 });

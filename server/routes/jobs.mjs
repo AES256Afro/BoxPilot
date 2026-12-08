@@ -7,6 +7,7 @@ import { createEventStream, createStreamBudget, endWhenSessionEnds } from "../ev
 import { suggestFlows, suggestionFacts } from "../flow-suggestions.mjs";
 import { callerId, readsThroughHelper, seesEveryAccount } from "./access.mjs";
 import { registry } from "../ops/index.mjs";
+import { alertTriggers } from "../alert-triggers.mjs";
 
 /**
  * The part of a job's persisted output the stream has not sent yet, given how many BYTES of the
@@ -219,7 +220,7 @@ export function createJobsRouter({ state, jobs, scheduler, flows = null, autoRec
   router.get("/flows", async (request, response) => {
     if (!flows) return response.status(503).json({ error: "Flows are not available", code: "flows_unavailable" });
     const listed = await flows.list();
-    response.json({ flows: seesEveryAccount(request) ? listed : listed.map((flow) => flowForCaller(request, flow)), palette: flows.stepPalette(), shelf: flows.shelf() });
+    response.json({ flows: seesEveryAccount(request) ? listed : listed.map((flow) => flowForCaller(request, flow)), palette: flows.stepPalette(), shelf: flows.shelf(), alertTriggers: Object.entries(alertTriggers).map(([id, words]) => ({ id, words })) });
   });
 
   /**
@@ -314,7 +315,7 @@ export function createJobsRouter({ state, jobs, scheduler, flows = null, autoRec
   router.post("/flows", auth.requireCsrf, async (request, response) => {
     try {
       // The creator's role decides which steps they may put in it (an owner-only one is the owner's).
-      const flow = await flows.create({ name: request.body?.name, steps: request.body?.steps, cadence: request.body?.cadence ?? null, triggerFlowId: typeof request.body?.triggerFlowId === "string" ? request.body.triggerFlowId : null, createdBy: request.boxpilotSession.owner.id, role: request.boxpilotSession.owner.role ?? "disabled" });
+      const flow = await flows.create({ name: request.body?.name, steps: request.body?.steps, cadence: request.body?.cadence ?? null, triggerFlowId: typeof request.body?.triggerFlowId === "string" ? request.body.triggerFlowId : null, triggerAlert: request.body?.triggerAlert ?? null, createdBy: request.boxpilotSession.owner.id, role: request.boxpilotSession.owner.role ?? "disabled" });
       response.status(201).json({ flow });
     } catch (error) {
       if (error.code === "flow_step_owner_only") return response.status(403).json({ error: error.message, code: "flow_step_owner_only" });
@@ -328,12 +329,31 @@ export function createJobsRouter({ state, jobs, scheduler, flows = null, autoRec
       // shown its owner-only steps redacted: those come back as stored, or the save is refused.
       const stored = state.getFlow(request.params.id);
       const steps = !seesEveryAccount(request) && stored && stored.createdBy === callerId(request) ? restoreHiddenSteps(stored, request.body?.steps) : request.body?.steps;
-      const flow = await flows.update(request.params.id, { name: request.body?.name, steps, cadence: request.body?.cadence, enabled: request.body?.enabled, triggerFlowId: request.body?.triggerFlowId === undefined ? undefined : (typeof request.body.triggerFlowId === "string" ? request.body.triggerFlowId : null), keepStep: request.body?.keepStep }, request.boxpilotSession.owner.id, { role: request.boxpilotSession.owner.role });
+      const flow = await flows.update(request.params.id, { name: request.body?.name, steps, cadence: request.body?.cadence, enabled: request.body?.enabled, triggerFlowId: request.body?.triggerFlowId === undefined ? undefined : (typeof request.body.triggerFlowId === "string" ? request.body.triggerFlowId : null), triggerAlert: request.body?.triggerAlert, keepStep: request.body?.keepStep }, request.boxpilotSession.owner.id, { role: request.boxpilotSession.owner.role });
       response.json({ flow: seesEveryAccount(request) ? flow : flowForCaller(request, flow) });
     } catch (error) {
       if (error instanceof OwnerOnlyStepError || error.code === "flow_step_owner_only") return response.status(403).json({ error: error.message, code: "flow_step_owner_only" });
       response.status(error.message.includes("not found") ? 404 : 400).json({ error: error.message, code: "flow_update_failed" });
     }
+  });
+
+  // A dry run (M64): what a run would do and what would refuse it, with nothing staged or run. Only
+  // someone who may run a flow asks; a viewer is told so by the 403 rather than by a report.
+  const dryRunRole = (request) => request.boxpilotSession.owner.role ?? "disabled";
+  router.get("/flows/:id/dry-run", async (request, response) => {
+    if (!flows) return response.status(503).json({ error: "Automations are not available", code: "flows_unavailable" });
+    if (["viewer", "disabled"].includes(dryRunRole(request))) return response.status(403).json({ error: "Viewers cannot run automations", code: "forbidden" });
+    try {
+      return response.json({ dryRun: await flows.dryRun({ id: request.params.id }, { role: dryRunRole(request) }) });
+    } catch (error) {
+      return response.status(error.message === "Flow not found" ? 404 : 400).json({ error: error.message, code: "flow_dry_run_failed" });
+    }
+  });
+
+  router.post("/flows/dry-run", auth.requireCsrf, async (request, response) => {
+    if (!flows) return response.status(503).json({ error: "Automations are not available", code: "flows_unavailable" });
+    if (["viewer", "disabled"].includes(dryRunRole(request))) return response.status(403).json({ error: "Viewers cannot run automations", code: "forbidden" });
+    return response.json({ dryRun: await flows.dryRun({ name: request.body?.name, steps: request.body?.steps }, { role: dryRunRole(request) }) });
   });
 
   router.delete("/flows/:id", auth.requireCsrf, (request, response) => {

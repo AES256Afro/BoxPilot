@@ -5,6 +5,7 @@ import { uptime } from "../home/format";
 import { useHostVerdict } from "../home/hostVerdict";
 import { sectionsFor, useSettingsSection, type SettingsSection } from "../pages/settings/sections";
 import { AreaIcon } from "./areaIcons";
+import { menuGroups } from "./commandWords";
 import { useAreaBadges } from "./ShellNav";
 import "./sidebar.css";
 
@@ -16,12 +17,7 @@ import "./sidebar.css";
  * dock takes over, so this is only the wide screen's way around.
  */
 
-const groups: Array<{ title: string; areas: Array<{ id: ViewName; short?: string }> }> = [
-  { title: "Overview", areas: [{ id: "home" }, { id: "ops" }, { id: "today" }] },
-  { title: "Manage", areas: [{ id: "catalog", short: "Apps" }, { id: "storage" }, { id: "network" }, { id: "hosted", short: "Domains" }, { id: "firewall" }, { id: "backups" }, { id: "virtualization", short: "VMs" }] },
-  { title: "Keep it running", areas: [{ id: "updates", short: "Updates" }, { id: "repairs", short: "Repair" }, { id: "logs" }, { id: "services" }, { id: "system" }, { id: "performance", short: "Metrics" }] },
-  { title: "More", areas: [{ id: "automations", short: "Automations" }, { id: "agents" }, { id: "users", short: "Users & SSH" }, { id: "github" }] },
-];
+const groups = menuGroups;
 
 /** One line icon per Settings section, on the areas' 24-unit grid. Decoration. */
 const sectionShapes: Record<SettingsSection, ReactNode> = {

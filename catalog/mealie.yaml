@@ -9,6 +9,7 @@ risk: low
 image:
   reference: ghcr.io/mealie-recipes/mealie:v3.23.1@sha256:5fc5cebedddb3952c1ee78f20faf42ab7e49986813fd314745aa97978a4a13eb
   version: v3.23.1
+  releaseNotes: https://github.com/mealie-recipes/mealie/releases/tag/{version}
 ports:
   - id: web
     label: Web UI

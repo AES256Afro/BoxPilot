@@ -9,9 +9,11 @@ import { useTailnetHosts } from "../../tailnetHosts";
 import { Button, Notice, PageHeader, Tabs, useUrlParam, type Status, type TabItem } from "../../ui";
 import AppsTab from "./AppsTab";
 import OffBoxTab, { type OffBoxSummary } from "./OffBoxTab";
+import PolicyTab from "./PolicyTab";
+import { backupPolicy } from "./policy";
 import RestoreTab from "./RestoreTab";
 import ServerTab from "./ServerTab";
-import { ago, nightlySlot, syncedAt, type BackupRecord, type CloudSettings, type CloudState, type MachineSnapshotState, type ProtectionState, type RemoteMirrorState, type RemoteSettings, type RestoreReview, type RetentionStatus } from "./types";
+import { ago, nightlySlot, syncedAt, type PendingSettings, type BackupRecord, type CloudSettings, type CloudState, type MachineSnapshotState, type ProtectionState, type RemoteMirrorState, type RemoteSettings, type RestoreReview, type RetentionStatus } from "./types";
 import "./backups.css";
 
 /*
@@ -29,8 +31,8 @@ export interface BackupsPageProps {
   onNavigate?: (view: ViewName) => void;
 }
 
-type TabId = "apps" | "server" | "offbox" | "restore";
-const tabIds: readonly TabId[] = ["apps", "server", "offbox", "restore"];
+type TabId = "apps" | "server" | "offbox" | "policy" | "restore";
+const tabIds: readonly TabId[] = ["apps", "server", "offbox", "policy", "restore"];
 
 const requestJson = async <T,>(url: string, options?: RequestInit): Promise<T> => readJson<T>(await fetch(url, options));
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
@@ -59,10 +61,13 @@ export default function BackupsPage({ csrfToken, role = "owner", onNavigate }: B
   const [cloud, setCloud] = useState<CloudState | null>(null);
   const [cloudSettings, setCloudSettings] = useState<CloudSettings | null>(null);
   const [cloudError, setCloudError] = useState<string | null>(null);
-  const [appProtection, setAppProtection] = useState<{ available: boolean; verdicts: ProtectionVerdict[]; installed: string[] } | null>(null);
+  const [appProtection, setAppProtection] = useState<{ available: boolean; verdicts: ProtectionVerdict[]; installed: string[]; keepPerApp: number | null } | null>(null);
   const [appProtectionError, setAppProtectionError] = useState<string | null>(null);
   const [schedules, setSchedules] = useState<ScheduleLike[]>([]);
+  // The policy says "not scheduled" only about schedules it read.
+  const [schedulesRead, setSchedulesRead] = useState(false);
   const [restores, setRestores] = useState<RestoreReview[] | null>(null);
+  const [pendingSettings, setPendingSettings] = useState<PendingSettings | null>(null);
   const [scheduling, setScheduling] = useState<{ busy: boolean; message: string; failed: boolean } | null>(null);
 
   // Every read is checked for its shape as well as its status: an answer in an unexpected shape is
@@ -85,11 +90,11 @@ export default function BackupsPage({ csrfToken, role = "owner", onNavigate }: B
           (body) => (isObject(body?.result) ? { ok: true as const, cloud: body.result } : { ok: false as const, error: "The answer held no cloud state." }),
           (requestError: unknown) => ({ ok: false as const, error: messageOf(requestError, "The cloud destination could not be read") })),
         requestJson<CloudSettings>("/api/v1/settings/cloud-destination").then((body) => (isObject(body) ? body : null)).catch(() => null),
-        inspectOperation<{ available: boolean; apps: AppProtection[] }>("app.backup.protection").then(
-          (body) => (isObject(body?.result) && Array.isArray(body.result.apps) ? { ok: true as const, available: Boolean(body.result.available), apps: body.result.apps } : { ok: false as const, error: "The answer held no list of apps." }),
+        inspectOperation<{ available: boolean; apps: AppProtection[]; keepPerApp?: number }>("app.backup.protection").then(
+          (body) => (isObject(body?.result) && Array.isArray(body.result.apps) ? { ok: true as const, available: Boolean(body.result.available), apps: body.result.apps, keepPerApp: typeof body.result.keepPerApp === "number" ? body.result.keepPerApp : null } : { ok: false as const, error: "The answer held no list of apps." }),
           (requestError: unknown) => ({ ok: false as const, error: messageOf(requestError, "App protection could not be read") })),
-        requestJson<{ schedules?: ScheduleLike[] }>("/api/v1/schedules").then((body) => (Array.isArray(body?.schedules) ? body.schedules : [])).catch(() => [] as ScheduleLike[]),
-        inspectOperation<{ restores?: RestoreReview[] }>("host.snapshot.restores").then((body) => (Array.isArray(body?.result?.restores) ? body.result.restores : null)).catch(() => null),
+        requestJson<{ schedules?: ScheduleLike[] }>("/api/v1/schedules").then((body) => (Array.isArray(body?.schedules) ? body.schedules : null)).catch(() => null),
+        inspectOperation<{ restores?: RestoreReview[]; pending?: PendingSettings | null }>("host.snapshot.restores").then((body) => (Array.isArray(body?.result?.restores) ? { restores: body.result.restores, pending: isObject(body.result.pending) ? body.result.pending : null } : null)).catch(() => null),
       ]);
       if (list.ok) {
         setBackups(list.backups.filter((backup) => backup.applicationId === "boxpilot-controller"));
@@ -105,9 +110,11 @@ export default function BackupsPage({ csrfToken, role = "owner", onNavigate }: B
       setRemoteSettings(remoteConfig);
       if (cloudState.ok) { setCloud(cloudState.cloud); setCloudError(null); } else { setCloudError(cloudState.error); }
       setCloudSettings(cloudConfig);
-      if (apps.ok) { setAppProtection({ available: apps.available, verdicts: judgeProtection(apps.apps, scheduleList), installed: apps.apps.map((app) => app.id) }); setAppProtectionError(null); } else { setAppProtection(null); setAppProtectionError(apps.error); }
-      setSchedules(scheduleList);
-      setRestores(reviews);
+      if (apps.ok) { setAppProtection({ available: apps.available, verdicts: judgeProtection(apps.apps, scheduleList ?? []), installed: apps.apps.map((app) => app.id), keepPerApp: apps.keepPerApp }); setAppProtectionError(null); } else { setAppProtection(null); setAppProtectionError(apps.error); }
+      setSchedules(scheduleList ?? []);
+      setSchedulesRead(scheduleList !== null);
+      setRestores(reviews?.restores ?? null);
+      setPendingSettings(reviews?.pending ?? null);
     } finally {
       if (!quiet) setLoading(false);
       setLoaded(true);
@@ -198,6 +205,7 @@ export default function BackupsPage({ csrfToken, role = "owner", onNavigate }: B
     { id: "apps", label: "Apps", count: appProtection?.available ? verdicts.length : undefined, status: behind.length ? "danger" : never.length || stale.length ? "warning" : undefined, statusLabel: behind.length ? "a backup stopped running" : never.length || stale.length ? `${never.length + stale.length} need a backup` : undefined },
     { id: "server", label: "This server", count: backups ? backups.length + (machine?.snapshots.length ?? 0) : undefined, status: rebuild.warning ? "warning" : undefined, statusLabel: rebuild.warning ? rebuild.label ?? undefined : undefined },
     { id: "offbox", label: "Off this server", status: summary?.warning ? "warning" : offBoxUnknown ? "unknown" : undefined, statusLabel: summary?.warning ?? (offBoxUnknown ? "not read" : undefined) },
+    { id: "policy", label: "Policy" },
     { id: "restore", label: "Restore", count: restores?.length ? restores.length : undefined, status: restores?.length ? "neutral" : undefined, statusLabel: restores?.length ? `${restores.length} left to review` : undefined },
   ];
 
@@ -224,7 +232,13 @@ export default function BackupsPage({ csrfToken, role = "owner", onNavigate }: B
         {(current) => {
           if (current === "server") return <ServerTab csrfToken={csrfToken} role={role} loading={loading} rebuildWarning={rebuild.warning} backups={backups} protection={protection} retention={retention} machine={machine} onChanged={() => void refresh()} />;
           if (current === "offbox") return <OffBoxTab csrfToken={csrfToken} role={role} tailnetHosts={tailnetHosts} machine={machine} remote={remote} remoteSettings={remoteSettings} cloud={cloud} cloudSettings={cloudSettings} cloudError={cloudError} summary={summary} summaryUnknown={offBoxUnknown} scheduling={scheduling} onMirrorNightly={mirrorNightly} onChanged={() => void refresh()} onNavigate={onNavigate} />;
-          if (current === "restore") return <RestoreTab csrfToken={csrfToken} role={role} restores={restores} onChanged={() => void refresh()} onOpenApps={() => setTab("apps")} />;
+          if (current === "policy") {
+            return <PolicyTab loading={loading} rows={loaded ? backupPolicy({
+              schedules: schedulesRead ? schedules : null, verdicts: appProtection?.available ? appProtection.verdicts : null, keepPerApp: appProtection?.keepPerApp ?? null,
+              backups, retention, machine, remoteSettings, cloudSettings,
+            }) : null} />;
+          }
+          if (current === "restore") return <RestoreTab csrfToken={csrfToken} role={role} restores={restores} pending={pendingSettings} onChanged={() => void refresh()} onOpenApps={() => setTab("apps")} />;
           return <AppsTab csrfToken={csrfToken} role={role} protection={appProtection} protectionError={appProtectionError} behind={behind} scheduling={scheduling} onSchedule={protectNightly} onChanged={() => void refresh()} onNavigate={onNavigate} />;
         }}
       </Tabs>

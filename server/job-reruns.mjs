@@ -24,7 +24,7 @@
  */
 import { registry as defaultRegistry } from "./ops/index.mjs";
 import { placeholderPaths, rerunsAfterInterrupt } from "./ops/registry.mjs";
-import { defaultApprovalMode, normalizeApprovalMode } from "./ops/risk.mjs";
+import { approvalModeOf, defaultApprovalMode, normalizeApprovalMode } from "./ops/risk.mjs";
 import { restartsBoxPilot } from "./ops/services.mjs";
 
 /** Why an interrupted job is not run again, as the end of a sentence; null when it is. Pure. */
@@ -58,7 +58,7 @@ export function planInterruptedReruns(interrupted, { store, jobs, registry = def
   // An automation's run keeps the ids of its step jobs, finished or not.
   let flowJobIds = new Set();
   try { flowJobIds = new Set((store.listFlows?.() ?? []).flatMap((flow) => flow.lastJobIds ?? []).filter(Boolean)); } catch { /* unsure means not run again */ flowJobIds = null; }
-  const approvalMode = store.getSetting?.("approvalMode", null) ?? process.env.BOXPILOT_APPROVAL_MODE ?? defaultApprovalMode;
+  const approvalMode = approvalModeOf(store);
   const planned = [];
   const neverStarted = new Set(interrupted.filter((entry) => entry.neverStarted).map((entry) => entry.id));
   for (const { id } of interrupted) {

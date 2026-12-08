@@ -69,8 +69,10 @@ export function plannerSystem(agent = {}, tools = []) {
   lines.push(
     "",
     "Answer only with JSON like this:",
-    JSON.stringify({ goal: "What is wanted, in one sentence", subject: "What it is about", constraints: [], confidence: 0.8, clarify: null, plan: [...(example ? [{ step: "Read what the answer needs", tool: example }] : []), { step: "Answer with citations", tool: null }] }),
-    "goal: what the person or the trigger wants. subject: an app, a service, a drive, the server. constraints: limits stated or implied. confidence: 0 to 1. clarify: one question to ask back if the request is too unclear to act on, else null.",
+    // No confidence in the example (audit function 10.4): a small model under a grammar copied the
+    // example's 0.8 whatever the request, and low confidence never escalated.
+    JSON.stringify({ goal: "What is wanted, in one sentence", subject: "What it is about", constraints: [], clarify: null, plan: [...(example ? [{ step: "Read what the answer needs", tool: example }] : []), { step: "Answer with citations", tool: null }] }),
+    "goal: what the person or the trigger wants. subject: an app, a service, a drive, the server. constraints: limits stated or implied. confidence: how sure you are that you understood the request, from 0 (a guess) to 1 (certain); say less than 0.5 when the request could mean two different things. clarify: one question to ask back if the request is too unclear to act on, else null.",
     "plan: at most eight steps in order, each a few words naming the one tool it uses from the list below, or null for writing the answer. Name only the tools the request needs: one or two for a plain question.",
     // M44: what other agents found may already answer it. The same words for every run of the agent.
     ...(agent.useFindings ? ["Plan no tool for what another agent's finding (F1, F2) answers, unless asked for a fresh check or a fix."] : []),
@@ -148,7 +150,9 @@ export function readUnderstanding(raw, { offered = [] } = {}) {
   };
   const goal = clip(value.goal, 300);
   if (!readable(goal)) return { problem: "The understanding had no goal" };
-  const confidence = Number(value.confidence);
+  // Missing or null is no answer, not 0 (Number(null) is 0): with no confidence in the example
+  // (M110) a model may write null, and "only 0% sure" would escalate the run.
+  const confidence = typeof value.confidence === "number" ? value.confidence : Number.parseFloat(value.confidence);
   const plan = [];
   for (const entry of (Array.isArray(value.plan) ? value.plan : []).slice(0, 9)) {
     const tool = toolName(entry?.tool);

@@ -54,7 +54,8 @@ describe("the power overview route", () => {
   async function get(router, url) {
     const app = express();
     app.use("/api/v1", router);
-    const server = app.listen(0);
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
     try {
       const { port } = server.address();
       const response = await fetch(`http://127.0.0.1:${port}${url}`);

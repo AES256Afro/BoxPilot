@@ -6,6 +6,9 @@ import { coversEveryAddress, serveUrl } from "../ports.mjs";
 
 export { parseServeStatus };
 
+/** How many of an app's backups a backup run keeps when its request names no number; the policy view says it. */
+const appBackupKeep = 5;
+
 /** What Tailscale Serve publishes now; empty when Tailscale cannot say. */
 async function serveStatus(run) {
   const status = await Promise.resolve().then(() => run(tailscaleBinary(), ["serve", "status", "--json"], { timeout: 15_000, maxBuffer: 2 * 1024 * 1024 })).catch(() => null);
@@ -321,14 +324,15 @@ export function appOperations() {
       // Pulls the previous images again, so a slow line can be given more time (M30.3): up to 4x.
       id: "app.rollback", title: "Go back to the previous version", risk: "medium", timeoutMs: checkpointMs + minutes(40), maxTimeoutMs: 4 * (checkpointMs + minutes(40)),
       description: "Takes a backup of its data first, then puts the app, and any helper container that moved with it, back on the version it ran before its last update. The version comes from this app's own recorded history, so nothing else can be installed this way. Data and settings are not touched.",
-      parameters: { fields: { id: idField, at: { type: "string", optional: true, maxLength: 32, pattern: /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/ }, checkpoint: { type: "boolean", optional: true }, devices: devicesField } },
-      run: (parameters, { apps, progress, timeScale }) => apps.rollbackApp({ id: parameters.id, at: parameters.at ?? null, devices: parameters.devices ?? null }, { progress, checkpoint: parameters.checkpoint ?? true, timeScale }),
+      // why: the words the skipped version keeps (M59), set by the watch after an update that put it back.
+      parameters: { fields: { id: idField, at: { type: "string", optional: true, maxLength: 32, pattern: /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/ }, checkpoint: { type: "boolean", optional: true }, devices: devicesField, why: { type: "string", optional: true, maxLength: 160, pattern: /^[^\u0000-\u001f\u007f]*$/ } } },
+      run: (parameters, { apps, progress, timeScale }) => apps.rollbackApp({ id: parameters.id, at: parameters.at ?? null, devices: parameters.devices ?? null, why: parameters.why ?? null }, { progress, checkpoint: parameters.checkpoint ?? true, timeScale }),
     }),
     defineOperation({
       id: "app.backup", title: "Back up application data", risk: "medium", timeoutMs: minutes(70),
       description: "Stops the app briefly, archives its compose project and the volumes BoxPilot manages, restarts it, and keeps the newest copies. Folders you pointed the app at yourself (a photo or media library, for instance) are not included; back those up the way you back up the rest of that disk.",
       parameters: { fields: { id: idField, keep: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 1 && value <= 30 ? null : "must be a whole number between 1 and 30") } } },
-      run: (parameters, { apps, progress }) => apps.backup({ id: parameters.id, keep: parameters.keep ?? 5 }, { progress }),
+      run: (parameters, { apps, progress }) => apps.backup({ id: parameters.id, keep: parameters.keep ?? appBackupKeep }, { progress }),
     }),
     defineOperation({
       id: "homepage.sync", title: "Sync Homepage with installed apps", risk: "low", timeoutMs: 60_000,
@@ -468,7 +472,7 @@ export function appOperations() {
         ids: { type: "array", validate: (value) => (value.length >= 1 && value.length <= 40 && value.every((entry) => typeof entry === "string" && idField.pattern.test(entry)) && new Set(value).size === value.length ? null : "must list 1 to 40 different app ids") },
         keep: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 1 && value <= 30 ? null : "must be a whole number between 1 and 30") },
       } },
-      run: (parameters, { apps, progress }) => apps.backupMany({ ids: parameters.ids, keep: parameters.keep ?? 5 }, { progress }),
+      run: (parameters, { apps, progress }) => apps.backupMany({ ids: parameters.ids, keep: parameters.keep ?? appBackupKeep }, { progress }),
     }),
     defineOperation({
       id: "app.purge", title: "Uninstall application and delete its data", risk: "high", confirm: (parameters) => parameters.id, timeoutMs: minutes(10),
@@ -488,6 +492,19 @@ export function appOperations() {
       description: "Takes a backup of its data first, downloads the catalog's current version and starts the app on it. If the new version does not start properly, the previous one is put back.",
       parameters: { fields: { id: idField, checkpoint: { type: "boolean", optional: true }, devices: devicesField } },
       run: (parameters, { apps, progress, timeScale }) => apps.update({ id: parameters.id, devices: parameters.devices ?? null }, { progress, checkpoint: parameters.checkpoint ?? true, timeScale }),
+    }),
+    defineOperation({
+      // M59: a person's choice about versions, so one click: nothing about the running app changes.
+      id: "app.update.hold", title: "Hold an app at its version", risk: "low", timeoutMs: minutes(1),
+      description: "Held, the app keeps the version it runs: Update, Update all and the nightly updates leave it alone until the hold is released. Released, it is offered the catalog's version again. The app itself is not touched.",
+      parameters: { fields: { id: idField, hold: { type: "boolean" } } },
+      run: (parameters, { apps }) => apps.setUpdatePolicy({ id: parameters.id, hold: parameters.hold }),
+    }),
+    defineOperation({
+      id: "app.update.skip", title: "Skip an app's new version", risk: "low", timeoutMs: minutes(1),
+      description: "Skipped, the catalog's current version of the app is not offered, and Update all and the nightly updates pass it by; the version after it is offered as usual. A version that failed to start, or that you went back from, is skipped already. Not skipped, it is offered again. The app itself is not touched.",
+      parameters: { fields: { id: idField, skip: { type: "boolean" } } },
+      run: (parameters, { apps }) => apps.setUpdatePolicy({ id: parameters.id, skip: parameters.skip }),
     }),
     defineOperation({
       // M36: every app with an update ready, in one approval, one job and one log.
@@ -518,6 +535,11 @@ export function appOperations() {
         const { applications } = await context.apps.inspect({});
         const skip = new Set(parameters.exclude ?? []);
         const due = applications.filter((app) => app.installed && app.updateAvailable && !skip.has(app.id)).map((app) => app.id);
+        // Said, so a log that updated nothing still shows why an app with a newer version stayed (M59).
+        const held = applications.filter((app) => app.installed && app.newerInCatalog && app.updateHold).map((app) => app.id);
+        const passed = applications.filter((app) => app.installed && app.newerInCatalog && !app.updateHold && app.skippedVersion).map((app) => `${app.id} ${app.skippedVersion.version ?? ""}`.trim());
+        if (held.length) context.progress?.(`Held at their versions: ${held.join(", ")}`, "stdout");
+        if (passed.length) context.progress?.(`Versions skipped: ${passed.join(", ")}`, "stdout");
         // Twenty a run, as Update several takes: the rest are named, not dropped, and the next run finds them still due.
         const ids = due.slice(0, 20); const left = due.slice(20);
         if (!ids.length) {
@@ -606,7 +628,7 @@ export function appOperations() {
     defineOperation({
       id: "app.backup.protection", title: "Read which apps have backups", risk: "low", readOnly: true, timeoutMs: minutes(2),
       description: "For every installed app: whether its data is worth backing up, how many backups exist, and how old the newest one is.",
-      run: (_parameters, { apps }) => apps.backupProtection(),
+      run: async (_parameters, { apps }) => ({ ...await apps.backupProtection(), keepPerApp: appBackupKeep }),
     }),
     defineOperation({
       id: "app.models.inspect", title: "List an application's models", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: minutes(2),
@@ -632,6 +654,25 @@ export function appOperations() {
       description: "Takes a backup of its data first, then applies the new ports, settings and folders and starts the app again. If it does not start properly, the previous settings are put back.",
       parameters: { fields: { id: idField, values: valuesField, checkpoint: { type: "boolean", optional: true }, devices: devicesField } },
       run: (parameters, { apps, progress }) => apps.reconfigure({ id: parameters.id, values: parameters.values ?? {}, devices: parameters.devices ?? null }, { progress, checkpoint: parameters.checkpoint ?? true }),
+    }),
+    defineOperation({
+      id: "app.data.move", title: "Move application data to another drive", risk: "medium", timeoutMs: minutes(3 * 60), maxTimeoutMs: minutes(12 * 60), runsRootTask: true,
+      description: "Stops the app, copies one of its folders into a new folder on a drive BoxPilot manages, counts every file and byte on both sides, then starts the app on the copy. The old folder is kept as it was until you remove it; if the app does not start on the copy, it goes back to the old one.",
+      parameters: { fields: {
+        id: idField,
+        volume: { type: "string", pattern: /^[a-z0-9][a-z0-9-]{0,62}$/ },
+        drive: { type: "string", pattern: /^[a-z0-9][a-z0-9-]{0,62}$/ },
+        folder: { type: "string", maxLength: 260, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){0,3}$/ },
+      } },
+      // The copy is given the job's budget less the time to stop the app and start it on the copy,
+      // and told that budget, so it stops itself in time to take a half copy away (tasks/app-data-move.mjs).
+      run: (parameters, { apps, runUnit, jobLog, progress, timeScale = 1 }) => {
+        const budgetMs = Math.round(minutes(3 * 60 - 25) * timeScale);
+        return apps.moveData(parameters, {
+          progress,
+          copy: (spec) => runUnit.runTask("app.data-move", { ...spec, budgetMs }, { timeoutMs: budgetMs, logPath: jobLog?.path ?? null }),
+        });
+      },
     }),
     defineOperation({
       id: "app.action", title: "Start, stop, pause, or restart application", risk: "low", timeoutMs: minutes(5),

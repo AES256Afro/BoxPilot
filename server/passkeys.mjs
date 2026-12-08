@@ -210,11 +210,11 @@ export function createPasskeyService({
     return { codes, count: codes.length };
   }
 
-  /** Spend a typed recovery code, returning the owner it authenticates, or null. */
-  function useRecoveryCode(code) {
+  /** Spend a typed recovery code, returning the owner it authenticates, or null. With `ownerId`, only a code of that account is spent. */
+  function useRecoveryCode(code, { ownerId: only = null } = {}) {
     const canonical = canonicalCode(code);
     if (canonical.length < 16) return null; // far too short to be one of ours; skip the lookup
-    const ownerId = store.consumeRecoveryCode(hashRecoveryCode(code));
+    const ownerId = store.consumeRecoveryCode(hashRecoveryCode(code), { ownerId: only });
     if (!ownerId) return null;
     const owner = store.findOwnerById(ownerId);
     return owner && owner.role !== "disabled" ? owner : null;

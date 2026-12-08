@@ -36,7 +36,6 @@ import { createHealthAlerts } from "../health-alerts.mjs";
 import { createRecoveryKitService } from "../recovery-kit.mjs";
 import { createActionCenterService } from "../action-center.mjs";
 import { createSupportBundleService } from "../support-bundle.mjs";
-import { createAuditLog } from "../audit.mjs";
 import { createSetupService } from "../setup-profiles.mjs";
 import { createControllerProtectionService } from "../controller-protection.mjs";
 import { createControllerRetentionService } from "../controller-retention.mjs";
@@ -55,6 +54,10 @@ import { createOperationsRouter } from "./operations.mjs";
 import { createJobsRouter } from "./jobs.mjs";
 import { createVirtualizationRouter } from "./virtualization.mjs";
 import { createSettingsRouter } from "./settings.mjs";
+import { createFamilyStatus } from "../family-status.mjs";
+import { createApiTokens } from "../api-tokens.mjs";
+import { createReadApiRouter } from "../read-api.mjs";
+import { createAppAccess } from "../app-access.mjs";
 import { createFirewallRouter } from "./firewall.mjs";
 import { createStorageRouter } from "./storage.mjs";
 import { createPowerRouter } from "./power.mjs";
@@ -93,6 +96,8 @@ const fixtures = {};
 // Agents (M37): the service the routes answer from, and the runner's key.
 let agents;
 let runnerToken;
+// The read API (M64): its token store, and a key the owner makes through Settings below.
+let apiTokens;
 let agentStore;
 const routers = {};
 // The assistant's model (M34): a stand-in on a loopback port, so each test can read what it was shown.
@@ -188,6 +193,7 @@ const foreign = {
 /** No session needed: signing in, discovery, the OIDC protocol, health, the CA certificate, the flow webhook. */
 const publicRoutes = [
   "GET /api/v1/health", "GET /ca.crt", "POST /api/v1/hooks/flows/:id/:token", "POST /api/v1/hooks/agents/:id/:token",
+  "GET /api/v1/family-status",
   "GET /api/v1/auth/status", "POST /api/v1/auth/bootstrap", "POST /api/v1/auth/login",
   "GET /api/v1/auth/identity", "POST /api/v1/auth/tailscale", "POST /api/v1/auth/github/start", "POST /api/v1/auth/github/poll",
   "POST /api/v1/auth/passkey/options", "POST /api/v1/auth/passkey/verify", "POST /api/v1/auth/passkey/recovery",
@@ -200,9 +206,13 @@ const selfRoutes = [
   "POST /api/v1/auth/logout", "POST /api/v1/auth/elevate", "DELETE /api/v1/auth/elevate", "POST /api/v1/auth/password",
   "DELETE /api/v1/auth/sessions/:id", "POST /api/v1/auth/sessions/revoke-others",
   "POST /api/v1/auth/passkey/register/options", "POST /api/v1/auth/passkey/register/verify", "PUT /api/v1/auth/passkey/:id", "DELETE /api/v1/auth/passkey/:id", "POST /api/v1/auth/passkey/recovery-codes",
+  // M61: the caller's own authenticator app, and a new password from a recovery-code session.
+  "POST /api/v1/auth/authenticator", "POST /api/v1/auth/authenticator/confirm", "DELETE /api/v1/auth/authenticator", "POST /api/v1/auth/password/recover",
   "POST /api/v1/auth/identity/tailscale", "DELETE /api/v1/auth/identity/tailscale", "POST /api/v1/auth/identity/github/start", "DELETE /api/v1/auth/identity/github",
   // M36: the notification centre's "mark seen", which only moves the caller's own marker.
   "POST /api/v1/notifications/seen",
+  // M60: Today's "since you last looked", which only moves the caller's own look.
+  "POST /api/v1/changes/look",
 ];
 
 /** Registered operations: the registry decides (minimumRole, ADR-003, elevation). Tested below and in authorization.test.mjs. */
@@ -215,6 +225,8 @@ const changeRoutes = [
   // M38: what a job showed once (Zulip's organization link), to the person who ran it.
   "POST /api/v1/jobs/:id/once",
   "POST /api/v1/flows", "PUT /api/v1/flows/:id", "DELETE /api/v1/flows/:id", "POST /api/v1/flows/:id/webhook", "DELETE /api/v1/flows/:id/webhook", "POST /api/v1/flows/:id/run",
+  // M64: what a run of unsaved steps would do, nothing staged.
+  "POST /api/v1/flows/dry-run",
   "POST /api/v1/schedules", "PUT /api/v1/schedules/:id", "DELETE /api/v1/schedules/:id",
   "POST /api/v1/drives/:name/auto-reconnect", "DELETE /api/v1/drives/:name/auto-reconnect",
   // Repair's memory (M35): a finding or failed job set aside, and which job was fixing which finding.
@@ -228,15 +240,22 @@ const changeRoutes = [
   "PUT /api/v1/settings/weekly-report", "POST /api/v1/settings/weekly-report/send", "PUT /api/v1/settings/notifications", "POST /api/v1/settings/notifications/test", "PUT /api/v1/settings/quiet-hours",
   "PUT /api/v1/settings/approval-mode", "PUT /api/v1/settings/backup-destination", "PUT /api/v1/settings/github-client-id", "PUT /api/v1/settings/assistant",
   "PUT /api/v1/settings/storage-wake",
+  "PUT /api/v1/settings/family-status", "POST /api/v1/settings/family-status/link", "DELETE /api/v1/settings/family-status/link", "PUT /api/v1/settings/app-access",
+  // M64: a read-only API token made (with the password) or revoked.
+  "POST /api/v1/settings/api-tokens", "DELETE /api/v1/settings/api-tokens/:id",
+  // M61: the recovery kit saved or printed, and the "if I'm not around" sheet printed with it.
+  "PUT /api/v1/settings/recovery-kit", "PUT /api/v1/settings/away-sheet",
+  // M60: a watched condition snoozed or switched off, for everyone's push.
+  "PUT /api/v1/settings/watch/:key",
   // M42.2: the owner's cadence for the hosted-domains checks, and names added or removed by hand.
   "PUT /api/v1/hosted-domains/settings", "POST /api/v1/hosted-domains/manual", "DELETE /api/v1/hosted-domains/manual/:hostname",
   "POST /api/v1/storage/shares/list", "POST /api/v1/virtualization/media/uploads", "POST /api/v1/virtualization/plans",
   // Agents (M37): making, changing, running, pausing and stopping them, their cards, notes, library
   // and evaluations, and the owner's switch. None stages or runs an operation.
-  "POST /api/v1/agents", "PUT /api/v1/agents/:id", "DELETE /api/v1/agents/:id", "POST /api/v1/agents/:id/rollback",
+  "POST /api/v1/agents", "PUT /api/v1/agents/:id", "DELETE /api/v1/agents/:id", "POST /api/v1/agents/:id/rollback", "POST /api/v1/agents/:id/template",
   "POST /api/v1/agents/:id/pause", "POST /api/v1/agents/:id/resume", "POST /api/v1/agents/:id/runs",
   "DELETE /api/v1/agents/:id/notes/:noteId", "PUT /api/v1/agents/:id/evaluation", "POST /api/v1/agents/:id/evaluation/run",
-  "POST /api/v1/agents/proposals/:proposalId/decide", "POST /api/v1/agents/proposals/:proposalId/steps/:step/job", "POST /api/v1/agents/runs/:runId/cancel", "POST /api/v1/agents/plans/:planId/cancel",
+  "POST /api/v1/agents/proposals/:proposalId/decide", "POST /api/v1/agents/proposals/:proposalId/raise", "POST /api/v1/agents/proposals/:proposalId/steps/:step/job", "POST /api/v1/agents/plans/:planId/cancel",
   "POST /api/v1/agents/module/pause", "POST /api/v1/agents/module/resume", "POST /api/v1/agents/module/kill",
   "POST /api/v1/agents/knowledge/documents", "PUT /api/v1/agents/knowledge/documents/:documentId", "DELETE /api/v1/agents/knowledge/documents/:documentId", "POST /api/v1/agents/knowledge/relearn",
   "PUT /api/v1/agents/knowledge/documents/:documentId/pin", "POST /api/v1/agents/knowledge/upload", "POST /api/v1/agents/knowledge/folder/sync", "POST /api/v1/agents/knowledge/reindex",
@@ -257,6 +276,12 @@ const changeRoutes = [
  * The agents runner's own routes (M37): no session, one scoped key, loopback only. Refused to a
  * person's session and to anyone without the key; the key opens nothing else (tested below).
  */
+/**
+ * The read API (M64, docs/READ-API.md): no session, a read-only token. Refused to a person's session
+ * and to anyone without a token; the token opens nothing else (tested below).
+ */
+const tokenRoutes = ["GET /api/v1/read/status", "GET /api/v1/read/apps", "GET /api/v1/read/storage", "GET /metrics"];
+
 const runnerRoutes = [
   "POST /api/v1/agent-runner/hello", "POST /api/v1/agent-runner/next", "POST /api/v1/agent-runner/usage",
   "POST /api/v1/agent-runner/runs/:runId/heartbeat", "POST /api/v1/agent-runner/runs/:runId/steps",
@@ -269,9 +294,10 @@ const runnerRoutes = [
 const agentAskRoutes = ["POST /api/v1/agents/:id/ask"];
 /**
  * A person's own with an agent (M37): whether an answer was right, and forgetting the conversation
- * with them. Open to viewers by the role policy; the service allows each only on the caller's own.
+ * with them; stopping their own question and sending its answer to the owner (M107). Open to viewers
+ * by the role policy; the service allows each only on the caller's own.
  */
-const agentOwnRoutes = ["POST /api/v1/agents/runs/:runId/feedback", "DELETE /api/v1/agents/:id/memory/thread"];
+const agentOwnRoutes = ["POST /api/v1/agents/runs/:runId/feedback", "POST /api/v1/agents/runs/:runId/cancel", "POST /api/v1/agents/runs/:runId/send", "DELETE /api/v1/agents/:id/memory/thread"];
 const ownerOnlyChange = /^\/api\/v1\/(settings|people|oidc\/clients)(\/|$)/;
 
 /**
@@ -339,6 +365,17 @@ const dataRoutes = {
       else expect(flow(fixtures.operatorFlow.id)).toMatchObject({ createdBy: accounts.operator.id, lastJobIds: [fixtures.operatorJob.id] });
     },
   }],
+  // M64: what a run would do. Whoever may run a flow asks; a step only the owner may run says only that to anyone else.
+  "GET /api/v1/flows/:id/dry-run": [{
+    ...operatorUp,
+    params: () => ({ id: fixtures.ownerFlow.id }),
+    check: ({ role, body }) => {
+      if (role === "viewer") return;
+      expect(JSON.stringify(body), role).not.toContain("owner-marker-topic");
+      expect(body.dryRun.steps.map((step) => step.title), role).toEqual(["Refresh package lists", expect.any(String), expect.any(String)]);
+      if (role === "operator") expect(body.dryRun.steps[1].problem).toBe("only the owner may run it");
+    },
+  }],
   "GET /api/v1/flows/suggestions": [{ ...open, check: ({ role, calls }) => expect(calls.includes("housekeeping.inspect"), role).toBe(role !== "viewer") }],
   "GET /api/v1/schedules": [{ ...open, check: ({ role, body }) => expect(body.schedules.length, role).toBe({ viewer: 0, operator: 1, owner: 2 }[role]) }],
   "GET /api/v1/virtualization/status": [open],
@@ -403,6 +440,10 @@ const dataRoutes = {
   "GET /api/v1/settings/weekly-report/preview": [ownerOnly],
   "GET /api/v1/settings/approval-mode": [open],
   "GET /api/v1/settings/storage-wake": [open],
+  "GET /api/v1/settings/away-sheet": [ownerOnly],
+  "GET /api/v1/settings/family-status": [ownerOnly],
+  "GET /api/v1/settings/api-tokens": [ownerOnly],
+  "GET /api/v1/settings/app-access": [ownerOnly],
   "GET /api/v1/settings/vpn-profile": [ownerOnly],
   "GET /api/v1/settings/cloud-destination": [open],
   "GET /api/v1/settings/backup-destination": [open],
@@ -450,8 +491,11 @@ const dataRoutes = {
       expect(live.backupVerification, role).toMatchObject({ verified: true, by: who });
       expect(live.backupVerification.history[0].by, role).toBe(who);
       expect(live.killSwitchDrill, role).toMatchObject({ held: true, by: who });
+      expect(live.forYou, role).toBe(role === "owner");
     },
   }],
+  // M59: an app's release notes are its project's public text; the stub's manifest names none.
+  "GET /api/v1/catalog/:id/release-notes": [{ ...open, params: () => ({ id: "jellyfin" }), check: ({ role, body }) => expect(body.url, role).toBeNull() }],
   // Apps Today reads (M51): every role, as the apps' own reading is open; none of the stub's apps has a reader.
   "GET /api/v1/apps/glances": [{ ...open, check: ({ role, body }) => expect(body, role).toEqual({ glances: [], liveKnown: true }) }],
   "GET /api/v1/ssh-keys/github/:user": [{ viewer: 403, operator: 400, owner: 400, params: () => ({ user: "-not-a-user-" }) }],
@@ -463,7 +507,7 @@ const dataRoutes = {
       const operatorReads = role !== "viewer";
       expect(calls.includes("samba.inspect") && calls.includes("storage.usb.events") && calls.includes("storage.unclean.events") && calls.includes("storage.volumes.state"), role).toBe(operatorReads);
       expect(body.findings.some((finding) => finding.id === "flaky-drive:2-1"), role).toBe(operatorReads);
-      expect(body.unavailableChecks, role).toEqual(operatorReads ? [] : ["File sharing (needs an operator)", "USB history (needs an operator)", "Unclean unmounts (needs an operator)", "Drive filesystems (needs an operator)", "Signed releases (needs an operator)"]);
+      expect(body.unavailableChecks, role).toEqual(operatorReads ? [] : ["File sharing (needs an operator)", "USB history (needs an operator)", "Unclean unmounts (needs an operator)", "Drive filesystems (needs an operator)", "Signed releases (needs an operator)", "Files BoxPilot writes (needs an operator)"]);
     },
   }],
   "GET /api/v1/tls/ca.crt": [open],
@@ -495,7 +539,8 @@ const dataRoutes = {
   }],
   "GET /api/v1/controller-backup-protection": [{ ...open, check: ({ role, body }) => expect(body.protections.length, role).toBe(2) }],
   "GET /api/v1/controller-backup-retention": [{ ...open, check: ({ role, body }) => expect(body.retentionRuns.length, role).toBe(1) }],
-  "GET /api/v1/audit": [{ ...open, check: ({ role, body }) => expect(body.events.length, role).toBe({ viewer: 0, operator: 1, owner: 2 }[role]) }],
+  "GET /api/v1/audit": [{ ...open, check: ({ role, body }) => expect(body.events.filter((event) => event.type === "vm.plan.created").map((event) => event.details.domain).sort(), role).toEqual({ viewer: [], operator: ["operator-marker-vm"], owner: ["operator-marker-vm", "owner-marker-vm"] }[role]) }],
+  "GET /api/v1/changes": [{ ...open, check: ({ role, body }) => expect(body.everyone, role).toBe(role === "owner") }],
   "GET /api/v1/oidc/clients": [ownerOnly],
   // The server runbook (M34.4). Generating it needs an operator (ADR-003): it lays out private
   // paths and is built from operator reads. The full download, which names where every second copy
@@ -536,11 +581,11 @@ const dataRoutes = {
     ...open,
     check: ({ role, body }) => {
       expect(body.module.enabled, role).toBe(true);
-      expect(body.agents.map((agent) => agent.name).sort(), role).toEqual(role === "viewer" ? ["IT Support helper"] : ["IT Support helper", "Server Keeper"]);
+      expect(body.agents.map((agent) => agent.name).sort(), role).toEqual(role === "viewer" ? ["Tech Support"] : ["Server Keeper", "Tech Support"]);
       expect(body.cardsWaiting, role).toBe(role === "owner" ? 1 : 0);
     },
   }],
-  "GET /api/v1/agents/catalog": [{ ...open, check: ({ role, body }) => expect(body.templates.length, role).toBe(13) }],
+  "GET /api/v1/agents/catalog": [{ ...open, check: ({ role, body }) => expect(body.templates.length, role).toBe(22) }],
   "GET /api/v1/agents/usage": [{ ...open, check: ({ role, body }) => expect(body.caps.cpuQuotaPercent, role).toBe(400) }],
   // M45.3: Claude's state is everyone's to read; it never holds the key.
   "GET /api/v1/agents/cloud": [{ ...open, check: ({ role, body }) => { expect(body.connected, role).toBe(false); expect(JSON.stringify(body)).not.toMatch(/sk-ant-/); } }],
@@ -552,6 +597,8 @@ const dataRoutes = {
     },
   }],
   "GET /api/v1/agents/glance": [operatorUp],
+  // M115: the for-everyone agents' pages are every signed-in role's to read.
+  "GET /api/v1/agents/docs": [{ ...open, check: ({ role, body }) => { expect(Array.isArray(body.pages), role).toBe(true); expect(typeof body.held, role).toBe("number"); } }],
   "GET /api/v1/agents/proposals": [{ ...open, check: ({ role, body }) => expect(body.proposals.length, role).toBe(role === "owner" ? 1 : 0) }],
   // One card, read again as its step's dialog closes: the owner's card is the owner's to see.
   "GET /api/v1/agents/proposals/:proposalId": [{ viewer: 404, operator: 404, owner: 200, params: () => ({ proposalId: fixtures.ownerCard }), check: ({ body }) => expect(body.steps.map((step) => step.status)).toEqual(["ready"]) }],
@@ -579,6 +626,19 @@ const dataRoutes = {
     viewer: 404, operator: 200, owner: 200,
     params: () => ({ id: fixtures.keeper.id }),
     check: ({ role, body }) => expect(body.runs.map((run) => run.id), role).toEqual(role === "owner" ? [fixtures.ownerRun] : []),
+  }],
+  // M107: a person's own conversation with an agent, and never anyone else's.
+  "GET /api/v1/agents/:id/conversation": [{
+    ...open,
+    params: () => ({ id: fixtures.helper.id }),
+    check: ({ role, body }) => {
+      expect(JSON.stringify(body), role).not.toContain("owner-marker");
+      if (role !== "operator") expect(body.thread, role).toBeNull();
+    },
+  }, {
+    viewer: 404, operator: 200, owner: 200,
+    params: () => ({ id: fixtures.keeper.id }),
+    check: ({ role, body }) => expect(JSON.stringify(body.thread ?? null).includes("owner-marker"), role).toBe(role === "owner"),
   }],
   "GET /api/v1/agents/:id/notes": [{ viewer: 404, operator: 403, owner: 200, params: () => ({ id: fixtures.keeper.id }), check: ({ role, body }) => expect(body.notes.length, role).toBe(1) }],
   "GET /api/v1/agents/:id/evaluation": [{ viewer: 403, operator: 200, owner: 200, params: () => ({ id: fixtures.helper.id }) }],
@@ -618,8 +678,7 @@ beforeAll(async () => {
   const libvirt = { getStatus: async () => ({ connected: true }), listDomains: async () => ({ connected: true, domains: [] }), listResources: async () => ({ connected: true }), getConsoleGuidance: async () => ({}) };
   const recoveryKit = createRecoveryKitService({ store: state, prerequisites, helper, libvirt });
   const actionCenter = createActionCenterService({ recoveryKit, inventory, listJobs: (createdBy) => state.listJobs(100, { createdBy }) });
-  const audit = createAuditLog({ stateDirectory: directory });
-  const supportBundle = createSupportBundleService({ inventory, prerequisites, actionCenter, audit, helper, store: state, loadPolicy: async () => { throw new Error("no policy file in a test"); } });
+  const supportBundle = createSupportBundleService({ inventory, prerequisites, actionCenter, helper, store: state, loadPolicy: async () => { throw new Error("no policy file in a test"); } });
   const manifest = { id: "jellyfin", name: "Jellyfin", category: "media", description: "Media server", ports: [], volumes: [] };
   const catalogService = { all: async () => ({ manifests: [manifest], problems: [] }), get: async (id) => (id === manifest.id ? manifest : null) };
   const oidc = { status: () => ({ available: true }), listClients: () => [] };
@@ -632,10 +691,12 @@ beforeAll(async () => {
   routers.createVirtualizationRouter = createVirtualizationRouter({
     auth,
     libvirt, libvirtFoundation: { inspect: async () => ({ connectionReady: true }) }, vmPlanner: { getOptions: async () => ({}) }, vmMedia: { inspect: async () => ({ media: [] }) }, vmCreation: { preview: async () => ({ ok: false, errors: [] }) },
-    vmExports: createVmExportService({ store: state, libvirt, helper }), vmProtection: createVmProtectionService({ store: state, helper }), vmRetention: createVmRetentionService({ store: state, helper }), vmRecoveries: createVmRecoveryService({ store: state, helper }), audit,
+    vmExports: createVmExportService({ store: state, libvirt, helper }), vmProtection: createVmProtectionService({ store: state, helper }), vmRetention: createVmRetentionService({ store: state, helper }), vmRecoveries: createVmRecoveryService({ store: state, helper }), recordAudit: (type, entry) => state.recordAudit(type, entry),
   });
   const healthAlerts = createHealthAlerts({ inventory, notifications, store: state });
-  routers.createSettingsRouter = createSettingsRouter({ state, notifications, weeklyReport, healthAlerts, auth });
+  const familyStatus = createFamilyStatus({ store: state, readApps: async () => ({ applications: [] }) });
+  apiTokens = createApiTokens({ store: state });
+  routers.createSettingsRouter = createSettingsRouter({ state, notifications, weeklyReport, healthAlerts, familyStatus, appAccess: createAppAccess({ store: state }), apiTokens, auth });
   routers.createFirewallRouter = createFirewallRouter({ state, helper, catalogService, webPort: 8787, webHost: "127.0.0.1", listeners: async () => [] });
   routers.createStorageRouter = createStorageRouter({
     auth, helper, inventory, state,
@@ -649,7 +710,7 @@ beforeAll(async () => {
     dnsResilience: { check: async () => ({ state: "unknown", status: "unknown", headline: "Not known what your router hands out", detail: "", source: "none", servers: [] }) },
     controllerProtection: createControllerProtectionService({ store: state, helper }), controllerRetention: createControllerRetentionService({ store: state, helper }),
     githubProvenance: { inspect: async () => ({ repositories: [] }) }, releaseUpdates: { inspect: async () => ({ current: "0.0.0" }) },
-    setup: createSetupService({ helper, scheduler }), supportBundle, audit, auth, identity, tlsDir,
+    setup: createSetupService({ helper, scheduler }), supportBundle, auth, identity, tlsDir,
     collect: async () => ({ devices: [], mounts: [], fstab: [] }), inspectNames: async () => null,
   });
   routers.createOidcAdminRouter = createOidcAdminRouter({ oidc, auth });
@@ -662,6 +723,8 @@ beforeAll(async () => {
   routers.createRunbookRouter = createRunbookRouter({ runbook, auth });
   // Mounted at the site root in index.mjs; built here only so its routes can be accounted for.
   routers.createOidcRouter = createOidcRouter({ oidc, auth, store: state });
+  // Also mounted at the site root, for /metrics.
+  routers.createReadApiRouter = createReadApiRouter({ tokens: apiTokens, inventory, activeAlerts: () => ["storage.root.full:/"], version: "0.0.0-test", allowed: async () => true, perToken: { take: () => true } });
   fakeModel = await startFakeOllama({
     models: ["hermes3:8b"],
     answer: 'Refresh package lists failed [S1].\n\n```plan\n[{"operationId": "apt.refresh", "parameters": {}, "why": "Try it again."}]\n```',
@@ -684,6 +747,7 @@ beforeAll(async () => {
   app.use(securityHeaders({}));
   app.use(express.json({ limit: "256kb", strict: true }));
   app.use("/api/v1", routers.createAgentRunnerRouter);
+  app.use(routers.createReadApiRouter);
   app.use("/api/v1", routers.createIdentityRouter);
   app.use("/api/v1", routers.createPasskeyRouter);
   app.get("/api/v1/auth/status", auth.status);
@@ -742,6 +806,8 @@ beforeAll(async () => {
 
   const checkedAt = new Date(Date.now() - day).toISOString();
   state.setSetting("appBackupVerifications", foldVerdict({}, "jellyfin", verdictFrom({ verified: true, backup: "jellyfin-backup.tar.zst", checkedAt }, owner.id)));
+  // M63: Jellyfin is nobody's but the owner's, so Home's tiles leave it out for everyone else.
+  state.setSetting("appAccess", { jellyfin: { people: [], clients: [] } });
   state.setSetting("killSwitchDrills", { jellyfin: { held: true, leaked: false, downForMs: 1200, exitAfter: null, at: checkedAt, by: owner.id } });
   state.setSetting("lvmSnapshots", [{ path: "/dev/vg0/data-snap", name: "data-snap", origin: "data", volumeGroup: "vg0", sizeGiB: 5, createdAt: checkedAt, createdBy: owner.id, suffix: "snap" }]);
   state.setSetting("firewallProfile", { id: "home-server", services: [], sshRateLimit: false, appliedAt: checkedAt, appliedBy: owner.id });
@@ -766,8 +832,8 @@ beforeAll(async () => {
     { id: "n3", key: `job.failed:${fixtures.ownerJob.id}`, kind: "job", title: "Refresh package lists (owner-marker) failed", message: "owner-marker error", at: new Date(Date.now() - 2 * 60_000).toISOString(), delivered: true, deliveredAt: checkedAt },
     { id: "n4", key: `job.failed:${fixtures.operatorJob.id}`, kind: "job", title: "Refresh package lists (operator-marker) failed", message: "operator-marker error", at: new Date(Date.now() - 60_000).toISOString(), delivered: true, deliveredAt: checkedAt },
   ]);
-  await audit.record("vm.plan.created", { actorId: owner.id, domain: "owner-marker-vm" });
-  await audit.record("vm.plan.created", { actorId: operator.id, domain: "operator-marker-vm" });
+  state.recordAudit("vm.plan.created", { actorId: owner.id, details: { domain: "owner-marker-vm" } });
+  state.recordAudit("vm.plan.created", { actorId: operator.id, details: { domain: "operator-marker-vm" } });
 
   // Agents (M37): the owner's Server Keeper (not borrowable) with a run, a card and a note that
   // carry the owner's marker, and the IT helper (anyone may ask it) with the operator's question.
@@ -820,9 +886,9 @@ describe("every route is accounted for", () => {
     const mounted = Object.entries(routers).flatMap(([name, router]) => router.stack
       .filter((layer) => layer.route)
       .flatMap((layer) => [layer.route.path].flat().flatMap((routePath) => Object.keys(layer.route.methods)
-        .map((method) => `${method === "_all" ? "ALL" : method.toUpperCase()} ${name === "createOidcRouter" ? "" : "/api/v1"}${routePath}`))));
+        .map((method) => `${method === "_all" ? "ALL" : method.toUpperCase()} ${name === "createOidcRouter" || name === "createReadApiRouter" ? "" : "/api/v1"}${routePath}`))));
     const routes = [...new Set([...inline, ...mounted])].sort();
-    const classified = [...publicRoutes, ...selfRoutes, ...directRoutes, ...changeRoutes, ...questionRoutes, ...roundRoutes, ...agentAskRoutes, ...agentOwnRoutes, ...runnerRoutes, ...Object.keys(dataRoutes)];
+    const classified = [...publicRoutes, ...selfRoutes, ...directRoutes, ...changeRoutes, ...questionRoutes, ...roundRoutes, ...agentAskRoutes, ...agentOwnRoutes, ...runnerRoutes, ...tokenRoutes, ...Object.keys(dataRoutes)];
     expect(new Set(classified).size, "a route is in two tables").toBe(classified.length);
     const unclassified = routes.filter((route) => !classified.includes(route));
     expect(unclassified, "routes with no entry in route-matrix.test.mjs").toEqual([]);
@@ -1003,12 +1069,67 @@ describe("the agents runner's own door (M37)", () => {
 
   it("opens nothing else: every other route treats its key as no one", async () => {
     const withKey = (method, url) => fetch(`${base}${url}`, { method, headers: { Authorization: `Bearer ${runnerToken}`, "Content-Type": "application/json" }, body: method === "GET" ? undefined : "{}" });
-    for (const route of [...Object.keys(dataRoutes), ...changeRoutes, ...directRoutes, ...questionRoutes, ...roundRoutes, ...agentAskRoutes, ...agentOwnRoutes, ...selfRoutes]) {
+    for (const route of [...Object.keys(dataRoutes), ...changeRoutes, ...directRoutes, ...questionRoutes, ...roundRoutes, ...agentAskRoutes, ...agentOwnRoutes, ...selfRoutes, ...tokenRoutes]) {
       const [method, template] = route.split(" ");
       const response = await withKey(method, variantsOf(template, { id: fixtures.helper.id, runId: fixtures.ownerRun })[0].url);
       expect(response.status, route).toBe(401);
       await response.body?.cancel();
     }
+  });
+});
+
+describe("the read API's own door (M64)", () => {
+  const get = (url, { token = null, session = null } = {}) => fetch(`${base}${url}`, {
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(session ? { Cookie: session.cookie } : {}) },
+  });
+  const settings = (method, url, body) => fetch(`${base}${url}`, {
+    method, headers: { "Content-Type": "application/json", Cookie: sessions.owner.cookie, "X-BoxPilot-CSRF": sessions.owner.csrfToken }, body: body ? JSON.stringify(body) : undefined,
+  });
+
+  it("refuses a session, no token, a wrong one, a malformed one and the runner's key", async () => {
+    for (const route of tokenRoutes) {
+      const [, template] = route.split(" ");
+      for (const variant of variantsOf(template)) {
+        const bare = await get(variant.url);
+        expect(bare.status, `no token ${variant.url}`).toBe(401);
+        expect(bare.headers.get("www-authenticate"), variant.url).toBe("Bearer");
+        expect((await get(variant.url, { session: sessions.owner })).status, `the owner's session ${variant.url}`).toBe(401);
+        expect((await get(variant.url, { token: `bp_${"A".repeat(43)}` })).status, `a wrong token ${variant.url}`).toBe(401);
+        expect((await get(variant.url, { token: "bp_short" })).status, `a malformed token ${variant.url}`).toBe(401);
+        expect((await get(variant.url, { token: runnerToken })).status, `the runner's key ${variant.url}`).toBe(401);
+      }
+    }
+  });
+
+  it("opens with a token the owner made, says what a viewer may read, and opens nothing else", async () => {
+    expect((await settings("POST", "/api/v1/settings/api-tokens", { name: "grafana" })).status, "without the password").toBe(401);
+    const made = await settings("POST", "/api/v1/settings/api-tokens", { name: "grafana", password });
+    expect(made.status).toBe(201);
+    const { secret, token } = await made.json();
+    expect(secret).toMatch(/^bp_[A-Za-z0-9_-]{43}$/);
+    const listed = await (await settings("GET", "/api/v1/settings/api-tokens")).json();
+    expect(JSON.stringify(listed)).not.toContain(secret);
+    expect(JSON.stringify(listed)).not.toContain("digest");
+
+    const status = await get("/api/v1/read/status", { token: secret });
+    expect(status.status).toBe(200);
+    expect(await status.json()).toMatchObject({ version: "0.0.0-test", alerts: { "storage.root.full": 1 }, attention: true });
+    const metrics = await get("/metrics", { token: secret });
+    expect(metrics.status).toBe(200);
+    expect(metrics.headers.get("content-type")).toContain("text/plain; version=0.0.4");
+    expect(await metrics.text()).toContain('boxpilot_info{version="0.0.0-test"} 1');
+    for (const route of ["GET /api/v1/read/apps", "GET /api/v1/read/storage"]) expect((await get(route.split(" ")[1], { token: secret })).status, route).toBe(200);
+
+    // Every route a session opens treats the token as no one.
+    for (const route of [...Object.keys(dataRoutes), ...changeRoutes, ...directRoutes, ...questionRoutes, ...roundRoutes, ...agentAskRoutes, ...agentOwnRoutes, ...selfRoutes, ...runnerRoutes]) {
+      const [method, template] = route.split(" ");
+      const response = await fetch(`${base}${variantsOf(template, { id: fixtures.helper.id, runId: fixtures.ownerRun })[0].url}`, { method, headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" }, body: method === "GET" ? undefined : "{}" });
+      expect(response.status, route).toBe(401);
+      await response.body?.cancel();
+    }
+
+    expect((await settings("DELETE", `/api/v1/settings/api-tokens/${token.id}`)).status).toBe(200);
+    expect((await get("/metrics", { token: secret })).status, "once revoked").toBe(401);
   });
 });
 
@@ -1049,5 +1170,23 @@ describe("asking an agent (M37), for every role, as written, in upper case and w
     for (const variant of variantsOf("/api/v1/agents/:id/memory/thread", { id: fixtures.keeper.id })) {
       expect((await call("DELETE", variant.url, sessions.viewer)).status, `viewer ${variant.url}`).toBe(404);
     }
+  });
+
+  it("lets a person stop their own question and send its answer to the owner, once, and nothing of anyone else's (M107)", async () => {
+    const [first, ...others] = variantsOf("/api/v1/agents/runs/:runId/send", { runId: fixtures.operatorRun });
+    for (const variant of [first, ...others]) expect((await call("POST", variant.url, sessions.viewer)).status, `viewer ${variant.url}`).toBe(404);
+    const sent = await call("POST", first.url, sessions.operator);
+    expect(sent.status).toBe(201);
+    expect(sent.body.card).toMatchObject({ kind: "escalation", source: "person", forRole: "owner", title: `${accounts.operator.username} sent you ${sent.body.card.agentName}'s answer` });
+    expect(sent.body.card.reason).toContain("operator-marker question");
+    expect(sent.body.card.reason).not.toContain("operator-marker answer");
+    for (const variant of others) expect((await call("POST", variant.url, sessions.operator)).status, `again ${variant.url}`).toBe(409);
+    // The owner's own answers are on the owner's page already.
+    expect((await call("POST", variantsOf("/api/v1/agents/runs/:runId/send", { runId: fixtures.ownerRun })[0].url, sessions.owner)).status).toBe(409);
+    for (const variant of variantsOf("/api/v1/agents/runs/:runId/cancel", { runId: fixtures.ownerRun })) {
+      for (const role of ["viewer", "operator"]) expect((await call("POST", variant.url, sessions[role])).status, `${role} ${variant.url}`).toBe(404);
+    }
+    // Its own, finished: refused as finished, not as forbidden.
+    expect((await call("POST", variantsOf("/api/v1/agents/runs/:runId/cancel", { runId: fixtures.operatorRun })[0].url, sessions.operator)).status).toBe(409);
   });
 });

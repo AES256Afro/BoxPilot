@@ -331,5 +331,7 @@ export function wrapFinding({ index, from, writtenAt, age, text, unsure = false,
 /** An agent's own note, read back in a later run: its words may have come from a log, so it is boxed too. */
 export function wrapNote(note, { redact = (value) => value } = {}) {
   const body = sanitizeUntrusted(`${note.title}\n${note.body}`, { maxChars: 1_200, redact });
-  return `<agent_note written="${String(note.updatedAt ?? note.createdAt ?? "").slice(0, 10)}"${note.stale ? " stale=\"true\"" : ""} trust="untrusted">\n${body.text}\n</agent_note>`;
+  // Only a role name: anything else would be words inside the tag.
+  const edited = ["owner", "operator", "viewer"].includes(note.editedBy) ? ` edited_by="${note.editedBy}"` : "";
+  return `<agent_note written="${String(note.updatedAt ?? note.createdAt ?? "").slice(0, 10)}"${note.stale ? " stale=\"true\"" : ""}${edited} trust="untrusted">\n${body.text}\n</agent_note>`;
 }

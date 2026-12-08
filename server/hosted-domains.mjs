@@ -30,9 +30,15 @@ export const defaultIntervalMinutes = 15;
 /** A certificate this close to its end is said, and pushed once (the task's fourteen days). */
 export const certificateWarningDays = 14;
 export const alertFamilies = Object.freeze({ down: "hosted.down", certificate: "hosted.cert" });
-/** Seven days of checks at the shortest cadence, with a little room; older samples go. */
-export const sampleLimit = 2200;
+/**
+ * A week of checks, kept by the hour (M62): one entry per name per hour, `[hour start, checks, up,
+ * response ms added up, responses timed]`. A sample a check was each, up to 2,200 a name, the whole
+ * setting rewritten every round; an hour holds what uptime and response time need from them.
+ */
 export const sampleMaxAgeMs = 7 * 24 * 3600_000;
+const hourMs = 3600_000;
+/** The week's hours and the one under way. */
+export const hourLimit = 7 * 24 + 1;
 export const manualLimit = 64;
 /** A round asked for from the page ("Check now") runs no sooner than this after the last one; inside it the kept round answers. */
 export const freshMinIntervalMs = 30_000;
@@ -283,22 +289,43 @@ export function tunnelFromLog(lines = []) {
   return { connections: counted ? live.size : null, since: stamps[0] ?? null, lastProblem };
 }
 
-/** Whether a public name ever counted as reachable from the internet, over the last day and week. */
-export function uptimeOf(samples, now = Date.now()) {
-  const list = Array.isArray(samples) ? samples : [];
-  const over = (ms) => {
-    const recent = list.filter((sample) => Array.isArray(sample) && Number.isFinite(sample[0]) && now - sample[0] <= ms);
-    if (!recent.length) return null;
-    return Math.round((recent.filter((sample) => sample[1] === 1).length / recent.length) * 1000) / 10;
+/**
+ * A name's history as hours, oldest first: the hourly entries as they are, and a sample a check of
+ * the history from before M62 (`[at, 1 or 0, ms]`) added to its hour. Anything malformed is dropped.
+ */
+function hoursOf(entries) {
+  const byHour = new Map();
+  const add = (start, checks, up, msTotal, msCount) => {
+    const hour = byHour.get(start) ?? [start, 0, 0, 0, 0];
+    hour[1] += checks; hour[2] += up; hour[3] += msTotal; hour[4] += msCount;
+    byHour.set(start, hour);
   };
-  return { day: over(24 * 3600_000), week: over(sampleMaxAgeMs), checks: list.length };
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (!Array.isArray(entry) || !Number.isFinite(entry[0])) continue;
+    if (entry.length === 5 && entry.slice(1).every((value) => Number.isInteger(value) && value >= 0) && entry[2] <= entry[1] && entry[4] <= entry[1]) add(Math.floor(entry[0] / hourMs) * hourMs, entry[1], entry[2], entry[3], entry[4]);
+    else if (entry.length === 3) {
+      const timed = Number.isFinite(entry[2]) && entry[2] >= 0;
+      add(Math.floor(entry[0] / hourMs) * hourMs, 1, entry[1] === 1 ? 1 : 0, timed ? Math.round(entry[2]) : 0, timed ? 1 : 0);
+    }
+  }
+  return [...byHour.values()].sort((left, right) => left[0] - right[0]);
 }
 
-/** The history with one more check in it, no older than a week and no longer than the limit. */
-export function foldSample(samples, sample, now = Date.now()) {
-  const kept = (Array.isArray(samples) ? samples : []).filter((entry) => Array.isArray(entry) && Number.isFinite(entry[0]) && now - entry[0] <= sampleMaxAgeMs);
-  kept.push(sample);
-  return kept.slice(-sampleLimit);
+/** Whether a public name ever counted as reachable from the internet, over the last day and week: every hour that reaches into it. */
+export function uptimeOf(history, now = Date.now()) {
+  const hours = hoursOf(history);
+  const over = (ms) => {
+    const recent = hours.filter((hour) => hour[0] + hourMs > now - ms);
+    const checks = recent.reduce((total, hour) => total + hour[1], 0);
+    if (!checks) return null;
+    return Math.round((recent.reduce((total, hour) => total + hour[2], 0) / checks) * 1000) / 10;
+  };
+  return { day: over(24 * hourMs), week: over(sampleMaxAgeMs), checks: hours.reduce((total, hour) => total + hour[1], 0) };
+}
+
+/** The history with one more check (`[at, 1 or 0, ms or null]`) added to its hour, the hours older than a week dropped. */
+export function foldSample(history, sample, now = Date.now()) {
+  return hoursOf([...(Array.isArray(history) ? history : []), sample]).filter((hour) => hour[0] + hourMs > now - sampleMaxAgeMs).slice(-hourLimit);
 }
 
 /**

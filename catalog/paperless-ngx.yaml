@@ -9,6 +9,7 @@ risk: medium
 image:
   reference: ghcr.io/paperless-ngx/paperless-ngx:3.0.5@sha256:65a4cabf0169ea7fbd90ab7bb28ba3f8b5909613635acda1a03ad606f34b456b
   version: 3.0.5
+  releaseNotes: https://github.com/paperless-ngx/paperless-ngx/releases/tag/v{version}
 ports:
   - id: web
     label: Web UI

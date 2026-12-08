@@ -3,7 +3,7 @@ import { openActivity, openNotifications } from "../../activityEvents";
 import { countOf, sentenceList } from "../../data";
 import { backupGlance } from "../../home/backupGlance";
 import { AppSheet } from "../../home/AppSheet";
-import { useFacts, valuesOf } from "../../home/facts";
+import { appsForYou, useFacts, valuesOf } from "../../home/facts";
 import { elapsed, greeting, loadStatus, mountName, mountStatus, relativeTime, size, uptime } from "../../home/format";
 import type { HomeProps } from "../../home/Home";
 import { useJobHistory, useMergedJobs } from "../../home/jobHistory";
@@ -78,7 +78,7 @@ export default function ConsoleHome({ csrfToken, role, onNavigate, now = Date.no
 
   // ── The apps, each with its state in a few words. ──
   const catalog = values.catalog;
-  const apps = catalog?.apps ?? [];
+  const apps = appsForYou(catalog?.apps);
   const protectionById = new Map((values.protection ?? []).map((entry) => [entry.id, entry]));
   const cpuById = new Map((perf?.apps ?? []).map((app) => [app.id, app.cpuPercent]));
   const cells = apps.map((app) => {

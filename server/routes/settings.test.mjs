@@ -35,7 +35,7 @@ beforeAll(async () => {
   app.use(express.json());
   app.use((request, _response, next) => { request.boxpilotSession = { owner: { id: "owner-1", role: request.headers["x-test-role"] ?? "owner" } }; next(); });
   app.use("/api/v1", createSettingsRouter({ state, notifications, weeklyReport, auth }));
-  server = app.listen(0);
+  server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -77,7 +77,7 @@ describe("GET /settings/watch", () => {
     expect(body.activeCount).toBe(4);
     expect(body.unannouncedCount).toBe(3);
     const byKey = Object.fromEntries(body.conditions.map((condition) => [condition.key, condition]));
-    expect(byKey["schedule.failed"].details).toEqual([{ title: "Scheduled task failed: Back up application data (jellyfin)", since: "2026-09-27T03:00:00Z", announced: false }]);
+    expect(byKey["schedule.failed"].details).toEqual([{ title: "Scheduled task failed: Back up application data (jellyfin)", since: "2026-09-27T03:00:00Z", announced: false, muted: false }]);
     expect(byKey["flow.failed"].details[0].announced).toBe(true);
     expect(byKey["record.failed"].active).toBe(true);
     // The words kept for a later send are not handed to every signed-in viewer; the title is enough here.
@@ -116,7 +116,7 @@ describe("Check again (M88)", () => {
     app.use(express.json());
     app.use((request, _response, next) => { request.boxpilotSession = { owner: { id: "someone", role: request.headers["x-test-role"] ?? "owner" } }; next(); });
     app.use("/api/v1", createSettingsRouter({ state: store, notifications: { describe: () => ({ configured: false }) }, healthAlerts, auth }));
-    const local = app.listen(0);
+    const local = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => local.once("listening", resolve));
     const url = `http://127.0.0.1:${local.address().port}/api/v1/settings`;
     const press = async (role) => { const response = await fetch(`${url}/watch/check`, { method: "POST", headers: { "x-test-role": role } }); return { status: response.status, body: await response.json() }; };
@@ -194,6 +194,20 @@ describe("GET /settings/notifications", () => {
       notifications.describe = original;
     }
   });
+
+  it("hides a Telegram chat, a Matrix room and the second target's address from everyone but the owner (M63)", async () => {
+    const original = notifications.describe;
+    notifications.describe = () => ({ configured: true, kind: "telegram", url: "https://api.telegram.org", topic: null, hasToken: true, chatId: "-1001234567890", second: { configured: true, kind: "matrix", url: "https://matrix.example.org", topic: null, hasToken: true, room: "!abc:example.org" } });
+    try {
+      const at = async (role) => (await fetch(`${base}/api/v1/settings/notifications`, { headers: { "x-test-role": role } })).json();
+      expect(await at("owner")).toMatchObject({ chatId: "-1001234567890", second: { url: "https://matrix.example.org", room: "!abc:example.org" } });
+      for (const role of ["operator", "viewer"]) {
+        expect(await at(role)).toEqual({ configured: true, kind: "telegram", url: null, topic: null, hasToken: true, chatId: null, second: { configured: true, kind: "matrix", url: null, topic: null, hasToken: true, room: null } });
+      }
+    } finally {
+      notifications.describe = original;
+    }
+  });
 });
 
 describe("GET /settings/vpn-profile role gate", () => {
@@ -245,6 +259,34 @@ describe("the weekly read of a sleeping drive (M36)", () => {
   });
 });
 
+describe("the recovery kit and the sheet printed with it (M61)", () => {
+  const put = (url, role, body) => fetch(`${base}/api/v1/settings/${url}`, { method: "PUT", headers: { "Content-Type": "application/json", "x-test-role": role }, body: JSON.stringify(body) });
+  it("records the kit saved or printed, the owner's only", async () => {
+    expect((await put("recovery-kit", "operator", { how: "print" })).status).toBe(403);
+    for (const how of [undefined, "email", ["print"], { how: "print" }]) expect((await put("recovery-kit", "owner", { how })).status).toBe(400);
+    const saved = await (await put("recovery-kit", "owner", { how: "print" })).json();
+    expect(saved).toMatchObject({ how: "print", by: "owner-1", savedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
+    expect(settings.get("recoveryKitSaved")).toEqual(saved);
+    expect(audits.at(-1)).toMatchObject({ type: "settings.recovery-kit.saved", details: { how: "print" } });
+    settings.delete("recoveryKitSaved");
+  });
+
+  it("keeps the away sheet as the owner wrote it, refusing what is not text or too long", async () => {
+    const read = async (role) => fetch(`${base}/api/v1/settings/away-sheet`, { headers: { "x-test-role": role } });
+    expect((await read("operator")).status).toBe(403);
+    expect(await (await read("owner")).json()).toEqual({ contact: "", notes: "", updatedAt: null });
+    expect((await put("away-sheet", "viewer", { contact: "x" })).status).toBe(403);
+    for (const body of [null, [], "text", { contact: 42 }, { notes: ["x"] }, { contact: "x".repeat(301) }, { notes: "x".repeat(4001) }]) {
+      expect((await put("away-sheet", "owner", body)).status, JSON.stringify(body)?.slice(0, 40)).toBe(400);
+    }
+    // Lines are kept; carriage returns, escapes and the controls that reorder text on the page are not.
+    const written = await (await put("away-sheet", "owner", { contact: "  Sam, 555 0100\u001b[2J  ", notes: "Router: in the hall cupboard.\r\nKit: in the desk.\u202eevil" })).json();
+    expect(written).toMatchObject({ contact: "Sam, 555 0100[2J", notes: "Router: in the hall cupboard.\nKit: in the desk.evil" });
+    expect(await (await read("owner")).json()).toEqual(written);
+    settings.delete("awaySheet");
+  });
+});
+
 describe("the notification centre (M36)", () => {
   it("lists what was said, whether it arrived and whether it is still going, and marks it seen for the caller", async () => {
     const stored = new Map();
@@ -257,7 +299,7 @@ describe("the notification centre (M36)", () => {
     app.use(express.json());
     app.use((request, _response, next) => { request.boxpilotSession = { owner: { id: request.headers["x-test-owner"] ?? "owner-1", role: "owner" } }; next(); });
     app.use("/api/v1", createSettingsRouter({ state: store, notifications: { describe: () => ({ configured: false }) }, notificationHistory: history, auth }));
-    const local = app.listen(0);
+    const local = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => local.once("listening", resolve));
     const url = `http://127.0.0.1:${local.address().port}/api/v1`;
     try {
@@ -300,7 +342,7 @@ describe("the notification centre (M36)", () => {
     app.use(express.json());
     app.use((request, _response, next) => { request.boxpilotSession = { owner: { id: request.headers["x-test-owner"] ?? "owner-1", role: request.headers["x-test-role"] ?? "owner" } }; next(); });
     app.use("/api/v1", createSettingsRouter({ state: store, notifications: { describe: () => ({ configured: true }) }, notificationHistory: history, auth }));
-    const local = app.listen(0);
+    const local = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => local.once("listening", resolve));
     const url = `http://127.0.0.1:${local.address().port}/api/v1`;
     const entryFor = async (owner, role) => (await (await fetch(`${url}/notifications`, { headers: { "x-test-owner": owner, "x-test-role": role } })).json()).entries[0];
@@ -371,7 +413,7 @@ describe("a failure the bell no longer needs to raise (M88)", () => {
     app.use(express.json());
     app.use((request, _response, next) => { request.boxpilotSession = { owner: request.headers["x-test-role"] === "viewer" ? { id: viewer.id, role: "viewer" } : { id: owner.id, role: "owner" } }; next(); });
     app.use("/api/v1", createSettingsRouter({ state, notifications: { describe: () => ({ configured: true }) }, notificationHistory: history, auth }));
-    const local = app.listen(0);
+    const local = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => local.once("listening", resolve));
     const url = `http://127.0.0.1:${local.address().port}/api/v1/notifications`;
     try {

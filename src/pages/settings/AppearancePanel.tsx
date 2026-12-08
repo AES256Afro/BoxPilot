@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { LookThumb } from "../../looks/LookThumb";
-import { ACCENTS, DENSITIES, LOOKS, LOOK_SCOPES, WALLPAPERS, lookById, type LookId } from "../../looks/looks";
+import { ACCENTS, DENSITIES, LOOKS, LOOK_SCOPES, STATUS_PALETTES, TEXT_SIZES, WALLPAPERS, lookById, type LookId } from "../../looks/looks";
 import { useLook } from "../../looks/useLook";
 import { Button, Segmented, Switch } from "../../ui";
 import { handleRadioKeys } from "../../ui/radio";
@@ -151,6 +151,21 @@ export default function AppearancePanel() {
           <b>Reduce transparency</b>
           <small>Solid panels instead of glass.</small>
           <Switch label="Reduce transparency" checked={choice.solid} onChange={(solid) => choice.update({ solid })} className="settings-appearance__switch" />
+        </div>
+        <div className="settings-appearance__row">
+          <b>Text size</b>
+          <small>Text and everything around it grow together, in every look.</small>
+          <Segmented label="Text size" options={TEXT_SIZES.map((option) => ({ value: option.id, label: option.label }))} value={choice.textSize} onChange={(textSize) => choice.update({ textSize })} />
+        </div>
+        <div className="settings-appearance__row">
+          <b>Stronger contrast</b>
+          <small>Darker secondary text, firmer borders and solid panels. On by itself when this device asks for more contrast.</small>
+          <Switch label="Stronger contrast" checked={choice.contrast} onChange={(contrast) => choice.update({ contrast })} className="settings-appearance__switch" />
+        </div>
+        <div className="settings-appearance__row">
+          <b>Status colours</b>
+          <small>{choice.look === "eink" ? "E-Ink keeps its greys and tells statuses apart by shape." : "Colour-blind safe shows good in blue instead of green. Warning and danger keep their marks' shapes."}</small>
+          <Segmented label="Status colours" options={STATUS_PALETTES.map((option) => ({ value: option.id, label: option.label }))} value={choice.palette} onChange={(palette) => choice.update({ palette })} />
         </div>
         <div className="settings-appearance__row">
           <b>Sign-in screen</b>

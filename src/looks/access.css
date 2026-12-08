@@ -1,0 +1,116 @@
+/*
+ * Settings → Appearance (M63): larger text, stronger contrast and status colours for red-green
+ * colour blindness, over whichever look is chosen. Loaded after every skin; every selector starts
+ * with :root. The overrides are !important because a look sets the same names, often under a more
+ * specific selector, and these choices are the reader's, so they win over the look's.
+ */
+
+/*
+ * Text size zooms the whole page: the looks size their text in px, so a larger root font size
+ * would change almost nothing. Zoom scales viewport units as well, so stylesheets measure the
+ * viewport with --viewport-h, --viewport-dh and --viewport-w (styles.css), which divide by
+ * --page-zoom and keep a dialog's height inside the window. The values are TEXT_SIZES' (looks.ts).
+ */
+:root[data-text-size="large"] { --page-zoom: 1.125; zoom: 1.125; }
+:root[data-text-size="larger"] { --page-zoom: 1.25; zoom: 1.25; }
+
+/*
+ * Stronger contrast: secondary text close to the main text, every border at the look's strong
+ * border, and no see-through panels. The scopes that open over a page (.look-console, the
+ * Launcher's Home on .app-shell, the sign-in page) set these names again, so the rule repeats on
+ * them. Also on when the device asks for more contrast.
+ */
+:root[data-contrast="more"],
+:root[data-contrast="more"] :is(.look-console, .app-shell, .signin-page) {
+  --text-muted: color-mix(in srgb, var(--text) 86%, transparent) !important;
+  --lx-ink-muted: color-mix(in srgb, var(--lx-ink) 86%, transparent) !important;
+  --cc-muted: color-mix(in srgb, var(--cc-text) 86%, transparent) !important;
+  --border-subtle: var(--border-strong) !important;
+  --border: var(--border-strong) !important;
+  --cc-hairline: var(--cc-line-strong) !important;
+  --cc-line: var(--cc-line-strong) !important;
+}
+:root[data-contrast="more"] {
+  --look-blur: 0px !important;
+  --lx-glass: var(--lx-glass-solid) !important;
+  --lx-glass-raised: var(--lx-glass-solid) !important;
+}
+:root[data-contrast="more"] :is(.lx-panel, .ui-dock.shell-dock ul, .view-switch, .ui-theme-switch, .command-trigger) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  :root :is(.look-console, .app-shell, .signin-page) {
+    --text-muted: color-mix(in srgb, var(--text) 86%, transparent) !important;
+    --lx-ink-muted: color-mix(in srgb, var(--lx-ink) 86%, transparent) !important;
+    --cc-muted: color-mix(in srgb, var(--cc-text) 86%, transparent) !important;
+    --border-subtle: var(--border-strong) !important;
+    --border: var(--border-strong) !important;
+    --cc-hairline: var(--cc-line-strong) !important;
+    --cc-line: var(--cc-line-strong) !important;
+  }
+  :root {
+    --look-blur: 0px !important;
+    --lx-glass: var(--lx-glass-solid) !important;
+    --lx-glass-raised: var(--lx-glass-solid) !important;
+  }
+  :root :is(.lx-panel, .ui-dock.shell-dock ul, .view-switch, .ui-theme-switch, .command-trigger) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/*
+ * Colour-blind safe status: good is blue instead of green, which red-green colour blindness cannot
+ * tell from red. Warning and danger keep the look's amber and red, and every status mark keeps its
+ * shape (a triangle for warning, a diamond for danger). light-dark() picks by the colour scheme the
+ * look sets, so a browser without it keeps the look's own colours rather than none. E-Ink draws in
+ * greys and is left alone. .look-console sets the status names again over a page, so the rule
+ * repeats there.
+ */
+@supports (color: light-dark(#000, #fff)) {
+  :root[data-status-palette="cb"]:not([data-look="eink"]),
+  :root[data-status-palette="cb"]:not([data-look="eink"]) .look-console {
+    --cb-good: light-dark(#0b67c2, #58a6ff);
+    --cb-good-text: light-dark(#0a539c, #79c0ff);
+    --cb-good-text-strong: light-dark(#083f78, #a5d6ff);
+    --cb-good-tint: light-dark(rgba(11, 103, 194, 0.12), rgba(88, 166, 255, 0.15));
+    --cb-good-tint-strong: light-dark(rgba(11, 103, 194, 0.2), rgba(88, 166, 255, 0.24));
+    --cb-good-line: light-dark(rgba(11, 103, 194, 0.45), rgba(88, 166, 255, 0.45));
+    --cb-good-line-subtle: light-dark(rgba(11, 103, 194, 0.25), rgba(88, 166, 255, 0.25));
+    --status-good: var(--cb-good) !important;
+    --status-good-text: var(--cb-good-text) !important;
+    --status-good-bg: var(--cb-good-tint) !important;
+    --status-good-border: var(--cb-good-line) !important;
+    --risk-low: var(--cb-good) !important;
+    --risk-low-text: var(--cb-good-text) !important;
+    --risk-low-bg: var(--cb-good-tint) !important;
+    --risk-low-border: var(--cb-good-line) !important;
+    --success: var(--cb-good) !important;
+    --success-dim: var(--cb-good-line) !important;
+    --success-bg: var(--cb-good-tint) !important;
+    --success-light: var(--cb-good-text) !important;
+    --text-success-dim: var(--cb-good-text) !important;
+    --text-success-light: var(--cb-good-text-strong) !important;
+    --border-success: var(--cb-good-line) !important;
+    --surface-good: var(--cb-good-tint) !important;
+    --surface-good-strong: var(--cb-good-tint-strong) !important;
+    --border-good: var(--cb-good-line) !important;
+    --border-good-subtle: var(--cb-good-line-subtle) !important;
+    --text-good-muted: var(--cb-good-text) !important;
+    --lx-good: var(--cb-good) !important;
+    --lx-good-text: var(--cb-good-text) !important;
+    --lx-good-bg: var(--cb-good-tint) !important;
+    --cc-green: var(--cb-good) !important;
+    --cc-green-bg: var(--cb-good-tint) !important;
+    --cc-green-border: var(--cb-good-line) !important;
+    --ty-green: var(--cb-good) !important;
+  }
+  /* What a look's Home draws in its own green for a status, rather than through the names above. */
+  :root[data-status-palette="cb"] .cockpit-lamp[data-state="good"] { color: color-mix(in srgb, var(--cb-good) 75%, #000); background: color-mix(in srgb, var(--cb-good) 14%, #000); }
+  :root[data-status-palette="cb"] .rack-led[data-led="green"],
+  :root[data-status-palette="cb"][data-look="rack"] .connection-pill::before { background: radial-gradient(circle at 40% 35%, #d8ecff, var(--cb-good) 55%, #0a4f94); box-shadow: 0 0 0.5em var(--cb-good); }
+  :root[data-status-palette="cb"] :is(.aqua-need__run, .toybox-need__run) { color: var(--cb-good-text); }
+}

@@ -34,6 +34,7 @@ export const operationRisk = {
   "app.financialauthority.backups.check": "low",
   "app.financialauthority.restorepoint.make": "low",
   "app.install": "medium",
+  "app.data.move": "medium",
   "app.model.pull": "medium",
   "app.model.remove": "medium",
   "app.password.set": "medium",
@@ -47,6 +48,8 @@ export const operationRisk = {
   "app.update": "medium",
   "app.update.many": "medium",
   "app.update.available": "medium",
+  "app.update.hold": "low",
+  "app.update.skip": "low",
   "app.vpn.killswitch.drill": "medium",
   "app.zulip.organization.link": "medium",
   "apt.autoremove": "medium",
@@ -95,7 +98,10 @@ export const operationRisk = {
   "host.database.restore": "high",
   "host.snapshot.create": "medium",
   "host.snapshot.restore": "high",
+  "host.snapshot.restores.apply": "high",
   "host.snapshot.restores.discard": "medium",
+  "host.snapshot.restores.keep": "medium",
+  "housekeeping.database-copies.automatic": "medium",
   "housekeeping.database-copies.remove": "medium",
   "housekeeping.database-copies.restore": "high",
   "housekeeping.reclaim": "medium",
@@ -129,6 +135,7 @@ export const operationRisk = {
   "ssh.password-auth.set": "high",
   "storage.backup.relocate": "medium",
   "storage.check": "medium",
+  "storage.smart.selftest": "low",
   "storage.dirty-mark.clear": "medium",
   "storage.boot-mark.clear": "medium",
   "storage.docker-order.apply": "medium",
@@ -148,6 +155,8 @@ export const operationRisk = {
   "system.locale.set": "medium",
   "system.manager.reexec": "medium",
   "system.reboot": "high",
+  "system.poweroff": "high",
+  "system.reboot.when-needed": "medium",
   "system.swappiness.set": "medium",
   "system.timezone.set": "medium",
   "system.update": "high",
@@ -159,6 +168,7 @@ export const operationRisk = {
   "ups.setup": "medium",
   "users.add": "medium",
   "users.keys.import": "high",
+  "users.keys.remove": "high",
   "users.lock": "medium",
   "users.remove": "high",
   "users.sudo.set": "high",
@@ -203,7 +213,7 @@ type OperationIdArgument<T extends string> = T & (string extends T ? string : Kn
  * Operations whose registry entry says `minimumRole: "owner"`: an operator may not stage them
  * whatever their tier. The same test holds this list to the registry.
  */
-export const ownerOnlyOperations: ReadonlySet<string> = new Set<KnownOperation>(["agents.cloud.cap", "agents.cloud.connect", "agents.cloud.disconnect", "agents.connector.sync", "agents.model.download", "agents.model.lower", "agents.model.remove", "agents.model.switch", "agents.runtime.cpu", "agents.runtime.enable", "agents.runtime.install", "agents.zulip.connect", "agents.zulip.disconnect", "app.backup.delete", "app.zulip.organization.link", "backup.cloud.fetch", "backup.cloud.setup", "backup.cloud.sync", "backup.cloud.test", "catalog.private.remove", "catalog.private.save", "cloudflare.connect", "cloudflare.disconnect", "cloudflare.publish", "cloudflare.unpublish", "credentials.remove", "credentials.set", "heartbeat.set", "heartbeat.test", "host.database.restore", "housekeeping.database-copies.remove", "housekeeping.database-copies.restore", "housekeeping.unreadable-snapshot.remove", "notifications.ntfy.connect", "registry.signin", "registry.signout", "router.connect", "storage.fs-snapshot.delete", "storage.lvm.snapshot.delete", "system.update.signer.set", "system.web.lan.set", "system.web.tls.provision", "tailscale.serve.socket", "vm.backup.snapshot.forget", "vm.snapshot.delete", "vpn.profile.clear", "vpn.profile.set"]);
+export const ownerOnlyOperations: ReadonlySet<string> = new Set<KnownOperation>(["agents.cloud.cap", "agents.cloud.connect", "agents.cloud.disconnect", "agents.connector.sync", "agents.model.download", "agents.model.lower", "agents.model.remove", "agents.model.switch", "agents.runtime.cpu", "agents.runtime.enable", "agents.runtime.install", "agents.zulip.connect", "agents.zulip.disconnect", "app.backup.delete", "app.zulip.organization.link", "backup.cloud.fetch", "backup.cloud.setup", "backup.cloud.sync", "backup.cloud.test", "catalog.private.remove", "catalog.private.save", "cloudflare.connect", "cloudflare.disconnect", "cloudflare.publish", "cloudflare.unpublish", "credentials.remove", "credentials.set", "heartbeat.set", "heartbeat.test", "host.database.restore", "host.snapshot.restores.apply", "host.snapshot.restores.keep", "housekeeping.database-copies.automatic", "housekeeping.database-copies.remove", "housekeeping.database-copies.restore", "housekeeping.unreadable-snapshot.remove", "notifications.ntfy.connect", "registry.signin", "registry.signout", "router.connect", "storage.fs-snapshot.delete", "storage.lvm.snapshot.delete", "system.reboot.when-needed", "system.update.signer.set", "system.web.lan.set", "system.web.tls.provision", "tailscale.serve.socket", "vm.backup.snapshot.forget", "vm.snapshot.delete", "vpn.profile.clear", "vpn.profile.set"]);
 
 /** The tier for an operation. An id missing from the table is high, as it is on the server. */
 export function riskOf<T extends string>(operationId: OperationIdArgument<T>): RiskTier {

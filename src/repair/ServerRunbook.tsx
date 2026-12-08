@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorWords, readJson } from "../http";
-import { Button, CodeBlock, Panel, type Status } from "../ui";
+import { Button, CodeBlock, Panel, saveFile, type Status } from "../ui";
 
 /** Whether the copy the owner downloaded still describes this server (M34.4). From BoxPilot's own records only. */
 interface RunbookStatus {
@@ -101,12 +101,7 @@ export default function ServerRunbook() {
       if (!response.ok) await readJson<unknown>(response);
       const markdown = await response.text();
       const name = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ?? "boxpilot-runbook.md";
-      const url = URL.createObjectURL(new Blob([markdown], { type: "text/markdown" }));
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = name;
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
+      saveFile(name, markdown, "text/markdown");
       await loadStatus();
     } catch (reason) {
       setError(errorWords(reason, "The runbook could not be downloaded."));

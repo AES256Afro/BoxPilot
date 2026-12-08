@@ -1,4 +1,4 @@
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
@@ -11,7 +11,7 @@ async function serve(routes, options) {
   const app = express();
   app.use(jsonGzip(options));
   for (const [path, body] of Object.entries(routes)) app.get(path, (_request, response) => response.json(body));
-  const server = app.listen(0);
+  const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   return { base: `http://127.0.0.1:${server.address().port}`, close: () => shutDown(server) };
 }
@@ -86,8 +86,13 @@ function builtAssets() {
   const script = `console.log(${JSON.stringify("x".repeat(4000))});`;
   writeFileSync(nodePath.join(dir, "index-abc123.js"), script);
   writeFileSync(nodePath.join(dir, "index-abc123.js.gz"), gzipSync(script));
+  writeFileSync(nodePath.join(dir, "index-abc123.js.br"), brotliCompressSync(script));
+  // Built before the build wrote Brotli twins: gzip only.
+  writeFileSync(nodePath.join(dir, "older-aaa111.css"), `body{${"color:red;".repeat(400)}}`);
+  writeFileSync(nodePath.join(dir, "older-aaa111.css.gz"), gzipSync(`body{${"color:red;".repeat(400)}}`));
   writeFileSync(nodePath.join(dir, "logo-def456.svg"), "<svg/>"); // no .gz twin: too small to bother
   writeFileSync(nodePath.join(root, "secret.js.gz"), gzipSync("outside the assets directory"));
+  writeFileSync(nodePath.join(root, "secret.js.br"), brotliCompressSync("outside the assets directory"));
   return { root, dir, script };
 }
 
@@ -96,7 +101,7 @@ async function serveAssets() {
   const app = express();
   app.use("/assets", precompressedAssets(dir));
   app.use("/assets", express.static(dir, { index: false, maxAge: "365d", immutable: true }));
-  const server = app.listen(0);
+  const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   return { base: `http://127.0.0.1:${server.address().port}`, script, close: () => { shutDown(server); rmSync(root, { recursive: true, force: true }); } };
 }
@@ -170,7 +175,7 @@ describe("serving the build's precompressed assets", () => {
     app.use("/assets", precompressedAssets(dir));
     app.use("/assets", (_request, _response, next) => { rmSync(nodePath.join(dir, "index-abc123.js.gz"), { force: true }); rmSync(nodePath.join(dir, "index-abc123.js"), { force: true }); next(); });
     app.use("/assets", express.static(dir, { index: false }));
-    const server = app.listen(0);
+    const server = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     try {
       const response = await fetch(`http://127.0.0.1:${server.address().port}/assets/index-abc123.js`, { headers: { "accept-encoding": "gzip" } });
@@ -178,6 +183,46 @@ describe("serving the build's precompressed assets", () => {
       expect(response.headers.get("content-encoding")).toBeNull();
       await expect(response.text()).resolves.toBeTypeOf("string"); // decodes at all
     } finally { shutDown(server); rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("sends the Brotli twin to a browser that takes it, whatever order or weights it gives (M62)", async () => {
+    const { base, script, close } = await serveAssets();
+    try {
+      for (const accepted of ["gzip, deflate, br, zstd", "gzip;q=1.0, br;q=0.5", "br", "*"]) {
+        const response = await fetch(`${base}/assets/index-abc123.js`, { headers: { "accept-encoding": accepted } });
+        expect(response.headers.get("content-encoding"), accepted).toBe("br");
+        expect(response.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+        expect(await response.text()).toBe(script);
+      }
+    } finally { close(); }
+  });
+
+  it("falls back to gzip when Brotli is refused or the build left no Brotli twin", async () => {
+    const { base, close } = await serveAssets();
+    try {
+      for (const accepted of ["br;q=0, gzip", "gzip", "*, br;q=0"]) {
+        const response = await fetch(`${base}/assets/index-abc123.js`, { headers: { "accept-encoding": accepted } });
+        expect(response.headers.get("content-encoding"), accepted).toBe("gzip");
+      }
+      const older = await fetch(`${base}/assets/older-aaa111.css`, { headers: { "accept-encoding": "gzip, br" } });
+      expect(older.headers.get("content-encoding")).toBe("gzip");
+      expect(older.headers.get("content-type")).toBe("text/css; charset=utf-8");
+      // Neither is taken: the file as it is.
+      for (const accepted of ["identity", "gzip;q=0, br;q=0", "*;q=0", ""]) {
+        const response = await fetch(`${base}/assets/index-abc123.js`, { headers: { "accept-encoding": accepted } });
+        expect(response.headers.get("content-encoding"), accepted).toBeNull();
+      }
+    } finally { close(); }
+  });
+
+  it("will not walk out of the assets directory to find a Brotli twin either", async () => {
+    const { base, close } = await serveAssets();
+    try {
+      for (const attempt of ["/assets/../secret.js", "/assets/%2e%2e/secret.js", "/assets/..%2fsecret.js"]) {
+        const response = await fetch(`${base}${attempt}`, { headers: { "accept-encoding": "br" }, redirect: "manual" });
+        expect(await response.text()).not.toContain("outside the assets directory");
+      }
+    } finally { close(); }
   });
 
   it("keeps the immutable caching the static handler was configured with", async () => {

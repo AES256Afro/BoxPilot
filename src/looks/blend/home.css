@@ -11,7 +11,7 @@
   flex-direction: column;
   gap: 16.5px;
   min-width: 0;
-  max-height: max(640px, calc(100dvh - 69.8px - 19.5px - var(--shell-bottom-inset, 0px)));
+  max-height: max(640px, calc(100 * var(--viewport-dh) - 69.8px - 19.5px - var(--shell-bottom-inset, 0px)));
   color: var(--lx-ink);
   font-family: var(--font-sans);
 }
@@ -187,11 +187,12 @@
 
 /* ── Overnight: what ran, one line each, figures in mono ── */
 .blend-home > .blend-night { gap: 10px; }
-.blend-night__jobs { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; align-items: center; gap: 5px 23.4px; margin: 0; padding: 0; list-style: none; font: 500 12.45px/1.35 var(--font-mono); }
+/* What ran may shorten to an ellipsis in a narrow column (larger text): the time, state and how long stay whole. */
+.blend-night__jobs { display: grid; grid-template-columns: auto minmax(0, auto) minmax(0, 1fr) auto auto; align-items: center; gap: 5px 23.4px; margin: 0; padding: 0; list-style: none; font: 500 12.45px/1.35 var(--font-mono); }
 .blend-job { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
 .blend-job__time, .blend-job__op, .blend-job__took { color: var(--lx-ink-muted); white-space: nowrap; }
 .blend-job__op { overflow: hidden; text-overflow: ellipsis; }
-.blend-job__what { justify-self: start; padding: 0; border: 0; color: var(--lx-ink); background: none; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+.blend-job__what { justify-self: start; max-width: 100%; padding: 0; overflow: hidden; border: 0; color: var(--lx-ink); background: none; font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .blend-job__what:hover { text-decoration: underline; }
 .blend-job__state { color: var(--lx-good-text); white-space: nowrap; }
 .blend-job[data-state="failed"] .blend-job__state { color: var(--lx-danger-text); }

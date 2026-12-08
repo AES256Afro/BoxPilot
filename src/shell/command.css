@@ -10,6 +10,6 @@
   inset: 0;
   display: grid;
   place-items: start center;
-  padding: min(12vh, 96px) 20px 20px;
+  padding: min(12 * var(--viewport-h), 96px) 20px 20px;
   background: var(--modal-bg);
 }
