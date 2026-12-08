@@ -123,6 +123,30 @@ jobs:
         if: ${{ !cancelled() }}
         run: sudo bash tests/ubuntu/upgrade-db-copy.sh "${GITHUB_SHA}"
 
+      # M62: the release's prebuilt tree, built here the way release.yml builds it, and installed by the
+      # upgrade script without a build: checked against its checksum and this commit, then live.
+      - name: The upgrade installs a prebuilt release tree without building it
+        if: ${{ !cancelled() }}
+        run: |
+          export PATH="/usr/local/bin:${PATH}"
+          npm ci --no-audit --no-fund --loglevel=error
+          npm run build --silent
+          sh scripts/boxpilot-release-tarball.sh "${RUNNER_TEMP}/release"
+          version="$(node -p 'require("./package.json").version')"
+          sudo env BOXPILOT_PREBUILT_FROM="${RUNNER_TEMP}/release" BOXPILOT_UPDATE_TAG="v${version}" sh scripts/boxpilot-upgrade.sh "${GITHUB_SHA}" 2>&1 | tee "${RUNNER_TEMP}/prebuilt.log"
+          grep -q "matches its checksum; no build needed" "${RUNNER_TEMP}/prebuilt.log"
+          if grep -q "building BoxPilot" "${RUNNER_TEMP}/prebuilt.log"; then echo "the upgrade built from source" >&2; exit 1; fi
+          curl -fsS http://127.0.0.1:8787/api/v1/health | grep -q "\"version\":\"${version}\""
+          # Asked for another commit, the tree is refused and the upgrade goes on to build that commit
+          # from source; there is no such commit, so it stops there with nothing changed.
+          other=0000000000000000000000000000000000000000
+          if sudo env BOXPILOT_PREBUILT_FROM="${RUNNER_TEMP}/release" BOXPILOT_UPDATE_TAG="v${version}" sh scripts/boxpilot-upgrade.sh "$other" > "${RUNNER_TEMP}/refused.log" 2>&1; then
+            cat "${RUNNER_TEMP}/refused.log"; echo "an upgrade to a commit that does not exist went through" >&2; exit 1
+          fi
+          cat "${RUNNER_TEMP}/refused.log"
+          grep -q "was built from another commit than ${other}" "${RUNNER_TEMP}/refused.log"
+          curl -fsS http://127.0.0.1:8787/api/v1/health | grep -q "\"version\":\"${version}\""
+
       - name: Service journals
         if: always()
         run: |

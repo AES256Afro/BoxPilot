@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Field, Notice, Panel, SecretInput, Tag } from "../../ui";
 import { passwordAsked, passwordAskedWords, useOwnerPassword } from "../../ownerPassword";
+import { tooShort } from "../../passwordRule";
 
 type Mode = "tiered" | "always-password";
 interface ApprovalModeResponse { approvalMode: Mode; modes: string[]; elevationTtlMs?: number }
@@ -74,7 +75,7 @@ export default function ApprovalsPanel({ csrfToken, onChange }: { csrfToken: str
         ))}
       </fieldset>
       {mode !== null && choice !== mode && (
-        <form className="settings-form settings-form--row" onSubmit={(event) => { event.preventDefault(); if (owner.free || password.length >= 12) void save(); }}>
+        <form className="settings-form settings-form--row" onSubmit={(event) => { event.preventDefault(); if (owner.free || !tooShort(password)) void save(); }}>
           {owner.free
             ? <p className="settings-quiet">Switches to {modeWords[choice].toLowerCase()} approvals. {owner.note}</p>
             : (
@@ -83,7 +84,7 @@ export default function ApprovalsPanel({ csrfToken, onChange }: { csrfToken: str
               </Field>
             )}
           <div className="settings-actions">
-            <Button variant="primary" type="submit" disabled={saving || (!owner.free && password.length < 12)}>{saving ? "Saving…" : "Save"}</Button>
+            <Button variant="primary" type="submit" disabled={saving || (!owner.free && tooShort(password))}>{saving ? "Saving…" : "Save"}</Button>
             <Button variant="ghost" onClick={() => { setChoice(mode ?? "tiered"); setPassword(""); }}>Cancel</Button>
           </div>
         </form>

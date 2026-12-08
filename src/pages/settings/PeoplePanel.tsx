@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, CopyButton, Field, Notice, Panel, SecretInput, Select, Sheet, Table, Tag, TextInput, type TableColumn } from "../../ui";
 import { passwordAsked, passwordAskedWords, useOwnerPassword, useSessionFacts, type OwnerPassword } from "../../ownerPassword";
+import { passwordRule, tooShort } from "../../passwordRule";
 
 /**
  * People (M5.4): owners add operators and viewers, change roles, disable accounts, and set a new
@@ -165,8 +166,8 @@ export default function PeoplePanel({ csrfToken }: { csrfToken: string }) {
           <Field label="New user name" hint="Lower case, digits, dot, dash or underscore.">
             <TextInput mono autoComplete="off" spellCheck={false} autoCapitalize="off" value={form.username} onValueChange={(username) => setForm({ ...form, username })} required pattern="[a-z0-9][a-z0-9._-]{1,31}" />
           </Field>
-          <Field label="New account password" hint="Theirs: twelve characters or more.">
-            <SecretInput autoComplete="new-password" value={form.newPassword} onValueChange={(newPassword) => setForm({ ...form, newPassword })} minLength={12} required />
+          <Field label="New account password" hint={`Theirs: ${passwordRule.min} characters or more.`}>
+            <SecretInput autoComplete="new-password" value={form.newPassword} onValueChange={(newPassword) => setForm({ ...form, newPassword })} minLength={passwordRule.min} maxLength={passwordRule.max} required />
           </Field>
           <Field label="New account role" hint={roleHelp[form.role]}>
             <Select options={[roles[1], roles[2], roles[0]]} value={form.role} onValueChange={(role) => setForm({ ...form, role })} />
@@ -197,7 +198,7 @@ export default function PeoplePanel({ csrfToken }: { csrfToken: string }) {
 }
 
 /**
- * A new password for someone who forgot theirs: typed twice, twelve characters or more. Their
+ * A new password for someone who forgot theirs: typed twice, as long as passwordRule says. Their
  * sessions end with the old one, and the notice says how many.
  */
 function NewPasswordSheet({ person, csrfToken, owner, onClose, onDone }: { person: Person; csrfToken: string; owner: OwnerPassword; onClose: () => void; onDone: (said: string) => void }) {
@@ -206,9 +207,9 @@ function NewPasswordSheet({ person, csrfToken, owner, onClose, onDone }: { perso
   const [password, setPassword] = useState("");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const short = newPassword.length > 0 && newPassword.length < 12;
+  const short = newPassword.length > 0 && tooShort(newPassword);
   const differs = again.length > 0 && again !== newPassword;
-  const ready = newPassword.length >= 12 && again === newPassword && (owner.free || password.length > 0) && !saving;
+  const ready = !tooShort(newPassword) && again === newPassword && (owner.free || password.length > 0) && !saving;
   const save = async () => {
     if (!ready) return;
     setSaving(true); setProblem(null);
@@ -232,7 +233,7 @@ function NewPasswordSheet({ person, csrfToken, owner, onClose, onDone }: { perso
     </>}>
       <div className="settings-form">
         <p className="settings-quiet">{person.username} signs in with it from now on, and is signed out everywhere. Tell them the new one yourself: BoxPilot does not send it.</p>
-        <Field label="New password" hint="Twelve characters or more." error={short ? "At least 12 characters." : undefined}>
+        <Field label="New password" hint={`${passwordRule.min} characters or more.`} error={short ? `At least ${passwordRule.min} characters.` : undefined}>
           <SecretInput autoComplete="new-password" value={newPassword} onValueChange={setNewPassword} />
         </Field>
         <Field label="New password, again" error={differs ? "The two do not match." : undefined}>

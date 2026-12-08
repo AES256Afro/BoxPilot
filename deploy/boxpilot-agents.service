@@ -18,11 +18,16 @@ Environment=BOXPILOT_AGENTS_STATE=/var/lib/boxpilot-agents
 # Unsloth lives in the runner's own state: its Studio writes its key, its admin account and its
 # caches beside its code, as it does inside the spike's image.
 Environment=BOXPILOT_AGENTS_RUNTIME=/var/lib/boxpilot-agents/unsloth
-# The runner's key, made by the web service when Agents were turned on. systemd reads it as root and
-# hands a copy to this service alone; the runner never reads /var/lib/boxpilot itself.
-LoadCredential=runner-token:/var/lib/boxpilot/agents/runner.token
+# The runner's key, made by the web service when Agents were turned on. The script ("+": as root)
+# reads it as the web service's own account, never through a link, and writes a copy 0400 for this
+# service alone into its runtime folder, which systemd removes when it stops. LoadCredential= read it
+# as root through any link the web service put there (M62); the runner never reads /var/lib/boxpilot.
+RuntimeDirectory=boxpilot-agents
+RuntimeDirectoryMode=0700
+Environment=BOXPILOT_AGENTS_TOKEN_FILE=/run/boxpilot-agents/runner-token
 StateDirectory=boxpilot-agents
 StateDirectoryMode=0750
+ExecStartPre=+/usr/local/bin/node /opt/boxpilot/scripts/boxpilot-agents-token.mjs
 ExecStart=/usr/local/bin/node /opt/boxpilot/server/agents/runner-main.mjs
 Restart=on-failure
 RestartSec=30s

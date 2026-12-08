@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createHealthAlerts } from "./health-alerts.mjs";
-import { backupStateOf, createHostedDomainsService, discoverDomains, foldSample, freshMinIntervalMs, judgeDomain, normalizeSettings, publicAddressOf, publicHostnameOf, sampleLimit, tunnelFromLog, unreadProblem, uptimeOf, validateManualEntry } from "./hosted-domains.mjs";
+import { backupStateOf, createHostedDomainsService, discoverDomains, foldSample, freshMinIntervalMs, hourLimit, judgeDomain, normalizeSettings, publicAddressOf, publicHostnameOf, tunnelFromLog, unreadProblem, uptimeOf, validateManualEntry } from "./hosted-domains.mjs";
 
 const tunnelId = "6f0c2e9a-4b1d-4c7e-9a3f-2d5b8e1c0a47";
 const tunnelRecord = { connected: true, tunnel: { id: tunnelId, name: "boxpilot-homebox" }, routes: [{ hostname: "share.example.com", appId: "pingvin-share", portId: "web", hostPort: 3022, service: "http://127.0.0.1:3022" }] };
@@ -149,7 +149,7 @@ describe("the verdict on one name", () => {
 });
 
 describe("uptime, history and backups", () => {
-  it("counts the day and the week, and keeps a week of samples at most", () => {
+  it("counts the day and the week, and keeps a week of hours at most", () => {
     const at = now.getTime();
     const hour = 3600_000;
     let samples = [];
@@ -157,12 +157,27 @@ describe("uptime, history and backups", () => {
     expect(samples.length).toBe(7 * 24 + 1); // nothing older than a week
     const uptime = uptimeOf(samples, at);
     expect(uptime.checks).toBe(169);
-    expect(uptime.day).toBe(88); // 25 samples in the day, the ones at 0, 10 and 20 hours back down
+    expect(uptime.day).toBe(88); // 25 hours reach into the day, the ones at 0, 10 and 20 hours back down
     expect(uptime.week).toBeLessThan(100);
     expect(uptimeOf([], at)).toEqual({ day: null, week: null, checks: 0 });
-    let many = [];
-    for (let index = 0; index < sampleLimit + 50; index += 1) many = foldSample(many, [at - index, 1, 1], at);
-    expect(many.length).toBe(sampleLimit);
+  });
+
+  it("keeps a check every five minutes for a week as one entry an hour (M62)", () => {
+    const at = now.getTime();
+    let history = [];
+    // A week at the shortest cadence, down for the last half hour.
+    for (let back = 7 * 24 * 12 - 1; back >= 0; back -= 1) history = foldSample(history, [at - back * 300_000, back < 6 ? 0 : 1, 200], at);
+    expect(history.length).toBeLessThanOrEqual(hourLimit);
+    expect(JSON.stringify(history).length).toBeLessThan(8 * 1024);
+    expect(history.at(-1)).toEqual([at, 1, 0, 200, 1]); // the hour under way: one check, down
+    const uptime = uptimeOf(history, at);
+    expect(uptime.checks).toBe(7 * 24 * 12);
+    expect(uptime.day).toBeCloseTo(((24 * 12 - 5) / (24 * 12 + 1)) * 100, 0);
+    // A history kept before M62, a sample a check, is read as hours and folded into them.
+    const old = [[at - 2 * 3600_000, 1, 90], [at - 2 * 3600_000 + 60_000, 0, null], [at - 9 * 24 * 3600_000, 1, 10], ["x", 1, 1], [at, 1]];
+    expect(foldSample(old, [at, 1, 110], at)).toEqual([[at - 2 * 3600_000, 2, 1, 90, 1], [at, 1, 1, 110, 1]]);
+    // An hour that does not add up is dropped, not believed.
+    expect(uptimeOf([[at, 2, 5, 0, 0], [at, -1, 0, 0, 0]], at)).toEqual({ day: null, week: null, checks: 0 });
   });
 
   it("says how the app behind a name is backed up", () => {
@@ -272,7 +287,7 @@ describe("the hosted-domains service", () => {
     // The outside probe went to the public name; the inside one to the app's loopback port with that name in Host.
     expect(probes.probe.mock.calls.map(([probe]) => [probe.url, probe.hostHeader ?? null])).toEqual(expect.arrayContaining([["https://share.example.com/", null], ["http://127.0.0.1:3022", "share.example.com"], ["https://wiki.example.com/", null], ["http://127.0.0.1:8120", "wiki.example.com"]]));
     expect(settings.get("hostedDomainsLast").domains).toHaveLength(2);
-    expect(settings.get("hostedDomainsHistory")["share.example.com"]).toEqual([[now.getTime(), 1, 120]]);
+    expect(settings.get("hostedDomainsHistory")["share.example.com"]).toEqual([[now.getTime(), 1, 1, 120, 1]]);
     expect(audits.find((entry) => entry.type === "hosted.checked")).toMatchObject({ details: { domains: 2, down: [] } });
     const status = await service.status();
     expect(status).toMatchObject({ checkedAt: now.toISOString(), checking: false, intervalMinutes: 15, intervals: [5, 15, 30, 60], manual: [], alertsTarget: true, problem: null, nextCheckAt: new Date(now.getTime() + 15 * 60_000).toISOString() });
@@ -378,7 +393,7 @@ describe("the hosted-domains service", () => {
     expect(during.domains.map((domain) => domain.hostname).sort()).toEqual(["news.example.com", "share.example.com", "wiki.example.com"]);
     expect(during.domains.find((domain) => domain.hostname === "news.example.com")).toEqual(kept); // the last check's verdict, as it was
     expect(during.domains.find((domain) => domain.hostname === "share.example.com").checkedAt).toBe(during.checkedAt); // the names that could be read were checked
-    expect(settings.get("hostedDomainsHistory")["news.example.com"]).toHaveLength(2);
+    expect(settings.get("hostedDomainsHistory")["news.example.com"].reduce((checks, hour) => checks + hour[1], 0)).toBe(2);
     expect(ledger()["hosted.down:news.example.com"]).toMatchObject({ notified: true });
     expect((await service.status()).problem).toBe(unreadProblem);
     // The helper is back and the name is still down: it is one outage, pushed once.
@@ -386,7 +401,7 @@ describe("the hosted-domains service", () => {
     advance(15 * 60_000);
     const after = await service.check();
     expect(after.problem).toBeNull();
-    expect(settings.get("hostedDomainsHistory")["news.example.com"]).toHaveLength(3);
+    expect(settings.get("hostedDomainsHistory")["news.example.com"].reduce((checks, hour) => checks + hour[1], 0)).toBe(3);
     expect(send).toHaveBeenCalledOnce();
   });
 

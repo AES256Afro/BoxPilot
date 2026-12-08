@@ -4,6 +4,7 @@ import HeartbeatPanel from "./HeartbeatPanel";
 import { openView } from "../../activityEvents";
 import { alertDestination } from "../../home/alertDestination";
 import { passwordAsked, passwordAskedWords, useOwnerPassword } from "../../ownerPassword";
+import { tooShort } from "../../passwordRule";
 
 interface NotificationState { configured: boolean; kind: "ntfy" | "gotify" | "webhook" | null; url: string | null; topic: string | null; hasToken: boolean }
 interface WatchCondition { key: string; label: string; active: boolean; details: Array<{ title: string; since: string | null; muted?: boolean }>; enabled?: boolean; snoozedUntil?: string | null }
@@ -200,7 +201,7 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
   const [password, setPassword] = useState("");
   // Inside the window a password already opened, none is asked for (ownerPassword.tsx).
   const owner = useOwnerPassword();
-  const passwordReady = owner.free || password.length >= 12;
+  const passwordReady = owner.free || !tooShort(password);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -391,7 +392,7 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
                 </div>
               </div>
               {/* Not greyed buttons with no reason: say what they wait for. */}
-              {owner.free ? <p className="settings-quiet">{owner.note}</p> : !busy && password.length < 12 && <p className="settings-quiet">Type your password to save.</p>}
+              {owner.free ? <p className="settings-quiet">{owner.note}</p> : !busy && tooShort(password) && <p className="settings-quiet">Type your password to save.</p>}
             </form>
           )}
           {message && <Notice tone="success" live>{message}</Notice>}

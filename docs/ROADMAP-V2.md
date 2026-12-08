@@ -159,7 +159,7 @@ Grouped by phase; each has a "done when". Phases 0–3 are the pivot; 4+ are gro
   remains the harder second half; lifecycle-only is the honest, bounded step.
 
 ### Phase 4, Install experience (1–2 weeks)
-- ◐ **M4.1** `scripts/boxpilot-install.sh`: one command on a fresh Ubuntu box. Node 24 (sha256-verified), user, config, build via the upgrade script, units, access mode (tailscale/lan/local), health check, first-owner token. Re-run = upgrade. Remaining: verify on a pristine VM, GitHub Release tarballs + signature.
+- ◐ **M4.1** `scripts/boxpilot-install.sh`: one command on a fresh Ubuntu box. Node 24 (sha256-verified), user, config, build via the upgrade script, units, access mode (tailscale/lan/local), health check, first-owner token. Re-run = upgrade. Remaining: verify on a pristine VM. Release tarballs and their signature landed in M62.
 - ✅ (v1) **M4.2** First-run wizard: `GET /api/v1/setup` resolves five profiles (Home server, DNS appliance, Hypervisor, Dev box, Essentials) against live state. Prerequisite installs with the exact candidate version pinned, automatic security updates, catalog installs, the libvirt foundation, and backup/snapshot/refresh schedules. Marking each step done, ready, or blocked. The Set up this server view shows the plan, then runs the remaining steps in order through ordinary jobs (one confirmation for the batch; a password prompt appears only under Always-ask), with retry/skip on failure. The Overview offers it prominently on a fresh box and as a link afterwards.
 - ✅ (v1) **M4.3** Ubuntu autoinstall generator: *Set up → Prepare a new server* renders a NoCloud `user-data`/`meta-data` pair (hostname, user with an openssl sha512-crypt password hash computed on the spot and never stored, SSH keys with password login off when a key is given, DHCP or static IPv4, direct or LVM whole-disk layout, time zone, locale) whose first-boot `runcmd` installs the chosen BoxPilot release. Copy or download, then boot the Ubuntu Server ISO with it as NoCloud data. Remaining: a ready-to-flash ISO/USB builder.
 - **M4.4** `boxpilot` CLI (`boxpilot install jellyfin`, `boxpilot backup now`, `boxpilot doctor`) sharing the registry, same ops, scriptable.
@@ -4107,12 +4107,28 @@ feature sweeps, in the order they earn their place. Sizes are a person-week unle
   (`server/totp.mjs`, RFC 6238) is asked for after a right password only, a code good once, wrong
   codes on their own throttle with a high-priority notice; adding one needs the password and a code
   within 15 minutes; `boxpilot-owner.mjs remove-authenticator` is the console's way out.
-- **M62: Hardening and upkeep** (2 weeks). The helper socket owned by the web user at 0600 (the
-  durable form of M57.2's gateway mask); the runner token read without following a link; job logs
-  redacted; a prebuilt, signed release tarball (M4.1), which also takes the type-check and the dev
-  dependencies out of every upgrade; Brotli for static assets; hourly buckets for hosted-domain
-  history; a rule for old database copies (the owner's decision: 169 copies, 1.1 GB); the dead
-  `verify` stage in `jobs.mjs`; one constant for the password rule; `RepairCenter` split.
+- ✅ **M62: Hardening and upkeep** (done 2026-12-04). The helper socket is chowned to the owner of
+  the web service's state folder and set 0600 (`server/helper-socket.mjs`; 0660 stays the fallback
+  where that folder is root's). The agents runner's key is no longer a `LoadCredential=`, which root
+  read through a link: `ExecStartPre=+scripts/boxpilot-agents-token.mjs` reads it as the web
+  service's account (`seteuid`), `O_NOFOLLOW|O_NONBLOCK`, a regular file of at most 256 bytes in
+  the key's shape, and writes it 0400 into the runner's `RuntimeDirectory`. Job logs are scrubbed
+  line by line as they are written (`redactOutputLine`: the redaction harness's string rules, plus
+  a private key's body dropped until its END line). Brotli twins are built at quality 11 beside the
+  gzip ones and preferred by Accept-Encoding q-value. Hosted-domain history is hourly
+  `[hour, checks, up, msTotal, msCount]`, at most 169 entries, old samples folded in. Database
+  copies take a standing rule (`housekeeping.database-copies.automatic`, root's
+  `/var/lib/boxpilot-managed/database-copy-rule.json`), applied when set and at each helper start.
+  `jobs.mjs` lost its unused `validate` and `run` stages. `passwordRule` (12 to 256) is one constant
+  on each side, held equal by a test; sign-in's own 128 cap is gone. `RepairCenter.tsx` went from 739
+  lines to 374: the approval desk, prerequisites, protection gaps, rebuild checklist and Activity are
+  panels in `src/repair/`. The prebuilt tree (M4.1): `scripts/boxpilot-release-tarball.sh` packs
+  the commit, the built `dist/`, production dependencies and a `release.json` (version, commit);
+  the release workflow uploads it with its `.sha256`, and a `.sig` (`ssh-keygen -Y sign`, namespace
+  `boxpilot-release`) when a `BOXPILOT_RELEASE_SIGNING_KEY` secret exists. The upgrade script's
+  `VERIFY_PREBUILT_SH` takes it only when the checksum, version and reviewed commit match, the
+  archive holds only files and folders inside itself, and, with a release key set, that key signed
+  it; anything else falls back to the source build. The install smoke test installs one.
 - **M63: People and the house** (2 weeks). A family status page (M21.3); per-app sign-in rules and a
   per-person launcher on one data model; managing a user's SSH keys (today the count can only
   grow); power off beside restart; a second notification target and presets for Discord, Telegram

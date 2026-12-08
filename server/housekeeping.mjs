@@ -20,6 +20,7 @@ import { shared } from "./cache.mjs";
 import { createTreeScanBudget, listTreeEntries, measureTreeBytes } from "./tree-scan.mjs";
 import { snapshotBackupReferences, snapshotLeftoverKind, snapshotNamePattern } from "./machine-snapshot-helper.mjs";
 import { readRestoreResult, restoreResultPath } from "./db-restore.mjs";
+import { readFileWithoutFollowing, replaceFileWithoutFollowing } from "./durable-file.mjs";
 
 /**
  * Directories in /opt left behind by past upgrades, under every naming scheme BoxPilot has used.
@@ -69,8 +70,9 @@ export const defaultKeepBackupsPerApp = 3;
  * The copies of BoxPilot's database an update takes before it swaps the code in (M36,
  * scripts/boxpilot-upgrade.sh): `boxpilot-rollback-<version>-<UTC stamp>.sqlite3` beside the
  * database. Copies made by hand before the script took them itself used the same prefix, sometimes
- * without the stamp, so any `boxpilot-rollback-*.sqlite3` counts. Nothing removes them on its own:
- * which go is the owner's call, by a rule the owner sets and a list the owner reads first.
+ * without the stamp, so any `boxpilot-rollback-*.sqlite3` counts. Which go is the owner's call: by a
+ * rule and a list the owner reads first, or (M62) by a rule the owner keeps, which the helper applies
+ * each time it starts, as every update makes it do. The owner's server had 169 copies, 1.1 GB.
  */
 export const databaseCopyPattern = /^boxpilot-rollback-([A-Za-z0-9._+-]{1,80})\.sqlite3$/;
 const stampedCopyPattern = /^boxpilot-rollback-(.+)-(\d{8}T\d{6}Z)\.sqlite3$/;
@@ -192,6 +194,8 @@ export function createHousekeepingService({
   jobLogMaxAgeDays = 90,
   // Where the database lives, and so where the update's copies of it are (the helper's unit names it).
   liveDatabase = process.env.BOXPILOT_CONTROLLER_DATABASE ?? "/var/lib/boxpilot/boxpilot.sqlite3",
+  // The owner's standing rule for those copies: root's, in the helper's own state.
+  copyRuleFile = process.env.BOXPILOT_DATABASE_COPY_RULE_FILE ?? "/var/lib/boxpilot-managed/database-copy-rule.json",
   now = () => new Date(),
   treeScanLimits = {},
   restoreResultFile = restoreResultPath,
@@ -222,7 +226,44 @@ export function createHousekeepingService({
    * approving the removal, and the removal takes exactly the names it showed.
    */
   async function databaseCopies(parameters = {}) {
-    return { ...databaseCopyReport(await listDatabaseCopies(), { rule: databaseCopyRule(parameters), now: now().getTime(), directory: copyDirectory }), lastRestore: await readRestoreResult(restoreResultFile) };
+    return { ...databaseCopyReport(await listDatabaseCopies(), { rule: databaseCopyRule(parameters), now: now().getTime(), directory: copyDirectory }), lastRestore: await readRestoreResult(restoreResultFile), automatic: await readStandingRule() };
+  }
+
+  /** The rule the owner keeps, or null: none set, or a file that is not one (never followed through a link). */
+  async function readStandingRule() {
+    try {
+      const saved = JSON.parse(String(await readFileWithoutFollowing(copyRuleFile)));
+      // Both said, never the defaults filled in: a file that names neither is not a rule to delete by.
+      if (!Number.isInteger(saved?.keep) || !Number.isInteger(saved?.keepDays)) return null;
+      return databaseCopyRule({ keep: saved.keep, keepDays: saved.keepDays });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Keep a rule (or none) for the copies, and apply it now: the owner read the list it lets go of.
+   *
+   * @param {{ enabled?: boolean, keep?: number, keepDays?: number, progress?: ((message: string, stream?: string) => void) | null }} [options]
+   */
+  async function setStandingRule({ enabled, keep, keepDays, progress = null } = {}) {
+    if (!enabled) {
+      await rm(copyRuleFile, { force: true });
+      progress?.("Database copies are no longer removed on their own.");
+      return { automatic: null, removed: [], kept: [], freedBytes: 0, freedHumanBytes: humanBytes(0) };
+    }
+    const rule = databaseCopyRule({ keep, keepDays });
+    await replaceFileWithoutFollowing(copyRuleFile, `${JSON.stringify(rule)}\n`, { mode: 0o600 });
+    progress?.(`Each time BoxPilot's helper starts, every copy but the newest ${rule.keep} and those younger than ${rule.keepDays} days goes.`);
+    return { automatic: rule, ...await applyStandingRule({ progress }) };
+  }
+
+  /** The owner's rule applied: what it lets go of now, removed as removeDatabaseCopies removes it. Nothing when there is no rule. */
+  async function applyStandingRule({ progress = null } = {}) {
+    const rule = await readStandingRule();
+    const going = rule ? planDatabaseCopies(await listDatabaseCopies(), { ...rule, now: now().getTime() }).filter((copy) => copy.goes).map((copy) => copy.name) : [];
+    if (!going.length) return { rule, removed: [], kept: [], freedBytes: 0, freedHumanBytes: humanBytes(0) };
+    return removeDatabaseCopies({ ...rule, names: going, progress });
   }
 
   /**
@@ -712,5 +753,5 @@ export function createHousekeepingService({
     return { reclaimed: failures.length === 0, targets: [...chosen], removed, failures, freedBytes, freedHumanBytes: humanBytes(freedBytes) };
   }
 
-  return { inspect: shared(inspect), reclaim, databaseCopies, removeDatabaseCopies, removeUnreadableSnapshot, internals: { listDatabaseCopies, previousTrees, imageInventory, danglingLayers, oldApplicationBackups, restoreLeftovers, snapshotLeftovers, unreadableSnapshots, orphanedJobLogs, humanBytes } };
+  return { inspect: shared(inspect), reclaim, databaseCopies, removeDatabaseCopies, setStandingRule, applyStandingRule, removeUnreadableSnapshot, internals: { listDatabaseCopies, previousTrees, imageInventory, danglingLayers, oldApplicationBackups, restoreLeftovers, snapshotLeftovers, unreadableSnapshots, orphanedJobLogs, humanBytes } };
 }

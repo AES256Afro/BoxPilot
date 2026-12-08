@@ -371,8 +371,10 @@ untrusted text and decides what to do next.
    process installed from Unsloth's own installer on the owner's server; BoxPilot ships none of its
    code. That reading should be confirmed before M37 ships; it is not legal advice.
 4. **A scoped identity, not a session.** The runner reaches the web service on
-   `/api/v1/agent-runner/*` with one key, handed to it by systemd (`LoadCredential`) from a file
-   only the web service and root can read, accepted only from loopback and never through a proxy.
+   `/api/v1/agent-runner/*` with one key, handed to it at each start from a file only the web
+   service and root can read (by systemd's `LoadCredential` until M62, which read it as root through
+   any link; now by `scripts/boxpilot-agents-token.mjs`, reading it as the web service's account),
+   accepted only from loopback and never through a proxy.
    The key opens nothing else; every other route asks for a session. On its own routes the runner
    can take work, report steps, ask for a read-only tool by name on a run whose lease it holds, and
    finish. It never talks to the root helper.

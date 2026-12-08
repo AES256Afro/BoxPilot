@@ -193,3 +193,43 @@ describe("checking that a finished log can be opened (M30.1)", () => {
     expect((await reader.check(jobId)).state).toBe("readable");
   });
 });
+
+describe("what a job's output may not show (M62)", () => {
+  const write = async (lines) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "boxpilot-joblog-")); directories.push(directory);
+    const writer = createJobLogWriter({ jobId, directory, now: () => new Date("2026-12-04T12:00:00.000Z") });
+    for (const line of lines) await writer.append(line);
+    await writer.flush();
+    return (await createJobLogReader({ directory }).read(jobId, 0)).text.split("\n").filter(Boolean).map((line) => line.replace(/^\S+Z [ !] /, ""));
+  };
+
+  it("takes secrets out of root command lines and tool output", async () => {
+    const token = `ghp_${"a1".repeat(18)}`;
+    const text = (await write([
+      "$ rclone sync /mnt/boxpilot/backup remote: --s3-secret-access-key wJalrXUtnFEMI-K7MDENG",
+      "$ curl -H Authorization: Bearer abcdefghijklmnop https://ntfy.example/topic",
+      `pushed with ${token}`,
+      "RESTIC_PASSWORD=hunter2hunter2 restic snapshots",
+      "{\"password\":\"p4ssw0rd!\",\"user\":\"owner\"}",
+      "connecting to postgres://app:s3cretpw@db:5432/app",
+      "Cookie: boxpilot_session=abc123; theme=dark",
+      "a webhook https://hooks.example/run?token=t0p&mode=x",
+    ])).join("\n");
+    for (const secret of ["wJalrXUtnFEMI-K7MDENG", "abcdefghijklmnop", token, "hunter2hunter2", "p4ssw0rd!", "s3cretpw", "abc123", "t0p"]) expect(text, secret).not.toContain(secret);
+    // What is not a secret stays to read.
+    for (const kept of ["$ rclone sync /mnt/boxpilot/backup remote:", "restic snapshots", "\"user\":\"owner\"", "@db:5432/app"]) expect(text, kept).toContain(kept);
+  });
+
+  it("drops a private key printed a line at a time, and keeps what follows it", async () => {
+    const body = ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7", "Vh9kP2b3sNq1Zxw+Q8lR0f4a/9mJ0YtW5u6v7w8x9y0z1A2B3C4D", ""];
+    const lines = await write(["writing the key:", "-----BEGIN PRIVATE KEY-----", ...body, "-----END PRIVATE KEY-----", "key written", "-----BEGIN OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1rZXktdjEAAAAABG5vbmU=", "Error: something else went wrong", "done"]);
+    expect(lines).toEqual(["writing the key:", "[REDACTED_PRIVATE_KEY]", "key written", "[REDACTED_PRIVATE_KEY]", "Error: something else went wrong", "done"]);
+    // In one piece, on one line, or after a PuTTY header.
+    expect(await write([`-----BEGIN RSA PRIVATE KEY-----\n${body.join("\n")}\n-----END RSA PRIVATE KEY----- left`, "Private-Lines: 2", body[0], body[1], "Private-MAC: 0a1b", "after"])).toEqual(["[REDACTED_PRIVATE_KEY]", " left", "Private-Lines: 2", "Private-MAC: 0a1b", "after"]);
+  });
+
+  it("reads a huge line only as far as a line can go", async () => {
+    const [line] = await write([`password=${"x".repeat(maxJobLogLineBytes * 4)}`]);
+    expect(line).toBe("password=[REDACTED]");
+  });
+});

@@ -18,7 +18,7 @@ Browser  ──HTTPS over Tailscale (or plain HTTP on the LAN)──┐
                                         resolvers, listening ports, lsblk, Docker, Tailscale
                                       · the operation registry, the list of everything BoxPilot can do
                                             │
-                                            │ one request per job, over a Unix socket (0660 root:boxpilot)
+                                            │ one request per job, over a Unix socket (0600, the web user's)
                                             v
                                     boxpilot-helper.service  (root, heavily sandboxed)
                                       · validates the request against the same registry
@@ -43,7 +43,8 @@ Three more units are installed with BoxPilot and stay off until the owner asks f
 
 - **`boxpilot-agents.service`**, the agents' runner (ADR-005). It is enabled when the owner turns
   Agents on, runs as its own user (`boxpilot-agents`) and asks the web service for work with a
-  token systemd hands it; the local model server is its child. It is capped (four processors in
+  token root hands it at each start (`scripts/boxpilot-agents-token.mjs`, read as the web user,
+  never through a link); the local model server is its child. It is capped (four processors in
   the background, up to eight while you wait, 12 GB of memory, no swap) and may reach this machine only (`IPAddressAllow=localhost`).
 - **`boxpilot-model-gateway.service`**, the one process that holds the Claude key (ADR-013). It is
   enabled when the owner connects Claude, runs as `boxpilot-model-gateway`, and gets the key from a

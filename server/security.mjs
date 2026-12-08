@@ -24,6 +24,13 @@ const hostCookieName = `__Host-${cookieName}`;
 const passwordResetSettingKey = "passwordResetFromConsole";
 
 /** What the browser is told when its session was presented from an address it was not signed in from. */
+/**
+ * How long a BoxPilot password is: at least 12 characters, and no more than 256, the most scrypt is
+ * asked to hash (M50). One rule for every door that sets one or checks one (M62); src/passwordRule.ts
+ * says the same for the pages, and security.test.mjs holds the two equal.
+ */
+export const passwordRule = Object.freeze({ min: 12, max: 256 });
+
 export const addressChangedMessage = "You were signed out because this sign-in came from a different network address. Sign in again.";
 
 /**
@@ -82,13 +89,14 @@ export function parseCookies(header = "") {
 function validateCredentials(username, password) {
   const errors = [];
   if (typeof username !== "string" || !usernamePattern.test(username)) errors.push("Username must be 3 to 32 letters, numbers, dots, dashes, or underscores");
-  if (typeof password !== "string" || password.length < 12 || password.length > 128) errors.push("Password must be 12 to 128 characters");
+  const problem = newPasswordProblem(password, "Password");
+  if (problem) errors.push(problem);
   return errors;
 }
 
 /** What is wrong with a password someone is about to be given, in words for them, or null. One rule for every door that sets one. */
 export function newPasswordProblem(password, subject = "The new password") {
-  return typeof password !== "string" || password.length < 12 || password.length > 256 ? `${subject} must be 12 to 256 characters` : null;
+  return typeof password !== "string" || password.length < passwordRule.min || password.length > passwordRule.max ? `${subject} must be ${passwordRule.min} to ${passwordRule.max} characters` : null;
 }
 
 export async function hashPassword(password) {
@@ -501,7 +509,7 @@ export function createAuthService(store, { sessionTtlMs = 12 * 60 * 60 * 1000, s
     // made-up usernames free for an attacker.
     // At most 256 characters (M50), the cap a password change already holds: scrypt over a megabyte
     // of input is work an anonymous caller should not be able to order.
-    const ok = typeof password === "string" && password.length <= 256
+    const ok = typeof password === "string" && password.length <= passwordRule.max
       ? await verifyPassword(password, owner ? owner.passwordHash : await decoyHash())
       : false;
     throttle.record(keys, ok);

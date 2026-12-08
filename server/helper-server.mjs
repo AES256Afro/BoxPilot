@@ -1,4 +1,4 @@
-import { chmod, mkdir, unlink } from "node:fs/promises";
+import { mkdir, unlink } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { productVersion } from "./version.mjs";
@@ -32,6 +32,7 @@ import { createHousekeepingService } from "./housekeeping.mjs";
 import { createPerformanceService } from "./performance.mjs";
 import { createLocalDnsService } from "./local-dns.mjs";
 import { fixedRun } from "./exec.mjs";
+import { closeHelperSocket } from "./helper-socket.mjs";
 
 const socketPath = process.env.BOXPILOT_HELPER_SOCKET ?? "/run/boxpilot/helper.sock";
 const idleGraceMs = 30_000;
@@ -124,6 +125,13 @@ const snapshotScraps = await machineSnapshot.sweepInterrupted().catch((error) =>
 });
 if (snapshotScraps.removed.length) console.log(`Removed what an interrupted machine snapshot or restore left: ${snapshotScraps.removed.join(", ")}`);
 
+// The owner's rule for the database copies updates take (M62), if one is kept: every update
+// restarts the helper, so the copy it just took is the newest and stays.
+void housekeeping.applyStandingRule().then(
+  (result) => { if (result.removed.length) console.log(`Removed ${result.removed.length} database cop${result.removed.length === 1 ? "y" : "ies"} by the owner's rule (${result.freedHumanBytes})`); },
+  (error) => console.error(`Applying the owner's rule for database copies failed: ${error.message}`),
+);
+
 await mkdir(path.dirname(socketPath), { recursive: true, mode: 0o750 });
 await unlink(socketPath).catch((error) => {
   if (error.code !== "ENOENT") throw error;
@@ -140,8 +148,8 @@ const server = net.createServer({ allowHalfOpen: true }, handleConnection);
 server.maxConnections = maxConnections;
 
 server.listen(socketPath, async () => {
-  await chmod(socketPath, 0o660);
-  console.log(`BoxPilot helper ${productVersion} listening on ${socketPath}`);
+  const { mode } = await closeHelperSocket(socketPath, { stateDirectory: path.dirname(process.env.BOXPILOT_CONTROLLER_DATABASE ?? "/var/lib/boxpilot/boxpilot.sqlite3") });
+  console.log(`BoxPilot helper ${productVersion} listening on ${socketPath} (mode ${mode.toString(8)})`);
 });
 
 async function shutdown() {
