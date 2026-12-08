@@ -4087,11 +4087,26 @@ feature sweeps, in the order they earn their place. Sizes are a person-week unle
   The files BoxPilot writes whole (the SSH drop-in, fail2ban's jail, the sysctl and NFS drop-ins)
   are recorded by hash as they are written (`server/managed-files.mjs`); Repair says when one was
   changed or removed outside BoxPilot and offers "Keep this version" (`managed-files.accept`, low).
-- **M61: The first hour and the worst day** (2 weeks). "Protect this server in ten minutes" (backup
-  destination, first backup, restore drill, notifications, recovery kit) as one guided path; an
-  installer preflight; "if this drive died right now" per drive; a printable recovery kit and an
-  "if I'm not around" sheet; the recovery-code decision of M57.2; TOTP for the password path
-  (M19.2); a Home row while no recovery codes are saved.
+- ✅ **M61 The first hour and the worst day** (done 2026-12-04). The setup checklist has a `protect`
+  group (a copy off the box, the first app backups, a rehearsed restore, notifications, the recovery
+  kit), returned in order as `protect: {steps, done}`; Setup walks it as "Protect this server in ten
+  minutes", the next step marked and each opening its page, and Home folds it into one row. A
+  restore counts as rehearsed once `app.backup.verify` has a passing verdict; the kit as saved once
+  it was downloaded or printed (`PUT /settings/recovery-kit`). The owner-only `recovery-codes` item
+  is a Home row while the owner has none. The installer checks the release, processor, memory and
+  swap, free space for `/opt` and `/var/lib`, the port (BoxPilot's own is not counted) and name
+  lookups before it changes anything, says every stop at once, and `--check` runs only that without
+  sudo (`--ignore-preflight` goes on past the stops it can). Storage, Drives has "If a disk died
+  right now" (`src/driveLoss.ts`): per disk, what goes with it (BoxPilot and its database on the
+  system disk, each app's folders, the app backups' folder, the backup drive) and where each would
+  come back from, a copy on the dead disk counting for nothing; a shared folder's files, which
+  BoxPilot does not copy, and any app when the backup read fails, are "not known". The recovery kit prints (a portal drawn only for `@media print`) with an "If I'm not
+  around" first page the owner writes (`/settings/away-sheet`, 300 and 4,000 characters, control and
+  direction characters taken out). The recovery-code decision is B (ADR-020): a recovery-code session
+  sets a new password with a second code of the same account (`POST /auth/password/recover`). TOTP
+  (`server/totp.mjs`, RFC 6238) is asked for after a right password only, a code good once, wrong
+  codes on their own throttle with a high-priority notice; adding one needs the password and a code
+  within 15 minutes; `boxpilot-owner.mjs remove-authenticator` is the console's way out.
 - **M62: Hardening and upkeep** (2 weeks). The helper socket owned by the web user at 0600 (the
   durable form of M57.2's gateway mask); the runner token read without following a link; job logs
   redacted; a prebuilt, signed release tarball (M4.1), which also takes the type-check and the dev

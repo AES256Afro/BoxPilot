@@ -4,6 +4,7 @@ import { lookById } from "../../looks/looks";
 import { PageHeader, Tabs, type Status, type TabItem } from "../../ui";
 import ApprovalsPanel from "./ApprovalsPanel";
 import AppearancePanel from "./AppearancePanel";
+import AuthenticatorPanel from "./AuthenticatorPanel";
 import CredentialsPanel from "./CredentialsPanel";
 import NotificationsPanel from "./NotificationsPanel";
 import PasskeysPanel from "./PasskeysPanel";
@@ -92,6 +93,7 @@ export default function SettingsPage({ csrfToken, role = "owner" }: { csrfToken:
             is their own password, passkeys and sessions (ADR-003). */}
         {role !== "viewer" && <SignInMethodsPanel csrfToken={csrfToken} />}
         <PasskeysPanel csrfToken={csrfToken} />
+        <AuthenticatorPanel csrfToken={csrfToken} />
         <SessionsPanel csrfToken={csrfToken} />
       </div>
     );

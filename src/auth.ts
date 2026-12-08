@@ -210,8 +210,9 @@ export function bootstrapOwner(username: string, password: string, bootstrapToke
     .then((result) => ({ ...result, bootstrapRequired: false }));
 }
 
-export function loginOwner(username: string, password: string): Promise<AuthStatus> {
-  return authRequest("/api/v1/auth/login", { username, password })
+/** The password sign-in; with an authenticator app on the account, its code is the second step (M61). */
+export function loginOwner(username: string, password: string, authenticatorCode?: string): Promise<AuthStatus> {
+  return authRequest("/api/v1/auth/login", { username, password, ...(authenticatorCode ? { authenticatorCode } : {}) })
     .then((result) => ({ ...result, bootstrapRequired: false }));
 }
 

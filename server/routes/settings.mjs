@@ -13,6 +13,7 @@ import { watchEntryFor } from "./access.mjs";
 import { createNotificationHistory, failureSettledFor } from "../notification-history.mjs";
 import { quietHoursKey, quietHoursProblem } from "../quiet-hours.mjs";
 import { alertMutesSetting, muteChangeProblem, muteOf, mutesWith } from "../alert-mutes.mjs";
+import { awaySheetFrom } from "../recovery-kit.mjs";
 
 /**
  * @param {{ state: any, notifications: any, notificationHistory?: any, weeklyReport?: any, healthAlerts?: { checkNow: () => Promise<{ checkedAt: string | null, fresh: boolean }> } | null, auth: any }} options
@@ -210,6 +211,36 @@ export function createSettingsRouter({ state, notifications, notificationHistory
     state.setSetting("storageWeeklyWake", { enabled: request.body.enabled }, { updatedBy: owner.id });
     state.recordAudit?.("settings.storage-wake.changed", { actorId: owner.id, subjectId: owner.id, details: { enabled: request.body.enabled } });
     return response.json({ enabled: request.body.enabled });
+  });
+
+  /*
+   * The recovery kit (M61): when the owner last downloaded or printed it, which Setup's "Protect
+   * this server" reads, and the "if I'm not around" sheet printed as its first page. The owner's,
+   * as the kit is: the sheet names people.
+   */
+  router.put("/settings/recovery-kit", auth.requireCsrf, auth.requireRole("owner"), (request, response) => {
+    const how = request.body?.how;
+    if (how !== "download" && how !== "print") return response.status(400).json({ error: "how is download or print", code: "invalid_setting" });
+    const self = request.boxpilotSession.owner.id;
+    const saved = { savedAt: new Date().toISOString(), how, by: self };
+    state.setSetting("recoveryKitSaved", saved, { updatedBy: self });
+    state.recordAudit("settings.recovery-kit.saved", { actorId: self, subjectId: self, details: { how } });
+    return response.json(saved);
+  });
+
+  router.get("/settings/away-sheet", auth.requireRole("owner"), (_request, response) => {
+    const sheet = state.getSetting("awaySheet", null);
+    response.json({ contact: typeof sheet?.contact === "string" ? sheet.contact : "", notes: typeof sheet?.notes === "string" ? sheet.notes : "", updatedAt: typeof sheet?.updatedAt === "string" ? sheet.updatedAt : null });
+  });
+
+  router.put("/settings/away-sheet", auth.requireCsrf, auth.requireRole("owner"), (request, response) => {
+    const read = awaySheetFrom(request.body);
+    if ("error" in read) return response.status(400).json({ error: read.error, code: "invalid_setting" });
+    const self = request.boxpilotSession.owner.id;
+    const sheet = { ...read.value, updatedAt: new Date().toISOString() };
+    state.setSetting("awaySheet", sheet, { updatedBy: self });
+    state.recordAudit("settings.away-sheet.changed", { actorId: self, subjectId: self });
+    return response.json(sheet);
   });
 
   // Quiet hours for pushes (M36): when they wait, and how many are waiting for the summary.

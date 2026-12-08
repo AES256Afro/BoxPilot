@@ -449,9 +449,19 @@ export function buildNeeds(facts: FactValues, { now, role, history = null }: Nee
   }
   // Two essentials are already said above when their facts were read.
   const covered = new Set([...(facts.unattended ? ["updates"] : []), ...(facts.offBox ? ["backups"] : [])]);
+  // The steps of "Protect this server" are one row (M61), which opens Setup where they are walked
+  // in order; five rows of setup on Home buried everything else.
+  const protect = facts.checklist?.protect;
+  const protectSteps = new Set(protect?.steps ?? []);
   for (const item of facts.checklist?.items ?? []) {
-    if (item.done || item.optional || item.known === false || covered.has(item.id)) continue;
+    if (item.done || item.optional || item.known === false || covered.has(item.id) || protectSteps.has(item.id)) continue;
     needs.push({ id: `checklist:${item.id}`, kind: "setup", severity: "neutral", title: item.title, detail: item.detail || null, view: item.view, action: null });
+  }
+  const openSteps = (protect?.steps ?? []).map((id) => facts.checklist?.items.find((item) => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item && !item.done && item.known !== false && !covered.has(item.id)));
+  if (protect && openSteps.length) {
+    needs.push({ id: "checklist:protect", kind: "setup", severity: "neutral", title: "Protect this server in ten minutes",
+      detail: `${protect.done} of ${protect.steps.length} done. Next: ${openSteps[0].title.charAt(0).toLowerCase()}${openSteps[0].title.slice(1)}`, view: "setup", action: null });
   }
 
   return sortNeeds(needs);

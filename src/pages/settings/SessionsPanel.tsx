@@ -18,7 +18,7 @@ interface SessionInfo {
 }
 
 const methodLabels: Record<string, string> = {
-  password: "Password", passkey: "Passkey", tailscale: "Tailscale", github: "GitHub", "recovery-code": "Recovery code", identity: "Identity",
+  password: "Password", "password+authenticator": "Password and authenticator code", passkey: "Passkey", tailscale: "Tailscale", github: "GitHub", "recovery-code": "Recovery code", identity: "Identity",
 };
 
 export function deviceLabel(userAgent: string | null): string {

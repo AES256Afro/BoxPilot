@@ -26,6 +26,7 @@ import { judgeResilience } from "../server/dns-resilience.mjs";
 import { applyLedger } from "../server/repair-ledger.mjs";
 import { setupProfiles } from "../server/setup-profiles.mjs";
 import { productVersion } from "../server/version.mjs";
+import { cloudCopyGuide, externalItems, recoveryOrder } from "../server/recovery-kit.mjs";
 import { securityHeaders } from "../server/security-headers.mjs";
 import { databaseCopyReport, databaseCopyRule, describeDatabaseCopy, humanBytes } from "../server/housekeeping.mjs";
 import { cleanupBounds, cleanupCategoryIds, cleanupParameters, journalVacuumArgs, planJournalFolder } from "../server/space-recovery.mjs";
@@ -686,7 +687,7 @@ api.post("/auth/logout", (_request, response) => json(response, { ok: true }));
 api.get("/auth/passkey", (_request, response) => json(response, { passkeys: [
   { id: "pk-demo-phone", rpId: host.tailnet, label: "iPhone (Face ID)", transports: ["internal", "hybrid"], createdAt: ago(24 * 34), lastUsedAt: ago(7) },
   { id: "pk-demo-key", rpId: "boxpilot.lan", label: "YubiKey 5C", transports: ["usb"], createdAt: ago(24 * 11), lastUsedAt: ago(24 * 3) },
-], recoveryCodesRemaining: 8 }));
+], recoveryCodesRemaining: 8, authenticator: { enabled: false, addedAt: null }, signedInWith: "passkey" }));
 api.get("/oidc/clients", (_request, response) => json(response, {
   issuer: `https://${host.tailnet}`,
   discovery: `https://${host.tailnet}/.well-known/openid-configuration`,
@@ -809,6 +810,15 @@ api.get("/push", (_request, response) => json(response, {
   devices: [{ id: "demo-iphone", label: "iPhone", service: "Apple", createdAt: ago(72), lastSentAt: ago(2), lastError: null }],
   settings: { tiers: { low: false, medium: true, high: true }, quietHours: { enabled: true, start: "22:00", end: "07:00" }, ntfy: "fallback", openAt: `https://${host.tailnet}`, timeZone: "Europe/London" },
 }));
+// The recovery kit's "saved" mark and the sheet printed with it (M61), kept for the demo's life.
+let demoRecoveryKit = null;
+let demoAwaySheet = { contact: "Sam (my brother), 555-0100", notes: "The server is the black box under the TV. The backup drive is the grey one beside it. Passwords are in the family password manager.", updatedAt: ago(24 * 6) };
+api.put("/settings/recovery-kit", (request, response) => { demoRecoveryKit = { savedAt: now().toISOString(), how: request.body?.how === "print" ? "print" : "download" }; json(response, demoRecoveryKit); });
+api.get("/settings/away-sheet", (_request, response) => json(response, demoAwaySheet));
+api.put("/settings/away-sheet", (request, response) => {
+  demoAwaySheet = { contact: String(request.body?.contact ?? "").slice(0, 300), notes: String(request.body?.notes ?? "").slice(0, 4000), updatedAt: now().toISOString() };
+  json(response, demoAwaySheet);
+});
 api.get("/settings/quiet-hours", (_request, response) => json(response, { enabled: true, start: "22:30", end: "07:00", holdHigh: false, held: 0, quietNow: false }));
 api.get("/settings/weekly-report", (_request, response) => json(response, { enabled: true, cadence: "Sundays at 09:00", nextDueAt: new Date(Date.now() + 4 * 24 * 3600_000).toISOString(), lastSentAt: ago(72), lastResult: "sent", targetConfigured: true }));
 api.get("/settings/weekly-report/preview", (_request, response) => json(response, { title: "Weekly report, nothing failed", message: "Sep 20 to Sep 27: 41 jobs ran, none failed.\nBackups: 7 app backups this week; database backed up today." }));
@@ -846,8 +856,11 @@ function checklistFor(world) {
   // A brand new server has done none of this; that list is the whole point of the page.
   const bare = world === "fresh";
   return buildChecklist(bare
-    ? { tailscale: { connected: false }, firewall: { active: false }, firewallProfile: null, unattended: { enabled: false }, notifications: { configured: false }, cloudDestination: null, installedApps: [], samba: { configured: false }, nfs: { configured: false }, ups: { configured: false }, driveChecks: assessDriveChecks({ tools: { smartctl: false, fsckExfat: false }, storage: { devices, fstab, mounts } }) }
-    : { tailscale: { connected: true, dnsName: host.tailnet }, firewall: firewallReport, firewallProfile, unattended: { enabled: true }, notifications: { configured: true, kind: "ntfy" }, cloudDestination: { provider: "b2" }, installedApps: Object.keys(installed), samba: { configured: true }, nfs: { configured: false }, ups: { configured: true }, driveChecks: assessDriveChecks({ tools: { smartctl: true, fsckExfat: true }, storage: { devices, fstab, mounts }, smart: inventory().storage.smart }) });
+    ? { tailscale: { connected: false }, firewall: { active: false }, firewallProfile: null, unattended: { enabled: false }, notifications: { configured: false }, cloudDestination: null, installedApps: [], samba: { configured: false }, nfs: { configured: false }, ups: { configured: false }, driveChecks: assessDriveChecks({ tools: { smartctl: false, fsckExfat: false }, storage: { devices, fstab, mounts } }),
+      protection: { available: true, apps: [] }, verifications: {}, recoveryKit: null, account: { role: "owner", recoveryCodesRemaining: 0 } }
+    : { tailscale: { connected: true, dnsName: host.tailnet }, firewall: firewallReport, firewallProfile, unattended: { enabled: true }, notifications: { configured: true, kind: "ntfy" }, cloudDestination: { provider: "b2" }, installedApps: Object.keys(installed), samba: { configured: true }, nfs: { configured: false }, ups: { configured: true }, driveChecks: assessDriveChecks({ tools: { smartctl: true, fsckExfat: true }, storage: { devices, fstab, mounts }, smart: inventory().storage.smart }),
+      // Jellyfin's rehearsal is in the job list (v1); the kit was never saved, so it is the step left.
+      protection: protectionFixture(), verifications: { jellyfin: { verified: true, at: ago(10.4) } }, recoveryKit: demoRecoveryKit, account: { role: "owner", recoveryCodesRemaining: 8 } });
 }
 // The whole Virtual Machines page used to answer "not part of the demo", so nobody could look at
 // it before it reached a server. These mirror the real route shapes in server/routes/virtualization.mjs.
@@ -1476,6 +1489,9 @@ api.get("/operations/recovery-kit", (_request, response) => json(response, {
     { id: "host.prerequisites", state: "verified", title: "Check it, then make a new kit", evidence: "7 checks reported; 1 optional tool missing.", action: "Re-run before any recovery work." },
   ],
   evidence: { jobs: [], controllerBackups: [{ id: "b1" }, { id: "b2" }, { id: "b3" }], controllerProtections: [{ id: "p1" }], controllerRetentionRuns: [{ id: "r1" }], applications: [{ id: "jellyfin" }, { id: "plex" }], virtualMachines: [{ name: "buildbox" }], vmBackups: [{ id: "v1" }, { id: "v2" }], prerequisites: demoPrerequisites },
+  // The real kit's order, what to keep elsewhere and the cloud guide, so the printed demo kit reads as one does.
+  recoveryOrder, externalItems,
+  cloudCopy: cloudCopyGuide({ provider: "b2", account: "001a2b3c4d5e", bucket: "homebox-backups", path: "homebox" }),
   runbookMarkdown: "# BoxPilot recovery runbook\n\n1. Get the server back\n2. Get back in privately\n3. Restore BoxPilot's own database\n4. Restore the machine snapshot\n5. Restore each app's data\n6. Restore virtual machines\n7. Check it, then make a new kit\n",
 }));
 

@@ -105,3 +105,8 @@
 
 /* A failed step's way to its job log, under its error. */
 .setup-step__log { justify-self: start; }
+
+/* Protect this server (M61): the plan's step rows, the next one marked by a bar in the accent. */
+.setup-protect__steps { display: grid; margin: 0; padding: 0; list-style: none; }
+.setup-protect__step[data-next] { box-shadow: inset 3px 0 0 var(--accent); background: var(--accent-bg); }
+.setup-protect .ui-notice { margin: 10px 12px; }

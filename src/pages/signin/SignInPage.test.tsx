@@ -220,6 +220,40 @@ describe("the ways in, each to its end", () => {
     expect(onAuthenticated).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
   });
+
+  it("asks for the authenticator code once the password is right, and sends both", async () => {
+    const sent: Array<Record<string, string>> = [];
+    const answers = [
+      json({ error: "Enter the six-digit code from your authenticator app", code: "authenticator_required" }, 401),
+      json({ error: "That code is not right. Codes change every 30 seconds; enter the one showing now", code: "authenticator_rejected" }, 401),
+      json({ authenticated: true, owner: { id: "o1", username: "alex", role: "owner" }, csrfToken: "csrf", expiresAt: "2026-12-04T22:00:00Z" }),
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!input.toString().endsWith("/auth/login")) return json({ tailscale: { available: false, linked: false }, github: { configured: false } });
+      sent.push(JSON.parse(String(init?.body)));
+      return answers[sent.length - 1];
+    }));
+    const onAuthenticated = vi.fn();
+    render(<AuthScreen bootstrapRequired={false} onAuthenticated={onAuthenticated} />);
+    expect(screen.queryByLabelText("Code from your authenticator app")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "alex" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse battery" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    const code = await screen.findByLabelText("Code from your authenticator app");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.change(code, { target: { value: "123 456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm code" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^That code is not right/);
+    expect((screen.getByLabelText("Code from your authenticator app") as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByLabelText("Code from your authenticator app"), { target: { value: "654321" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm code" }));
+    await vi.waitFor(() => expect(onAuthenticated).toHaveBeenCalled());
+    expect(sent).toEqual([
+      { username: "alex", password: "correct horse battery" },
+      { username: "alex", password: "correct horse battery", authenticatorCode: "123456" },
+      { username: "alex", password: "correct horse battery", authenticatorCode: "654321" },
+    ]);
+  });
 });
 
 describe("GitHub sign-in to its end", () => {

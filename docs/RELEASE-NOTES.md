@@ -14,6 +14,16 @@ Changes:
 - Metrics answers "Why is it slow?": what is holding the server up right now, and the processes doing it.
 - Repair says when a file BoxPilot writes (SSH settings, fail2ban, the sysctl and NFS settings) was changed outside BoxPilot, and can keep the change.
 
+Protection and sign-in:
+
+- Setup has "Protect this server in ten minutes": a copy kept off the server, the first app backups, a rehearsed restore, alerts on your phone and the recovery kit, in order, each opening the page where it is done. Home shows them as one row until they are done, and says when the owner has no recovery codes saved.
+- Storage, Drives says for each disk what would be lost if it died now, and where each piece would come back from.
+- The recovery kit can be printed, with a first page for when you are not around: who to call and what they should know.
+- A password sign-in can ask for a code from an authenticator app (Settings, Account & sign-in). Passkey and recovery-code sign-ins are not asked for it.
+- Signed in with a recovery code, a second recovery code sets a new password (Settings, Password).
+- The installer checks the machine first and says every problem at once, before it changes anything; `--check` runs only the check.
+- `boxpilot-owner.mjs remove-authenticator <user name>` removes a lost authenticator app from the server's console.
+
 Updates:
 
 - Hold an app at its version from its sheet: Update all and the nightly updates leave it alone until the hold is released.
