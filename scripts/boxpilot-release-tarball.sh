@@ -23,6 +23,12 @@ commit="$(git -C "$root" rev-parse HEAD)"
 tree="$(mktemp -d)"
 trap 'rm -rf "$tree" "${tree}.key"' EXIT
 git -C "$root" archive --format=tar HEAD | tar -x -C "$tree"
+# The repository's own links (CLAUDE.md is AGENTS.md, for coding agents) are nothing the server
+# reads, and the upgrade script refuses an archive holding any link, so they are left out. Any other
+# link still stops the build below.
+git -C "$root" ls-files -s | awk -F '\t' '{ split($1, meta, " "); if (meta[1] == "120000") print $2 }' | while IFS= read -r link; do
+  rm -f "${tree}/${link}"
+done
 cp -R "${root}/dist" "${tree}/dist"
 (cd "$tree" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error)
 # The links npm makes for command-line tools: the server runs none of them, and the upgrade script
