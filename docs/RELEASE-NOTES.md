@@ -4,6 +4,11 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.256.1 (2026-12-08)
+
+- 1.256.0 was tagged and never published: the release workflow could not build its prebuilt tree, because the repository's `CLAUDE.md` is a link. The tree now leaves the repository's own links out. 1.256.1 is 1.256.0 with that fix and one more.
+- The independent doctor (`boxpilot-doctor.sh --json`) expects the helper socket as 1.256.0 leaves it, owned by the web service's account at 0600. On 1.256.0 it reported that socket as a failure on every server.
+
 ## 1.256.0 (2026-12-08)
 
 Changes:
