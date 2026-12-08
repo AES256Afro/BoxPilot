@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { relativeTime } from "../../home/format";
 import { Button, Panel, Section } from "../../ui";
+import { publishCardsWaiting } from "../../shell/cardsWaiting";
 import { agentsApi, type Glance } from "./api";
 import { moduleVerdict } from "./format";
 import { Prose } from "./Prose";
@@ -34,7 +35,7 @@ export function AgentsGlance({ role, variant, onOpen, now = Date.now }: AgentsGl
   useEffect(() => {
     if (!allowed) return undefined;
     let live = true;
-    agentsApi.glance().then((value) => { if (live) setGlance(value); }, () => undefined);
+    agentsApi.glance().then((value) => { if (live) setGlance(value); publishCardsWaiting(value.cardsWaiting); }, () => undefined);
     return () => { live = false; };
   }, [allowed]);
   if (!allowed || !glance || (!glance.enabled && !glance.digest)) return null;

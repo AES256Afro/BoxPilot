@@ -154,8 +154,8 @@ export interface RunCheck { claims: number; checked: number; mismatches: number;
 /** M45.6: a plan an agent carries out over hours, one step at a time. */
 export interface AgentPlanStep { kind: "operation" | "check"; title: string; operationId: string | null; state: "pending" | "running" | "waiting" | "checking" | "done" | "failed"; note: string | null; jobId: string | null; grant: GrantLevel | null; risk: string | null }
 export interface AgentPlan { id: string; title: string; state: "running" | "waiting" | "done" | "failed" | "expired" | "cancelled"; reason: string | null; cursor: number; createdAt: string; deadlineAt: string; steps: AgentPlanStep[] }
-/** What a question was asked about (M107), as BoxPilot recorded it. */
-export interface AskAbout { kind: "run" | "card" | "job"; id: string; title: string; text: string }
+/** What a question was asked about (M107), as BoxPilot recorded it; "question" is a reply to one the agent asked back (M108). */
+export interface AskAbout { kind: "run" | "card" | "job" | "question"; id: string; title: string; text: string }
 /** What a question is about, as it is sent: one run, card or job. */
 export type AboutTarget = { runId: string } | { proposalId: string } | { jobId: string };
 /** A person's own conversation with an agent (M107). */
@@ -173,6 +173,8 @@ export interface Run {
   readRole: string;
   /** Who asked: given only to the owner and to the person who asked (M29.4). */
   requestedBy?: string | null;
+  /** Asked by the person reading it (M108). */
+  mine?: boolean;
   queuedAt: string;
   startedAt: string | null;
   finishedAt: string | null;

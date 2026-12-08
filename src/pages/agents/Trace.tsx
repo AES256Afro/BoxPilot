@@ -285,12 +285,13 @@ export function PlanView({ plan, onStop }: { plan: AgentPlan; onStop?: (planId: 
   );
 }
 
-/** A run's outcome, its facts, its answer and its trace; `tools` names each tool by its title (M48.7). */
 /**
- * One run: its answer, what it was about, how it found it. `staff` see the facts and the trace as
- * they are; anyone else finds them folded under "How it found this", below the answer (M107).
+ * One run: its outcome, its answer, what it was about, how it found it; `tools` names each tool by
+ * its title (M48.7). `staff` see the facts and the trace as they are; anyone else finds them folded
+ * under "How it found this", below the answer (M107). `answerBack`, given, is drawn under a question
+ * the agent asked back: the reply goes to it with what was first asked (M108).
  */
-export function RunView({ run, tools = null, onStopPlan, staff = true, actions = null }: { run: Run; tools?: Tools; onStopPlan?: (planId: string) => void; staff?: boolean; actions?: ReactNode }) {
+export function RunView({ run, tools = null, onStopPlan, staff = true, actions = null, answerBack = null }: { run: Run; tools?: Tools; onStopPlan?: (planId: string) => void; staff?: boolean; actions?: ReactNode; answerBack?: ReactNode }) {
   const state = runState(run.state);
   const usage = run.usage ?? {};
   // A citation pressed in the answer: the trace opens that step (M48.7).
@@ -321,8 +322,8 @@ export function RunView({ run, tools = null, onStopPlan, staff = true, actions =
         <span className="agents-run__what">{run.question ?? run.trigger?.title ?? kindWords[run.kind]}</span>
         {run.trigger?.secondOpinionOf && <Tag tone="accent">second opinion</Tag>}
       </div>
-      {run.trigger?.about && <p className="agents-run__about">About {run.trigger.about.title}</p>}
-      {run.outputKind === "question" && <Notice tone="info" title="It asked rather than guess">Its question is below. Ask again with the answer, and it picks up from here.</Notice>}
+      {run.trigger?.about && <p className="agents-run__about">{run.trigger.about.kind === "question" ? "Answering" : "About"} {run.trigger.about.title}</p>}
+      {run.outputKind === "question" && <Notice tone="info" title="It asked rather than guess">{answerBack ? "Its question is below. Answer it there: your answer goes back with what you first asked." : "Its question is below. Ask again with the answer, and it picks up from here."}</Notice>}
       {run.flags?.degraded && (
         <Notice tone="warning" title="Facts only">
           {run.flags.degraded === "budget" ? "The agent had used its model time for today, so this is what its tools found, without the model's words."
@@ -339,6 +340,7 @@ export function RunView({ run, tools = null, onStopPlan, staff = true, actions =
           <AnswerText text={run.answer} />
         </CiteContext.Provider>
       )}
+      {run.outputKind === "question" && answerBack}
       {run.plan && <PlanView plan={run.plan} onStop={onStopPlan} />}
       {run.flags?.check && <CheckLine check={run.flags.check} />}
       {(run.flags?.citations?.unknown?.length ?? 0) > 0 && <p className="agents-run__reason">It cited {run.flags.citations?.unknown.join(", ")}, which it was never shown.</p>}

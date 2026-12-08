@@ -104,6 +104,39 @@ function Feedback({ run, csrfToken, canAddQuestion, onGiven }: { run: Run; csrfT
 }
 
 /**
+ * The reply to a question the agent asked back (M108, audit QoL 5.1): asked of the same agent, with
+ * its question and what was first asked carried as data, so nothing is typed twice.
+ */
+function AnswerBack({ run, csrfToken, onStarted }: { run: Run; csrfToken: string; onStarted: (run: Run) => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async () => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    try {
+      onStarted(await agentsApi.ask(csrfToken, run.agentId, text.trim(), { runId: run.id }));
+      setText("");
+      setError(null);
+    } catch (requestError) {
+      setError(errorText(requestError, "The answer could not be sent"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="agents-answerback" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+      <Field label="Your answer" hint={sendKeyHint().trim() || undefined}>
+        <Textarea rows={2} maxLength={2000} value={text} onValueChange={(next) => { setText(next); setError(null); }}
+          onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); } }} />
+      </Field>
+      <span className="agents-answerback__send"><Button type="submit" variant="primary" busy={busy} disabled={!text.trim()}>Answer</Button></span>
+      {error && <Notice tone="danger" live>{error}</Notice>}
+    </form>
+  );
+}
+
+/**
  * What the agent keeps of this person's conversation with it (M107): anyone who asks sees their own,
  * and forgets it here. Read again when a run ends, since the run adds to it.
  */
@@ -326,7 +359,7 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
   const held = isHeld(module, agent);
   const send = () => { if (!busy && !held && !running && (agent.canAsk ? question.trim() : testable)) void start(agent.canAsk ? "ask" : "test"); };
   // Someone who asked sees the run as theirs: the server gives `requestedBy` only to the person who asked and to the owner.
-  const mine = Boolean(run?.requestedBy);
+  const mine = run?.mine ?? Boolean(run?.requestedBy);
   const sent = run?.proposals.some((proposal) => proposal.flags?.sentBy) ?? false;
   const sendable = run !== null && !owner && Boolean(run.requestedBy) && (run.kind === "ask" || run.kind === "manual") && (run.state === "completed" || run.state === "degraded") && Boolean(run.answer);
 
@@ -390,6 +423,9 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
               {awaiting === run.id && <p className="agents-quiet" role="status">It asked the specialists. Their answers come back to {run.agentName}, and its answer opens here when it is written.</p>}
               {/* Keyed by run: a step opened, a copy made or the trace folded belong to the run they were on. */}
               <RunView key={`view-${run.id}`} run={run} tools={tools} staff={staff} onStopPlan={role === "viewer" ? undefined : (planId) => void stopPlan(planId)}
+                answerBack={run.mine && finishedRunStates.has(run.state) && agents.find((entry) => entry.id === run.agentId)?.canAsk
+                  ? <AnswerBack run={run} csrfToken={csrfToken} onStarted={(started) => { setRun(started); follow(started.id); void readHistory(started.agentId); }} />
+                  : null}
                 actions={sendable && (sent
                   ? <span className="agents-quiet" role="status">Sent to the owner</span>
                   : <Button variant="ghost" busy={sending} onClick={() => void sendToOwner()}>Send to the owner</Button>)} />

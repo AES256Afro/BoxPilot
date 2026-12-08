@@ -5,6 +5,7 @@ import { openViewEvent, viewIsShowing, type OpenViewOptions } from "./activityEv
 import { viewCopy } from "./pageCopy";
 import SignInPage, { SignInLoading, SignInUnavailable } from "./pages/signin/SignInPage";
 import ActivityDrawer from "./shell/ActivityDrawer";
+import { useReadCardsWaiting } from "./shell/cardsWaiting";
 import { useOperation } from "./shell/ApproveDialog";
 import { SessionControls, signOut } from "./shell/SessionControls";
 import { AccountMenu } from "./shell/AccountMenu";
@@ -212,6 +213,8 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
   const role = authStatus.owner?.role ?? "owner";
   const csrfToken = authStatus.csrfToken ?? "";
   const accountId = authStatus.owner?.id ?? null;
+  // The Agents item's count of cards waiting, read once signed in (M108).
+  useReadCardsWaiting(authStatus.owner ? role : null);
 
   const copy = viewCopy[view];
   const showGallery = galleryAsked && apiMode === "demo";

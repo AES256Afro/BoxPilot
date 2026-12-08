@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cancelJob, type Job } from "../../operations";
 import type { PendingOperation } from "../../shell/ApproveDialog";
 import { Button, Notice, RelativeTime, RiskTag, StatusChip, Tag } from "../../ui";
@@ -35,6 +35,8 @@ export interface ProposalCardProps {
   onAskAbout?: (proposal: Proposal) => void;
   /** The page's clock: given, an open card says when it was left and when it lapses. */
   now?: number;
+  /** The card a link named (?card=, M108): scrolled to, given the focus and marked. */
+  focused?: boolean;
 }
 
 /** Whether this role may stage a step of this tier: the server checks again. */
@@ -54,7 +56,8 @@ export function CardKindTag({ kind }: { kind: keyof typeof kindWords }) {
  */
 function StepState({ step, open, may, onStage, onReview }: { step: PlanStep; open: boolean; may: boolean; onStage: () => void; onReview: (jobId: string) => void }) {
   const status = step.status ?? "ready";
-  if (status === "ready") return open && may ? <Button risk={step.risk} onClick={onStage} aria-label={`Stage ${step.title}`}>Stage</Button> : null;
+  // A step this role may not stage says whose it is: with no button and no word it read as a broken card (audit usability 5.1).
+  if (status === "ready") return open ? (may ? <Button risk={step.risk} onClick={onStage} aria-label={`Stage ${step.title}`}>Stage</Button> : <Tag tone="neutral">the owner stages this</Tag>) : null;
   if (status === "waiting") {
     const jobId = step.jobId;
     return (
@@ -67,11 +70,20 @@ function StepState({ step, open, may, onStage, onReview }: { step: PlanStep; ope
   return <Tag tone={status === "approved" ? "good" : "danger"}>{status}</Tag>;
 }
 
-export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, onOpenRun, onAskAbout, now }: ProposalCardProps) {
+export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, onOpenRun, onAskAbout, now, focused = false }: ProposalCardProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Dismiss asked first when the card holds a step only the owner stages: dismissed, it leaves their page too.
+  const [confirming, setConfirming] = useState(false);
   const open = proposal.state === "open";
   const kind = proposal.kind ?? "plan";
+  const ownersSteps = proposal.steps.filter((step) => (step.status ?? "ready") === "ready" && !mayStage(role, step)).length;
+  const self = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!focused) return;
+    self.current?.scrollIntoView?.({ block: "center" });
+    self.current?.focus({ preventScroll: true });
+  }, [focused]);
   // The card as last drawn, for a dialog's callbacks that arrive after it changed.
   const latest = useRef(proposal);
   latest.current = proposal;
@@ -139,7 +151,7 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
   });
 
   return (
-    <article className="agents-card" data-kind={kind} data-state={proposal.state} aria-label={`Card: ${proposal.title}`}>
+    <article ref={self} className="agents-card" data-kind={kind} data-state={proposal.state} data-focused={focused || undefined} tabIndex={focused ? -1 : undefined} aria-label={`Card: ${proposal.title}`}>
       <header className="agents-card__head">
         <CardKindTag kind={kind} />
         <h3 className="agents-card__title">{proposal.title}</h3>
@@ -192,9 +204,18 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
             {onAskAbout && <Button variant="ghost" aria-haspopup="dialog" onClick={() => onAskAbout(proposal)}>Ask about this</Button>}
             {proposal.runId && proposal.agentId && onOpenRun && <Button variant="ghost" onClick={() => onOpenRun(proposal.agentId!, proposal.runId!)}>Open the run</Button>}
             {/* Deciding a card is staff's: a viewer's Done was refused by the server (M107). */}
-            {role !== "viewer" && <Button variant="ghost" busy={busy} onClick={() => void decide("dismissed")}>{kind === "plan" ? "Dismiss" : "Done"}</Button>}
+            {role !== "viewer" && <Button variant="ghost" busy={busy} aria-expanded={ownersSteps ? confirming : undefined} onClick={() => (ownersSteps ? setConfirming(true) : void decide("dismissed"))}>{kind === "plan" ? "Dismiss" : "Done"}</Button>}
           </span>
         </footer>
+      )}
+      {open && confirming && (
+        <Notice tone="warning" title="Dismiss it for the owner too?">
+          {ownersSteps === 1 ? "The owner stages one of its steps." : `The owner stages ${ownersSteps} of its steps.`} Dismissed, the card leaves their page as well, and those steps are not offered to anyone.
+          <span className="agents-card__confirm">
+            <Button busy={busy} onClick={() => { setConfirming(false); void decide("dismissed"); }}>Dismiss for everyone</Button>
+            <Button variant="ghost" onClick={() => setConfirming(false)}>Keep it</Button>
+          </span>
+        </Notice>
       )}
     </article>
   );

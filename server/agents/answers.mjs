@@ -54,6 +54,8 @@ export function createAgentAnswers({ store, state, now, audit, redact, limits, p
       if (!run || !canSeeRun(person, run)) refuse(404, "There is no run with that id", "run_not_found");
       if (!finishedStates.has(run.state)) refuse(409, "Ask about a run once it has finished", "run_not_finished");
       const name = agentNameOf(run.agentId);
+      // A run that asked back (M108): the question is the reply's subject, and the original request its context.
+      if (run.outputKind === "question") return made("question", `${name}'s question back, when asked ${quoted(run.question ?? "", 120)}`, run.answer || "", flaggedRun(run, "question"));
       const title = run.question ? `${name}'s answer to ${quoted(run.question, 120)}` : run.outputKind === "digest" ? `${name}'s digest` : `${name}'s ${run.kind} run`;
       return made("run", title, withoutToolCitations(run.answer || run.reason || "It gave no answer."), flaggedRun(run, "answer"));
     }

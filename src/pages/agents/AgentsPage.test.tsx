@@ -862,6 +862,32 @@ describe("the Agents tab is the agents (M112)", () => {
     expect(within(cards).getByRole("button", { name: "Show the newest three" })).toBeTruthy();
   });
 
+  it("opens on the card a chat link names, past the newest three and inside its group, and marks it (M108)", async () => {
+    const plans = ["a", "b", "c", "d"].map((letter, index) => ({ ...proposal, id: `3333333${index}-3333-4333-8333-333333333333`, title: `Plan ${letter}`, createdAt: ago(10 + index) }));
+    const alike = (id: string, minutes: number) => ({ ...proposal, id, kind: "escalation" as const, steps: [], title: "Server Keeper needs you to look", reason: "It ran out of steps.", createdAt: ago(minutes) });
+    const named = "55555555-5555-4555-8555-555555555552";
+    serve(base({ "GET /api/v1/agents/proposals": { proposals: [...plans, alike("55555555-5555-4555-8555-555555555551", 30), alike(named, 40)] }, "GET /api/v1/agents": overview({ cardsWaiting: 6 }) }));
+    window.history.replaceState(null, "", `/?view=agents&agent=${keeperId}&card=${named}`);
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const cards = await screen.findByRole("region", { name: "Cards waiting" });
+    // The fifth group, so all are shown; a group of two, so it is open on its cards.
+    await waitFor(() => expect(cards.querySelector("[data-focused]")).toBeTruthy());
+    expect(within(cards).getAllByText(/^Plan [a-d]$/)).toHaveLength(4);
+    const marked = cards.querySelector("[data-focused]") as HTMLElement;
+    expect(marked.closest(".agents-cardgroup")).toBeTruthy();
+    expect(document.activeElement).toBe(marked);
+    // Shown once: a reload is the plain list.
+    expect(new URLSearchParams(window.location.search).get("card")).toBeNull();
+  });
+
+  it("says when the card a link names no longer waits", async () => {
+    serve(base({ "GET /api/v1/agents/proposals": { proposals: [proposal] } }));
+    window.history.replaceState(null, "", "/?view=agents&card=66666666-6666-4666-8666-666666666666");
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    expect(await screen.findByText("The card the link named no longer waits: it was decided, or it lapsed.")).toBeTruthy();
+    expect(document.querySelector("[data-focused]")).toBeNull();
+  });
+
   it("puts the team chat and Claude in one line under the list, and their setup on Usage", async () => {
     serve(base({
       "GET /api/v1/agents/zulip": {

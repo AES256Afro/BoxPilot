@@ -43,6 +43,8 @@ export const describePrompt = "Describe this image for a knowledge base about a 
 export const clip = (text, max) => { const value = String(text ?? ""); return value.length > max ? `${value.slice(0, max - 1)}…` : value; };
 
 /** A number at least 0 and at most `max`; 0 for anything that is not one. */
+/** A value written the same whatever order its keys came in: two settings objects compared as JSON. */
+export const canonicalJson = (value) => JSON.stringify(value, (_key, inner) => (inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.keys(inner).sort().map((name) => [name, inner[name]])) : inner));
 export const finite = (value, max) => (Number.isFinite(Number(value)) && Number(value) >= 0 ? Math.min(Number(value), max) : 0);
 /** What `read()` gives, or `error` thrown once `ms` pass without an answer: a read that hangs holds nothing up for long. */
 export function inTime(read, ms, error) {
