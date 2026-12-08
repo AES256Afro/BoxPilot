@@ -39,7 +39,7 @@
 
   --aq-menu-h: 28px;
   --aq-win-top: 62px;
-  --aq-win-x: clamp(12px, 5.14vw, 74px);
+  --aq-win-x: clamp(12px, 5.14 * var(--viewport-w), 74px);
   --aq-win-bottom: calc(var(--shell-bottom-inset, 0px) + 136px);
   --aq-bar-h: 77px;
   --aq-src-w: 204px;

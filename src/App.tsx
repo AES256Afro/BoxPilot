@@ -33,6 +33,7 @@ import { LookBar } from "./looks/LookBar";
 import { LookHome } from "./looks/LookHome";
 import { lookById, type LookId } from "./looks/looks";
 import { applyLook, applyLookChoice, useLook } from "./looks/useLook";
+import { useFit } from "./ui/useFit";
 import { ShellHost } from "./shell/ShellHost";
 import { TopBarSlotProvider } from "./shell/TopBarSlot";
 import { PageHeader } from "./ui/PageHeader";
@@ -69,6 +70,9 @@ const VmsPage = lazy(() => import("./pages/vms/VmsPage"));
 const Gallery = lazy(() => import("./ui/Gallery"));
 
 const Settings = lazy(() => import("./pages/settings/SettingsPage"));
+
+/** The steps the top bar takes when it runs out (useFit): drop what the account menu holds, then the phone's bar. */
+const topBarFitLevels = ["compact", "narrow"] as const;
 
 /**
  * Pages that draw their own PageHeader (src/ui/PageHeader.tsx): Home its greeting, every other
@@ -246,8 +250,12 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
   const shell = onHome && drawnLook === "launcher" ? "launcher" : "console";
   const nav = shell === "launcher" ? "dock" : lookById(drawnLook).nav;
   useLayoutEffect(() => { applyLook(drawnLook); }, [drawnLook]);
-  const { accent, wallpaper, solid } = lookChoice;
-  useLayoutEffect(() => { applyLookChoice({ ...lookChoice, accent, wallpaper, solid }); }, [accent, wallpaper, solid]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The bar hides its own light/dark, Activity and Sign out (the account menu holds all three)
+  // wherever they would push it past the window, whatever the media queries guessed.
+  const topBar = useRef<HTMLElement>(null);
+  useFit(topBar, topBar, topBarFitLevels, `${drawnLook}:${shell}:${role}`);
+  const { accent, wallpaper, solid, textSize, contrast, palette } = lookChoice;
+  useLayoutEffect(() => { applyLookChoice({ ...lookChoice, accent, wallpaper, solid, textSize, contrast, palette }); }, [accent, wallpaper, solid, textSize, contrast, palette]); // eslint-disable-line react-hooks/exhaustive-deps
   // The look is set on the page's root too, so what opens over the page (a sheet, Activity, the
   // command bar, the approval dialog) is drawn in the same look as the page under it.
   useLayoutEffect(() => {
@@ -311,7 +319,7 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
       <DrawnLookProvider value={drawnLook}>
       <div className="app-shell" data-view={showGallery ? "gallery" : view} data-shell={shell} data-nav={nav}>
         <a className="skip-link" href="#content">Skip to the page</a>
-        <header className="topbar">
+        <header ref={topBar} className="topbar">
           <LookBar look={drawnLook} role={role} onNavigate={setView} />
           <div className="topbar-left">
             <div className="brand" title={`BoxPilot ${__BOXPILOT_VERSION__}`}><span aria-hidden="true">B</span><div>BoxPilot<small>v{__BOXPILOT_VERSION__}</small></div></div>

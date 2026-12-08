@@ -104,6 +104,20 @@ describe("Home", () => {
     expect(within(screen.getByRole("dialog", { name: "Vaultwarden" })).getByText("Skipped 1.33.0")).toBeTruthy();
   });
 
+  it("draws only this person's apps, as the owner's rule gives them (M63)", async () => {
+    const catalog = answers["/api/v1/catalog?view=summary"] as { applications: Array<{ manifest: unknown; live: Record<string, unknown> | null }> };
+    const [jellyfin, vaultwarden, mealie] = catalog.applications;
+    vi.stubGlobal("fetch", stubFetch({ "/api/v1/catalog?view=summary": { ...catalog, applications: [
+      { ...jellyfin, live: { ...jellyfin.live, forYou: true } },
+      { ...vaultwarden, live: { ...vaultwarden.live, forYou: false } },
+      mealie,
+    ] } }));
+    renderHome();
+    const apps = await screen.findByRole("region", { name: /Apps/ });
+    expect(await within(apps).findByRole("button", { name: /^Jellyfin, / })).toBeTruthy();
+    expect(within(apps).queryByRole("button", { name: /^Vaultwarden, / })).toBeNull();
+  });
+
   it("tells the last week's power cuts as short news under the system figures (M39)", async () => {
     const inventory = answers["/api/v1/inventory"] as Record<string, unknown>;
     vi.stubGlobal("fetch", stubFetch({ "/api/v1/inventory": { ...inventory, power: { ups: { installed: true, configured: true, available: true, state: "online", batteryChargePercent: 100 }, events: [

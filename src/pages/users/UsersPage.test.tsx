@@ -19,10 +19,20 @@ const report = {
 };
 
 /** The users read, and every staged operation recorded by its id. */
+const alexKeys = {
+  username: "alex",
+  keys: [
+    { type: "ssh-ed25519", fingerprint: "SHA256:bRG3Z2X6cjyoVUTxuVrrcbUfVRuJmitY/1tYlWINc38", comment: "alex@laptop", options: false },
+    { type: "ecdsa-sha2-nistp256", fingerprint: "SHA256:SHFGSdjAKctyi4zppK7OEBc7OTvtN5W24tp4+MwXbu8", comment: "", options: true },
+  ],
+  otherLines: 1,
+};
+
 function mockFetch(result: unknown, staged: Record<string, unknown> = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input.toString();
     if (url.endsWith("/operations/users.inspect/inspect")) return json({ operation: "users.inspect", result });
+    if (url.endsWith("/operations/users.keys.inspect/run")) { staged["users.keys.inspect"] = JSON.parse(String(init?.body)); return json({ operation: "users.keys.inspect", result: alexKeys }); }
     const match = url.match(/\/operations\/([a-z.-]+)\/jobs$/);
     if (match) { staged[match[1]] = JSON.parse(String(init?.body)); return json(job(match[1], match[1] === "users.add" ? "medium" : "high"), 201); }
     return json({ error: `unexpected ${url}` }, 500);
@@ -69,8 +79,8 @@ describe("Users & SSH page", () => {
     const staged: Record<string, unknown> = {};
     mockFetch(report, staged);
     render(<UsersPage csrfToken="csrf" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Import keys for alex" }));
-    const sheet = await screen.findByRole("dialog", { name: "Import keys for alex" });
+    fireEvent.click(await screen.findByRole("button", { name: "Keys for alex" }));
+    const sheet = await screen.findByRole("dialog", { name: "Keys for alex" });
     const importButton = within(sheet).getByRole("button", { name: "Import" });
     expect((importButton as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(within(sheet).getByLabelText("From a GitHub account"), { target: { value: "alex-gh" } });
@@ -78,8 +88,60 @@ describe("Users & SSH page", () => {
     expect((within(sheet).getByLabelText("Or paste public keys") as HTMLTextAreaElement).disabled).toBe(true);
     fireEvent.click(importButton);
     expect(await screen.findByText("High risk")).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "Import keys for alex" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Keys for alex" })).toBeNull();
     await waitFor(() => expect(staged["users.keys.import"]).toEqual({ parameters: { username: "alex", githubUser: "alex-gh" } }));
+  });
+
+  it("lists an account's keys by fingerprint and stages taking one away as high (M63)", async () => {
+    const staged: Record<string, unknown> = {};
+    mockFetch(report, staged);
+    render(<UsersPage csrfToken="csrf" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Keys for alex" }));
+    const sheet = await screen.findByRole("dialog", { name: "Keys for alex" });
+    const list = within(sheet).getByRole("region", { name: "Keys alex accepts" });
+    await within(list).findByText("alex@laptop");
+    expect(staged["users.keys.inspect"]).toEqual({ parameters: { username: "alex" } });
+    expect(within(list).getAllByRole("listitem").map((item) => item.querySelector("code")?.textContent)).toEqual([
+      "ssh-ed25519 SHA256:bRG3Z2X6cjyoVUTxuVrrcbUfVRuJmitY/1tYlWINc38",
+      "ecdsa-sha2-nistp256 SHA256:SHFGSdjAKctyi4zppK7OEBc7OTvtN5W24tp4+MwXbu8",
+    ]);
+    // A key with no comment is named by its fingerprint; a line with options says the key is limited.
+    expect(within(list).getByText("No comment")).toBeTruthy();
+    expect(within(list).getByText("limited")).toBeTruthy();
+    expect(within(list).getByText(/Also in the file: 1 line this page cannot read as a key/)).toBeTruthy();
+    const remove = within(list).getByRole("button", { name: "Remove alex@laptop from alex" });
+    expect(remove.getAttribute("data-risk")).toBe("high");
+    expect(within(list).getByRole("button", { name: "Remove SHA256:SHFGSdjAKctyi4zppK7OEBc7OTvtN5W24tp4+MwXbu8 from alex" })).toBeTruthy();
+    fireEvent.click(remove);
+    expect(await screen.findByText("High risk")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Keys for alex" })).toBeNull();
+    await waitFor(() => expect(staged["users.keys.remove"]).toEqual({ parameters: { username: "alex", fingerprint: "SHA256:bRG3Z2X6cjyoVUTxuVrrcbUfVRuJmitY/1tYlWINc38" } }));
+  });
+
+  it("shows an operator the keys but neither Remove nor the import form", async () => {
+    mockFetch(report);
+    render(<UsersPage csrfToken="csrf" role="operator" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Keys for alex" }));
+    const sheet = await screen.findByRole("dialog", { name: "Keys for alex" });
+    await within(sheet).findByText("alex@laptop");
+    expect(within(sheet).queryByRole("button", { name: /^Remove/ })).toBeNull();
+    expect(within(sheet).queryByLabelText("From a GitHub account")).toBeNull();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog", { name: "Keys for alex" })).toBeNull();
+  });
+
+  it("says when the keys could not be read", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url.endsWith("/operations/users.inspect/inspect")) return json({ operation: "users.inspect", result: report });
+      if (url.endsWith("/operations/users.keys.inspect/run")) return json({ error: "Could not read alex's authorized keys as alex: timed out" }, 500);
+      return json({ error: `unexpected ${url}` }, 500);
+    }));
+    render(<UsersPage csrfToken="csrf" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Keys for alex" }));
+    const sheet = await screen.findByRole("dialog", { name: "Keys for alex" });
+    expect(await within(sheet).findByText("The keys could not be read")).toBeTruthy();
+    expect(within(sheet).getByText(/timed out/)).toBeTruthy();
   });
 
   it("adds a user from a sheet, refusing a name useradd would refuse", async () => {
@@ -155,7 +217,7 @@ describe("Users & SSH page", () => {
     const table = await screen.findByRole("table", { name: "Accounts that can sign in" });
     await within(table).findByText("alex");
     // Locking pat is medium; locking alex, an administrator, is high and is not offered.
-    expect(within(table).queryAllByRole("button").filter((button) => !button.classList.contains("ui-table__sort")).map((button) => button.getAttribute("aria-label"))).toEqual(["Lock pat"]);
+    expect(within(table).queryAllByRole("button").filter((button) => !button.classList.contains("ui-table__sort")).map((button) => button.getAttribute("aria-label"))).toEqual(["Keys for root", "Keys for alex", "Keys for pat", "Lock pat"]);
     expect(screen.queryByRole("button", { name: "Turn off password login" })).toBeNull();
     expect(screen.getByRole("button", { name: "Add a user…" })).toBeTruthy();
     cleanup();

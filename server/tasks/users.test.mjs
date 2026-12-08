@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { onWindows } from "../../test/platform.mjs";
-import { accessFacts, authorizedKeyPaths, keyAdmins, keyOnlyRefusal, lockedAccounts, matchedByAddress, parseEffectiveSshd, readSudoers, sshPasswordAuthSet, userAdd, userKeysImport, userLock, userRemove, userSudoSet, userUnlock, validKeyLines } from "./users.mjs";
+import { accessFacts, authorizedKeyPaths, keyAdmins, keyOfLine, keyOnlyRefusal, lockedAccounts, matchedByAddress, parseEffectiveSshd, readSudoers, sshPasswordAuthSet, userAdd, userKeysImport, userKeysList, userKeysRemove, userLock, userRemove, userSudoSet, userUnlock, validKeyLines } from "./users.mjs";
 
 const ED_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKk3Fake0000000000000000000000000000000000 laptop";
 const RSA_KEY = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCfake+key/lines== work";
@@ -382,6 +382,117 @@ describe("locking and removing an account", () => {
     await expect(userRemove({ username: "sam" }, { ...busy, now })).rejects.toThrow("sam could not be removed: userdel: user sam is currently used by process 4242. Nothing was changed.");
     const homeStuck = system({ userdel: (args, db) => { delete db[args.at(-1)]; return { ok: false, stdout: "", stderr: "userdel: error removing directory /home/sam" }; } });
     await expect(userRemove({ username: "sam", removeHome: true }, { ...homeStuck, now })).resolves.toMatchObject({ removed: true, homeRemoved: false, warnings: [expect.stringContaining("/home/sam is still there (userdel: error removing directory /home/sam)")] });
+  });
+
+  describe("a person's SSH keys (M63)", () => {
+    // Real public keys, made for these tests; the fingerprints are what ssh-keygen -l printed for them.
+    const PAT = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMjDK6GDTP+0Xo8GdQKqD64KEWBxz6WW9Bmkkuf7LU1w pat@laptop";
+    const PAT_FP = "SHA256:bRG3Z2X6cjyoVUTxuVrrcbUfVRuJmitY/1tYlWINc38";
+    const PHONE = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBOG1SwW5ESJwD0j3lstA+2fGr/+CGVNNUYq1I9uzOKBzDoIrA+t1v8jLk49gnG59puFd0XrXjIsAfEjAqJGr5Lo= phone";
+    const PHONE_FP = "SHA256:SHFGSdjAKctyi4zppK7OEBc7OTvtN5W24tp4+MwXbu8";
+    const patBlob = PAT.split(" ")[1];
+    const phoneBlob = PHONE.split(" ")[1];
+
+    /** system(), with each home's authorized_keys read and written through runuser as its account. */
+    function withKeys(keyFiles, options = {}) {
+      const shared = { ...(options.extraFiles ?? {}), ...keyFiles };
+      const box = system({ ...options, extraFiles: shared });
+      const inner = box.run;
+      const asAccount = [];
+      const run = vi.fn(async (binary, args, runOptions) => {
+        if (binary !== "/usr/sbin/runuser") return inner(binary, args, runOptions);
+        const [, user, , , , script, , home] = args;
+        asAccount.push({ user, script, home, input: runOptions?.input ?? null });
+        const file = `${home}/.ssh/authorized_keys`;
+        if (script.includes("mv -f")) { shared[file] = runOptions?.input ?? ""; return { ok: true, stdout: "", stderr: "" }; }
+        return { ok: true, stdout: shared[file] ?? "", stderr: "" };
+      });
+      return { ...box, run, keyFiles: shared, asAccount };
+    }
+
+    it("reads a line as sshd does: the fingerprint ssh-keygen prints, and the key after any options", () => {
+      expect(keyOfLine(PAT)).toEqual({ type: "ssh-ed25519", fingerprint: PAT_FP, comment: "pat@laptop", options: false });
+      expect(keyOfLine(PHONE)).toEqual({ type: "ecdsa-sha2-nistp256", fingerprint: PHONE_FP, comment: "phone", options: false });
+      expect(keyOfLine(`from="10.0.0.0/8",no-pty ${PAT}`)).toMatchObject({ fingerprint: PAT_FP, options: true });
+      expect(keyOfLine(`command="echo \\"two words\\" done",no-pty\t${PHONE}\r`)).toMatchObject({ fingerprint: PHONE_FP, comment: "phone", options: true });
+      expect(keyOfLine(`ssh-ed25519 ${patBlob}`)).toMatchObject({ fingerprint: PAT_FP, comment: "" });
+      for (const line of ["", "   ", `# ${PAT}`, "garbage", `ssh-ed25519 ${patBlob}x pat`, `command="never closed ${PAT}`]) expect(keyOfLine(line), line).toBeNull();
+    });
+
+    it("shows the key sshd accepts, never one hidden inside an option or under another type's name", () => {
+      // The option holds pat's key as text; the key on the line, the one that signs in, is the phone's.
+      expect(keyOfLine(`command="echo ssh-ed25519 ${patBlob} x" ${PHONE}`)).toMatchObject({ fingerprint: PHONE_FP, options: true });
+      expect(keyOfLine(`environment="A=ssh-ed25519 ${patBlob}" ${PHONE}`)).toMatchObject({ fingerprint: PHONE_FP });
+      // sshd refuses a blob labelled with another type, so it is no key here either.
+      expect(keyOfLine(`ssh-ed25519 ${phoneBlob} phone`)).toBeNull();
+      expect(keyOfLine(`ssh-rsa ${patBlob} pat`)).toBeNull();
+      expect(keyOfLine(`ssh-ed25519 ${Buffer.from("tiny").toString("base64")} x`)).toBeNull();
+      // A carriage return or escape codes in the comment do not hide the key, and do not reach the page.
+      const noisy = keyOfLine(`ssh-ed25519 ${patBlob} pat\r\u001b[31mred\u0007 ${"x".repeat(300)}`);
+      expect(noisy?.fingerprint).toBe(PAT_FP);
+      expect(noisy?.comment).toMatch(/^pat\[31mred x+$/);
+      expect(noisy?.comment.length).toBe(120);
+    });
+
+    it("lists a person's keys as that person, and counts the lines that are not keys", async () => {
+      const box = withKeys({ "/home/sam/.ssh/authorized_keys": `# laptop\n${PAT}\n\nnot a key\nfrom="10.0.0.1" ${PHONE}\n` });
+      await expect(userKeysList({ username: "sam" }, box)).resolves.toEqual({
+        username: "sam",
+        keys: [{ type: "ssh-ed25519", fingerprint: PAT_FP, comment: "pat@laptop", options: false }, { type: "ecdsa-sha2-nistp256", fingerprint: PHONE_FP, comment: "phone", options: true }],
+        otherLines: 1,
+      });
+      expect(box.asAccount).toEqual([expect.objectContaining({ user: "sam", home: "/home/sam", input: null })]);
+      await expect(userKeysList({ username: "nobody" }, box)).rejects.toThrow("User nobody does not exist");
+      await expect(userKeysList({ username: "../x" }, box)).rejects.toThrow("Username must be");
+    });
+
+    it("takes out only the lines with that fingerprint, written back by the account through a rename", async () => {
+      const file = "/home/sam/.ssh/authorized_keys";
+      const box = withKeys({ [file]: `# laptop\n${PAT}\nno-pty ${PAT} again\nfrom="10.0.0.1" ${PHONE}\nnot a key` });
+      await expect(userKeysRemove({ username: "sam", fingerprint: PAT_FP }, { ...box, now })).resolves.toEqual({ username: "sam", removed: 2, remaining: 1 });
+      expect(box.keyFiles[file]).toBe(`# laptop\nfrom="10.0.0.1" ${PHONE}\nnot a key\n`);
+      const write = box.asAccount.at(-1);
+      expect(write).toMatchObject({ user: "sam", home: "/home/sam", input: box.keyFiles[file] });
+      expect(write?.script).toBe('umask 077; cat > "$1/.ssh/authorized_keys.boxpilot" && chmod 600 "$1/.ssh/authorized_keys.boxpilot" && mv -f "$1/.ssh/authorized_keys.boxpilot" "$1/.ssh/authorized_keys"');
+      await expect(userKeysRemove({ username: "sam", fingerprint: PAT_FP }, { ...box, now })).rejects.toThrow(`sam has no key ${PAT_FP}. Nothing was changed.`);
+      // sam is no administrator: its last key may go, and the file is left empty rather than holding a blank line.
+      const last = withKeys({ [file]: `${PHONE}\n` });
+      await expect(userKeysRemove({ username: "sam", fingerprint: PHONE_FP }, { ...last, now })).resolves.toEqual({ username: "sam", removed: 1, remaining: 0 });
+      expect(last.asAccount.at(-1)?.input).toBe("");
+    });
+
+    it("refuses a malformed fingerprint, root, system and service accounts, and says when the write failed", async () => {
+      const box = withKeys({ "/home/sam/.ssh/authorized_keys": `${PAT}\n`, "/root/.ssh/authorized_keys": `${PAT}\n`, "/var/www/.ssh/authorized_keys": `${PAT}\n`, "/home/carer/.ssh/authorized_keys": `${PAT}\n` });
+      for (const fingerprint of [undefined, "", "MD5:aa:bb", `${PAT_FP}x`, `${PAT_FP}\n`, `sha256:${PAT_FP.slice(7)}`, "SHA256:../../../../etc/shadow/xxxxxxxxxxxxxxxxxxxxxxxxx"]) {
+        await expect(userKeysRemove({ username: "sam", fingerprint }, { ...box, now }), String(fingerprint)).rejects.toThrow("Name the key by its SHA256 fingerprint");
+      }
+      await expect(userKeysRemove({ username: "root", fingerprint: PAT_FP }, { ...box, now })).rejects.toThrow("root cannot be changed here");
+      await expect(userKeysRemove({ username: "www", fingerprint: PAT_FP }, { ...box, now })).rejects.toThrow("system account (uid 33)");
+      await expect(userKeysRemove({ username: "carer", fingerprint: PAT_FP }, { ...box, now })).rejects.toThrow("an account BoxPilot runs as");
+      expect(box.asAccount.filter((call) => call.script.includes("mv -f"))).toEqual([]);
+      const failing = withKeys({ "/home/sam/.ssh/authorized_keys": `${PAT}\n${PHONE}\n` });
+      const reads = failing.run.getMockImplementation();
+      failing.run.mockImplementation(async (binary, args, options) => (binary === "/usr/sbin/runuser" && args[5].includes("mv -f") ? { ok: false, stdout: "", stderr: "No space left on device" } : reads?.(binary, args, options)));
+      await expect(userKeysRemove({ username: "sam", fingerprint: PAT_FP }, { ...failing, now })).rejects.toThrow("Could not write sam's authorized keys as sam: No space left on device. Nothing was changed.");
+    });
+
+    it("takes an administrator's last key only while someone, that administrator included, can still sign in and sudo", async () => {
+      const file = "/home/alex/.ssh/authorized_keys";
+      // alex is the only administrator. With passwords on, alex still signs in with its password.
+      const passwords = withKeys({ [file]: `${PAT}\n` });
+      await expect(userKeysRemove({ username: "alex", fingerprint: PAT_FP }, { ...passwords, now })).resolves.toMatchObject({ removed: 1, remaining: 0 });
+      // Key-only: taking the key would leave nobody.
+      const keyOnly = withKeys({ [file]: `${PAT}\n` }, { sshdT: "passwordauthentication no\nkbdinteractiveauthentication no\nusepam yes\n" });
+      await expect(userKeysRemove({ username: "alex", fingerprint: PAT_FP }, { ...keyOnly, now })).rejects.toThrow("alex is the last administrator who can sign in; taking its last key would leave nobody who can sign in over SSH and use sudo");
+      expect(keyOnly.keyFiles[file]).toBe(`${PAT}\n`);
+      // A second key on another line keeps alex in, so nothing needs checking.
+      const twoKeys = withKeys({ [file]: `${PAT}\n${PHONE}\n` }, { sshdT: "passwordauthentication no\nusepam yes\n" });
+      await expect(userKeysRemove({ username: "alex", fingerprint: PAT_FP }, { ...twoKeys, now })).resolves.toMatchObject({ remaining: 1 });
+      expect(twoKeys.run).not.toHaveBeenCalledWith("/usr/sbin/sshd", ["-T"], expect.anything());
+      // Key-only, but sam signs in with a key and sudoes without a password.
+      const another = withKeys({ [file]: `${PAT}\n`, "/home/sam/.ssh/authorized_keys": `${PHONE}\n` }, { sudoMembers: ["alex", "sam"], sshdT: "passwordauthentication no\nusepam yes\n", extraFiles: { "/etc/sudoers": "%sudo ALL=(ALL:ALL) ALL\nsam ALL=(ALL) NOPASSWD: ALL\n" } });
+      await expect(userKeysRemove({ username: "alex", fingerprint: PAT_FP }, { ...another, now })).resolves.toMatchObject({ removed: 1 });
+    });
   });
 });
 

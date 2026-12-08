@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { openActivity, openNotifications } from "../../activityEvents";
 import type { HomeProps } from "../../home/Home";
-import { useFacts, valuesOf, type AppFact, type MountFact } from "../../home/facts";
+import { appsForYou, useFacts, valuesOf, type AppFact, type MountFact } from "../../home/facts";
 import { greeting, uptime } from "../../home/format";
 import { upsSummary } from "../../home/hostFacts";
 import { actionsOf, appHealth, buildNeeds, runs, verdictFor, verdictSources, type Need, type NeedAction } from "../../home/needs";
@@ -166,7 +166,7 @@ export default function RackHome({ csrfToken, role, onNavigate, now = Date.now }
   const hottest = perf?.temps.length ? Math.max(...perf.temps.map((temp) => temp.celsius)) : null;
 
   // ── The apps, as modules. ──
-  const apps = values.catalog?.apps ?? [];
+  const apps = appsForYou(values.catalog?.apps);
   const protectionById = new Map((values.protection ?? []).map((entry) => [entry.id, entry]));
   const measured = new Map((perf?.statsAvailable ? perf.apps : []).map((entry) => [entry.id, entry]));
 

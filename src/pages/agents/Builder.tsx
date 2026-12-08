@@ -1145,7 +1145,7 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
         {view === "prompt" && (
           <section className="agents-prompt" aria-label="What the model is told">
             <p className="agents-dim">BoxPilot's rules, then yours, as the saved version, v{agent.version}, has them.</p>
-            <CodeBlock label="The system prompt" maxHeight="70vh">{agent.prompt}</CodeBlock>
+            <CodeBlock label="The system prompt" maxHeight="calc(70 * var(--viewport-h))">{agent.prompt}</CodeBlock>
           </section>
         )}
       </Panel>

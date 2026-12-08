@@ -132,6 +132,11 @@ All of them are in the gallery (`/?gallery` on the demo), in both themes, in the
   said in words too (a chip's label, a mark's shape).
 - No horizontal scroll at 375 px: give a table's less important columns `hideOnPhone`, let
   toolbars wrap, and check the phone screenshots.
+- **Larger text zooms the page** (Settings, Appearance, M63), and zoom scales `vh` and `vw` too:
+  measure the window with `calc(100 * var(--viewport-h))` (`--viewport-dh`, `--viewport-w`), never
+  a raw `vh`/`vw`, which `looksCss.test.ts` refuses. Media queries do not see zoom either, so a row
+  that must not run off the edge measures itself with `useFit` (`src/ui/useFit.ts`) and hides by
+  `data-fit` in its sheet, as the dock and the top bar do.
 - On a touch screen (`pointer: coarse`, M25) the kit's buttons and fields grow to 44 px and fields
   to 16 px type, so a page built from the kit is tappable with no work of its own. A control a page
   draws itself follows the same rule in its own sheet. Keep clear of `env(safe-area-inset-*)` if a

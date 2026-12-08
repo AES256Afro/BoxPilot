@@ -54,6 +54,8 @@ import { createOperationsRouter } from "./operations.mjs";
 import { createJobsRouter } from "./jobs.mjs";
 import { createVirtualizationRouter } from "./virtualization.mjs";
 import { createSettingsRouter } from "./settings.mjs";
+import { createFamilyStatus } from "../family-status.mjs";
+import { createAppAccess } from "../app-access.mjs";
 import { createFirewallRouter } from "./firewall.mjs";
 import { createStorageRouter } from "./storage.mjs";
 import { createPowerRouter } from "./power.mjs";
@@ -187,6 +189,7 @@ const foreign = {
 /** No session needed: signing in, discovery, the OIDC protocol, health, the CA certificate, the flow webhook. */
 const publicRoutes = [
   "GET /api/v1/health", "GET /ca.crt", "POST /api/v1/hooks/flows/:id/:token", "POST /api/v1/hooks/agents/:id/:token",
+  "GET /api/v1/family-status",
   "GET /api/v1/auth/status", "POST /api/v1/auth/bootstrap", "POST /api/v1/auth/login",
   "GET /api/v1/auth/identity", "POST /api/v1/auth/tailscale", "POST /api/v1/auth/github/start", "POST /api/v1/auth/github/poll",
   "POST /api/v1/auth/passkey/options", "POST /api/v1/auth/passkey/verify", "POST /api/v1/auth/passkey/recovery",
@@ -231,6 +234,7 @@ const changeRoutes = [
   "PUT /api/v1/settings/weekly-report", "POST /api/v1/settings/weekly-report/send", "PUT /api/v1/settings/notifications", "POST /api/v1/settings/notifications/test", "PUT /api/v1/settings/quiet-hours",
   "PUT /api/v1/settings/approval-mode", "PUT /api/v1/settings/backup-destination", "PUT /api/v1/settings/github-client-id", "PUT /api/v1/settings/assistant",
   "PUT /api/v1/settings/storage-wake",
+  "PUT /api/v1/settings/family-status", "POST /api/v1/settings/family-status/link", "DELETE /api/v1/settings/family-status/link", "PUT /api/v1/settings/app-access",
   // M61: the recovery kit saved or printed, and the "if I'm not around" sheet printed with it.
   "PUT /api/v1/settings/recovery-kit", "PUT /api/v1/settings/away-sheet",
   // M60: a watched condition snoozed or switched off, for everyone's push.
@@ -412,6 +416,8 @@ const dataRoutes = {
   "GET /api/v1/settings/approval-mode": [open],
   "GET /api/v1/settings/storage-wake": [open],
   "GET /api/v1/settings/away-sheet": [ownerOnly],
+  "GET /api/v1/settings/family-status": [ownerOnly],
+  "GET /api/v1/settings/app-access": [ownerOnly],
   "GET /api/v1/settings/vpn-profile": [ownerOnly],
   "GET /api/v1/settings/cloud-destination": [open],
   "GET /api/v1/settings/backup-destination": [open],
@@ -459,6 +465,7 @@ const dataRoutes = {
       expect(live.backupVerification, role).toMatchObject({ verified: true, by: who });
       expect(live.backupVerification.history[0].by, role).toBe(who);
       expect(live.killSwitchDrill, role).toMatchObject({ held: true, by: who });
+      expect(live.forYou, role).toBe(role === "owner");
     },
   }],
   // M59: an app's release notes are its project's public text; the stub's manifest names none.
@@ -661,7 +668,8 @@ beforeAll(async () => {
     vmExports: createVmExportService({ store: state, libvirt, helper }), vmProtection: createVmProtectionService({ store: state, helper }), vmRetention: createVmRetentionService({ store: state, helper }), vmRecoveries: createVmRecoveryService({ store: state, helper }), recordAudit: (type, entry) => state.recordAudit(type, entry),
   });
   const healthAlerts = createHealthAlerts({ inventory, notifications, store: state });
-  routers.createSettingsRouter = createSettingsRouter({ state, notifications, weeklyReport, healthAlerts, auth });
+  const familyStatus = createFamilyStatus({ store: state, readApps: async () => ({ applications: [] }) });
+  routers.createSettingsRouter = createSettingsRouter({ state, notifications, weeklyReport, healthAlerts, familyStatus, appAccess: createAppAccess({ store: state }), auth });
   routers.createFirewallRouter = createFirewallRouter({ state, helper, catalogService, webPort: 8787, webHost: "127.0.0.1", listeners: async () => [] });
   routers.createStorageRouter = createStorageRouter({
     auth, helper, inventory, state,
@@ -768,6 +776,8 @@ beforeAll(async () => {
 
   const checkedAt = new Date(Date.now() - day).toISOString();
   state.setSetting("appBackupVerifications", foldVerdict({}, "jellyfin", verdictFrom({ verified: true, backup: "jellyfin-backup.tar.zst", checkedAt }, owner.id)));
+  // M63: Jellyfin is nobody's but the owner's, so Home's tiles leave it out for everyone else.
+  state.setSetting("appAccess", { jellyfin: { people: [], clients: [] } });
   state.setSetting("killSwitchDrills", { jellyfin: { held: true, leaked: false, downForMs: 1200, exitAfter: null, at: checkedAt, by: owner.id } });
   state.setSetting("lvmSnapshots", [{ path: "/dev/vg0/data-snap", name: "data-snap", origin: "data", volumeGroup: "vg0", sizeGiB: 5, createdAt: checkedAt, createdBy: owner.id, suffix: "snap" }]);
   state.setSetting("firewallProfile", { id: "home-server", services: [], sshRateLimit: false, appliedAt: checkedAt, appliedBy: owner.id });

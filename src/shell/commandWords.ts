@@ -102,6 +102,8 @@ export const moreFeatures: Array<{ id: string; label: string; view: ViewName; ta
   { id: "settings:notifications", label: "Notifications", view: "settings", tab: "notifications", keywords: "notification alerts ntfy gotify webhook quiet hours weekly report watch list" },
   { id: "settings:heartbeat", label: "Heartbeat", view: "settings", tab: "notifications", keywords: "ping dead man's switch server is down monitor uptime" },
   { id: "settings:people", label: "Invite someone, or change a role", view: "settings", tab: "people", keywords: "roles invite add user operator viewer owner disable account people" },
+  { id: "settings:app-access", label: "Who uses which app", view: "settings", tab: "people", keywords: "access per app launcher home tiles allowed people sign in rule restrict hide" },
+  { id: "settings:family", label: "Family status page", view: "settings", tab: "people", keywords: "family house household status uptime share link is it down everything up kids" },
   { id: "settings:sso", label: "Single sign-on", view: "settings", tab: "sso", keywords: "sso oidc sign in with boxpilot apps login" },
   { id: "settings:credentials", label: "Credentials", view: "settings", tab: "credentials", keywords: "secret secrets token tokens api key keys password stored" },
   { id: "system:hardware", label: "Hardware", view: "system", tab: "hardware", keywords: "memory ram swap ssd trim processor cpu" },

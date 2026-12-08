@@ -814,8 +814,9 @@ you first*.
   unambiguous — a stopped container is "exited", so an intentional stop does not trip it), and the
   **overdue-schedule** detector from M20.1. **Remaining:** custom metric thresholds from Prometheus
   (sustained CPU/memory, a scrape target down), for owners who want more than the built-in conditions.
-- **M21.3** **A public-facing status page.** An at-a-glance "is everything up" the owner can glance
-  at, or share read-only, built from the uptime data already collected.
+- ✅ **M21.3** **A public-facing status page.** An at-a-glance "is everything up" the owner can glance
+  at, or share read-only, built from the uptime data already collected. Done in M63 as the family
+  status page; it samples its own uptime, since nothing kept an app's up and down over time.
 - **M21.4** **The libvirt exporter**, so VM metrics join the host and container ones for owners who
   run virtual machines.
 
@@ -4129,11 +4130,28 @@ feature sweeps, in the order they earn their place. Sizes are a person-week unle
   `VERIFY_PREBUILT_SH` takes it only when the checksum, version and reviewed commit match, the
   archive holds only files and folders inside itself, and, with a release key set, that key signed
   it; anything else falls back to the source build. The install smoke test installs one.
-- **M63: People and the house** (2 weeks). A family status page (M21.3); per-app sign-in rules and a
-  per-person launcher on one data model; managing a user's SSH keys (today the count can only
-  grow); power off beside restart; a second notification target and presets for Discord, Telegram
-  and Matrix; larger text, stronger contrast and a colour-blind-safe status palette across the
-  thirteen looks.
+- ✅ **M63: People and the house** (done 2026-12-04). The family status page (M21.3,
+  `server/family-status.mjs`): a sampler reads `app.inspect` every five minutes into
+  `appUptimeHistory`, by app, `[hour, checks, up]` for a week (an app stopped on purpose is not
+  counted); the owner makes one link (`/status#<key>`, the key shown once, its SHA-256 kept in
+  `familyStatus`, making a link asks for the password); `GET /api/v1/family-status` is before the
+  session wall, takes the key in `X-BoxPilot-Status-Key`, answers a wrong key like a missing page,
+  thirty looks a minute per source, and the apps read at most once a minute however many look; the
+  answer is the title and each chosen app's name, state and uptime, nothing else. The page is its
+  own chunk, branched in `main.tsx` before `App`. Who uses which app (`server/app-access.mjs`): one
+  `appAccess` rule per app, `{ people | null, clients }`; `/catalog` says `forYou` per app for the
+  caller and every look's Home draws `appsForYou` (Ops, Apps and the needs keep every app); the OIDC
+  provider asks the rule of the app a client is tied to when it issues a code, exchanges it and
+  answers userinfo (`client_id` in the access token), and the consent screen says so rather than
+  offering Approve. Owners use every app. SSH keys: `users.keys.inspect` (operator, ADR-003) and
+  `users.keys.remove` (high), refused when it would leave no administrator a way in. Power off:
+  `system.poweroff`, high, typed `power off`. Notifications: a second slot, Discord, Telegram and
+  Matrix presets; `deliverAll` sends to both and audits the one that refused. Appearance: text size
+  zooms the root (1.125, 1.25), so viewport lengths go through `--viewport-h`, `-dh`, `-w`, which
+  divide by `--page-zoom`, and a test refuses a raw `vh`/`vw`; `useFit` steps `data-fit` on the
+  dock and top bar until their row fits, since media queries do not see zoom. Stronger contrast and
+  the colour-blind palette (good in blue through `light-dark()`, E-Ink left alone) are `!important`
+  token overrides in `src/looks/access.css`, checked over every look for cycles and coverage.
 - **M64: Data moves, and automations that react** (3 weeks). Health alerts as a flow trigger and a
   dry run of a flow; six library flows from existing operations; move an app's data to another
   drive; SMART self-tests on a schedule; the backup policy page (M20.1); finish the rebuild (M6.4,

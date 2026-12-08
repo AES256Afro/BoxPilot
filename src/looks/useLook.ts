@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { ACCENTS, DEFAULT_LOOK, DENSITIES, LOOK_SCOPES, WALLPAPERS, isLookId, type Accent, type Density, type LookId, type LookScope, type Wallpaper } from "./looks";
+import { ACCENTS, DEFAULT_LOOK, DENSITIES, LOOK_SCOPES, STATUS_PALETTES, TEXT_SIZES, WALLPAPERS, isLookId, type Accent, type Density, type LookId, type LookScope, type StatusPalette, type TextSize, type Wallpaper } from "./looks";
 
 /**
  * The look and its small choices (M41), kept per browser beside light and dark (src/useTheme.ts).
@@ -16,6 +16,10 @@ export interface LookChoice {
   density: Density;
   /** Solid panels instead of glass. */
   solid: boolean;
+  /** M63: larger text, stronger contrast and status colours for red-green colour blindness. */
+  textSize: TextSize;
+  contrast: boolean;
+  palette: StatusPalette;
 }
 
 /** The keys index.html reads too. */
@@ -26,9 +30,12 @@ export const LOOK_KEYS = {
   wallpaper: "boxpilot-wallpaper",
   density: "boxpilot-density",
   solid: "boxpilot-solid",
+  textSize: "boxpilot-text-size",
+  contrast: "boxpilot-contrast",
+  palette: "boxpilot-status-palette",
 } as const;
 
-export const DEFAULT_LOOK_CHOICE: LookChoice = { look: DEFAULT_LOOK, scope: "all", accent: "sea", wallpaper: "sea", density: "compact", solid: false };
+export const DEFAULT_LOOK_CHOICE: LookChoice = { look: DEFAULT_LOOK, scope: "all", accent: "sea", wallpaper: "sea", density: "compact", solid: false, textSize: "normal", contrast: false, palette: "standard" };
 
 function read(key: string): string | null {
   try { return window.localStorage?.getItem(key) ?? null; } catch { return null; }
@@ -53,6 +60,9 @@ export function readLookChoice(): LookChoice {
     wallpaper: oneOf(WALLPAPERS, read(LOOK_KEYS.wallpaper), DEFAULT_LOOK_CHOICE.wallpaper),
     density: oneOf(DENSITIES, read(LOOK_KEYS.density), DEFAULT_LOOK_CHOICE.density),
     solid: read(LOOK_KEYS.solid) === "1",
+    textSize: oneOf(TEXT_SIZES, read(LOOK_KEYS.textSize), DEFAULT_LOOK_CHOICE.textSize),
+    contrast: read(LOOK_KEYS.contrast) === "more",
+    palette: oneOf(STATUS_PALETTES, read(LOOK_KEYS.palette), DEFAULT_LOOK_CHOICE.palette),
   };
 }
 
@@ -66,6 +76,13 @@ export function applyLookChoice(choice: LookChoice, root: HTMLElement = document
   root.dataset.wallpaper = choice.wallpaper;
   if (choice.solid) root.dataset.solid = "";
   else delete root.dataset.solid;
+  const set = (name: "textSize" | "contrast" | "statusPalette", value: string | null) => {
+    if (value === null) delete root.dataset[name];
+    else root.dataset[name] = value;
+  };
+  set("textSize", choice.textSize === "normal" ? null : choice.textSize);
+  set("contrast", choice.contrast ? "more" : null);
+  set("statusPalette", choice.palette === "standard" ? null : choice.palette);
 }
 
 /** Which look the page is drawn in, on the root element, so a sheet or dialog over it matches. */
@@ -80,6 +97,9 @@ function persist(choice: LookChoice) {
   write(LOOK_KEYS.wallpaper, choice.wallpaper === "sea" ? null : choice.wallpaper);
   write(LOOK_KEYS.density, choice.density === "compact" ? null : choice.density);
   write(LOOK_KEYS.solid, choice.solid ? "1" : null);
+  write(LOOK_KEYS.textSize, choice.textSize === "normal" ? null : choice.textSize);
+  write(LOOK_KEYS.contrast, choice.contrast ? "more" : null);
+  write(LOOK_KEYS.palette, choice.palette === "standard" ? null : choice.palette);
 }
 
 let current: LookChoice | null = null;

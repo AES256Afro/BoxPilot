@@ -21,6 +21,8 @@ async function serve({ sendFails = false } = {}) {
   const settings = new Map([["backupDestination", { host: "backup.example", port: 22, user: "boxpilot", path: "/srv/backup" }]]);
   const audit = [];
   const sent = [];
+  const changedSlots = [];
+  const testedSlots = [];
   let target = { kind: "ntfy", url: "https://ntfy.example", topic: "secret-topic" };
   const state = {
     findOwnerById: (id) => accounts[id] ?? null,
@@ -30,8 +32,8 @@ async function serve({ sendFails = false } = {}) {
   };
   const notifications = {
     describe: () => ({ configured: Boolean(target), kind: target?.kind ?? null, url: target?.url ?? null, topic: target?.topic ?? null }),
-    setTarget: (next) => { if (next && !/^https:\/\//.test(next.url ?? "")) throw new Error("The URL must start with https://"); target = next; },
-    send: async (message) => { if (sendFails) throw new Error("ntfy answered 500"); sent.push(message.title); return { sent: true }; },
+    setTarget: (next, options) => { if (next && !/^https:\/\//.test(next.url ?? "")) throw new Error("The URL must start with https://"); changedSlots.push(options?.slot); target = next; },
+    send: async (message, options) => { if (sendFails) throw new Error("ntfy answered 500"); sent.push(message.title); testedSlots.push(options?.slot ?? null); return { sent: true }; },
   };
   const auth = {
     requireRole: (...roles) => (request, response, next) => (roles.includes(request.boxpilotSession.owner.role) ? next() : response.status(403).json({ code: "forbidden" })),
@@ -54,7 +56,7 @@ async function serve({ sendFails = false } = {}) {
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
-  return { call, settings, audit, sent, target: () => target };
+  return { call, settings, audit, sent, changedSlots, testedSlots, target: () => target };
 }
 
 const elsewhere = { host: "attacker.example", port: 2222, user: "eve", path: "/loot/" };
@@ -113,6 +115,18 @@ describe("the notification target", () => {
     expect((await call("POST", "/settings/notifications/test")).status).toBe(429);
     expect(sent).toHaveLength(12);
     expect(await (await serve({ sendFails: true })).call("POST", "/settings/notifications/test")).toMatchObject({ status: 502, body: { error: "ntfy answered 500" } });
+  });
+
+  it("says which target a change or a test is for, and refuses a test for any other (M63)", async () => {
+    const { call, changedSlots, testedSlots } = await serve();
+    const next = { kind: "webhook", url: "https://hooks.example/abc" };
+    expect((await call("PUT", "/settings/notifications", { body: { password: "right password", target: next } })).status).toBe(200);
+    expect((await call("PUT", "/settings/notifications", { body: { password: "right password", target: next, slot: "second" } })).status).toBe(200);
+    expect(changedSlots).toEqual(["first", "second"]);
+    expect((await call("POST", "/settings/notifications/test", { body: { slot: "second" } })).status).toBe(200);
+    expect((await call("POST", "/settings/notifications/test")).status).toBe(200);
+    expect(await call("POST", "/settings/notifications/test", { body: { slot: "everyone" } })).toMatchObject({ status: 400, body: { error: "slot must be first or second" } });
+    expect(testedSlots).toEqual(["second", null]);
   });
 });
 

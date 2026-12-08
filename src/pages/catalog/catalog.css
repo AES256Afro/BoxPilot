@@ -141,7 +141,7 @@
 .catalog-logs__query { flex: 1 1 14rem; max-width: 22rem; }
 .catalog-logs__count { color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .catalog-logs__found { display: grid; gap: 8px; margin-top: 8px; min-width: 0; }
-.catalog-logs__lines { max-height: calc(100vh - 400px); min-height: 6rem; margin: 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; color: var(--text); background: var(--surface-terminal, var(--surface)); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.catalog-logs__lines { max-height: calc(100 * var(--viewport-h) - 400px); min-height: 6rem; margin: 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; color: var(--text); background: var(--surface-terminal, var(--surface)); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .catalog-logs__line { display: block; }
 .catalog-logs__line--around { color: var(--text-muted); }
 .catalog-logs__line mark { padding: 0 1px; border-radius: 2px; color: inherit; background: var(--status-warning-bg); box-shadow: inset 0 -1px 0 var(--status-warning-text); }

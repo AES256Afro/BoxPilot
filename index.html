@@ -42,6 +42,12 @@
           var wallpaper = localStorage.getItem('boxpilot-wallpaper');
           if (['dusk', 'meadow', 'plain'].indexOf(wallpaper) >= 0) root.setAttribute('data-wallpaper', wallpaper);
           if (localStorage.getItem('boxpilot-solid') === '1') root.setAttribute('data-solid', '');
+          // M63: text size, contrast and status colours (TEXT_SIZES and STATUS_PALETTES in looks.ts).
+          var textSize = localStorage.getItem('boxpilot-text-size');
+          if (['large', 'larger'].indexOf(textSize) >= 0) root.setAttribute('data-text-size', textSize);
+          if (localStorage.getItem('boxpilot-contrast') === 'more') root.setAttribute('data-contrast', 'more');
+          var palette = localStorage.getItem('boxpilot-status-palette');
+          if (['cb'].indexOf(palette) >= 0) root.setAttribute('data-status-palette', palette);
         } catch (error) { /* no storage: the default look */ }
         root.setAttribute('data-look', look);
       })();

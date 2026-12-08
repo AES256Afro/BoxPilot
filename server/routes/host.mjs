@@ -27,6 +27,7 @@ import { readBounded } from "../../packages/harness/src/index.mjs";
 import { access, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { accessRulesOf, appAccessKey, mayUse } from "../app-access.mjs";
 
 /**
  * The ports an installed app is already holding, as `port/protocol`, so reconfiguring it does not
@@ -126,6 +127,10 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
     const drills = state.getSetting("killSwitchDrills", {}) ?? {};
     // Apps the owner stopped from BoxPilot, so Home can say "Stopped" rather than calling them down.
     const stops = state.getSetting("appStops", {}) ?? {};
+    // Which apps are the caller's (M63): Home draws its tiles from those, so each person's launcher
+    // holds their own apps. Management pages list every app as before.
+    const access = accessRulesOf(state.getSetting(appAccessKey, {}));
+    const caller = request.boxpilotSession?.owner ?? null;
     // Six pages fetch this and five of them read id, name, category, icon and the volumes' host
     // paths - of 442 KB, most of it env definitions, notes and install steps only the catalog page
     // itself shows. ?view=summary hands those five what they use: about a tenth of the bytes, on
@@ -152,7 +157,7 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
     // The verdicts say who ran the drill; only the owner is told when that was another account.
     const applications = manifests.map((manifest, index) => {
       const entry = liveById.get(manifest.id) ?? null;
-      return { manifest: projected[index], live: entry ? { ...entry, backupVerification: withOwnActors(request, verifications[manifest.id] ?? null), killSwitchDrill: withOwnActors(request, drills[manifest.id] ?? null), stoppedOnPurpose: stops[manifest.id] ? { at: stops[manifest.id].at ?? null } : null } : null };
+      return { manifest: projected[index], live: entry ? { ...entry, backupVerification: withOwnActors(request, verifications[manifest.id] ?? null), killSwitchDrill: withOwnActors(request, drills[manifest.id] ?? null), stoppedOnPurpose: stops[manifest.id] ? { at: stops[manifest.id].at ?? null } : null, forYou: mayUse(access, manifest.id, caller) } : null };
     });
     response.json({ applications, // The catalog is read on both sides, so the same file would otherwise be reported twice.
       problems: [...new Map([...problems, ...(live?.problems ?? [])].map((problem) => [problem.file, problem])).values()], liveError, host });

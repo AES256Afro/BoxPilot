@@ -209,7 +209,7 @@ export default function ServicesPage({ csrfToken, role = "owner" }: ServicesPage
         >
           {journal.error
             ? <Notice tone="danger" live title="The journal could not be read">{journal.error}</Notice>
-            : <CodeBlock label={`Journal for ${journal.unit}`} meta={journal.lines ? `last ${journal.lines.length} lines` : undefined} follow empty={journal.lines === null ? "Reading the journal…" : "No entries."} maxHeight="calc(100vh - 220px)">
+            : <CodeBlock label={`Journal for ${journal.unit}`} meta={journal.lines ? `last ${journal.lines.length} lines` : undefined} follow empty={journal.lines === null ? "Reading the journal…" : "No entries."} maxHeight="calc(100 * var(--viewport-h) - 220px)">
                 {(journal.lines ?? []).join("\n")}
               </CodeBlock>}
         </Sheet>

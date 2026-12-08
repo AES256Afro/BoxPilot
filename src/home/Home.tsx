@@ -8,7 +8,7 @@ import { TopBarSlot } from "../shell/TopBarSlot";
 import { AppIcon, Button, MetricTile, Section, StatusChip, Tile, type Status } from "../ui";
 import { appHue } from "../ui/appColor";
 import { AppSheet } from "./AppSheet";
-import { useFacts, valuesOf } from "./facts";
+import { appsForYou, useFacts, valuesOf } from "./facts";
 import { greeting, loadStatus, mountName, mountStatus, relativeTime, shortCpu, size, uptime } from "./format";
 import { smartSummary, upsSummary } from "./hostFacts";
 import { powerNews } from "../powerEvents";
@@ -84,7 +84,7 @@ export default function Home({ csrfToken, role, onNavigate, now = Date.now }: Ho
   const justFixed = justFixedOf(needs, remembered, runs);
 
   const catalog = facts.catalog.value;
-  const apps = catalog?.apps ?? [];
+  const apps = appsForYou(catalog?.apps);
   const appsById = new Map(apps.map((app) => [app.id, app]));
   const protectionById = new Map((values.protection ?? []).map((entry) => [entry.id, entry]));
   const healths = apps.map((app) => ({ app, health: appHealth(app, protectionById.get(app.id), clock) }));

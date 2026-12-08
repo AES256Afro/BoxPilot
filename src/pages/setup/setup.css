@@ -18,7 +18,7 @@
     radial-gradient(70% 120% at 100% 100%, var(--cc-cyan-fill), transparent 60%),
     var(--surface);
 }
-.setup-hero__greeting { margin: 0; color: var(--text-strong); font-family: var(--font-sans); font-size: clamp(26px, 3vw, 36px); font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; overflow-wrap: anywhere; }
+.setup-hero__greeting { margin: 0; color: var(--text-strong); font-family: var(--font-sans); font-size: clamp(26px, 3 * var(--viewport-w), 36px); font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; overflow-wrap: anywhere; }
 .setup-hero__line { max-width: 62ch; margin: 0; color: var(--text); font-size: 15px; line-height: 1.45; }
 
 /* The profiles: a colour square each, as Home draws its apps, with what the profile brings. */

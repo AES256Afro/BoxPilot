@@ -1,5 +1,7 @@
 import express from "express";
 import { createSourceLimit } from "./rate-limit.mjs";
+import { createFamilyStatus, familyStatusDoor } from "./family-status.mjs";
+import { createAppAccess } from "./app-access.mjs";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { createReadStream, readFileSync } from "node:fs";
@@ -425,6 +427,9 @@ healthAlerts.start();
 // which apps came back once the server is up again.
 const readAppsForWatch = () => helper.request("app.inspect", {}, { timeoutMs: 60_000 });
 createUpdateTrials({ readApps: readAppsForWatch, store: state, jobs, alerts: healthAlerts }).start();
+// M63: whether each app was working, every five minutes, for the page the family can open.
+const familyStatus = createFamilyStatus({ store: state, readApps: readAppsForWatch });
+familyStatus.start();
 createRebootNight({ store: state, readApps: readAppsForWatch, alerts: healthAlerts, bootedAt: () => new Date(Date.now() - os.uptime() * 1000) }).start();
 // How the boot before this one ended (2026-09-29): a power cut that took Pi-hole, and the house's
 // DNS, down with the server for 3.6 hours left nothing on the server saying so. Said once, on Home
@@ -537,7 +542,9 @@ app.get("/ca.crt", async (_request, response) => {
 
 const identity = createIdentityService({ store: state });
 const passkeys = createPasskeyService({ store: state });
-const oidc = createOidcService({ store: state });
+// Who uses which app (M63): Home's tiles for each person, and who may sign in to each app's client.
+const appAccess = createAppAccess({ store: state });
+const oidc = createOidcService({ store: state, allows: (clientId, account) => appAccess.maySignIn(clientId, account) });
 // The one token-gated door (ADR-002 addendum): fire a flow by webhook. Before the session wall
 // on purpose; the token is the auth, a wrong one is indistinguishable from a missing flow, and
 // nothing from the request reaches any step.
@@ -568,6 +575,12 @@ app.post("/api/v1/hooks/agents/:id/:token", async (request, response) => {
   if (outcome === "rate-limited") return response.status(429).json({ error: "This agent's webhook is being fired too often; wait a minute" });
   return response.status(404).json({ error: "Not found" });
 });
+// The family status page (M63): the one read that needs no sign-in. The key comes in a header, so
+// it is in no access log; a wrong key, a replaced one and no link at all answer alike. Thirty looks a
+// minute per source before any key is compared, and the apps are read at most once a minute however
+// many look (family-status.mjs).
+const statusLooks = createSourceLimit({ count: 30, perMs: 60_000, prefix: "status", clientAddress: (request) => identity.clientAddress(request) });
+app.get("/api/v1/family-status", familyStatusDoor({ familyStatus, allowed: statusLooks }));
 // The agents runner's own door (M37), also before the session wall: one scoped key, loopback only,
 // and its routes can only take work, report it and ask for read-only tools (routes/access.mjs).
 app.use("/api/v1", createAgentRunnerRouter({ agents, limit: createRateLimit({ capacity: 100, refillPerSecond: 40 }) }));
@@ -604,7 +617,7 @@ app.use("/api/v1", createPeopleRouter({ state, auth }));
 app.use("/api/v1", createOperationsRouter({ state, helper, jobs, prerequisites, recoveryKit, actionCenter, auth }));
 app.use("/api/v1", createJobsRouter({ state, jobs, scheduler, flows, autoReconnect, helper, jobLogReader, auth }));
 app.use("/api/v1", createVirtualizationRouter({ libvirt, libvirtFoundation, vmPlanner, vmMedia, vmCreation, vmExports, vmProtection, vmRetention, vmRecoveries, recordAudit: (type, entry) => state.recordAudit(type, entry), auth }));
-app.use("/api/v1", createSettingsRouter({ state, notifications, notificationHistory, weeklyReport, healthAlerts, auth }));
+app.use("/api/v1", createSettingsRouter({ state, notifications, notificationHistory, weeklyReport, healthAlerts, familyStatus, appAccess, auth }));
 app.use("/api/v1", createPushRouter({ push: pushApprovals, auth }));
 app.use("/api/v1", createFirewallRouter({ state, helper, catalogService, webPort: port, webHost: host }));
 app.use("/api/v1", createStorageRouter({ auth, helper, inventory, state }));

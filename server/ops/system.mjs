@@ -94,6 +94,15 @@ export function systemOperations() {
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("system.reboot", { delaySeconds: parameters.delaySeconds ?? 5 }, { timeoutMs: 4 * 60_000, logPath: jobLog?.path ?? null }),
     }),
     defineOperation({
+      // M63: beside Restart, for a move, a long absence or work inside the case. Same preparation,
+      // same budgets; the difference is that nothing brings the server back without a person.
+      id: "system.poweroff", title: "Power off the server", risk: "high", timeoutMs: 5 * 60_000, restartsService: true,
+      confirm: () => "power off",
+      description: "Stops Docker if its apps use a drive BoxPilot mounted, unmounts those drives and says in the log which let go cleanly, then powers the server off a few seconds later. Every app, VM and share stops, and BoxPilot with them. Nothing starts the server again until someone presses its power button, or Wake-on-LAN or the board's power-on setting does.",
+      parameters: { fields: { delaySeconds: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 2 && value <= 300 ? null : "must be a whole number of seconds between 2 and 300") } } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("system.poweroff", { delaySeconds: parameters.delaySeconds ?? 5 }, { timeoutMs: 4 * 60_000, logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
       // M59, the reboot night: set once as a schedule at a quiet hour. It never runs beside another
       // job (restartsService), and on a night no update asks for a restart it does nothing. Medium
       // and the owner's alone: an operator approves medium jobs, and this can restart the server.

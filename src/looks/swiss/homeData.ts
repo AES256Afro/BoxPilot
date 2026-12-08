@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { openActivity, openNotifications } from "../../activityEvents";
 import { judgeProtection, type AppProtection, type ProtectionVerdict } from "../../backupProtection";
 import { backupGlance } from "../../home/backupGlance";
-import { useFacts, valuesOf, type AppFact, type MountFact } from "../../home/facts";
+import { appsForYou, useFacts, valuesOf, type AppFact, type MountFact } from "../../home/facts";
 import { appHealth, buildNeeds, verdictFor, verdictSources, type Need } from "../../home/needs";
 import { useCheckAgain } from "../../home/useCheckAgain";
 import { useNeedActions } from "../../home/useNeedActions";
@@ -45,7 +45,7 @@ export function useHomeData({ csrfToken, role, onNavigate, now = Date.now }: Hom
   const open = (need: Need) => (need.jobId ? openActivity(need.jobId) : need.id === "unannounced" ? openNotifications() : onNavigate(need.view, need.appId && need.view === "catalog" ? { app: need.appId } : undefined));
   const runOf = (need: Need) => (need.finding ? runs[need.finding.id] : undefined);
 
-  const apps = values.catalog?.apps ?? [];
+  const apps = appsForYou(values.catalog?.apps);
   const protectionById = new Map((values.protection ?? []).map((entry) => [entry.id, entry]));
   const verdicts = values.protection
     ? judgeProtection(values.protection, (values.schedules ?? []).map((schedule) => ({ ...schedule, parameters: schedule.parameters ?? undefined })), { now: clock })

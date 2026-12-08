@@ -4,8 +4,8 @@
  * Keep this list explicit — it is the only thing the template unit will execute.
  */
 import { aptAutoremove, aptInstall, aptRemove, aptRepair, aptUnattendedSet, aptUpdate, aptUpgrade } from "./apt.mjs";
-import { dockerLoggingDefaults, setHostname, setLocale, setSwappiness, setTimezone, systemReboot } from "./system.mjs";
-import { sshPasswordAuthSet, userAdd, userKeysImport, userLock, userRemove, userSudoSet, userUnlock } from "./users.mjs";
+import { dockerLoggingDefaults, setHostname, setLocale, setSwappiness, setTimezone, systemPowerOff, systemReboot } from "./system.mjs";
+import { sshPasswordAuthSet, userAdd, userKeysImport, userKeysList, userKeysRemove, userLock, userRemove, userSudoSet, userUnlock } from "./users.mjs";
 import { firewallProfileApply, firewallRuleAdd, firewallRuleDelete, firewallSet } from "./firewall.mjs";
 import { storageCheck, storageClearMark, storageFormat, storageLvmExtend, storageLvmSnapshotCreate, storageLvmSnapshotDelete, storageLvmSnapshotRollback, storageMount, storageRemount, storageUnmount, swapFileSet } from "./storage.mjs";
 import { storageDockerOrder, storageVolumeState } from "./drive-shutdown.mjs";
@@ -54,6 +54,7 @@ export const tasks = Object.freeze({
   "apt.autoremove": aptAutoremove,
   "apt.unattended": aptUnattendedSet,
   "system.reboot": systemReboot,
+  "system.poweroff": systemPowerOff,
   "system.hostname": setHostname,
   "system.timezone": setTimezone,
   "system.swappiness": setSwappiness,
@@ -61,6 +62,8 @@ export const tasks = Object.freeze({
   "docker.logging": dockerLoggingDefaults,
   "users.add": userAdd,
   "users.keys-import": userKeysImport,
+  "users.keys-list": userKeysList,
+  "users.keys-remove": userKeysRemove,
   "users.sudo": userSudoSet,
   "users.lock": userLock,
   "users.unlock": userUnlock,

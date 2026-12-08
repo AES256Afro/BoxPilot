@@ -85,6 +85,7 @@ export function ShellDock({ view, onSelect, variant = "dock" }: { view: ViewName
       <Dock
         className={variant === "dock" ? "shell-dock" : `shell-dock shell-dock--${variant}`}
         label="Admin areas"
+        fit={!rail}
         lead={rail ? <span className="shell-rail__logo" aria-hidden="true">BP</span> : undefined}
         onSelect={(id) => (id === "more" ? setAllOpen(true) : onSelect(id as ViewName))}
         items={[...lead, ...areas, more]}
