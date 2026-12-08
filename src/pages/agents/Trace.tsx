@@ -47,6 +47,9 @@ function stepTitle(step: RunStep, tools: Tools): string {
   if (step.kind === "handoff" && step.flags?.reused) return `Used ${String((step.input as { agent?: string } | null)?.agent ?? "a specialist")}'s finding from ${ago(step.flags.age) ?? "earlier"} instead of running it again`;
   if (step.kind === "handoff") return `Handed to ${String((step.input as { agent?: string } | null)?.agent ?? "a specialist")}`;
   if (step.kind === "tool" && step.name === "agents.handoff") return `${String((step.input as { agent?: string } | null)?.agent ?? "A specialist")}${step.flags?.reused ? "'s finding" : " answered"}`;
+  // Audit 2026-12-03 function 3.2: a follow-up is given its first run's answer and reads.
+  if (step.kind === "tool" && step.flags?.firstAnswer) return "Its first answer";
+  if (step.kind === "tool" && step.flags?.carried && step.name) return `${toolTitle(tools, step.name)}, from its first run`;
   // M48.7: a tool by its title ("App usage"), its id beside it in the head.
   if (step.kind === "tool" && step.name) return toolTitle(tools, step.name);
   return step.name ?? stepKindWords[step.kind];

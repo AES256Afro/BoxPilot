@@ -74,6 +74,8 @@ describe("an agent with leave to run a low risk operation", () => {
     expect(followUp.state).toBe("completed");
     // A follow-up acts no further.
     expect(followUp.steps.some((step) => step.kind === "action")).toBe(false);
+    // Its first run's answer goes with it, its reads from before the job do not: they are out of date (M106).
+    expect(followUp.steps.filter((step) => step.flags?.carried).map((step) => step.name)).toEqual(["agents.first_answer"]);
   });
 });
 

@@ -4178,9 +4178,15 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   fence (U1.4); "notes for everyone" says which tools stand in its way as it is ticked (U3.1, U3.2);
   cards draw citation marks and write lists as words (readability R1.1, R1.3); recalled episodes say
   what they were (R2.1, R2.2, R2.3); no spaced hyphen as a dash in visible copy (R1.4).
-- **M106 Supervisor answers that arrive** (2 to 3 days; the console half of 3.1 is done). The
-  specialist sees only the model's task, not the person's question, and the follow-up loses the
-  supervisor's own reads (3.2); a hand-off costs the supervisor two runs of its day (bugs 2.1).
+- ✅ **M106 Supervisor answers that arrive** (done 2026-12-03). A specialist is handed the person's
+  own question beside its task, boxed as data, and is flagged when that question reads like an
+  instruction (3.2). The follow-up gets its first run's answer, without that run's T numbers, and
+  what its tools read, each whole while the room its notes and findings left allows, after the
+  specialists' answers, which stay T1, T2 ...; they are not calls of the follow-up, no read of now
+  for the act fence, and a flagged first run flags the follow-up. After jobs ran only the answer
+  goes, since the reads are out of date. The trace names them "from its first run". A follow-up's
+  model time counts against the day and its run does not, for the agent, the module and the person
+  who asked (bugs 2.1).
 - **M107 Answers people can find again** (1 week). A viewer has no earlier runs and loses an answer on
   reload; `?run=` in the address; copy the answer, a link to the run, the trace; a live region for a
   streaming run and focus kept on Ask; Stop allowed and Done hidden for a viewer's own run; anyone sees
