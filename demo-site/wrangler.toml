@@ -4,13 +4,12 @@ compatibility_date = "2026-08-01"
 
 # Declared before [assets], because a key written after a table header belongs to that table and
 # these were silently swallowed into it once already.
-# Both domains serve the same demo. The Worker never reads the host: every redirect and asset
-# fetch is resolved against the request's own URL, so a visitor stays on whichever one they typed.
-# antifascist.work previously served a game with two save games and no activity in two months;
-# both were exported to ~/Projects/quiet-grid-backup-20260826 before it was removed.
+# One address since 2026-12-08: boxpilot.getnerp.com. antifascist.work was dropped at the owner's
+# word, and getnerp.com itself now lists all of the owner's demos (a separate Worker). The
+# Worker never reads the host: every redirect and asset fetch is resolved against the request's
+# own URL, so another address would work unchanged.
 routes = [
-  { pattern = "antifascist.work", custom_domain = true },
-  { pattern = "getnerp.com", custom_domain = true },
+  { pattern = "boxpilot.getnerp.com", custom_domain = true },
 ]
 
 [assets]

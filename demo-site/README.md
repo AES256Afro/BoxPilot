@@ -11,9 +11,9 @@ repository has been bitten by exactly that more than once.
 it, including the 404 for anything outside it, so the hosted copy behaves like the one used for
 review.
 
-Two custom domains are attached to the one Worker, `antifascist.work` and `getnerp.com`, and it
-serves the same demo on both: nothing in `worker.js` reads the host, so a visitor keeps the address
-they typed through every redirect. Attaching a domain is Cloudflare's to do, and it takes over the
+The Worker answers at `boxpilot.getnerp.com` (until 2026-12-08 it answered at `antifascist.work`
+and `getnerp.com`; getnerp.com now lists all of the owner's demos). Nothing in `worker.js` reads
+the host, so a visitor keeps the address they typed through every redirect. Attaching a domain is Cloudflare's to do, and it takes over the
 apex's DNS, so whatever that name pointed at before stops being served.
 
 Nothing here belongs to anybody. Every value is invented, and no request reaches a real machine.
