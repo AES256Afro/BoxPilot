@@ -30,7 +30,7 @@ You pick how it looks: thirteen looks in Settings → Appearance, from frosted g
 On a fresh Ubuntu Server 22.04, 24.04 or 26.04 LTS, the three releases CI tests on (most host tests run on 24.04 and 26.04 only):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/AES256Afro/BoxPilot/main/scripts/boxpilot-install.sh | sudo sh -s -- --ref v1.256.1
+curl -fsSL https://raw.githubusercontent.com/AES256Afro/BoxPilot/main/scripts/boxpilot-install.sh | sudo sh -s -- --ref v1.257.0
 ```
 
 It checks the machine first (release, processor, memory, free space, the port) and stops before changing anything if one of them will not do; add `--check` to run only that, without `sudo`. The installer then sets up Node 24, builds BoxPilot in `/opt/boxpilot`, starts its services, and prints the address to open with a one-time setup code. Create your account, say what the server is for (home server, ad blocking, virtual machines, development, media server, media automation, smart home, monitoring, or just the essentials), and follow the checklist on Ops.

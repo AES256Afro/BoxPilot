@@ -4,6 +4,29 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.257.0 (2026-12-08)
+
+Saved before 1.255.0:
+
+- 1.255.0 tightened several rules for new writes only. Repair now finds what servers saved before it, each with its fix: a notification topic anyone can read (the "boxpilot" topic the form once suggested, or any short topic on a public ntfy server), a Samba share or NFS export of where the backups are kept, and an agent an operator pointed at Claude.
+- Settings shows a notification target whose topic anyone can read, and Change fills in a new topic.
+- "Update every app" asks for the highest tier among the installed private apps, so an operator can no longer approve a private app's update alone. A schedule that turns high is paused once instead of failing every run.
+
+Firewall:
+
+- "Limit to this LAN" for each rule open to anywhere on a port that is not SSH's, Tailscale's or BoxPilot's own. One job adds the LAN rule, removes the old one in both address families, and puts it back if the removal fails part way.
+- A profile's service rules are opened to the LAN only, except services usually reached through a port forward (WireGuard, web, Plex, Syncthing, Minecraft), which stay open to anywhere.
+
+Cloudflare:
+
+- Connect Cloudflare keeps the tunnel the Cloudflare Tunnel app already runs: it becomes BoxPilot's, with its key, routes and names as they are. Before, Connect made a new tunnel and gave the app its key, which took a site on the old tunnel offline.
+- A running tunnel the API token cannot reach is not replaced: Connect says so and changes nothing. Replacing it is a choice, through the API only for now, that keeps the old key first.
+- Publishing no longer replaces a route or claims a DNS record the tunnel already had, and is refused while the app runs another tunnel than the one recorded.
+
+Agents:
+
+- The `users.access` tool no longer says password sign-in is off while SSH's keyboard-interactive sign-in still takes passwords.
+
 ## 1.256.1 (2026-12-08)
 
 - 1.256.0 was tagged and never published: the release workflow could not build its prebuilt tree, because the repository's `CLAUDE.md` is a link. The tree now leaves the repository's own links out. 1.256.1 is 1.256.0 with that fix and one more.
