@@ -249,7 +249,7 @@ describe("the doors", () => {
     app.get("/api/v1/family-status", familyStatusDoor({ familyStatus, allowed: async () => allow }));
     app.use((request, _response, next) => { request.boxpilotSession = { owner: { id: "owner-1", role: request.get("x-test-role") ?? "owner" } }; next(); });
     app.use("/api/v1", createSettingsRouter({ state, notifications: { describe: () => ({ configured: false }) }, familyStatus, auth }));
-    server = app.listen(0);
+    server = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     base = `http://127.0.0.1:${server.address().port}`;
   });

@@ -34,7 +34,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json({ limit: "256kb", strict: true }));
   app.post("/api/v1/auth/login", auth.login);
-  server = app.listen(0);
+  server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });

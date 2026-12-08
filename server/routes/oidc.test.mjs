@@ -39,7 +39,7 @@ beforeAll(async () => {
   app.use("/api/v1", auth.requireSession);
   app.use("/api/v1", createOidcAdminRouter({ oidc, auth }));
   app.use(createOidcRouter({ oidc, auth, store: state }));
-  server = app.listen(0);
+  server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -229,7 +229,7 @@ describe("what the OIDC endpoints refuse", () => {
   it("says single sign-on is unavailable while the signing key is not ready", async () => {
     const app = express();
     app.use(createOidcRouter({ oidc: { status: () => ({ ready: false }) }, auth: {}, store: {} }));
-    const closed = app.listen(0);
+    const closed = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => closed.once("listening", resolve));
     try {
       const at = `http://127.0.0.1:${closed.address().port}`;

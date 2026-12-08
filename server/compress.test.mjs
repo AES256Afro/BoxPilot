@@ -11,7 +11,7 @@ async function serve(routes, options) {
   const app = express();
   app.use(jsonGzip(options));
   for (const [path, body] of Object.entries(routes)) app.get(path, (_request, response) => response.json(body));
-  const server = app.listen(0);
+  const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   return { base: `http://127.0.0.1:${server.address().port}`, close: () => shutDown(server) };
 }
@@ -101,7 +101,7 @@ async function serveAssets() {
   const app = express();
   app.use("/assets", precompressedAssets(dir));
   app.use("/assets", express.static(dir, { index: false, maxAge: "365d", immutable: true }));
-  const server = app.listen(0);
+  const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   return { base: `http://127.0.0.1:${server.address().port}`, script, close: () => { shutDown(server); rmSync(root, { recursive: true, force: true }); } };
 }
@@ -175,7 +175,7 @@ describe("serving the build's precompressed assets", () => {
     app.use("/assets", precompressedAssets(dir));
     app.use("/assets", (_request, _response, next) => { rmSync(nodePath.join(dir, "index-abc123.js.gz"), { force: true }); rmSync(nodePath.join(dir, "index-abc123.js"), { force: true }); next(); });
     app.use("/assets", express.static(dir, { index: false }));
-    const server = app.listen(0);
+    const server = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     try {
       const response = await fetch(`http://127.0.0.1:${server.address().port}/assets/index-abc123.js`, { headers: { "accept-encoding": "gzip" } });

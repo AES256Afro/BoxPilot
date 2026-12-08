@@ -101,7 +101,7 @@ describe("GET /tls/ca.crt", () => {
       setup: {}, supportBundle: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
       tlsDir,
     }));
-    const server = app.listen(0);
+    const server = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     return { base: `http://127.0.0.1:${server.address().port}`, server, tlsDir };
   };
@@ -151,7 +151,7 @@ describe("the catalog summary view", () => {
       network: {}, controllerProtection: {}, controllerRetention: {}, githubProvenance: {}, releaseUpdates: {},
       setup: {}, supportBundle: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
     }));
-    const server = app.listen(0);
+    const server = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     return { base: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections?.(); server.close(); } };
   };
@@ -237,7 +237,7 @@ describe("the install and settings precheck", () => {
       setup: {}, supportBundle: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
       readListeners: async () => listeners,
     }));
-    const server = app.listen(0);
+    const server = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     const precheck = async (id, values) => {
@@ -306,7 +306,7 @@ describe("a port to use instead, with each conflict the precheck reports", () =>
       setup: {}, supportBundle: {}, auth: { requireCsrf: (_q, _s, next) => next(), requireRole: () => (_q, _s, next) => next() },
       readListeners: async () => listeners,
     }));
-    const server = app.listen(0);
+    const server = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     const precheck = async (id, values) => (await (await fetch(`http://127.0.0.1:${server.address().port}/api/v1/catalog/${id}/precheck`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values }) })).json()).conflicts.map((conflict) => [`${conflict.port}/${conflict.protocol}`, conflict.suggested]);
     return { precheck, close: () => { server.closeAllConnections?.(); server.close(); } };

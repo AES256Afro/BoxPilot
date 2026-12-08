@@ -123,7 +123,7 @@ describe("sign in with BoxPilot, held to the rule", () => {
     const auth = { requestSession: async () => ({ owner: { id: who.id, username: who.username, role: who.role }, csrfToken: "c" }) };
     const app = express();
     app.use(createOidcRouter({ oidc, auth, store }));
-    const server = app.listen(0);
+    const server = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     try {
       const params = new URLSearchParams({ client_id: jellyfin.id, redirect_uri: "https://app/cb", response_type: "code", scope: "openid", code_challenge: "a".repeat(43), code_challenge_method: "S256" });

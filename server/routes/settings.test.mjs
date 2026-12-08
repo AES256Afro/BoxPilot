@@ -35,7 +35,7 @@ beforeAll(async () => {
   app.use(express.json());
   app.use((request, _response, next) => { request.boxpilotSession = { owner: { id: "owner-1", role: request.headers["x-test-role"] ?? "owner" } }; next(); });
   app.use("/api/v1", createSettingsRouter({ state, notifications, weeklyReport, auth }));
-  server = app.listen(0);
+  server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -116,7 +116,7 @@ describe("Check again (M88)", () => {
     app.use(express.json());
     app.use((request, _response, next) => { request.boxpilotSession = { owner: { id: "someone", role: request.headers["x-test-role"] ?? "owner" } }; next(); });
     app.use("/api/v1", createSettingsRouter({ state: store, notifications: { describe: () => ({ configured: false }) }, healthAlerts, auth }));
-    const local = app.listen(0);
+    const local = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => local.once("listening", resolve));
     const url = `http://127.0.0.1:${local.address().port}/api/v1/settings`;
     const press = async (role) => { const response = await fetch(`${url}/watch/check`, { method: "POST", headers: { "x-test-role": role } }); return { status: response.status, body: await response.json() }; };
@@ -299,7 +299,7 @@ describe("the notification centre (M36)", () => {
     app.use(express.json());
     app.use((request, _response, next) => { request.boxpilotSession = { owner: { id: request.headers["x-test-owner"] ?? "owner-1", role: "owner" } }; next(); });
     app.use("/api/v1", createSettingsRouter({ state: store, notifications: { describe: () => ({ configured: false }) }, notificationHistory: history, auth }));
-    const local = app.listen(0);
+    const local = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => local.once("listening", resolve));
     const url = `http://127.0.0.1:${local.address().port}/api/v1`;
     try {
@@ -342,7 +342,7 @@ describe("the notification centre (M36)", () => {
     app.use(express.json());
     app.use((request, _response, next) => { request.boxpilotSession = { owner: { id: request.headers["x-test-owner"] ?? "owner-1", role: request.headers["x-test-role"] ?? "owner" } }; next(); });
     app.use("/api/v1", createSettingsRouter({ state: store, notifications: { describe: () => ({ configured: true }) }, notificationHistory: history, auth }));
-    const local = app.listen(0);
+    const local = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => local.once("listening", resolve));
     const url = `http://127.0.0.1:${local.address().port}/api/v1`;
     const entryFor = async (owner, role) => (await (await fetch(`${url}/notifications`, { headers: { "x-test-owner": owner, "x-test-role": role } })).json()).entries[0];
@@ -413,7 +413,7 @@ describe("a failure the bell no longer needs to raise (M88)", () => {
     app.use(express.json());
     app.use((request, _response, next) => { request.boxpilotSession = { owner: request.headers["x-test-role"] === "viewer" ? { id: viewer.id, role: "viewer" } : { id: owner.id, role: "owner" } }; next(); });
     app.use("/api/v1", createSettingsRouter({ state, notifications: { describe: () => ({ configured: true }) }, notificationHistory: history, auth }));
-    const local = app.listen(0);
+    const local = app.listen(0, "127.0.0.1");
     await new Promise((resolve) => local.once("listening", resolve));
     const url = `http://127.0.0.1:${local.address().port}/api/v1/notifications`;
     try {
