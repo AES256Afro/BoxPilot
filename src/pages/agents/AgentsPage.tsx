@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useOperation } from "../../shell/ApproveDialog";
 import { publishCardsWaiting } from "../../shell/cardsWaiting";
+import { useUnsavedChanges } from "../../shell/unsaved";
 import { Button, Notice, PageHeader, Sheet, Tabs, mayStart, useUrlParam, type TabItem } from "../../ui";
+import { AgentBar } from "./AgentBar";
 import { AgentList } from "./AgentList";
 import { agentsApi, followRun, type AgentSummary, type Catalog, type Glance, type Overview, type Proposal, type Run, type RuntimeState } from "./api";
 import { Builder } from "./Builder";
 import { ConfirmSheet } from "./Confirm";
 import { Console } from "./Console";
 import { Evaluation } from "./Evaluation";
-import { capsWords, errorText, finishedRunStates, moduleVerdict, runState, waitingWords } from "./format";
+import { capsWords, errorText, finishedRunStates, mayAsk, moduleVerdict, runState, waitingWords } from "./format";
 import { Knowledge } from "./Knowledge";
 import { Docs } from "./Docs";
 import { Memory } from "./Memory";
+import { useOwnerPassword } from "../../ownerPassword";
 import { PasswordSheet } from "./PasswordSheet";
 import { SetupAction, chainSteps, runnerDetail, setupSteps, type RunnerWait } from "./setup";
 import { Usage } from "./Usage";
@@ -90,6 +93,8 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   const focusSeen = useCallback(() => writeParam("card", null), []);
   const [draft, setDraft] = useState<string | null>(null);
   const [turningOn, setTurningOn] = useState(false);
+  // Turning Agents on explains what follows, so its sheet always shows; inside the window it asks no password.
+  const password = useOwnerPassword({ now });
   // The kill switch asks first (M48.7): it cancels every run, and only the owner undoes it.
   const [confirmKill, setConfirmKill] = useState(false);
   // Pause all, Pause until tomorrow and the kill switch share one sheet: in the header they were
@@ -99,12 +104,19 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   const [jobsFinished, setJobsFinished] = useState(0);
   // The Build tab's form holds changes that are not saved; another tab would drop them, so it asks.
   const [buildDirty, setBuildDirty] = useState(false);
+  // The Build tab's own question before its changes go: "Save, then switch", from the agent bar too.
+  const buildLeave = useRef<((label: string, go: () => void) => void) | null>(null);
   // So does the owner's settings form on the Usage tab.
   const [usageDirty, setUsageDirty] = useState(false);
   // And the questions on the Evaluation tab (M109).
   const [evaluationDirty, setEvaluationDirty] = useState(false);
   const [leavingFor, setLeavingFor] = useState<Tab | null>(null);
   const evaluationDirtyChanged = useCallback((dirty: boolean) => { setEvaluationDirty(dirty); if (!dirty) setLeavingFor(null); }, []);
+  // Another page of BoxPilot drops them too: the shell asks first (M111, audit usability 2.1).
+  useUnsavedChanges(tab === "build" && buildDirty ? "Your changes on the Build tab are not saved. Leaving drops them; the saved version of the agent stays as it is."
+    : tab === "usage" && usageDirty ? "The agents' settings you changed on the Usage tab are not saved. Leaving drops them."
+      : tab === "evaluation" && evaluationDirty ? "The questions you changed on the Evaluation tab are not saved. Leaving drops them."
+        : null);
   // A run the console was showing when another tab opened, followed here until it ends (M107).
   const [elsewhere, setElsewhere] = useState<{ run: Run; ended: boolean } | null>(null);
 
@@ -203,6 +215,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   };
   const resumeAll = () => void moduleAction(() => agentsApi.resumeAll(csrfToken), "Agents are running again.");
   const resumeAgent = (agent: AgentSummary) => void agentAction(() => agentsApi.resume(csrfToken, agent.id), `${agent.name} is running again.`);
+  const pauseAgent = (agent: AgentSummary) => void agentAction(() => agentsApi.pause(csrfToken, agent.id, null), `${agent.name} is paused.`);
 
   /**
    * Turn Agents on, then walk the owner through what is still missing to run them: the first step's
@@ -210,8 +223,8 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
    * runner started. Each is staged and approved at its own tier; closing a dialog stops the walk,
    * and the header offers the step that is still missing.
    */
-  const turnOn = async (password: string) => {
-    await agentsApi.saveSettings(csrfToken, { password, enabled: true });
+  const turnOn = async (typed: string | null) => {
+    await agentsApi.saveSettings(csrfToken, { ...(typed ? { password: typed } : {}), enabled: true });
     await refresh();
     const fresh = await readRuntime();
     const walk = chainSteps(setupSteps(fresh, { enabled: true }) ?? []);
@@ -332,8 +345,18 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
         setLeavingFor(null); leaveFor(next);
       }}>
         {(current) => {
+          // One picker for the four tabs about one agent (M111, audit design 3.2), each tab's own
+          // list: everyone on Build, those a person may ask on Test, those they may change elsewhere.
+          const bar = (usable: AgentSummary[], value: string | null, pick: (id: string) => void, extra?: ReactNode) => (
+            <AgentBar agents={usable} agentId={value} onPick={pick} placeholder={value ? undefined : "Choose an agent"} canPause={can.pause} onPause={pauseAgent} onResume={resumeAgent}>{extra}</AgentBar>
+          );
+          const resolved = (usable: AgentSummary[]) => usable.find((agent) => agent.id === selected)?.id ?? usable[0]?.id ?? null;
+          const guarded = (label: string, go: () => void) => (buildLeave.current ? buildLeave.current(label, go) : go());
           if (current === "build") {
-            return <Builder agentId={selected} agents={agents} catalog={catalog} canCreate={can.create} canGrant={can.configure} csrfToken={csrfToken} now={now()}
+            return <>
+              {bar(agents, selected, (id) => { if (id !== selected) guarded("Save, then switch", () => setAgentId(id)); },
+                selected && can.create ? <Button variant="ghost" onClick={() => guarded("Save, then start a new one", () => setAgentId(null))}>New agent</Button> : null)}
+              <Builder agentId={selected} agents={agents} catalog={catalog} canCreate={can.create} canGrant={can.configure} csrfToken={csrfToken} now={now()} leaveRef={buildLeave}
               onCreated={(id, template) => {
                 setAgentId(id);
                 setWritable(template === "doc-writer" ? id : null);
@@ -343,16 +366,27 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
                 void refresh();
               }}
               onChanged={() => void refresh()} onDeleted={() => { setAgentId(null); setTab("agents"); setNotice("Deleted."); void refresh(); }}
-              onTest={(id) => open(id, "test")} onPick={setAgentId} onNew={() => setAgentId(null)} onDirty={(dirty) => { setBuildDirty(dirty); if (!dirty) setLeavingFor(null); }} />;
+              onTest={(id) => open(id, "test")} onDirty={(dirty) => { setBuildDirty(dirty); if (!dirty) setLeavingFor(null); }} />
+            </>;
           }
           if (current === "test") {
-            return <Console key={draft ?? ""} agents={agents} agentId={selected} runId={runId} draft={draft} csrfToken={csrfToken} role={role} now={now()} module={module} tools={catalog?.tools ?? null} runnerWait={runnerWait}
-              canPause={can.pause} owner={owner} onResumeAll={resumeAll} onResumeAgent={resumeAgent}
-              onShowRun={writeRunParam} onLeftRunning={(run) => setElsewhere({ run, ended: false })}
-              onSelectAgent={(id) => { setAgentId(id); setRunId(null); writeRunParam(null); }} onStage={start} onRunFinished={() => void refresh()} />;
+            const askable = agents.filter(mayAsk);
+            return <>
+              {bar(askable, resolved(askable), (id) => { setAgentId(id); setRunId(null); writeRunParam(null); })}
+              <Console key={draft ?? ""} agents={agents} agentId={selected} runId={runId} draft={draft} csrfToken={csrfToken} role={role} now={now()} module={module} tools={catalog?.tools ?? null} runnerWait={runnerWait}
+                canPause={can.pause} owner={owner} onResumeAll={resumeAll} onResumeAgent={resumeAgent}
+                onShowRun={writeRunParam} onLeftRunning={(run) => setElsewhere({ run, ended: false })}
+                onStage={start} onRunFinished={() => void refresh()} />
+            </>;
           }
           if (current === "docs") return <Docs now={now()} tools={catalog?.tools ?? null} />;
-          if (current === "memory") return <Memory agents={agents} agentId={selected} csrfToken={csrfToken} role={role} now={now()} tools={catalog?.tools ?? null} onSelectAgent={setAgentId} onOpenBuild={can.create ? (id) => open(id, "build") : undefined} onWritePages={(id) => void writePages(id)} />;
+          const editable = agents.filter((agent) => agent.canEdit);
+          if (current === "memory") {
+            return <>
+              {bar(editable, resolved(editable), setAgentId)}
+              <Memory agents={agents} agentId={selected} csrfToken={csrfToken} role={role} now={now()} tools={catalog?.tools ?? null} onOpenBuild={can.create ? (id) => open(id, "build") : undefined} onWritePages={(id) => void writePages(id)} />
+            </>;
+          }
           if (current === "knowledge") return <Knowledge csrfToken={csrfToken} role={role} now={now()} onStart={start} refreshKey={jobsFinished} />;
           if (current === "usage") {
             return <>
@@ -363,9 +397,12 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
             </>;
           }
           if (current === "evaluation") {
-            return <Evaluation agents={agents} agentId={selected} csrfToken={csrfToken} now={now()} module={module} tools={catalog?.tools ?? null}
-              canPause={can.pause} owner={owner} onResumeAll={resumeAll} onResumeAgent={resumeAgent}
-              onSelectAgent={setAgentId} onOpenRun={(id, run) => open(id, "test", run)} onDirty={evaluationDirtyChanged} />;
+            return <>
+              {bar(editable, resolved(editable), setAgentId)}
+              <Evaluation agents={agents} agentId={selected} csrfToken={csrfToken} now={now()} module={module} tools={catalog?.tools ?? null}
+                canPause={can.pause} owner={owner} onResumeAll={resumeAll} onResumeAgent={resumeAgent}
+                onOpenRun={(id, run) => open(id, "test", run)} onDirty={evaluationDirtyChanged} />
+            </>;
           }
           return <>
             <AgentList overview={overview} proposals={proposals} glance={glance} csrfToken={csrfToken} role={role} now={now()} runnerWait={runnerWait} focusCard={focusCard} onFocusSeen={focusSeen}
@@ -405,7 +442,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
         }} />
       )}
       {turningOn && (
-        <PasswordSheet title="Turn Agents on" confirmLabel="Turn on" onClose={() => setTurningOn(false)} onConfirm={turnOn}>
+        <PasswordSheet title="Turn Agents on" confirmLabel="Turn on" owner={password} onClose={() => setTurningOn(false)} onConfirm={turnOn}>
           <p>Agents read this server's facts and send them to the model on this machine, nowhere else. The runner has hard caps ({capsWords(caps)}); each agent has a budget. You can pause everything at any time.</p>
           {afterTurningOn === null
             ? <p>Then whatever is missing (Unsloth, the model, the runner), one approval at a time.</p>

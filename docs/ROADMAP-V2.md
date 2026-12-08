@@ -4253,12 +4253,26 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   speed assumed before one is measured, 5 minutes fell a second short of a single call that acts,
   and a test now holds every template to it. The Keeper's fixed prompt is 3,055 of 3,276 tokens (was
   3,170; optimization B1.1).
-- **M111 A Builder you can finish** (1 to 2 weeks). The form at full width with Save always in reach
-  (design 2.1: 9,600 px to Save); one word for note, fact and memory (7.1) and one control set for
-  notes (7.3); "Ask" one meaning (2.2); the agent picker in one place (3.2); copy an agent (QoL 2.3);
-  apps and operations picked, not typed as ids (QoL 2.1); the password honours the unlocked window and
-  asks once for several switches (design 6.1, QoL 6.1, 7.1); unsaved changes kept when leaving for
-  another page (usability 2.1).
+- ✅ **M111 A Builder you can finish** (done 2026-12-03). The form takes the full width, with links
+  to its nine sections above it; Versions and what the model is told are views of their own. The
+  save bar holds to the window's foot while there is something to save, opaque over a look's glass
+  panels and lifted above the shell's dock, which the Builder measures; Ctrl+S or Cmd+S saves (design
+  2.1, QoL 2.4). The tools table lists the tools in use, by kind, and offers the rest to add; a tool a
+  control governs goes off with it and says which control (notes, cards, telling the owner, a
+  supervisor, leave for an operation) and comes back on with it (7.3). The Memory section holds
+  "Remembers between runs" and "Writes notes"; What it leaves no longer has a notes switch. The
+  Memory tab says notes where it said facts, and the trace says what it recalled from memory rather
+  than "memories" (7.1). "Asked" is "On questions only" (2.2). One bar under the tabs picks the agent
+  on Build, Test, Memory and Evaluation, with its state and Pause; on Build it asks before it drops
+  changes (3.2). Make a copy makes one from the saved version under a new name (QoL 2.3). Apps are
+  chosen from those installed (read from the app catalog when the Builder opens, so one installed
+  since is there) and operations from what a plan may propose, by name; an id no longer on the
+  server is kept, marked, until removed; ids are typed when the app catalog cannot be read (QoL 2.1).
+  A password typed in the last few minutes stands for the agents' settings, the knowledge sources
+  and Zulip people, as on Settings: inside the window the change goes at once, and turning Agents off
+  needs no password. The knowledge sources are a draft saved once (design 6.1, QoL 6.1, 7.1). Another
+  page, or Back, asks before it drops changes a page holds (usability 2.1). The tools table's first
+  letters were cut off by a bleed applied to the table and its wrap both.
 - ✅ **M112 The Agents tab is the agents** (done 2026-12-03). The list and the cards lead the tab;
   the team chat and Claude are one line under it ("Team chat: connected, 12 posted · Claude: $17.50
   of $20 this month") with a link to Usage, where both panels now live, folded to their head line

@@ -4,7 +4,8 @@ import { relativeTime } from "../../home/format";
 import { Button, Field, KeyValue, Notice, Panel, Select, StatusChip, Switch, Table, Tag, TextInput, mayStart, riskOf, type KeyValueItem, type Status, type TableColumn } from "../../ui";
 import { agentsApi, type AgentSummary, type ChatPost, type ZulipAsking, type ZulipPerson, type ZulipState } from "./api";
 import { errorText } from "./format";
-import { PasswordSheet } from "./PasswordSheet";
+import { useOwnerPassword } from "../../ownerPassword";
+import { PasswordSheet, sendWithoutPassword } from "./PasswordSheet";
 
 /*
  * The team chat (M38): Zulip, which the owner installs from Apps and connects here. Whether
@@ -28,8 +29,8 @@ export interface ZulipPanelProps {
 /**
  * Asking the agents in Zulip (M40.5), the owner's: who in Zulip asks as which BoxPilot account, the
  * agent asked when a message names none, and whether questions are answered at all. Someone who
- * asked without being set up is listed, to let them ask with one choice. Saving takes the password:
- * it lets a chat account ask as a BoxPilot one.
+ * asked without being set up is listed, to let them ask with one choice. Saving takes the password,
+ * or the window one opened (M111): it lets a chat account ask as a BoxPilot one.
  */
 function AskingInZulip({ asking, agents, csrfToken, now, onSaved }: { asking: ZulipAsking; agents: AgentSummary[]; csrfToken: string; now: number; onSaved: (next: ZulipState) => void }) {
   const [people, setPeople] = useState<ZulipPerson[]>(asking.people);
@@ -37,15 +38,23 @@ function AskingInZulip({ asking, agents, csrfToken, now, onSaved }: { asking: Zu
   const [on, setOn] = useState(asking.on);
   const [adding, setAdding] = useState({ email: "", account: "" });
   const [confirm, setConfirm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const password = useOwnerPassword();
   const accountName = (id: string) => asking.accounts.find((account) => account.id === id);
   const accountOptions = [{ value: "", label: "Choose an account" }, ...asking.accounts.map((account) => ({ value: account.id, label: `${account.username} (${account.role})` }))];
   const waiting = asking.askers.filter((asker) => !people.some((person) => (person.zulipId && person.zulipId === asker.zulipId) || person.zulipEmail === asker.zulipEmail));
   const dirty = JSON.stringify(people) !== JSON.stringify(asking.people) || (defaultAgentId || null) !== asking.defaultAgentId || on !== asking.on;
-  const save = async (password: string) => {
-    const next = await agentsApi.zulipPeople(csrfToken, { password, people, defaultAgentId: defaultAgentId || null, twoWay: on });
+  const send = async (typed: string | null) => {
+    const next = await agentsApi.zulipPeople(csrfToken, { ...(typed ? { password: typed } : {}), people, defaultAgentId: defaultAgentId || null, twoWay: on });
+    setFailed(null);
     setSaved("Saved. The next question in Zulip goes by this list.");
     onSaved(next);
+  };
+  const save = async () => {
+    setSaving(true);
+    try { if (await sendWithoutPassword(password, send) === "ask") setConfirm(true); } catch (requestError) { setFailed(errorText(requestError, "The list could not be saved")); } finally { setSaving(false); }
   };
   const columns: Array<TableColumn<ZulipPerson>> = [
     { id: "who", header: "In Zulip", cell: (person) => <span className="agents-name"><span>{person.zulipName ?? person.zulipEmail ?? `user ${person.zulipId}`}</span><span className="agents-name__purpose">{person.zulipEmail ?? ""}</span></span> },
@@ -57,6 +66,7 @@ function AskingInZulip({ asking, agents, csrfToken, now, onSaved }: { asking: Zu
       <h3 className="agents-zulip__heading">Asking in Zulip</h3>
       <p className="agents-dim">Send the bot a direct message, or mention it in a channel it is in, and an agent answers in that thread: read-only, as the BoxPilot account below, as if asked on the Test tab. Cards it proposes link back here; nothing is approved in chat. Anyone not on this list is told they are not set up, and no model sees their words.</p>
       {saved && <Notice tone="success" live onDismiss={() => setSaved(null)}>{saved}</Notice>}
+      {failed && <Notice tone="danger" live onDismiss={() => setFailed(null)}>{failed}</Notice>}
       <Switch label="Answer questions asked in Zulip" description={asking.lastPollAt ? `Read ${relativeTime(asking.lastPollAt, now) ?? "just now"}, once a minute while Agents run.` : "Read once a minute while Agents run."} checked={on} onChange={setOn} />
       {asking.lastError && <p className="agents-dim">The last read did not work: {asking.lastError}</p>}
       <div className="agents-form__grid">
@@ -81,11 +91,11 @@ function AskingInZulip({ asking, agents, csrfToken, now, onSaved }: { asking: Zu
       </div>
       <div className="agents-editor__foot">
         <Button variant="ghost" disabled={!/^[^\s@]+@[^\s@]+$/.test(adding.email.trim()) || !adding.account} onClick={() => { setPeople([...people, { zulipId: null, zulipEmail: adding.email.trim().toLowerCase(), zulipName: null, boxpilotId: adding.account }]); setAdding({ email: "", account: "" }); }}>Add</Button>
-        <Button variant="primary" disabled={!dirty} onClick={() => setConfirm(true)}>Save who may ask</Button>
+        <Button variant="primary" busy={saving} disabled={!dirty} onClick={() => void save()}>Save who may ask</Button>
       </div>
       {confirm && (
-        <PasswordSheet title="Save who may ask in Zulip" confirmLabel="Save" onClose={() => setConfirm(false)} onConfirm={save}>
-          <p>Each person on the list asks the agents as the BoxPilot account beside them, read-only. It takes your password.</p>
+        <PasswordSheet title="Save who may ask in Zulip" confirmLabel="Save" owner={password} onClose={() => setConfirm(false)} onConfirm={send}>
+          <p>Each person on the list asks the agents as the BoxPilot account beside them, read-only.</p>
         </PasswordSheet>
       )}
     </section>

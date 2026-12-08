@@ -62,7 +62,7 @@ const run = (id: string, question: string, extra: Partial<Run> = {}): Run => ({
   usage: { modelMs: 8000 }, flags: {}, proposals: [], steps: [step(1, "root 42% used")], requestedBy: "viewer-id", ...extra,
 } as unknown as Run);
 const viewerConsole = (props: Partial<Parameters<typeof Console>[0]> = {}) => (
-  <Console agents={[helper]} agentId={agentId} runId={null} csrfToken="csrf" role="viewer" now={now} module={live} onSelectAgent={() => undefined} onStage={() => undefined} onRunFinished={() => undefined} {...props} />
+  <Console agents={[helper]} agentId={agentId} runId={null} csrfToken="csrf" role="viewer" now={now} module={live} onStage={() => undefined} onRunFinished={() => undefined} {...props} />
 );
 
 describe("a viewer's earlier questions", () => {
@@ -130,7 +130,7 @@ describe("asking, stopping and sending", () => {
   it("does not offer Send to the owner to the owner", async () => {
     const mine = run("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "Owner asks");
     mocked.followed = [mine];
-    render(<Console agents={[{ ...helper, canEdit: true } as AgentSummary]} agentId={agentId} runId={mine.id} csrfToken="csrf" role="owner" owner now={now} module={live} onSelectAgent={() => undefined} onStage={() => undefined} onRunFinished={() => undefined} />);
+    render(<Console agents={[{ ...helper, canEdit: true } as AgentSummary]} agentId={agentId} runId={mine.id} csrfToken="csrf" role="owner" owner now={now} module={live} onStage={() => undefined} onRunFinished={() => undefined} />);
     await screen.findByText("Answer to Owner asks");
     expect(screen.queryByRole("button", { name: "Send to the owner" })).toBeNull();
   });

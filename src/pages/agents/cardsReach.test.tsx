@@ -46,7 +46,7 @@ const run = (id: string, extra: Partial<Run> = {}): Run => ({
   usage: {}, flags: { clarify: true }, proposals: [], steps: [], requestedBy: "viewer-id", mine: true, ...extra,
 } as unknown as Run);
 const consoleFor = (shown: Run) => (
-  <Console agents={[helper]} agentId={agentId} runId={shown.id} csrfToken="csrf" role="viewer" now={now} module={live} onSelectAgent={() => undefined} onStage={() => undefined} onRunFinished={() => undefined} />
+  <Console agents={[helper]} agentId={agentId} runId={shown.id} csrfToken="csrf" role="viewer" now={now} module={live} onStage={() => undefined} onRunFinished={() => undefined} />
 );
 
 describe("a question the agent asked back", () => {

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SessionProvider } from "../../ownerPassword";
 import AgentsPage from "./AgentsPage";
 import type { AgentDetail, AgentSpec, Catalog, Overview, Proposal, Run, RuntimeState, Usage } from "./api";
 
@@ -55,7 +56,7 @@ const catalog: Catalog = {
   ],
   events: [{ id: "health.alert", title: "A health alert is raised" }],
   limits: { budget: { runsPerDay: { min: 1, max: 200, default: 12 }, modelSecondsPerDay: { min: 10, max: 7200, default: 900 }, stepsPerRun: { min: 1, max: 12, default: 6 }, tokensPerRun: { min: 500, max: 32000, default: 12000 }, runSeconds: { min: 30, max: 1800, default: 600 } }, module: { runsPerDay: { min: 10, max: 2000 }, modelSecondsPerDay: { min: 60, max: 86400 } } },
-  categories: { boxpilot: "BoxPilot's reads", action: "Actions", web: "Web (opt-in)" }, outputFormats: ["text", "json"], memoryTiers: { fact: "Facts it learned" },
+  categories: { boxpilot: "BoxPilot's reads", action: "Actions", web: "Web (opt-in)" }, outputFormats: ["text", "json"], memoryTiers: { fact: "Notes it keeps" },
 };
 const detail = (version = 2, name = "Server Keeper"): AgentDetail => ({
   ...(summary(keeperId, name, { version }) as unknown as AgentDetail), spec: { ...spec, name }, prompt: "BoxPilot's rules.\nLook before you answer.",
@@ -220,9 +221,11 @@ describe("quality of life (M48.7)", () => {
     serve(base({ [`GET /api/v1/agents/${keeperId}`]: detail() }));
     window.history.replaceState(null, "", `/?view=agents&tab=build&agent=${keeperId}`);
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
-    const editor = await screen.findByRole("region", { name: "Server Keeper" });
-    expect(within(editor).getByLabelText("Which agent")).toBeTruthy();
-    fireEvent.click(within(editor).getByRole("button", { name: "New agent" }));
+    await screen.findByRole("region", { name: "Server Keeper" });
+    // M111: in the bar under the tabs, as on Test, Memory and Evaluation.
+    const bar = screen.getByRole("group", { name: "Agent" });
+    expect((within(bar).getByLabelText("Which agent") as HTMLSelectElement).value).toBe(keeperId);
+    fireEvent.click(within(bar).getByRole("button", { name: "New agent" }));
     expect(await screen.findByRole("region", { name: "Start from a template" })).toBeTruthy();
     expect(new URLSearchParams(window.location.search).get("agent")).toBeNull();
   });
@@ -470,7 +473,7 @@ describe("the builder", () => {
     expect(screen.getByText("0.5–30 minutes, 10 by default")).toBeTruthy();
     // Each tool's permission, with the operator reads marked.
     expect(screen.getByRole("radiogroup", { name: "Logs: permission" })).toBeTruthy();
-    expect(screen.getByRole("table", { name: "Tools and their permissions" }).textContent).toContain("operator");
+    expect(screen.getByRole("table", { name: "BoxPilot's reads: tools and their permissions" }).textContent).toContain("operator");
     fireEvent.change(name, { target: { value: "Keeper" } });
     // M45.3: Claude, with what may leave the server; the local model's thinking stays as it was.
     expect(screen.queryByLabelText("What may leave this server")).toBeNull();
@@ -483,6 +486,10 @@ describe("the builder", () => {
     expect(saved.name).toBe("Keeper");
     expect(saved.model).toMatchObject({ route: "claude", dataPolicy: "as-is", thinking: spec.model.thinking });
 
+    // M111 (audit design 2.1): the versions are a view of their own, not a panel below the form.
+    expect(screen.queryByRole("button", { name: "Compare version 1" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name: /^Versions \(/ }));
+    expect(screen.queryByLabelText("Name")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Compare version 1" }));
     const sheet = await screen.findByRole("dialog", { name: "Version 1" });
     expect(within(sheet).getByText("budget.runsPerDay")).toBeTruthy();
@@ -596,15 +603,36 @@ describe("the builder's steps", () => {
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
     expect((await screen.findByText("About its scope")).closest(".ui-notice")?.textContent).toContain("several jobs");
     // The steps, in order.
-    expect(Array.from(document.querySelectorAll(".agents-form__step")).map((step) => step.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    expect(Array.from(document.querySelectorAll(".agents-form__heading .agents-form__step")).map((step) => step.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
     // "Guardrails" held some twenty-five controls under one heading: now three sections, in this order.
     const headings = Array.from(document.querySelectorAll(".agents-form__heading")).map((heading) => heading.textContent);
     expect(headings).toEqual(["1Its job", "2What it is told", "3Data and tools", "4When it runs", "5Limits", "6What it leaves", "7Model", "8Memory", "9Team"]);
+    // M111 (audit design 2.1): the same sections as links above the form, each to its own heading.
+    const links = within(screen.getByRole("navigation", { name: "Sections of the form" })).getAllByRole("button");
+    expect(links.map((link) => link.textContent)).toEqual(headings);
+    const scrolled: Element[] = [];
+    // jsdom has no scrollIntoView.
+    const scrolls = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this); };
+    try {
+      for (const [index, link] of links.entries()) {
+        fireEvent.click(link);
+        expect(document.activeElement?.textContent).toBe(headings[index]);
+        expect(scrolled.at(-1)).toBe(document.activeElement);
+      }
+    } finally {
+      Element.prototype.scrollIntoView = scrolls;
+    }
     const section = (title: RegExp) => within(screen.getByRole("heading", { name: title }).closest("section") as HTMLElement);
     expect(section(/Limits/).getAllByRole("spinbutton")).toHaveLength(5);
     expect(section(/Limits/).queryByRole("checkbox")).toBeNull();
     const leaves = section(/What it leaves/);
-    for (const label of ["Writes notes about the server", "Writes a daily digest on home and ops", "Writes cards with a plan to approve", "When it is unsure what was meant", "When it reaches a limit", "When something needs doing", "When something looks risky"]) expect(leaves.getByRole("checkbox", { name: new RegExp(`^${label}`) })).toBeTruthy();
+    // M111 (audit design 7.3): notes are memory's, said once there, not a fourth switch here.
+    expect(leaves.queryByRole("checkbox", { name: /notes/ })).toBeNull();
+    const memory = section(/^8\s*Memory$/);
+    expect(memory.getByRole("switch", { name: /^Remembers between runs/ })).toBeTruthy();
+    expect(memory.getByRole("checkbox", { name: /^Writes notes/ })).toBeTruthy();
+    for (const label of ["Writes a daily digest on home and ops", "Writes cards with a plan to approve", "When it is unsure what was meant", "When it reaches a limit", "When something needs doing", "When something looks risky"]) expect(leaves.getByRole("checkbox", { name: new RegExp(`^${label}`) })).toBeTruthy();
     expect(leaves.getByLabelText("Tell the owner")).toBeTruthy();
     for (const kind of ["Findings", "Logs", "Knowledge"]) { expect(leaves.getByLabelText(`${kind} channel`)).toBeTruthy(); expect(leaves.getByLabelText(`${kind} topic`)).toBeTruthy(); expect(leaves.getByRole("switch", { name: `Post ${kind.toLowerCase()}` })).toBeTruthy(); }
     expect(leaves.queryByRole("spinbutton")).toBeNull();
@@ -826,8 +854,8 @@ describe("the brain in the console", () => {
     expect(within(trace).getByText("42%")).toBeTruthy();
     expect(within(trace).getByText("Planned 2 steps")).toBeTruthy();
     expect(within(trace).getByText("Read the disks")).toBeTruthy();
-    expect(within(trace).getByText("Recalled 1 memory")).toBeTruthy();
-    expect(within(trace).getByText("Was shown the task, 1 memory, 2 findings")).toBeTruthy();
+    expect(within(trace).getByText("Recalled 1 from memory")).toBeTruthy();
+    expect(within(trace).getByText("Was shown the task, 1 recalled from memory, 2 findings")).toBeTruthy();
     // One request, two runs: the supervisor's and the specialist's.
     const tree = screen.getByRole("navigation", { name: "This request's runs" });
     expect(within(tree).getByRole("button", { name: "Server Keeper" }).getAttribute("aria-current")).toBe("true");
@@ -1259,6 +1287,68 @@ describe("a runner that is not running", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: /^Agents/ }).getAttribute("aria-selected")).toBe("true"));
   });
 
+  it("saves inside the window a password opened without asking, asks once the server says it ended, and turns Agents off with no password (M111)", async () => {
+    window.history.replaceState(null, "", "/?view=agents&tab=usage");
+    let windowOpen = true;
+    const calls = serve(base({
+      "GET /api/v1/agents/usage": usage,
+      "GET /api/v1/agents/runtime": runtime,
+      "GET /api/v1/settings/approval-mode": { approvalMode: "tiered" },
+      "PUT /api/v1/settings/agents": (init: RequestInit | undefined) => {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        if (!body.password && !windowOpen && body.enabled !== false) return json({ error: "Owner password required to change how agents run", code: "reauthentication_required" }, 401);
+        return json({ module });
+      },
+    }));
+    const puts = () => calls.filter((call) => call.method === "PUT" && call.path === "/api/v1/settings/agents");
+    render(<SessionProvider value={{ elevatedUntil: "2099-01-01T00:00:00.000Z", accountId: null }}><AgentsPage csrfToken="csrf" now={() => now} /></SessionProvider>);
+    const runs = await screen.findByRole("spinbutton", { name: "Runs a day, all agents together" });
+    // Nothing changed: nothing to save, so no password sheet for an unchanged form.
+    expect((screen.getByRole("button", { name: "Save settings" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(runs, { target: { value: "120" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0].body).not.toHaveProperty("password");
+    expect(puts()[0].body).toMatchObject({ budget: { runsPerDay: 120 } });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await screen.findByText("Saved. The next run uses these settings.");
+
+    // The window ended between the page's reading and the save: the sheet asks, saying why, and the
+    // change goes again with the password.
+    windowOpen = false;
+    fireEvent.change(runs, { target: { value: "150" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    const sheet = await screen.findByRole("dialog", { name: "Save the agents' settings" });
+    expect(sheet.textContent).toContain("Type your password to continue.");
+    fireEvent.change(within(sheet).getByLabelText("Your password"), { target: { value: "right" } });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(puts().at(-1)?.body).toMatchObject({ password: "right", budget: { runsPerDay: 150 } }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Off is the safe direction: a confirmation, no password field, and none sent.
+    fireEvent.click(screen.getByRole("button", { name: "Turn Agents off" }));
+    const off = await screen.findByRole("dialog", { name: "Turn Agents off?" });
+    expect(within(off).queryByLabelText("Your password")).toBeNull();
+    fireEvent.click(within(off).getByRole("button", { name: "Turn off" }));
+    await waitFor(() => expect(puts().at(-1)?.body).toEqual({ enabled: false }));
+  });
+
+  it("turns Agents on inside the window with no field, saying until when", async () => {
+    const calls = serve(base({
+      "GET /api/v1/agents": overview({ module: { ...module, enabled: false } }),
+      "GET /api/v1/settings/approval-mode": { approvalMode: "tiered" },
+      "GET /api/v1/agents/runtime": runtime,
+      "PUT /api/v1/settings/agents": { module },
+    }));
+    render(<SessionProvider value={{ elevatedUntil: "2099-01-01T00:00:00.000Z", accountId: null }}><AgentsPage csrfToken="csrf" now={() => now} /></SessionProvider>);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Turn Agents on" }))[0]);
+    const sheet = await screen.findByRole("dialog", { name: "Turn Agents on" });
+    await within(sheet).findByText(/^No password needed until /);
+    expect(within(sheet).queryByLabelText("Your password")).toBeNull();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(calls.find((call) => call.method === "PUT")?.body).toEqual({ enabled: true }));
+  });
+
   it("goes on from downloading the model on Usage to starting the runner", async () => {
     window.history.replaceState(null, "", "/?view=agents&tab=usage");
     const calls = serve(base({
@@ -1331,9 +1421,16 @@ describe("the learning library", () => {
     fireEvent.click(within(documents).getByRole("button", { name: "Pin How the network is laid out" }));
     await waitFor(() => expect(calls.find((call) => call.path.endsWith("/pin"))?.body).toEqual({ pinned: true }));
 
+    // The switches are a draft (M111, audit QoL 7.1): two of them, then one Save, one password.
     const sources = screen.getByRole("table", { name: "What agents may read" });
-    const mine = within(sources).getAllByRole("row").find((row) => row.textContent?.includes("Your documents"));
-    fireEvent.click(within(mine!).getByRole("switch"));
+    const row = (title: string) => within(sources).getAllByRole("row").find((entry) => entry.textContent?.includes(title))!;
+    fireEvent.click(within(row("Your documents")).getByRole("switch"));
+    fireEvent.click(within(row("BoxPilot's documents")).getByRole("switch"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Put back, the second is no change, and is not sent.
+    fireEvent.click(within(row("BoxPilot's documents")).getByRole("switch"));
+    expect(screen.getByText("Your documents: off")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save sources" }));
     let sheet = await screen.findByRole("dialog", { name: "Change what agents read" });
     fireEvent.change(within(sheet).getByLabelText("Your password"), { target: { value: "right" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "Change it" }));
@@ -1422,9 +1519,9 @@ describe("memory", () => {
       "POST /api/v1/agents/knowledge/reindex": { queued: true, pending: 1 },
     }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
-    const facts = await screen.findByRole("table", { name: "Facts Server Keeper learned" });
+    const facts = await screen.findByRole("table", { name: "Notes Server Keeper keeps" });
     expect(within(facts).getByText("It is homebox.")).toBeTruthy();
-    expect(screen.getByRole("table", { name: "Facts other agents share" }).textContent).toContain("Pi-hole Watcher");
+    expect(screen.getByRole("table", { name: "Notes other agents share" }).textContent).toContain("Pi-hole Watcher");
     expect(screen.getByRole("region", { name: "Your conversation with it" }).textContent).toContain("Asked about the disks.");
     fireEvent.click(within(facts).getByRole("button", { name: "Pin The server" }));
     await waitFor(() => expect(calls.find((call) => call.method === "PUT")?.body).toEqual({ pinned: true }));
@@ -1436,14 +1533,14 @@ describe("memory", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Forget" }));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: title })).toBeNull());
     };
-    await forget(within(facts).getByRole("button", { name: "Forget the fact The server" }), "Forget “The server”?", "the other agents no longer see it");
+    await forget(within(facts).getByRole("button", { name: "Forget the note The server" }), "Forget “The server”?", "the other agents no longer see it");
     await forget(screen.getByRole("button", { name: "Forget this run" }), "Forget what this run found?", "The run itself stays in the history");
     await forget(within(screen.getByRole("region", { name: "Your conversation with it" })).getByRole("button", { name: "Forget the conversation" }), "Forget your conversation?", "Other people's conversations with it are not touched");
     fireEvent.click(screen.getByRole("button", { name: "Index now" }));
     await waitFor(() => expect(calls.filter((call) => call.method === "DELETE").map((call) => call.path.split("/memory/")[1])).toEqual([`notes/${fact.id}`, "episodes/e1", "thread"]));
     await waitFor(() => expect(calls.some((call) => call.path.endsWith("/reindex"))).toBe(true));
     // Only a fact kept after suspicious tool output can be trusted as it is (sweep 3).
-    expect(within(facts).queryByRole("button", { name: "Trust the fact The server" })).toBeNull();
+    expect(within(facts).queryByRole("button", { name: "Trust the note The server" })).toBeNull();
   });
 
   it("offers the Documentation Writer's first pages now when it has none, and opens the run (audit Q3.2)", async () => {
@@ -1506,9 +1603,9 @@ describe("memory", () => {
       [`PUT /api/v1/agents/${keeperId}/memory/notes/${fact.id}`]: { ...fact, source: { ...fact.source, injection: false } },
     }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
-    const facts = await screen.findByRole("table", { name: "Facts Server Keeper learned" });
+    const facts = await screen.findByRole("table", { name: "Notes Server Keeper keeps" });
     expect(facts.textContent).toContain("after suspicious tool output");
-    fireEvent.click(within(facts).getByRole("button", { name: "Trust the fact Sign-in" }));
+    fireEvent.click(within(facts).getByRole("button", { name: "Trust the note Sign-in" }));
     await waitFor(() => expect(calls.find((call) => call.method === "PUT")?.body).toEqual({ trusted: true }));
   });
 
@@ -1524,9 +1621,9 @@ describe("memory", () => {
       [`PUT /api/v1/agents/${keeperId}/memory/notes/${fact.id}`]: fact,
     }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
-    const facts = await screen.findByRole("table", { name: "Facts Server Keeper learned" });
+    const facts = await screen.findByRole("table", { name: "Notes Server Keeper keeps" });
     const edit = async (change: () => void) => {
-      fireEvent.click(within(facts).getByRole("button", { name: "Edit the fact Sign-in" }));
+      fireEvent.click(within(facts).getByRole("button", { name: "Edit the note Sign-in" }));
       await screen.findByRole("combobox", { name: /Stays fresh/ });
       change();
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -1554,17 +1651,17 @@ describe("memory", () => {
       [`GET /api/v1/agents/${keeperId}`]: detail(2),
     }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
-    fireEvent.click(within(await screen.findByRole("table", { name: "Facts Server Keeper learned" })).getByRole("button", { name: "Edit the fact Sign-in" }));
-    const sheet = screen.getByRole("dialog", { name: "Edit a fact" });
+    fireEvent.click(within(await screen.findByRole("table", { name: "Notes Server Keeper keeps" })).getByRole("button", { name: "Edit the note Sign-in" }));
+    const sheet = screen.getByRole("dialog", { name: "Edit a note" });
     fireEvent.change(within(sheet).getByRole("textbox", { name: "Title" }), { target: { value: "Sign-in prompts" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "Save" }));
-    expect(await within(sheet).findByText("The fact was not changed")).toBeTruthy();
+    expect(await within(sheet).findByText("The note was not changed")).toBeTruthy();
     expect(within(sheet).getByText("A title is needed.")).toBeTruthy();
     expect((within(sheet).getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Sign-in prompts");
     refuse = false;
     fireEvent.click(within(sheet).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit a fact" })).toBeNull());
-    expect(await screen.findByText(/The fact is changed/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit a note" })).toBeNull());
+    expect(await screen.findByText(/The note is changed/)).toBeTruthy();
     // Where the switch is, as a button: its Build tab.
     fireEvent.click(within(screen.getByRole("region", { name: "Findings this agent shared" })).getByRole("button", { name: "Open its Build tab" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Build" }).getAttribute("aria-selected")).toBe("true"));
@@ -1582,9 +1679,9 @@ describe("memory", () => {
       [`PUT /api/v1/agents/${keeperId}/memory/notes/${fact.id}`]: { ...fact, othersWords: false },
     }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
-    const facts = await screen.findByRole("table", { name: "Facts Server Keeper learned" });
+    const facts = await screen.findByRole("table", { name: "Notes Server Keeper keeps" });
     expect(facts.textContent).toContain("another account's words");
-    fireEvent.click(within(facts).getByRole("button", { name: "Trust the fact Fans" }));
+    fireEvent.click(within(facts).getByRole("button", { name: "Trust the note Fans" }));
     await waitFor(() => expect(calls.find((call) => call.method === "PUT")?.body).toEqual({ trusted: true }));
   });
 
@@ -1601,13 +1698,13 @@ describe("memory", () => {
       [`PUT /api/v1/agents/${helperId}/memory/notes/n-1`]: { id: "n-1", othersWords: false },
     }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
-    const table = await screen.findByRole("table", { name: "Facts other agents share" });
+    const table = await screen.findByRole("table", { name: "Notes other agents share" });
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows[0].textContent).toContain("another account's words");
     expect(rows[1].textContent).not.toContain("another account's words");
-    expect(within(table).queryByRole("button", { name: "Trust the shared fact Fan speed" })).toBeNull();
-    expect(within(table).queryByRole("button", { name: "Trust the shared fact Not mine to trust" })).toBeNull();
-    fireEvent.click(within(table).getByRole("button", { name: "Trust the shared fact Drive readings" }));
+    expect(within(table).queryByRole("button", { name: "Trust the shared note Fan speed" })).toBeNull();
+    expect(within(table).queryByRole("button", { name: "Trust the shared note Not mine to trust" })).toBeNull();
+    fireEvent.click(within(table).getByRole("button", { name: "Trust the shared note Drive readings" }));
     await waitFor(() => expect(calls.find((call) => call.method === "PUT")).toMatchObject({ path: `/api/v1/agents/${helperId}/memory/notes/n-1`, body: { trusted: true } }));
   });
 });

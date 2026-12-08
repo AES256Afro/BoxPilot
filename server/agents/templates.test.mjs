@@ -410,6 +410,7 @@ describe("the catalog over HTTP", () => {
     requireCsrf: (_request, _response, next) => next(),
     requireRole: (role) => (request, response, next) => (request.boxpilotSession.owner.role === role ? next() : response.status(403).json({ error: "forbidden" })),
     checkPassword: async () => ({ ok: true, blocked: false }),
+    checkPasswordOrElevation: async () => ({ ok: true, blocked: false }),
     rejectThrottled: (response) => response.status(429).json({ error: "throttled" }),
   };
   const request = async (method, pathname, { role = "owner", body } = {}) => {

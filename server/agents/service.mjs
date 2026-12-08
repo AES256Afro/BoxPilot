@@ -2023,6 +2023,10 @@ export function createAgentService({
       memoryTiers,
       // M45.5: the operations an agent may be given leave to carry out, each with the most it may have.
       grantable: registry.list().filter((operation) => !grantProblem(operation, "ask")).map((operation) => ({ id: operation.id, title: operation.title, risk: operation.risk, most: grantProblem(operation, "run") ? "ask" : "run" })),
+      // M111 (audit QoL 2.1): the Builder's operations are picked by name (its apps, from the app catalog); typed
+      // ids saved a typo silently as an id that matched nothing. A plan proposes what changes
+      // something, never BoxPilot's own plumbing (validatePlan drops it).
+      operations: registry.list().filter((operation) => !operation.internal && !operation.readOnly).map((operation) => ({ id: operation.id, title: operation.title, risk: operation.risk })),
     };
   }
 

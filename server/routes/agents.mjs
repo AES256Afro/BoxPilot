@@ -186,14 +186,19 @@ export function createAgentsRouter({ agents, state, auth, cloud = noCloud, strea
 
   // ---- the owner's settings: on or off, quiet hours, the runtime ----
   // Owner only, whatever the casing: the role policy refuses /settings changes to anyone else, and
-  // this says so again, as the settings router does.
+  // this says so again, as the settings router does. A password typed in the last few minutes on
+  // this session stands, as on the other settings (M111, audit QoL 6.1). Turning Agents off takes
+  // none, as Pause all and the kill switch take none: it is the safe direction.
   router.put("/settings/agents", auth.requireCsrf, auth.requireRole("owner"), async (request, response) => {
-    const owner = state.findOwnerById(request.boxpilotSession.owner.id);
-    const verdict = await auth.checkPassword(request, owner, request.body?.password);
-    if (verdict.blocked) return auth.rejectThrottled(response, verdict);
-    if (!verdict.ok) return response.status(401).json({ error: "Owner password required to change how agents run", code: "reauthentication_required" });
+    const { password, ...input } = request.body ?? {};
+    const turningOff = Object.keys(input).length === 1 && input.enabled === false;
+    if (!turningOff) {
+      const owner = state.findOwnerById(request.boxpilotSession.owner.id);
+      const verdict = await auth.checkPasswordOrElevation(request, owner, password);
+      if (verdict.blocked) return auth.rejectThrottled(response, verdict);
+      if (!verdict.ok) return response.status(401).json({ error: "Owner password required to change how agents run", code: "reauthentication_required" });
+    }
     try {
-      const { password: _password, ...input } = request.body ?? {};
       return response.json(agents.saveModule(callerOf(request), input));
     } catch (error) {
       return refuse(response, error);
@@ -201,10 +206,10 @@ export function createAgentsRouter({ agents, state, auth, cloud = noCloud, strea
   });
 
   // M40.5: who in Zulip may ask the agents, as which BoxPilot account. It lets a chat account ask as
-  // a BoxPilot one, so it takes the owner's password like the settings above.
+  // a BoxPilot one, so it takes the owner's password, or the window one opened, like the settings above.
   router.put("/agents/zulip/people", auth.requireCsrf, auth.requireRole("owner"), async (request, response) => {
     const owner = state.findOwnerById(request.boxpilotSession.owner.id);
-    const verdict = await auth.checkPassword(request, owner, request.body?.password);
+    const verdict = await auth.checkPasswordOrElevation(request, owner, request.body?.password);
     if (verdict.blocked) return auth.rejectThrottled(response, verdict);
     if (!verdict.ok) return response.status(401).json({ error: "Owner password required to say who may ask in Zulip", code: "reauthentication_required" });
     try {

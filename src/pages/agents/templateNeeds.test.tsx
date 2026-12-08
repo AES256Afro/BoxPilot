@@ -33,7 +33,7 @@ const catalog: Catalog = {
   tools: describeTools(),
   events: Object.entries(agentEvents as Record<string, string>).map(([id, title]) => ({ id, title })),
   limits: { budget: budgetCeilings, module: { runsPerDay: { min: 10, max: 2_000 }, modelSecondsPerDay: { min: 60, max: 86_400 } } },
-  categories: toolCategories, outputFormats, memoryTiers: { fact: "Facts it learned" },
+  categories: toolCategories, outputFormats, memoryTiers: { fact: "Notes it keeps" },
 };
 const module = { enabled: true, paused: false, pausedUntil: null, killedAt: null, quietHours: { start: "02:00", end: "06:00" }, inQuietHours: false, notify: true };
 const overview = { module, runner: { online: true, lastSeenAt: new Date(now).toISOString() }, agents: [], queue: { queued: 0, running: 0, dropped: 0 }, cardsWaiting: 0, can: { create: true, configure: true, pause: true } } as unknown as Overview;

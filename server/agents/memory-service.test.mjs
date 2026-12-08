@@ -204,7 +204,7 @@ describe("memory", () => {
     const run = await h.runNext();
     const search = run.steps.find((step) => step.kind === "memory");
     expect(search).toMatchObject({ state: "done", input: { query: "media drive", byMeaning: true } });
-    expect(search.output).toMatch(/## Media drive \(facts it learned; from Server Keeper; [\d-]+; matched by (words and meaning|meaning and words)\)/);
+    expect(search.output).toMatch(/## Media drive \(notes it keeps; from Server Keeper; [\d-]+; matched by (words and meaning|meaning and words)\)/);
     expect(h.fake.requests.some((request) => request.path === "/v1/embeddings")).toBe(true);
   });
 

@@ -25,7 +25,7 @@ import { roleAtLeast } from "./tool-catalog.mjs";
  */
 export function createAgentMemoryTab({ store, now, audit, redact, personOf, agentFor, canEdit, moduleSettings, runtimeSettings, embedModelName, ownNotes, stale, readableItem, sharingFor, presentFinding, usableFindings, pendingEmbeddings, itemReach, noteHopFor, noteItem, unwarn, wordsHeld }) {
   /**
-   * What an agent remembers, by tier: the facts it learned (pinned first), what other agents share
+   * What an agent remembers, by tier: the notes it keeps (pinned first), what other agents share
    * with it, what its past runs found, and the conversation with the person asking. For the owner
    * and the person who made the agent.
    */

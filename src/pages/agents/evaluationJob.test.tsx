@@ -49,7 +49,7 @@ const watcher = { id: "33333333-3333-4333-8333-333333333333", name: "Pi-hole Wat
 const live = { enabled: true, paused: false, pausedUntil: null, killedAt: null };
 const now = Date.parse("2026-12-03T16:00:00Z");
 const saved = (question: string): EvaluationState => ({ questions: [{ id: "q1", question, expect: { includes: ["Backups tab"] } }], runs: [], canEdit: true });
-const props = { agents: [steve, watcher], csrfToken: "csrf", now, module: live, onSelectAgent: () => undefined, onOpenRun: () => undefined };
+const props = { agents: [steve, watcher], csrfToken: "csrf", now, module: live, onOpenRun: () => undefined };
 
 describe("the questions on screen", () => {
   it("are saved before they are run, and nothing runs when the save is refused", async () => {
@@ -128,7 +128,7 @@ const answered = {
 
 describe("a right answer", () => {
   it("can be asked every night, with words it holds, by whoever may change the agent", async () => {
-    render(<Console agents={[steve]} agentId={steve.id} runId={answered.id} csrfToken="csrf" role="owner" now={now} module={live} onSelectAgent={() => undefined} onStage={() => undefined} onRunFinished={() => undefined} />);
+    render(<Console agents={[steve]} agentId={steve.id} runId={answered.id} csrfToken="csrf" role="owner" now={now} module={live} onStage={() => undefined} onRunFinished={() => undefined} />);
     fireEvent.click(await screen.findByRole("button", { name: "Right" }));
     await waitFor(() => expect(mocked.calls).toEqual(["feedback up "]));
     fireEvent.click(await screen.findByRole("button", { name: "Ask this every night" }));
@@ -142,7 +142,7 @@ describe("a right answer", () => {
   });
 
   it("is not offered as a question to someone who may not change the agent", async () => {
-    render(<Console agents={[{ ...steve, canEdit: false } as AgentSummary]} agentId={steve.id} runId={answered.id} csrfToken="csrf" role="viewer" now={now} module={live} onSelectAgent={() => undefined} onStage={() => undefined} onRunFinished={() => undefined} />);
+    render(<Console agents={[{ ...steve, canEdit: false } as AgentSummary]} agentId={steve.id} runId={answered.id} csrfToken="csrf" role="viewer" now={now} module={live} onStage={() => undefined} onRunFinished={() => undefined} />);
     fireEvent.click(await screen.findByRole("button", { name: "Right" }));
     await waitFor(() => expect(mocked.calls).toEqual(["feedback up "]));
     expect(screen.queryByRole("button", { name: "Ask this every night" })).toBeNull();

@@ -33,11 +33,13 @@ function stepTitle(step: RunStep, tools: Tools): string {
   if (step.kind === "system") return typeof step.flags?.detail === "string" && step.flags.detail ? step.flags.detail : step.name ?? "The runner";
   if (step.kind === "intent") return step.state === "failed" ? "Could not say how it understood the request" : `Understood: ${(step.input as Intent | null)?.goal ?? step.output ?? ""}`;
   if (step.kind === "plan") return `Planned ${Array.isArray(step.input) ? step.input.length : 0} ${Array.isArray(step.input) && step.input.length === 1 ? "step" : "steps"}`;
-  if (step.kind === "recall") return `Recalled ${Number(step.flags?.read ?? 0)} ${Number(step.flags?.read ?? 0) === 1 ? "memory" : "memories"}`;
+  // M111 (audit design 7.1): what it keeps is a note and what a run found is a past run; recall reads both, so it
+  // counts them as read from memory rather than naming a third kind of thing.
+  if (step.kind === "recall") return `Recalled ${Number(step.flags?.read ?? 0)} from memory`;
   // M46.8: the task as the model was shown it, with what went around it.
   if (step.kind === "prompt") {
     const count = (key: string, one: string, many: string) => { const n = Number(step.flags?.[key] ?? 0); return n ? `${n} ${n === 1 ? one : many}` : null; };
-    const around = [count("notes", "note", "notes"), count("memories", "memory", "memories"), count("findings", "finding", "findings"), count("handoffs", "specialist's answer", "specialists' answers"), step.flags?.thread ? "the conversation so far" : null].filter(Boolean);
+    const around = [count("notes", "note", "notes"), count("memories", "recalled from memory", "recalled from memory"), count("findings", "finding", "findings"), count("handoffs", "specialist's answer", "specialists' answers"), step.flags?.thread ? "the conversation so far" : null].filter(Boolean);
     return around.length ? `Was shown the task, ${around.join(", ")}` : "Was shown the task";
   }
   if (step.kind === "memory") return `Searched memory for “${String((step.input as { query?: string } | null)?.query ?? "")}”`;

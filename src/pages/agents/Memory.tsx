@@ -8,7 +8,7 @@ import { errorText, fileStem, notesMarkdown, toolTitle } from "./format";
 import { Prose } from "./Prose";
 
 /*
- * What an agent remembers (M37), by tier: the facts it learned (pinned first), what other agents
+ * What an agent remembers (M37), by tier: the notes it keeps (pinned first), what other agents
  * share with it, what its past runs found, and the conversation with the person looking. The owner
  * (or whoever made the agent) edits a fact - its words, how long it stays fresh, pinned, shared - and
  * makes it forget a fact, a run or the conversation. Forgetting deletes it and its embedding.
@@ -32,14 +32,13 @@ export interface MemoryProps {
   now: number;
   /** The tool catalog, so a fact's or an example's tools are named by their titles. */
   tools?: ToolInfo[] | null;
-  onSelectAgent: (agentId: string) => void;
   /** Opens an agent's Build tab, where sharing and using findings are switched; absent when this person has no Build tab. */
   onOpenBuild?: (agentId: string) => void;
   /** Starts the Documentation Writer's pages now and opens the run. */
   onWritePages?: (agentId: string) => void;
 }
 
-export function Memory({ agents, agentId, csrfToken, role, now, tools = null, onSelectAgent, onOpenBuild, onWritePages }: MemoryProps) {
+export function Memory({ agents, agentId, csrfToken, role, now, tools = null, onOpenBuild, onWritePages }: MemoryProps) {
   const usable = agents.filter((agent) => agent.canEdit);
   const agent = usable.find((entry) => entry.id === agentId) ?? usable[0] ?? null;
   const [state, setState] = useState<MemoryState | null>(null);
@@ -74,7 +73,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
   if (!state) {
     return error
       ? <Notice tone="danger" live title="What it remembers could not be read" action={<Button onClick={() => void read(agent.id)}>Try again</Button>}>{error}</Notice>
-      : <Panel title="Facts it learned" padded><p className="agents-quiet">Reading…</p></Panel>;
+      : <Panel title="Notes it keeps" padded><p className="agents-quiet">Reading…</p></Panel>;
   }
 
   const act = async (work: () => Promise<unknown>, done: string) => {
@@ -96,7 +95,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
         ...(draft.freshDays === "always" ? { freshDays: null } : draft.freshDays ? { freshDays: Number(draft.freshDays) } : {}),
       });
       setEditing(null);
-      setNotice("The fact is changed. Search finds the new wording after the next quiet hours.");
+      setNotice("The note is changed. Search finds the new wording after the next quiet hours.");
       setError(null);
       await read(agent.id);
     } catch (requestError) {
@@ -110,7 +109,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
 
   const factColumns: Array<TableColumn<MemoryNote>> = [
     {
-      id: "fact", header: "Fact", cell: (note) => (
+      id: "fact", header: "Note", cell: (note) => (
         <span className="agents-note">
           <span className="agents-note__title">{note.title}{note.pinned && <Tag tone="accent">pinned</Tag>}{note.shared && <Tag tone="info">shared</Tag>}</span>
           <Prose text={note.body} className="agents-note__body" />
@@ -123,10 +122,10 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
     {
       id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "Actions", className: "agents-actions-cell", cell: (note) => (
         <span className="agents-actions">
-          <Button variant="ghost" onClick={() => openEdit(note)} aria-label={`Edit the fact ${note.title}`}>Edit</Button>
-          {(note.source?.injection || note.othersWords) && <Button variant="ghost" onClick={() => void act(() => agentsApi.editMemory(csrfToken, agent.id, note.id, { trusted: true }), `“${note.title}” is trusted: runs that read it are no longer flagged.`)} aria-label={`Trust the fact ${note.title}`}>Trust</Button>}
+          <Button variant="ghost" onClick={() => openEdit(note)} aria-label={`Edit the note ${note.title}`}>Edit</Button>
+          {(note.source?.injection || note.othersWords) && <Button variant="ghost" onClick={() => void act(() => agentsApi.editMemory(csrfToken, agent.id, note.id, { trusted: true }), `“${note.title}” is trusted: runs that read it are no longer flagged.`)} aria-label={`Trust the note ${note.title}`}>Trust</Button>}
           <Button variant="ghost" onClick={() => void act(() => agentsApi.editMemory(csrfToken, agent.id, note.id, { pinned: !note.pinned }), note.pinned ? `“${note.title}” is no longer pinned.` : `“${note.title}” is pinned: recalled first, never dropped.`)} aria-label={`${note.pinned ? "Unpin" : "Pin"} ${note.title}`}>{note.pinned ? "Unpin" : "Pin"}</Button>
-          <Button variant="ghost" onClick={() => forget(`Forget “${note.title}”?`, `The fact and its embedding are deleted${note.shared ? ", and the other agents no longer see it" : ""}. ${agent.name} learns it again only if it finds it again. This cannot be undone.`, () => agentsApi.forget(csrfToken, agent.id, "notes", note.id), `Forgot “${note.title}”.`)} aria-label={`Forget the fact ${note.title}`}>Forget</Button>
+          <Button variant="ghost" onClick={() => forget(`Forget “${note.title}”?`, `The note and its embedding are deleted${note.shared ? ", and the other agents no longer see it" : ""}. ${agent.name} learns it again only if it finds it again. This cannot be undone.`, () => agentsApi.forget(csrfToken, agent.id, "notes", note.id), `Forgot “${note.title}”.`)} aria-label={`Forget the note ${note.title}`}>Forget</Button>
         </span>
       ),
     },
@@ -191,15 +190,14 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
       {error && <Notice tone="danger" live onDismiss={() => setError(null)}>{error}</Notice>}
       {notice && <Notice tone="success" live onDismiss={() => setNotice(null)}>{notice}</Notice>}
 
-      <Panel className="agents-memory-search" title="How it recalls" padded
-        actions={<Select aria-label="Whose memory" value={agent.id} onValueChange={onSelectAgent} options={usable.map((entry) => ({ value: entry.id, label: entry.name }))} />}>
+      <Panel className="agents-memory-search" title="How it recalls" padded>
         {!state.settings.enabled && <Notice tone="info">{agent.name} keeps no notes; it still remembers its runs and the conversation with each person when those are on.</Notice>}
         <KeyValue layout="columns" items={[
           { id: "how", label: "Search", value: state.search.byMeaning ? "by meaning and by words" : "by words", status: state.search.byMeaning ? "good" : "neutral" },
           { id: "model", label: "Embeddings from", value: state.search.model, mono: true },
           { id: "indexed", label: "Indexed", value: String(state.search.vectors), mono: true },
           { id: "pending", label: "Waiting for quiet hours", value: String(state.search.pending), mono: true, status: state.search.pending ? "neutral" : "good" },
-          { id: "shared", label: "Its facts shared", value: state.settings.share ? "yes" : "no", mono: true },
+          { id: "shared", label: "Its notes shared", value: state.settings.share ? "yes" : "no", mono: true },
           { id: "shares-findings", label: "Shares its findings", value: state.settings.shareFindings === false ? "no" : "yes", mono: true },
           { id: "uses-findings", label: "Uses others' findings", value: state.settings.useFindings === false ? "no" : "yes", mono: true },
           { id: "threads", label: "Conversations", value: state.settings.threads ? `${state.settings.turns} turns, then a summary` : "not kept", mono: true },
@@ -207,13 +205,13 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
         {role === "owner" && state.search.byMeaning && state.search.pending > 0 && <Button onClick={() => void act(() => agentsApi.reindex(csrfToken), "Indexing is queued; it runs when the runner is free.")}>Index now</Button>}
       </Panel>
 
-      <Panel className="agents-facts" title="Facts it learned" count={state.facts.length} meta={`at most ${state.settings.maxNotes}`} footer="Pinned facts are never dropped."
-        actions={state.facts.length ? <Button variant="ghost" onClick={() => downloadNotes(agent.name, state.facts, new Date(now))} aria-label={`Download the facts ${agent.name} learned as Markdown`}>Download as Markdown</Button> : undefined}>
-        <Table caption={`Facts ${agent.name} learned`} columns={factColumns} rows={state.facts} rowKey={(note) => note.id}
+      <Panel className="agents-facts" title="Notes it keeps" count={state.facts.length} meta={`at most ${state.settings.maxNotes}`} footer="Pinned notes are never dropped."
+        actions={state.facts.length ? <Button variant="ghost" onClick={() => downloadNotes(agent.name, state.facts, new Date(now))} aria-label={`Download the notes ${agent.name} keeps as Markdown`}>Download as Markdown</Button> : undefined}>
+        <Table caption={`Notes ${agent.name} keeps`} columns={factColumns} rows={state.facts} rowKey={(note) => note.id}
           rowStatus={(note) => (note.source?.injection ? "warning" : undefined)}
           empty={agent.template === "doc-writer" && onWritePages
             ? <EmptyState title="No pages yet" action={<Button onClick={() => onWritePages(agent.id)}>Write the pages now</Button>}>It writes them once a week, or now if you ask.</EmptyState>
-            : <EmptyState title="No facts yet">It writes them as it learns: in quiet hours, or when you ask it to.</EmptyState>} />
+            : <EmptyState title="No notes yet">It writes them as it learns: in quiet hours, or when you ask it to.</EmptyState>} />
       </Panel>
 
       <Panel className="agents-findings" title="Findings this agent shared" count={findings.shared.length} meta="what its routine runs and checked answers found, for the other agents">
@@ -233,11 +231,11 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
 
       {state.shared.length > 0 && (
         <Panel className="agents-shared" title="Shared by other agents" count={state.shared.length} meta="as far as its runs may read">
-          <Table caption="Facts other agents share" rows={state.shared} rowKey={(note) => note.id}
+          <Table caption="Notes other agents share" rows={state.shared} rowKey={(note) => note.id}
             rowStatus={(note) => (note.injection ? "warning" : undefined)}
             columns={[
               {
-                id: "fact", header: "Fact", cell: (note) => (
+                id: "fact", header: "Note", cell: (note) => (
                   <span className="agents-note">
                     <span className="agents-note__title">{note.title}</span>
                     <Prose text={note.body} className="agents-note__body" />
@@ -251,7 +249,7 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
                 // Trust goes to the agent that shared it, for whoever may change that agent (sweep 5).
                 id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "Actions", className: "agents-actions-cell", cell: (note) => (
                   note.canTrust && note.agentId && (note.injection || note.othersWords)
-                    ? <Button variant="ghost" onClick={() => void act(() => agentsApi.editMemory(csrfToken, note.agentId as string, note.id, { trusted: true }), `“${note.title}” is trusted: runs that read it are no longer flagged.`)} aria-label={`Trust the shared fact ${note.title}`}>Trust</Button>
+                    ? <Button variant="ghost" onClick={() => void act(() => agentsApi.editMemory(csrfToken, note.agentId as string, note.id, { trusted: true }), `“${note.title}” is trusted: runs that read it are no longer flagged.`)} aria-label={`Trust the shared note ${note.title}`}>Trust</Button>
                     : null
                 ),
               },
@@ -288,12 +286,12 @@ export function Memory({ agents, agentId, csrfToken, role, now, tools = null, on
       {confirm && <ConfirmSheet confirmation={confirm} onClose={() => setConfirm(null)} />}
       {exporting && examples && <ExportSheet agent={agent} counts={examples.counts} onClose={() => setExporting(false)} />}
       {editing && (
-        <Sheet kicker={agent.name} title="Edit a fact" onClose={() => setEditing(null)}
+        <Sheet kicker={agent.name} title="Edit a note" onClose={() => setEditing(null)}
           footer={<><Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button><Button variant="primary" busy={editBusy} onClick={() => void saveEdit(editing)}>Save</Button></>}>
           <div className="agents-password">
-            {editError && <Notice tone="danger" live title="The fact was not changed">{editError}</Notice>}
+            {editError && <Notice tone="danger" live title="The note was not changed">{editError}</Notice>}
             <Field label="Title"><TextInput value={draft.title} maxLength={120} onValueChange={(value) => setDraft({ ...draft, title: value })} /></Field>
-            <Field label="What it remembers" hint="New words here are yours: its later runs leave this fact as you wrote it. Forget it to let the agent write it again."><Textarea rows={6} value={draft.body} maxLength={2000} onValueChange={(value) => setDraft({ ...draft, body: value })} /></Field>
+            <Field label="What it remembers" hint="New words here are yours: its later runs leave this note as you wrote it. Forget it to let the agent write it again."><Textarea rows={6} value={draft.body} maxLength={2000} onValueChange={(value) => setDraft({ ...draft, body: value })} /></Field>
             <Field label="Stays fresh" hint="Leave as it is, or set again">
               <Select value={draft.freshDays} onValueChange={(value) => setDraft({ ...draft, freshDays: value })}
                 options={[{ value: "", label: "As it is" }, { value: "7", label: "A week from now" }, { value: "30", label: "A month from now" }, { value: "365", label: "A year from now" }, { value: "always", label: "Always" }]} />

@@ -174,7 +174,7 @@ export function foldThread({ summary = "", turns = [] }, { keep = 6, budget = th
 // ---- tiers ----
 
 export const memoryTiers = Object.freeze({
-  fact: "Facts it learned",
+  fact: "Notes it keeps",
   episode: "What past runs found",
   pinned: "Pinned by the owner",
 });

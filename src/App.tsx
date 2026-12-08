@@ -37,6 +37,7 @@ import { ShellHost } from "./shell/ShellHost";
 import { TopBarSlotProvider } from "./shell/TopBarSlot";
 import { PageHeader } from "./ui/PageHeader";
 import { SessionProvider } from "./ownerPassword";
+import { LeaveSheet, unsavedChanges } from "./shell/unsaved";
 
 // Every page is its own chunk, fetched the first time it is opened. All eighteen used to ride in
 // the one bundle: 688 KB of JavaScript to show the first page, about sixty percent of it pages the
@@ -119,10 +120,15 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
   // The page showing now, for setView to tell a change of page from a change within one.
   const shown = useRef(view);
   shown.current = view;
-  const setView = useCallback((asked: ViewName, options: OpenViewOptions = {}) => {
+  // Another page asked for while this one holds changes not saved (M111): where it would go, and
+  // what leaving drops. `href` is set when Back or Forward asked, and is the address to go on to.
+  const [leaving, setLeaving] = useState<{ words: string; go: () => void } | null>(null);
+  const goTo = useCallback((asked: ViewName, options: OpenViewOptions, force: boolean) => {
     // A link to a page that is gone (an older server's "Open Overview") lands on Home.
     const next: ViewName = Object.hasOwn(viewCopy, asked) ? asked : "home";
     const changedPage = next !== shown.current;
+    const unsaved = changedPage && !force ? unsavedChanges() : null;
+    if (unsaved) { setLeaving({ words: unsaved.words, go: () => goTo(asked, options, true) }); return; }
     shown.current = next;
     // A page reads its tab from the address as it opens. Asked for another tab while it is already
     // showing (the command bar's "Schedules" on System), it opens again, at that tab. Asked for the
@@ -152,9 +158,19 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
     // went on showing it, until any later render jumped to Account, in the middle of trying a look.
     if (next === "settings") openSection((options.tab ?? "account") as SettingsSection);
   }, []);
+  const setView = useCallback((asked: ViewName, options: OpenViewOptions = {}) => goTo(asked, options, false), [goTo]);
   // Back and Forward: the address says which page (and app, and tab), and nothing is pushed again.
   useEffect(() => {
-    const onPop = () => {
+    const onPop = (force: boolean) => {
+      // The browser has moved already: with changes not saved, the page's address goes back on, and
+      // the one asked for waits for "Drop the changes".
+      const unsaved = !force && viewFromLocation() !== shown.current ? unsavedChanges() : null;
+      if (unsaved) {
+        const asked = window.location.href;
+        window.history.pushState(null, "", unsaved.href);
+        setLeaving({ words: unsaved.words, go: () => { window.history.pushState(null, "", asked); onPop(true); } });
+        return;
+      }
       const params = new URLSearchParams(window.location.search);
       const next = viewFromLocation();
       const app = params.get("app");
@@ -165,8 +181,9 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
       setGalleryAsked(params.has("gallery"));
       if (next === "settings") openSection((params.get("tab") ?? "account") as SettingsSection);
     };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    const listener = () => onPop(false);
+    window.addEventListener("popstate", listener);
+    return () => window.removeEventListener("popstate", listener);
   }, []);
   // A page asked for from anywhere (M49): a button deep in Settings opens Updates, or the page a
   // watched condition belongs to, as a tile on Home would.
@@ -333,6 +350,7 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
           </div>
         </main>
         {operationDialog}
+        {leaving && <LeaveSheet words={leaving.words} onStay={() => setLeaving(null)} onLeave={() => { const { go } = leaving; setLeaving(null); go(); }} />}
         {approving && <DeepLinkApproval key={approving} jobId={approving} csrfToken={csrfToken} onClose={() => setApproving(null)} />}
       </div>
       </DrawnLookProvider>

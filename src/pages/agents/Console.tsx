@@ -58,7 +58,6 @@ export interface ConsoleProps {
   onShowRun?: (runId: string | null) => void;
   /** The console closed while a run went on: the page says when it ends (M107). */
   onLeftRunning?: (run: Run) => void;
-  onSelectAgent: (agentId: string) => void;
   onStage: (operation: PendingOperation) => void;
   onRunFinished: () => void;
 }
@@ -178,7 +177,7 @@ function ConversationLine({ agent, csrfToken, readKey }: { agent: AgentSummary; 
   );
 }
 
-export function Console({ agents, agentId, runId, draft = null, csrfToken, role, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, runnerWait = null, onShowRun, onLeftRunning, onSelectAgent, onStage, onRunFinished }: ConsoleProps) {
+export function Console({ agents, agentId, runId, draft = null, csrfToken, role, now, module, tools = null, canPause = false, owner = false, onResumeAll, onResumeAgent, runnerWait = null, onShowRun, onLeftRunning, onStage, onRunFinished }: ConsoleProps) {
   const staff = role === "owner" || role === "operator";
   const usable = agents.filter(mayAsk);
   const agent = usable.find((entry) => entry.id === agentId) ?? usable[0] ?? null;
@@ -390,9 +389,6 @@ export function Console({ agents, agentId, runId, draft = null, csrfToken, role,
       <Panel className="agents-ask" title={staff ? "Ask or run" : "Ask"} padded>
         {agent.purpose && <p className="agents-quiet">{agent.purpose}</p>}
         <div className="agents-ask__form">
-          <Field label="Agent">
-            <Select value={agent.id} onValueChange={onSelectAgent} options={usable.map((entry) => ({ value: entry.id, label: entry.name }))} />
-          </Field>
           <Field label="Question" hint={`${sendKeyHint(agent.canAsk ? "asks" : "runs it")}${testable ? "Leave it empty to run its routine once: the digest, the check, whatever it does on its schedule." : ""}`.trim() || undefined}>
             <Textarea rows={3} maxLength={2000} value={question} placeholder={agent.template === "pihole-watcher" ? "Is Pi-hole blocking, and are its lists fresh?" : "What runs on this server, and is anything failing?"} onValueChange={setQuestion}
               onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); } }} />
