@@ -4231,7 +4231,7 @@ no faster than four on it (137 against 136 tokens a second read, 21.5 against 21
   checkpoint, and those are made at a question's start and near a prompt's end, so moving the notes
   reused nothing more. The stand-in model keeps its cache the way llama-server does for such a
   model, and the bench asks the owner's next question with the head reused.
-- ✅ **M65.3 Connect Cloudflare adopts the tunnel that is running** (1.244.0). On the owner's
+- ✅ **M65.3 Connect Cloudflare adopts the tunnel that is running** (written 2026-11-12, merged 2026-12-08). On the owner's
   server the Cloudflare Tunnel app ran a tunnel made by hand months before, with the owner's site
   on it. Connect looked only for `boxpilot-` and the server's name, found none, made an empty
   tunnel and gave the app its key in place of the one it ran with, which was kept nowhere: a
