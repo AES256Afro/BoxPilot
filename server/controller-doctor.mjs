@@ -53,7 +53,9 @@ export async function inspectControllerFiles({ paths = controllerDoctorPaths, ru
     }
   }
   await metadata("state-directory", "State directory", paths.state, "directory", uid, undefined, 0o700);
-  await metadata("helper-socket", "Helper socket", paths.socket, "socket", 0, gid, 0o660);
+  // The helper gives its socket to the web service's account at 0600 (M62, server/helper-socket.mjs):
+  // root:boxpilot 0660 is the older, wider socket any process in the group could open.
+  await metadata("helper-socket", "Helper socket", paths.socket, "socket", uid, gid, 0o600);
   await metadata("job-log-directory", "Live job log directory", paths.logs, "directory", 0, gid, 0o750, { optional: true });
   let installedVersion = null;
   try {

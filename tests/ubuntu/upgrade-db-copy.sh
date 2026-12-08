@@ -188,7 +188,12 @@ check "BoxPilot answers on 8787" 'answers "$VERSION"'
 cp -p "$ENV_FILE" "${ENV_FILE}.before-held-port"
 out="$(sh "${ROOT}/scripts/boxpilot-install.sh" --ref "$REF" --port 9088 --no-token 2>&1)"; status=$?
 show "$out"
-check "the installer re-run with the held --port 9088 failed" '[ "$status" -ne 0 ]'
+check "the installer re-run with the held --port 9088 stopped at its check" '[ "$status" -ne 0 ] && grep -q "port 9088 is taken" <<<"$out"'
+check "the check left the env file as it was" 'cmp -s "${ENV_FILE}.before-held-port" "$ENV_FILE"'
+# Past the check (M61), the port is still written, tried, and put back when the service cannot listen on it.
+out="$(sh "${ROOT}/scripts/boxpilot-install.sh" --ref "$REF" --port 9088 --no-token --ignore-preflight 2>&1)"; status=$?
+show "$out"
+check "the installer re-run with the held --port 9088 and --ignore-preflight failed" '[ "$status" -ne 0 ]'
 check "it put the env file back as it was" 'cmp -s "${ENV_FILE}.before-held-port" "$ENV_FILE" && grep -q "back as it was" <<<"$out"'
 check "BoxPilot answers on 8787 again" 'answers "$VERSION"'
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
