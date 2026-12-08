@@ -310,11 +310,13 @@ export function createRunner({ api, runtime, client, usage = null, now = () => D
 
     // `model`: the model to embed a memory search's query with; none for the tools a degraded run asks for itself.
     const callTool = async (name, input, model = session.model) => {
-      // Memory search by meaning: the query's embedding goes with the call, made here where the model is.
+      // Search by meaning: the query's embedding goes with the call, made here where the model is.
+      // help.where's is its task (M68).
       let extras = {};
-      if (toolById(String(name))?.id === "memory.search" && current.embeddings && model) {
+      const searched = { "memory.search": "query", "help.where": "task" }[toolById(String(name))?.id ?? ""];
+      if (searched && current.embeddings && model) {
         let query = "";
-        try { query = String((typeof input === "string" ? JSON.parse(input || "{}") : input ?? {}).query ?? ""); } catch { query = ""; }
+        try { query = String((typeof input === "string" ? JSON.parse(input || "{}") : input ?? {})[searched] ?? ""); } catch { query = ""; }
         const vectors = query ? await embed(model, [query.slice(0, 1_000)], controller.signal) : null;
         if (vectors) extras = { vector: vectors[0] };
       }

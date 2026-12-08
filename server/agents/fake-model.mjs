@@ -61,6 +61,8 @@ const topics = [
   [/\b(reboot|package updates?|system updates?|security updates?|upgradable)\b/i, ["updates.status"]],
   [/\b(called|named|hostname|operating system|kernel|memory|processor|cpu|uptime|address)\b/i, ["server.facts"]],
   [/they ?spy|spyware|stalkerware|indicators?|exploited/i, ["theyspy.status"]],
+  // M68: where something is in BoxPilot, before "where" as where a thing runs.
+  [/\bwhere (do|can|would|should) (i|we|you)\b|\bwhich (page|tab|screen|menu|setting)\b/i, ["help.where"]],
   [/pi-?hole|dns|block|ads?\b|gravity/i, ["pihole.stats", "where.runs"]],
   [/where|which (container|host)|runs? (on|in)|native/i, ["where.runs"]],
   [/log|journal|error|crash/i, ["logs.query", "alerts.active"]],
@@ -87,6 +89,8 @@ export function pickTools(question, offered) {
 
 const argumentsFor = (tool, question) => {
   if (tool === "docs.search") return { query: question.slice(0, 200) };
+  // The question alone, as a model would put it: the task message around it is not what is asked.
+  if (tool === "help.where") return { task: (/<question>\s*([\s\S]*?)\s*<\/question>/.exec(question)?.[1] ?? question).slice(0, 200) };
   if (tool === "logs.query") return { target: "boxpilot", kind: "group", lines: 50 };
   if (tool === "where.runs") return { name: /pi-?hole/i.test(question) ? "pihole" : question.split(/\s+/).find((word) => word.length > 3) ?? "docker" };
   return {};

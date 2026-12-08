@@ -915,6 +915,8 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
 
   /** An agent's open plans, newest first: a run's plan is compared with them before it becomes a card (M108). */
   const listOpenPlans = (agentId) => prepare("SELECT * FROM agent_proposals WHERE agent_id = ? AND kind = 'plan' AND state = 'open' ORDER BY created_at DESC, rowid DESC LIMIT 50").all(String(agentId ?? "")).map(proposalOf);
+  /** An agent's plans a person dismissed since `since`, newest first (M68): a run's plan is compared with them too. */
+  const listDismissedPlans = (agentId, since) => prepare("SELECT * FROM agent_proposals WHERE agent_id = ? AND kind = 'plan' AND state = 'dismissed' AND decided_at >= ? ORDER BY decided_at DESC, rowid DESC LIMIT 50").all(String(agentId ?? ""), String(since)).map(proposalOf);
   /** An open card's flags with `flags` laid over them; null when the card is not open. */
   function mergeProposalFlags(id, flags) {
     const row = prepare("SELECT flags_json FROM agent_proposals WHERE id = ? AND state = 'open'").get(String(id ?? ""));
@@ -1147,7 +1149,7 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     addExample, listExamples, listAllExamples, countExamples, getExample, deleteExample, deleteExampleOfRun,
     setFeedback, getFeedback, listFeedback,
     createProposal, getProposal, listProposals, decideProposal, findOpenProposal, findOpenEscalation, listProposalsForRun, setProposalStepJob, listOpenProposalsForJob,
-    listOpenPlans, mergeProposalFlags, extendProposal,
+    listOpenPlans, listDismissedPlans, mergeProposalFlags, extendProposal,
     latestAnsweredPost, vectorKeys, countOutputs, countCarried, trainingStamp, countRunsWithLimit, runStatesSince,
     addDocument, upsertDocument, listDocuments, countDocuments, getDocument, findDocument, setDocumentEnabled, setDocumentPinned, deleteDocument,
     getDocumentMedia, listUndescribed, describeDocument, countImageDocuments,

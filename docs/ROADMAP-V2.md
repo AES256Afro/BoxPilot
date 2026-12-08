@@ -4139,10 +4139,26 @@ no faster than four on it (137 against 136 tokens a second read, 21.5 against 21
   strip, oldest first, a notch where one stopped at a limit; evaluations are left out of both.
   An agent never changed after it was made and never run has Delete on its row. M58's rolling
   health card does not exist yet; when it does, the raise belongs on it.
-- **M68: It knows the house it lives in** (1 to 2 weeks). A platform card built at release from the
-  pages, their features and the 247 operations with their tiers, searched by meaning; a `help.where`
-  tool over the command bar's own index; a dismissed card is not proposed again for a while; release
-  notes indexed so answers follow the installed version.
+- ✅ **M68 It knows the house it lives in** (done 2026-12-03). The platform card
+  (`server/agents/platform-card.json`) is built from the UI's own words by
+  `scripts/platform-card.mjs`: the 22 pages by the menu's word, what each is for, and its 139
+  features with the words the command bar finds them by (the sidebar's groups and the bar's extra
+  words moved to `src/shell/commandWords.ts` so the script reads them); a test fails when the pages
+  move on without it. Out of it and the registry come one chunk per page and per area of operations
+  (260 public ones, each with its tier in the approval dialog's words and who may run it), which
+  `docs.search` finds beside the documents and the operations. `help.where` answers "where do I..."
+  with the page, the feature to type into the search bar and the operation that matches, in at most
+  600 characters, and says it cannot place what it cannot; Tech Support has it in place of the
+  firewall reading (the owner's question), with a migration for saved agents, and a golden
+  question. help.where searches by meaning too where the model server embeds: an index run embeds
+  the places after what the agents remember, and a search uses them once every place has one made
+  from its current text (not with llama-server alone, as for memory). docs.search stays by words:
+  its documents have no embeddings under the agents' model, and pages blended with them by meaning
+  would rank above them for being in two lists. A plan a person dismissed is not proposed again by
+  the same agent for 14 days: the run is told when it may be, and a scheduled run's task lists them
+  as data. `docs/RELEASE-NOTES.md` holds one section per release, and `npm version` names the
+  Unreleased one; the index reads it by version, leaves out a release newer than the copy that
+  runs, and names the installed one.
 - **M69: Templates as a product** (2 weeks). A template's spec kept beside the agent, so "behind its
   template" is a diff and not a hand-written migration; parameters (the app, the drive) at creation;
   eight new ones on tools that exist (Restore Prover, First Hour Guide, Change Narrator, VM Keeper,

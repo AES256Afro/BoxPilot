@@ -16,7 +16,9 @@ import { searxSearch } from "./connectors.mjs";
 // A query the model composed may quote a secret it was shown (M50): redacted before it is sent anywhere.
 const queryRedactor = createRedactor();
 import { exactTools } from "./deterministic.mjs";
+import { decodeVector } from "./memory.mjs";
 import { describePihole } from "./pihole.mjs";
+import { platformItems, platformPlaces, platformVectors, whereAnswer } from "./platform.mjs";
 import { describeTheyspy } from "./theyspy.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
 import { describeApps, describeCoverage, describeFirewall, describeForecast, describePlaces, describeProtection, describeReclaimable, describeRepair, describeServer, describeStorage, describeTunnel, describeUpdates, describeUsage, describeUsers, locate } from "./tool-text.mjs";
@@ -196,7 +198,8 @@ export function createToolRunner({ state, store, registry, helper = null, invent
 
     async "docs.search"({ query, limit = 4 }, context) {
       const sources = readableSources(context);
-      const kinds = [sources.docs && "doc", sources.registry && "operation", sources.catalog && "app"].filter(Boolean);
+      // M68: the pages and the release notes are BoxPilot's documents; the areas of operations are its registry.
+      const kinds = [sources.docs && "doc", sources.docs && "page", sources.docs && "release", sources.registry && "operation", sources.registry && "area", sources.catalog && "app"].filter(Boolean);
       const hits = [];
       if (knowledge && kinds.length) {
         await knowledge.ensure().catch(() => null);
@@ -229,6 +232,25 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       }
       if (!hits.length) return `Nothing in the documents matched "${clip(query, 80)}".`;
       return hits.sort((a, b) => b.score - a.score).slice(0, limit).map((hit) => `## ${hit.title}\n${clip(hit.text, 900)}`).join("\n\n");
+    },
+
+    /**
+     * Where in BoxPilot (M68): the page, the feature and the matching operation, from the platform
+     * card. The operation is said only where the owner lets agents read the registry, as
+     * docs.search does; the pages are what everyone signed in sees in the menu.
+     */
+    async "help.where"({ task }, context) {
+      const sources = readableSources(context);
+      if (knowledge) await knowledge.ensure().catch(() => null);
+      const { vector = null, embedModel = null } = context;
+      let vectorOf = null;
+      if (vector && embedModel && store?.vectorsFor) {
+        const stored = platformVectors(store, embedModel, platformItems(), decodeVector);
+        // By meaning only once every place is embedded: on the first night, the places an index run
+        // had reached would rank above the rest for being in both lists.
+        if (stored.size === platformPlaces.length) vectorOf = (id) => stored.get(id) ?? null;
+      }
+      return whereAnswer(task, { registry, knowledge, operations: sources.registry, vector, vectorOf });
     },
 
     async "jobs.recent"({ state: which = "failed", limit = 5 }, context) {

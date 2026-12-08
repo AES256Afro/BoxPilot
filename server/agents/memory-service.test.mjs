@@ -12,6 +12,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentsHarness } from "../../test/agents-harness.mjs";
 import { onWindows } from "../../test/platform.mjs";
+import { platformPlaces } from "./platform.mjs";
 
 let h;
 let searx;
@@ -191,13 +192,21 @@ describe("memory", () => {
     // Past runs are remembered too.
     expect(h.store.listEpisodes(keeper.id).length).toBeGreaterThan(0);
     const pending = h.service.memoryOf(h.caller("owner"), keeper.id).search.pending;
-    expect(pending).toBeGreaterThan(0);
+    // BoxPilot's own pages and places wait too (M68), after what the agents remember.
+    expect(pending).toBeGreaterThan(platformPlaces.length);
     h.setTime(new Date(2026, 8, 30, 3, 0));
     await h.service.tick();
     const index = await h.runNext();
     expect(index).toMatchObject({ kind: "index", state: "completed", agentName: "Memory index" });
+    expect(h.store.vectorKeys(["note", "episode"]).size).toBeGreaterThan(0);
+    // The rest go in the night's next index runs, a batch each.
+    for (let runs = 0; runs < 12 && h.service.memoryOf(h.caller("owner"), keeper.id).search.pending; runs += 1) {
+      await h.service.tick();
+      expect(await h.runNext()).toMatchObject({ kind: "index", state: "completed" });
+    }
     expect(h.service.memoryOf(h.caller("owner"), keeper.id).search.pending).toBe(0);
     expect(h.store.countVectors()).toBe(pending);
+    expect(h.store.vectorKeys(["platform"]).size).toBe(pending - h.store.vectorKeys(["note", "episode", "doc", "example"]).size);
     // A memory search sends its query's embedding; the result says how it matched.
     h.fake.state.script = (request) => (withTools(request) === 0 ? { toolCalls: [{ name: "memory_search", arguments: { query: "media drive" } }] } : { content: "Found [T1]." });
     ask(keeper, "owner", "What do you remember about the media drive?");
