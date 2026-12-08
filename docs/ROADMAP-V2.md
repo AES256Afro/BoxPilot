@@ -4159,10 +4159,28 @@ no faster than four on it (137 against 136 tokens a second read, 21.5 against 21
   as data. `docs/RELEASE-NOTES.md` holds one section per release, and `npm version` names the
   Unreleased one; the index reads it by version, leaves out a release newer than the copy that
   runs, and names the installed one.
-- **M69: Templates as a product** (2 weeks). A template's spec kept beside the agent, so "behind its
-  template" is a diff and not a hand-written migration; parameters (the app, the drive) at creation;
-  eight new ones on tools that exist (Restore Prover, First Hour Guide, Change Narrator, VM Keeper,
-  DNS Resilience Watch, Media Librarian, Docker Tidy, Shares Helper) with the six readers they need.
+- ✅ **M69 Templates as a product** (done 2026-12-03). Each agent made from a template keeps the
+  template's spec as it took it, rendered with its parameters (`agent_template_bases`). At start-up
+  `server/agents/template-sync.mjs` compares the three field by field (each tool, limit, trigger,
+  output, memory and knowledge entry and the prompt; the prompt's rules as a set): a field the
+  template changed and the agent's maker left alone is brought in as a new version, noted "BoxPilot
+  brought it in line with its template" and audited; a field both changed is listed on the agent's
+  page under "Behind its template" with both values and "Keep mine" / "Take the template's"
+  (`POST /agents/:id/template`, edit rights, audited as `agents.template.settled`). The name, model
+  and sharing are the agent's own and never compared. An agent made before this takes the template
+  as it ships now as its base, so only later changes reach it, and a template change no longer
+  needs a hand-written migration. A template can ask parameters at creation: an app from its list
+  (the Builder marks the ones not installed) and a drive (an absolute path, no `..`), filled in as
+  `{{app}}`, `{{app.name}}` and `{{drive}}` through its spec, questions and needs. Eight new
+  templates with golden questions: Restore Prover, First Hour Guide, Change Narrator, VM Keeper,
+  DNS Resilience Watch, Media Librarian (the app and drive parameters), Docker Tidy and Shares
+  Helper. Seven readers behind them (one more than planned: `changes.since` reads the audit trail):
+  `setup.status` (the setup checklist, Docker first), `changes.since` (a person's own actions
+  unless they see every account), `vms.status` (snapshots, exports, backups and their drills),
+  `dns.status` (blocking end to end, local names, the network with this server off), `apps.disk`
+  and `compose.projects` (operator reads under ADR-003) and `shares.status` (Samba's own
+  diagnosis). Every field they pass on is stripped of control characters and clipped. The demo's
+  agents read the same fixtures its pages show.
 - ✅ **M70 Training that can be trusted** (done 2026-12-03; the training runs themselves wait for
   the server's graphics card). The export leaves out every example kept from an evaluation run and
   every request that is one of the questions the adapter is graded on (the agent's evaluation set,

@@ -7,14 +7,17 @@
  */
 import { localDayOf } from "./budget.mjs";
 import { templateById } from "./templates.mjs";
+import { renderSpec } from "./template-sync.mjs";
 
 /**
  * @param {{
  *   whereRuns: (name: string) => Promise<{ places: any[], unread: boolean }>,
  *   now: BoxPilot.Agents.Now, audit: BoxPilot.Agents.Audit, cacheMs?: number,
- * }} deps `whereRuns`: where.runs's own reading (tools.mjs); `cacheMs`: how long one reading stands.
+ *   parametersOf?: (agent: any) => Record<string, string>,
+ * }} deps `whereRuns`: where.runs's own reading (tools.mjs); `cacheMs`: how long one reading stands;
+ *   `parametersOf`: what an agent was made with (M69), for a template that asks which app it watches.
  */
-export function createAppNeeds({ whereRuns, now, audit, cacheMs = 15 * 60_000 }) {
+export function createAppNeeds({ whereRuns, now, audit, cacheMs = 15 * 60_000, parametersOf = () => ({}) }) {
   /** @type {Map<string, { at: number, present: boolean | null }>} */
   const readings = new Map();
   /** @type {Map<string, string>} the day each agent's wait was last audited */
@@ -39,7 +42,8 @@ export function createAppNeeds({ whereRuns, now, audit, cacheMs = 15 * 60_000 })
 
   /** What `agent`'s template needs, while the agent still uses the tool that reads it. */
   function needsOf(agent) {
-    const needs = agent?.template ? templateById(agent.template)?.needs ?? null : null;
+    const template = agent?.template ? templateById(agent.template) : null;
+    const needs = template?.needs ? renderSpec(template, template.needs, parametersOf(agent)) : null;
     return needs && (agent.spec?.tools?.[needs.tool] ?? "off") !== "off" ? needs : null;
   }
 

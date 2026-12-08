@@ -188,6 +188,61 @@ export const toolCatalog = Object.freeze([
     askedFor: [/\b(reclaim\w*|free up|freed|clean(ed|ing)?[- ]?up|cleanup|prune|dangling|unused images?|taking up (the )?(space|room)|takes up (the )?(space|room)|docker('s)? disk|build cache)\b/i, /\bdocker\b[^.?!]{0,20}\b(disk|using|space)\b|\bdisk\b[^.?!]{0,12}\bdocker\b/i],
     params: {},
   },
+  // M69: the reads the eight new templates stand on. Each the read its page makes, held to the
+  // page's role (ADR-003): the setup list, the VMs, DNS and the shares are open to every role, an
+  // app's folders and the compose stacks BoxPilot did not start are an operator's.
+  {
+    id: "setup.status", title: "Setup steps", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "The Overview's setup list in order, Docker first: each step done or not, what it does, and the page it is on; the next step to take first. Optional steps last.",
+    use: "what is left to set up, the next setup step, a new server's first hour",
+    askedFor: [/\b(set ?up|setup|get(ting)? started|first (steps?|hour)|new server|checklist|next step|what('s| is) left|onboard\w*)\b/i],
+    params: {},
+  },
+  {
+    id: "changes.since", title: "What changed", category: "records", role: "viewer", cost: "cheap",
+    description: "What changed on this server from BoxPilot's audit trail: operations that finished or failed, settings, apps, schedules, backups and VMs, newest first, for the time asked (default the last day, at most a week). The owner sees every account's changes; anyone else only their own.",
+    use: "what changed since yesterday or last week, who did what, what happened while I was away",
+    askedFor: [/\b(what|anything) (has )?(changed|happened)\b/i, /\b(since|while) (i|you) (was|were )?(last )?(looked|away|gone|out)\b/i, /\b(changes?|audit (trail|log))\b[^.?!]{0,30}\b(since|today|yesterday|this week|last)\b/i],
+    params: { since: { type: "string", pattern: /^\d{1,3}[mhd]$/, description: "How far back, such as 12h or 3d: at most 7d. Default 1d." } },
+  },
+  {
+    id: "vms.status", title: "Virtual machines", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "Each virtual machine: running or not, its processors, memory and snapshots, whether it starts with the server; its exports, its encrypted backups and whether a test restore of each passed.",
+    use: "which VMs run, their snapshots, VM backups and restore drills",
+    askedFor: [/\b(vms?|virtual machines?|libvirt|kvm|guests?|domains?)\b/i, /\brestore drills?\b/i],
+    params: {},
+  },
+  {
+    id: "dns.status", title: "DNS", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "Whether the DNS blocker on this server answers, resolves and blocks when asked the way a laptop asks it; the local names apps have; and whether the house keeps its DNS while this server is off (each DNS server devices are given, and the last fallback rehearsal).",
+    use: "is ad blocking working, local names for apps, what happens to DNS when the server is off",
+    askedFor: [/\b(dns|name lookups?|resolv\w*|local names?|\.lan\b|fallback|ad[- ]?block\w*|blocklists?)\b/i],
+    params: {},
+  },
+  {
+    id: "apps.disk", title: "An app's disk", category: "boxpilot", role: "operator", cost: "moderate",
+    description: "One app's data folders, their size and growth over the last week, the drive under them and its free space and how fast it fills, and the app's processor use now (a media server's climbs while it transcodes). Give it the app's id, and a drive's mount point to read that drive instead.",
+    use: "how big an app's library is, how fast it grows, the drive under it, whether it is transcoding",
+    askedFor: [/\b(library|libraries|media|transcod\w*|how big|size of)\b[^.?!]{0,40}\b(app|jellyfin|plex|emby|immich|nextcloud|drive|disk)?\b/i],
+    params: {
+      app: { type: "string", pattern: /^[a-z0-9][a-z0-9-]{0,62}$/, required: true, description: "The app's id, such as jellyfin." },
+      drive: { type: "string", maxLength: 200, pattern: /^\/[A-Za-z0-9._/ -]{0,199}$/, description: "A drive's mount point, such as /mnt/media. Default the drive under the app's largest folder." },
+    },
+  },
+  {
+    id: "compose.projects", title: "Stray containers", category: "boxpilot", role: "operator", cost: "moderate",
+    description: "What runs in Docker that BoxPilot did not start: compose stacks from elsewhere with their status and files, containers started by hand, and stopped containers; with what Docker's clean-up (docker.prune) would free. Reads only: the clean-up is a card.",
+    use: "stray or leftover containers, compose stacks BoxPilot did not start, what a Docker clean-up frees",
+    askedFor: [/\b(stray|leftover|orphan\w*|old|stopped|exited|unused)\b[^.?!]{0,20}\b(containers?|stacks?|compose)\b/i, /\b(compose (stacks?|projects?)|docker[- ]compose|docker (clean[- ]?up|prune|tidy))\b/i],
+    params: {},
+  },
+  {
+    id: "shares.status", title: "File shares", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "The file server checked end to end, as the Storage page's check does: whether it runs and listens, whether the firewall lets it through, whether Windows can find it, and for each share whether its folder exists and who may write. Each problem with what to do.",
+    use: "why a share cannot be seen or written, whether file sharing works, Samba",
+    askedFor: [/\b(shares?|shared folders?|samba|smb|network (drive|folder)|map(ped)? (a )?drive|cifs)\b/i],
+    params: {},
+  },
   {
     id: "jobs.recent", title: "BoxPilot jobs", category: "records", role: "viewer", cost: "cheap",
     description: "Recent BoxPilot jobs the run may see: what ran, whether it failed and its error.",

@@ -136,7 +136,7 @@ describe("notes for everyone", () => {
 
 describe("templates", () => {
   it("are all valid specs, and the named ones exist", () => {
-    expect(agentTemplates.map((template) => template.id)).toEqual(["server-keeper", "environment-scout", "pihole-watcher", "spyware-watch", "backup-auditor", "app-doctor", "storage-watch", "update-planner", "it-support", "doc-writer", "security-reviewer", "resource-watch", "house-guide", "blank"]);
+    expect(agentTemplates.map((template) => template.id)).toEqual(["server-keeper", "environment-scout", "pihole-watcher", "spyware-watch", "backup-auditor", "app-doctor", "storage-watch", "update-planner", "it-support", "doc-writer", "security-reviewer", "resource-watch", "house-guide", "restore-prover", "first-hour-guide", "change-narrator", "vm-keeper", "dns-resilience-watch", "media-librarian", "docker-tidy", "shares-helper", "blank"]);
     for (const template of agentTemplates) expect(normalizeSpec(template.spec)).toEqual(template.spec);
   });
 

@@ -2,6 +2,10 @@
  * One-time changes BoxPilot makes to saved agents at startup, each once and each a version of its
  * own that says BoxPilot made it; what ran, and when, is kept under agentsMigrationsKey. Part of the
  * agents service (service.mjs), which hands it what it uses.
+ *
+ * A change to a shipped template needs none of these since M69: template-sync.mjs compares each
+ * agent with the template it was made from and brings the change in. These are for what that
+ * cannot see, such as agents made before their base was kept, or a template renamed.
  */
 import { agentsMigrationsKey } from "./common.mjs";
 import { budgetCeilings, normalizeSpec, previousRunSecondsDefault } from "./spec.mjs";

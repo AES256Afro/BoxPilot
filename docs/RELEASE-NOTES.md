@@ -6,6 +6,9 @@ One section per release, newest first. Changes merged since the last release go 
 
 Agents:
 
+- Eight new templates: Restore Prover, First Hour Guide, Change Narrator, VM Keeper, DNS Resilience Watch, Media Librarian, Docker Tidy and Shares Helper. Media Librarian asks which media server and drive when it is made.
+- A change to a template reaches the agents made from it: what their makers left alone is brought in at start-up, and what both changed is shown on the agent's page under "Behind its template" to keep or take.
+- Agents can read the setup checklist, what changed since a given time, the virtual machines, DNS with this server off, an app's disk use, the Docker stacks BoxPilot did not start, and the file shares.
 - Agents know BoxPilot's own pages and operations. `help.where` answers "where do I..." with the page, the feature to type into the search bar, and the operation that matches with its tier; `docs.search` also finds each page, each area of operations, and these release notes up to the installed version.
 - A plan a person dismissed is not proposed again by the same agent for 14 days.
 - Each agent's limits are shown against its recent runs, and a limit can be raised from the card a run stopped on.

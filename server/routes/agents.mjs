@@ -135,6 +135,8 @@ export function createAgentsRouter({ agents, state, auth, cloud = noCloud, strea
   router.delete("/agents/:id", auth.requireCsrf, handle((request) => agents.deleteAgent(callerOf(request), request.params.id)));
   router.get("/agents/:id/versions/:version", handle((request) => agents.versionDetail(callerOf(request), request.params.id, request.params.version)));
   router.post("/agents/:id/rollback", auth.requireCsrf, handle((request) => agents.rollbackAgent(callerOf(request), request.params.id, request.body ?? {})));
+  // M69: a field behind its template, settled by its maker: the template's value, or theirs kept.
+  router.post("/agents/:id/template", auth.requireCsrf, handle((request) => agents.settleTemplate(callerOf(request), request.params.id, request.body ?? {})));
   router.post("/agents/:id/pause", auth.requireCsrf, handle((request) => agents.pauseAgent(callerOf(request), request.params.id, { until: request.body?.until ?? null })));
   router.post("/agents/:id/resume", auth.requireCsrf, handle((request) => agents.resumeAgent(callerOf(request), request.params.id)));
   // M107: paged back with `before` (a run id), narrowed by `kinds` (comma separated) and `q` (words in the question).

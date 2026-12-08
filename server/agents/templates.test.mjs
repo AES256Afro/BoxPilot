@@ -23,6 +23,7 @@ import { agentTemplates, builtInQuestions, evaluationFacts, templateById, templa
 import { actToolIds, actToolLimit, toModelTool, toolById, toolCatalog, toolIds } from "./tool-catalog.mjs";
 import { appUpdatesOf, failedServicesOf, unhealthyAppsOf } from "./tool-text.mjs";
 import { createToolRunner } from "./tools.mjs";
+import { renderSpec } from "./template-sync.mjs";
 
 const added = ["environment-scout", "app-doctor", "storage-watch", "update-planner", "house-guide"];
 const on = (spec) => Object.entries(spec.tools).filter(([, permission]) => permission !== "off").map(([id]) => id);
@@ -99,7 +100,8 @@ describe("every template", () => {
         const operation = registry.get(id);
         expect(operation, `${template.id}: ${id}`).toBeTruthy();
         expect(operation.readOnly, `${template.id}: ${id}`).toBeFalsy();
-        expect(id, template.id).not.toMatch(/purge|uninstall|delete|format|restore|remove|forget/);
+        // A restore drill (M69's VM Keeper) brings a backup back into a scratch copy and overwrites nothing.
+        expect(id, template.id).not.toMatch(/purge|uninstall|delete|format|restore(?!-drill)|remove|forget/);
       }
     }
   });
@@ -300,10 +302,12 @@ describe("making agents from them", () => {
     for (const template of agentTemplates) {
       const agent = h.service.createAgent(h.caller("owner"), { template: template.id });
       expect(agent, template.id).toMatchObject({ template: template.id, version: 1, name: template.spec.name });
-      expect(agent.spec, template.id).toEqual(template.spec);
+      // A template with parameters (M69) is filled in with their defaults; any other is as it ships.
+      expect(agent.spec, template.id).toEqual(renderSpec(template, template.spec, {}));
+      const questions = renderSpec(template, templateQuestions[template.id], {});
       const evaluation = h.service.getEvaluation(h.caller("owner"), agent.id);
-      expect(evaluation.questions, template.id).toEqual(templateQuestions[template.id]);
-      expect(h.service.setEvaluation(h.caller("owner"), agent.id, { questions: evaluation.questions }).questions, template.id).toEqual(templateQuestions[template.id]);
+      expect(evaluation.questions, template.id).toEqual(questions);
+      expect(h.service.setEvaluation(h.caller("owner"), agent.id, { questions: evaluation.questions }).questions, template.id).toEqual(questions);
     }
     expect(h.service.overview(h.caller("owner")).agents).toHaveLength(agentTemplates.length);
     // A weekly schedule's first run: the Scout made on Tuesday 29 September runs on Sunday 4 October at 04:20.

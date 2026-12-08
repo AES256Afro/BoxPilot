@@ -238,6 +238,16 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
       UNIQUE (agent_id, source)
     );
     CREATE INDEX IF NOT EXISTS idx_agent_examples_agent ON agent_examples(agent_id, created_at DESC);
+    -- M69: the template as an agent took it, filled in with the parameters it was made with. The
+    -- next start compares the template as it ships with this and with the agent: what the maker
+    -- left alone follows the template, what both changed waits for the maker.
+    CREATE TABLE IF NOT EXISTS agent_template_bases (
+      agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+      template TEXT NOT NULL,
+      params_json TEXT NOT NULL DEFAULT '{}',
+      spec_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
   // Columns added after the first M37 tables: added in place where an older database lacks them.
   const ensureColumn = (table, column, definition) => {
@@ -349,6 +359,17 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
       prepare("UPDATE agents SET version = ?, name = ?, updated_at = ?, next_run_at = ? WHERE id = ?").run(version, spec.name, at, nextRunAt ?? null, agentId);
       return version;
     });
+  }
+
+  /** The template as `agentId` took it, with its parameters; null for an agent made before M69 or from scratch. */
+  function templateBaseOf(agentId) {
+    const row = prepare("SELECT * FROM agent_template_bases WHERE agent_id = ?").get(String(agentId ?? ""));
+    return row ? { template: row.template, params: parse(row.params_json, {}), spec: parse(row.spec_json, null), updatedAt: row.updated_at } : null;
+  }
+
+  function setTemplateBase(agentId, { template, params = {}, spec }) {
+    prepare("INSERT INTO agent_template_bases (agent_id, template, params_json, spec_json, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (agent_id) DO UPDATE SET template = excluded.template, params_json = excluded.params_json, spec_json = excluded.spec_json, updated_at = excluded.updated_at")
+      .run(agentId, template, json(params ?? {}), json(spec), iso());
   }
 
   function setPaused(agentId, paused, { until = null } = {}) {
@@ -1137,7 +1158,7 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
 
   return {
     databasePath, transaction,
-    createAgent, getAgent, listAgents, getVersion, listVersions, addVersion, setPaused, setNextRun, noteEvent, deleteAgent, setWebhook,
+    createAgent, getAgent, listAgents, getVersion, listVersions, addVersion, templateBaseOf, setTemplateBase, setPaused, setNextRun, noteEvent, deleteAgent, setWebhook,
     enqueueRun, enqueueFollowUp, getRun, listRuns, listChildren, listTree, activeRuns, claimNext, holdsLease, extendLease, releaseRun, finishRun, mergeRunFlags, setEvalInfo, markAgentRan, usageSince, usageByAskerSince, findingsUseSince,
     addStep, listSteps, countSteps, actionSteps, runForJob, countActionsSince, actionsSince,
     createPlan, getPlan, openPlans, savePlan,

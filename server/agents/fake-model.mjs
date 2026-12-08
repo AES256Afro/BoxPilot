@@ -61,6 +61,15 @@ const topics = [
   [/\b(reboot|package updates?|system updates?|security updates?|upgradable)\b/i, ["updates.status"]],
   [/\b(called|named|hostname|operating system|kernel|memory|processor|cpu|uptime|address)\b/i, ["server.facts"]],
   [/they ?spy|spyware|stalkerware|indicators?|exploited/i, ["theyspy.status"]],
+  // M69: the reads behind the eight new templates, before the broader words (backup, dns, disk, app).
+  [/\b(set ?up|setup|get(ting)? started|first hour|next step)\b/i, ["setup.status"]],
+  [/\bwhat (has )?(changed|happened)\b|\bsince (i|you) (last )?looked\b/i, ["changes.since"]],
+  [/\b(vms?|virtual machines?|restore drills?)\b/i, ["vms.status"]],
+  [/\b(stray|leftover|orphan\w*)\b|\bcompose (stacks?|projects?)\b|\bdocker (tidy|clean[- ]?up)\b/i, ["compose.projects", "space.reclaimable"]],
+  [/\b(shares?|shared folders?|samba|smb)\b/i, ["shares.status"]],
+  [/\b(library|transcod\w*)\b/i, ["apps.disk"]],
+  [/\b(dns|local names?|fallback|ad[- ]?block\w*)\b/i, ["dns.status"]],
+  [/\b(test[- ]?restore|restore (test|rehears\w*)|checked longest ago)\b/i, ["backups.coverage", "backups.status"]],
   // M68: where something is in BoxPilot, before "where" as where a thing runs.
   [/\bwhere (do|can|would|should) (i|we|you)\b|\bwhich (page|tab|screen|menu|setting)\b/i, ["help.where"]],
   [/pi-?hole|dns|block|ads?\b|gravity/i, ["pihole.stats", "where.runs"]],
@@ -92,6 +101,8 @@ const argumentsFor = (tool, question) => {
   // The question alone, as a model would put it: the task message around it is not what is asked.
   if (tool === "help.where") return { task: (/<question>\s*([\s\S]*?)\s*<\/question>/.exec(question)?.[1] ?? question).slice(0, 200) };
   if (tool === "logs.query") return { target: "boxpilot", kind: "group", lines: 50 };
+  if (tool === "apps.disk") return { app: /plex/i.test(question) ? "plex" : /emby/i.test(question) ? "emby" : "jellyfin" };
+  if (tool === "changes.since") return { since: /week/i.test(question) ? "7d" : "1d" };
   if (tool === "where.runs") return { name: /pi-?hole/i.test(question) ? "pihole" : question.split(/\s+/).find((word) => word.length > 3) ?? "docker" };
   return {};
 };
