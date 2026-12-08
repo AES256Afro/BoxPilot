@@ -10,7 +10,8 @@ export const finishedRunStates: ReadonlySet<RunState> = new Set<RunState>(["comp
 
 const runWords: Record<RunState, { status: Status; label: string }> = {
   queued: { status: "neutral", label: "waiting" },
-  running: { status: "warning", label: "running" },
+  // Running is ordinary work: amber is kept for what needs a person (audit design 1.3).
+  running: { status: "neutral", label: "running" },
   completed: { status: "good", label: "answered" },
   degraded: { status: "warning", label: "facts only" },
   failed: { status: "danger", label: "failed" },
@@ -26,7 +27,7 @@ const agentWords: Record<AgentStatus, { status: Status; label: string }> = {
   off: { status: "neutral", label: "Agents off" },
   "module-paused": { status: "warning", label: "all paused" },
   paused: { status: "warning", label: "paused" },
-  running: { status: "warning", label: "running" },
+  running: { status: "neutral", label: "running" },
   queued: { status: "neutral", label: "waiting" },
   idle: { status: "good", label: "ready" },
 };

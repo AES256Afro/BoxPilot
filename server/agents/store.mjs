@@ -732,6 +732,8 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   const countOutputs = (runId, kinds) => Number(prepare(`SELECT COUNT(*) AS count FROM agent_run_steps WHERE run_id = ? AND state = 'done' AND kind IN (${kinds.map(() => "?").join(", ")})`).get(runId, ...kinds).count);
   /** How many runs since `since` ended at this limit (M48.6): what the Usage tab says about the context. */
   const countRunsWithLimit = (limit, since) => Number(prepare("SELECT COUNT(*) AS count FROM agent_runs WHERE started_at >= ? AND json_extract(flags_json, '$.limit') = ?").get(since, limit).count);
+  /** How an agent's runs ended since `since`, evaluations left out (audit 2026-12-03 Q3.1): { state: count }. */
+  const runStatesSince = (agentId, since) => Object.fromEntries(prepare("SELECT state, COUNT(*) AS count FROM agent_runs WHERE agent_id = ? AND finished_at >= ? AND kind != 'eval' GROUP BY state").all(agentId, since).map((row) => [row.state, Number(row.count)]));
   /** A stamp that changes when the book or the thumbs change (M48.5): what a cached count is keyed on. */
   const trainingStamp = (agentId) => {
     const examples = prepare("SELECT COUNT(*) AS count, COALESCE(MAX(rowid), 0) AS last FROM agent_examples WHERE agent_id = ?").get(agentId);
@@ -1089,7 +1091,7 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     addExample, listExamples, listAllExamples, countExamples, getExample, deleteExample, deleteExampleOfRun,
     setFeedback, getFeedback, listFeedback,
     createProposal, getProposal, listProposals, decideProposal, findOpenProposal, findOpenEscalation, listProposalsForRun, setProposalStepJob, listOpenProposalsForJob,
-    latestAnsweredPost, vectorKeys, countOutputs, trainingStamp, countRunsWithLimit,
+    latestAnsweredPost, vectorKeys, countOutputs, trainingStamp, countRunsWithLimit, runStatesSince,
     addDocument, upsertDocument, listDocuments, countDocuments, getDocument, findDocument, setDocumentEnabled, setDocumentPinned, deleteDocument,
     getDocumentMedia, listUndescribed, describeDocument, countImageDocuments,
     queueChatPost, listChatPosts, getChatPost, markChatPost, chatPostsSince, countChatPosts, pruneChatPosts, dropQueuedChatPosts,

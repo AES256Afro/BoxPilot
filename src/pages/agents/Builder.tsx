@@ -61,7 +61,7 @@ const chatOf = (spec: AgentSpec): ChatOutputs => ({ ...defaultChat, ...(spec.out
 const escalationWords: Record<keyof AgentSpec["escalation"], { label: string; description: string }> = {
   lowConfidence: { label: "When it is unsure what was meant", description: "A card when it is less than half sure it understood." },
   limits: { label: "When it reaches a limit", description: "A card when it runs out of tool rounds, time or thinking time." },
-  actions: { label: "When something needs doing", description: "A plan to approve, never an action." },
+  actions: { label: "When something needs doing", description: "A plan you approve, unless an operation it uses has your leave to run." },
   risk: { label: "When something looks risky", description: "A card and a notification when what it read looked like an instruction." },
 };
 /**
@@ -245,7 +245,7 @@ function ToolTable({ draft, setDraft, catalog, disabled }: FormProps) {
           {tool.role === "operator" ? <Tag tone="warning" title="An operator read: only for runs of the owner or an operator">operator</Tag> : null}
           {tool.role === "owner" ? <Tag tone="warning" title="An owner read: only for runs of the owner">owner</Tag> : null}
           <Tag tone={tool.cost === "heavy" ? "warning" : "neutral"}>{tool.cost}</Tag>
-          {tool.writes && <Tag tone="info" title={`Writes ${tool.writes}; never anything on the server`}>writes {tool.writes}</Tag>}
+          {tool.writes && <Tag tone="info" title={tool.writes === "job" ? "Starts a job, only for an operation you gave it leave for: at once with leave to run, after a person approves with leave to ask" : `Writes ${tool.writes}; never anything on the server`}>writes {tool.writes}</Tag>}
           {tool.defaultOff && <Tag tone="warning" title="Also needs the owner to turn it on for the whole server">opt-in</Tag>}
         </span>
       ),
@@ -397,7 +397,7 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, template = null,
       </FormSection>
 
       <FormSection id="prompt" title="What it is told" step={2}>
-        <p className="agents-form__note">Below BoxPilot's own rules, which it cannot change: read before answering, cite tool output, do sums with the exact tools, propose and never act.</p>
+        <p className="agents-form__note">Below BoxPilot's own rules, which it cannot change: read before answering, cite tool output, do sums with the exact tools, and change nothing except through an operation you gave it leave for.</p>
         <Field label="Rules" optional hint="One per line."><Textarea rows={3} value={draft.prompt.rules.join("\n")} onValueChange={(value) => setPrompt("rules", value)} /></Field>
         <Field label="How it works" optional hint="Its steps, one per line, in order."><Textarea rows={4} value={draft.prompt.steps.join("\n")} onValueChange={(value) => setPrompt("steps", value)} /></Field>
         <OutputFields draft={draft} setDraft={setDraft} disabled={disabled} />
@@ -505,7 +505,7 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, template = null,
             );
           })}
         </div>
-        <p className="agents-form__note">It hands the matter to you as a card, and never acts:</p>
+        <p className="agents-form__note">It hands the matter to you as a card:</p>
         <div className="agents-form__checks">
           {(Object.keys(escalationWords) as Array<keyof AgentSpec["escalation"]>).map((key) => (
             <Checkbox key={key} label={escalationWords[key].label} description={escalationWords[key].description} checked={draft.escalation[key]}

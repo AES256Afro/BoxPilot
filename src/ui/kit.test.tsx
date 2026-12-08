@@ -157,6 +157,28 @@ describe("Segmented", () => {
 });
 
 describe("Tabs", () => {
+  it("marks the strip while tabs sit past its right edge, and clears the mark once scrolled to the end (audit V2.3)", () => {
+    const width = (element: Element, client: number, scroll: number) => {
+      Object.defineProperty(element, "clientWidth", { configurable: true, value: client });
+      Object.defineProperty(element, "scrollWidth", { configurable: true, value: scroll });
+    };
+    const many = ["One", "Two", "Three", "Four", "Five"].map((label) => ({ id: label.toLowerCase(), label }));
+    const { rerender } = render(<Tabs label="Many" tabs={many}>{(id) => <p>{id}</p>}</Tabs>);
+    const list = screen.getByRole("tablist", { name: "Many" });
+    expect(list.hasAttribute("data-more")).toBe(false);
+    width(list, 300, 520);
+    fireEvent.scroll(list);
+    expect(list.hasAttribute("data-more")).toBe(true);
+    list.scrollLeft = 220;
+    fireEvent.scroll(list);
+    expect(list.hasAttribute("data-more")).toBe(false);
+    rerender(<Tabs label="Many" tabs={many.slice(0, 2)}>{(id) => <p>{id}</p>}</Tabs>);
+    width(list, 300, 300);
+    list.scrollLeft = 0;
+    fireEvent.scroll(list);
+    expect(list.hasAttribute("data-more")).toBe(false);
+  });
+
   const tabs = [{ id: "disks", label: "Disks", count: 3 }, { id: "shares", label: "Shares", status: "warning" as const, statusLabel: "1 needs a look" }, { id: "swap", label: "Swap" }];
 
   it("follows the ARIA tabs pattern: one tab stop, arrows and Home and End, a named panel", () => {

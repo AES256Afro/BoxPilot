@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { relativeTime } from "../../home/format";
 import type { PendingOperation } from "../../shell/ApproveDialog";
 import { Button, EmptyState, Field, Notice, Panel, Sheet, StatusChip, Table, Tag, Textarea, type TableColumn } from "../../ui";
-import { agentsApi, type AgentSummary, type Glance, type Overview, type Proposal } from "./api";
+import { agentsApi, type AgentSummary, type CloudState, type Glance, type Overview, type Proposal, type ZulipState } from "./api";
 import type { RunnerWait } from "./setup";
 import { agentState, duration, errorText, runState, triggerWords } from "./format";
 import { CardGroup, groupCards } from "./CardGroup";
@@ -33,11 +33,13 @@ export interface AgentListProps {
   onStage: (operation: PendingOperation) => void;
   onProposalDecided: (proposal: Proposal) => void;
   onTurnOn: (() => void) | null;
+  /** Opens the Usage tab, where the team chat and Claude are set up. */
+  onUsage?: () => void;
   /** Set while Agents are on and the runner is not answering: why runs wait, and the owner's step. */
   runnerWait?: RunnerWait | null;
 }
 
-export function AgentList({ overview, proposals, glance, csrfToken, role, now, onOpen, onNew, onPause, onResume, onStage, onProposalDecided, onTurnOn, runnerWait = null }: AgentListProps) {
+export function AgentList({ overview, proposals, glance, csrfToken, role, now, onOpen, onNew, onPause, onResume, onStage, onProposalDecided, onTurnOn, onUsage, runnerWait = null }: AgentListProps) {
   const { agents, module, can } = overview;
   const waiting = overview.queue.queued;
   /** An agent's status, said as the runner being down when that is why it waits. */
@@ -51,10 +53,12 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
   const pause = (until: string | null) => { if (pausing) onPause(pausing, until); setPausing(null); };
   // The agent whose Ask was pressed: its sheet takes the question.
   const [asking, setAsking] = useState<AgentSummary | null>(null);
+  // The newest three cards lead the tab; the rest wait behind one button (audit design 1.1).
+  const [allCards, setAllCards] = useState(false);
 
   const columns: Array<TableColumn<AgentSummary>> = [
     {
-      id: "agent", header: "Agent", className: "agents-agent-cell", sortValue: (agent) => agent.name, cell: (agent) => (
+      id: "agent", header: "Agent", label: "", className: "agents-agent-cell", sortValue: (agent) => agent.name, cell: (agent) => (
         <span className="agents-name">
           <button type="button" className="agents-link" onClick={() => onOpen(agent.id, agent.canEdit ? "build" : "test")}>{agent.name}</button>
           <span className="agents-name__purpose">{agent.purpose}</span>
@@ -62,11 +66,12 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
       ),
     },
     {
-      id: "status", header: "Status", sortValue: (agent) => agent.status, cell: (agent) => {
+      id: "status", header: "Status", className: "agents-status-cell", sortValue: (agent) => agent.status, cell: (agent) => {
         const state = stateOf(agent);
         return (
           <span className="agents-last">
             <StatusChip status={state.status}>{agent.paused && agent.pausedUntil ? `paused until ${new Date(agent.pausedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : state.label}</StatusChip>
+            {agent.week && <WeekLine agent={agent} onOpen={onOpen} />}
             {/* M40: its evaluation's latest score, flagged when it dropped; M48.7: a press opens the evaluation. */}
             {agent.accuracy?.dropped && (
               <button type="button" className="agents-chip-link" onClick={() => onOpen(agent.id, "evaluation")} aria-label={`Open the evaluation of ${agent.name}: accuracy down to ${Math.round(agent.accuracy.score * 100)}%`}>
@@ -77,7 +82,8 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
         );
       },
     },
-    { id: "starts", header: "Starts", hideOnPhone: true, className: "agents-starts-cell", cell: (agent) => <span className="agents-dim">{triggerWords(agent)}{agent.waitsForQuietHours ? " · quiet hours" : ""}</span> },
+    // Each part kept whole, so a line breaks between them and never starts with "·" (audit V1.4).
+    { id: "starts", header: "Starts", hideOnPhone: true, className: "agents-starts-cell", cell: (agent) => <Parts className="agents-dim" parts={[...triggerWords(agent).split(" · "), ...(agent.waitsForQuietHours ? ["quiet hours"] : [])]} /> },
     {
       id: "last", header: "Last run", sortValue: (agent) => agent.lastRun?.finishedAt ?? "", cell: (agent) => (agent.lastRun
         ? <span className="agents-last"><StatusChip status={runState(agent.lastRun.state).status}>{runState(agent.lastRun.state).label}</StatusChip><span className="agents-dim">{relativeTime(agent.lastRun.finishedAt, now) ?? ""}</span></span>
@@ -90,12 +96,13 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
       ),
     },
     {
-      id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "Actions", className: "agents-actions-cell", cell: (agent) => (
+      id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "", className: "agents-actions-cell", cell: (agent) => (
         <span className="agents-actions">
-          {(agent.canAsk || agent.canEdit) && <Button variant="ghost" onClick={() => setAsking(agent)} aria-haspopup="dialog" aria-label={`Ask ${agent.name}`}>Ask</Button>}
+          {/* Ask is the row's action; Pause is the quieter one (audit design 1.2). */}
+          {(agent.canAsk || agent.canEdit) && <Button onClick={() => setAsking(agent)} aria-haspopup="dialog" aria-label={`Ask ${agent.name}`}>Ask</Button>}
           {can.pause && (agent.paused
             ? <Button onClick={() => onResume(agent)} aria-label={`Resume ${agent.name}`}>Resume</Button>
-            : <Button onClick={() => setPausing(agent)} aria-haspopup="dialog" aria-label={`Pause ${agent.name}`}>Pause</Button>)}
+            : <Button variant="ghost" onClick={() => setPausing(agent)} aria-haspopup="dialog" aria-label={`Pause ${agent.name}`}>Pause</Button>)}
         </span>
       ),
     },
@@ -105,6 +112,8 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
   const [cardsRefused, setCardsRefused] = useState(0);
   const openRun = (agentId: string, runId: string) => onOpen(agentId, "test", runId);
 
+  const groups = groupCards(open);
+  const shownGroups = 3;
   const cardsPanel = staff && (
     <Panel className="agents-cards" title="Cards waiting" count={proposals ? { status: open.length ? "warning" : "good", label: String(open.length) } : undefined}
       meta={open.length ? "each step is staged at its own tier" : undefined} padded={open.length === 0}>
@@ -120,9 +129,14 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
                 </Notice>
               )}
               {/* Cards that say the same thing share one head; a plan is always its own card. */}
-              {groupCards(open).map((group) => (group.cards.length > 1
+              {groups.slice(0, allCards ? groups.length : shownGroups).map((group) => (group.cards.length > 1
                 ? <CardGroup key={group.key} cards={group.cards} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} onAllDone={setCardsRefused} />
                 : <ProposalCard key={group.key} proposal={group.cards[0]} csrfToken={csrfToken} role={role} now={now} onStage={onStage} onDecided={onProposalDecided} onOpenRun={openRun} />))}
+              {groups.length > shownGroups && (
+                <Button variant="ghost" aria-expanded={allCards} onClick={() => setAllCards(!allCards)}>
+                  {allCards ? "Show the newest three" : `Show all ${open.length} cards`}
+                </Button>
+              )}
             </div>
           )}
     </Panel>
@@ -132,7 +146,7 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
     <div className="agents-tab">
       {!module.enabled && (
         <Notice tone="info" title="Agents are off" action={onTurnOn ? <Button variant="primary" onClick={onTurnOn}>Turn Agents on</Button> : undefined}>
-          Nothing runs and no model is loaded. Agents can be built and tested once they are on; each change stays a version you can roll back.
+          {staff ? "Nothing runs and no model is loaded. Agents can be built and tested once they are on; each change stays a version you can roll back." : "Nothing runs and no model is loaded until the owner turns them on."}
         </Notice>
       )}
 
@@ -175,6 +189,8 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
 
       {open.length === 0 && cardsPanel}
 
+      {staff && <Connections onUsage={onUsage} />}
+
       {asking && <AskSheet agent={agents.find((agent) => agent.id === asking.id) ?? asking} module={module} staff={staff} owner={role === "owner"} canPause={can.pause} csrfToken={csrfToken} onClose={() => setAsking(null)}
         onResume={() => onResume(agents.find((agent) => agent.id === asking.id) ?? asking)}
         onConsole={(question) => { const id = asking.id; setAsking(null); onOpen(id, "test", undefined, question); }}
@@ -187,6 +203,54 @@ export function AgentList({ overview, proposals, glance, csrfToken, role, now, o
         </Sheet>
       )}
     </div>
+  );
+}
+
+/**
+ * Words joined with " · " that wrap only between parts (audit V1.4): each part is kept whole, and
+ * the space after its separator sits outside it, where a line may break.
+ */
+function Parts({ parts, className }: { parts: string[]; className?: string }) {
+  return (
+    <span className={className}>
+      {parts.map((part, index) => <span key={index}>{index > 0 && " "}<span className="agents-part">{part}{index < parts.length - 1 ? " ·" : ""}</span></span>)}
+    </span>
+  );
+}
+
+/** "This week: 6 answered · 2 facts only · 1 failed", and the accuracy when it was measured (audit Q3.1). */
+function WeekLine({ agent, onOpen }: { agent: AgentSummary; onOpen: AgentListProps["onOpen"] }) {
+  const week = agent.week!;
+  const total = week.answered + week.factsOnly + week.failed;
+  const parts = total ? [`${week.answered} answered`, ...(week.factsOnly ? [`${week.factsOnly} facts only`] : []), ...(week.failed ? [`${week.failed} failed`] : [])] : ["no runs"];
+  return (
+    <span className="agents-dim agents-week">
+      <Parts parts={[`This week: ${parts[0]}`, ...parts.slice(1)]} />
+      {agent.accuracy && !agent.accuracy.dropped && <>
+        {" "}<button type="button" className="agents-link" onClick={() => onOpen(agent.id, "evaluation")} aria-label={`Open the evaluation of ${agent.name}`}>accuracy {Math.round(agent.accuracy.score * 100)}%</button>
+      </>}
+    </span>
+  );
+}
+
+/** The team chat and Claude in one line each, set up on the Usage tab (audit design 9.1). */
+function Connections({ onUsage }: { onUsage?: () => void }) {
+  const [zulip, setZulip] = useState<ZulipState | null>(null);
+  const [cloud, setCloud] = useState<CloudState | null>(null);
+  useEffect(() => {
+    let live = true;
+    agentsApi.zulip().then((value) => { if (live) setZulip(value); }, () => undefined);
+    agentsApi.cloud().then((value) => { if (live) setCloud(value); }, () => undefined);
+    return () => { live = false; };
+  }, []);
+  if (!zulip && !cloud) return null;
+  const dollars = (value: number) => `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
+  return (
+    <p className="agents-connections agents-dim">
+      {zulip && <span>Team chat: {zulip.connected ? `connected, ${zulip.counts.sent ?? 0} posted` : zulip.app?.installed ? "installed, not connected" : "not set up"}</span>}
+      {cloud && <span>Claude: {cloud.connected ? (cloud.spentUsd !== null ? `${dollars(cloud.spentUsd)} of ${cloud.capUsd ? dollars(cloud.capUsd) : "no cap"} this month` : "connected") : "not connected"}</span>}
+      {onUsage && <button type="button" className="agents-link" onClick={onUsage}>Set up on the Usage tab</button>}
+    </p>
   );
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cx, type Status } from "./types";
 
 export interface TabItem<V extends string> {
@@ -64,6 +64,19 @@ export function Tabs<V extends string>({ label, tabs, value, onChange, urlParam,
   const current = value ?? (urlParam ? fromUrl : own);
   const baseId = useId();
   const listRef = useRef<HTMLDivElement | null>(null);
+  // Whether tabs sit past the right edge of a strip that scrolls, so the strip can fade there: on a
+  // tablet or phone the last tabs were off screen with nothing to say so (audit 2026-12-03 V2.3).
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return undefined;
+    const measure = () => setMore(list.scrollLeft + list.clientWidth < list.scrollWidth - 1);
+    measure();
+    list.addEventListener("scroll", measure, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(list);
+    return () => { list.removeEventListener("scroll", measure); observer?.disconnect(); };
+  }, [tabs.length]);
   const select = (next: V) => {
     if (value === undefined) (urlParam ? setUrl : setOwn)(next);
     onChange?.(next);
@@ -81,7 +94,7 @@ export function Tabs<V extends string>({ label, tabs, value, onChange, urlParam,
   const panelId = (id: V) => `${baseId}-panel-${id}`;
   return (
     <div className={cx("ui-tabs", className)}>
-      <div ref={listRef} role="tablist" aria-label={label} className="ui-tabs__list" onKeyDown={onKeyDown}>
+      <div ref={listRef} role="tablist" aria-label={label} className="ui-tabs__list" data-more={more ? "" : undefined} onKeyDown={onKeyDown}>
         {tabs.map((tab) => {
           const selected = tab.id === current;
           return (

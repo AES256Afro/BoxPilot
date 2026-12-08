@@ -918,6 +918,9 @@ summary:focus-visible {
    theme, and the admin areas in a dock at the bottom, where the sidebar used to be. ── */
 .app-shell {
   min-height: 100vh;
+  /* Nothing in the shell may drag the page sideways under the fixed rail (audit 2026-12-03 V2.1):
+     a page's wide table scrolls in its own wrap. clip, not hidden, so sticky bars keep working. */
+  overflow-x: clip;
 }
 
 .skip-link {
@@ -1494,6 +1497,13 @@ main:focus {
   .brand div {
     display: none;
   }
+}
+
+/* Between a phone and a wide window the bar's own light/dark, Activity and Sign out did not fit: in
+   the console look they pushed every page 44 px past a 900 px window, so a swipe slid the page under
+   the rail (audit 2026-12-03 V2.1). The signed-in name opens the account menu, which holds all three. */
+@media (min-width: 621px) and (max-width: 1000px) {
+  .topbar :is(.ui-theme-switch, .bar-activity, .bar-sign-out) { display: none; }
 }
 
 @media (max-width: 620px) {
@@ -2149,6 +2159,8 @@ a.ui-tile:hover {
   .ui-table--stack tbody tr:last-child { border-bottom: 0; }
   .ui-table.ui-table--stack td { height: auto; padding: 2px var(--space-3); border-bottom: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
   .ui-table--stack td[data-label]::before { color: var(--text-muted); font-weight: 600; content: attr(data-label) ": "; }
+  /* A column whose label is "" (a name, a row's buttons) says nothing above itself. */
+  .ui-table--stack td[data-label=""]::before { content: none; }
 }
 
 /* ── Dock ── */
@@ -3362,7 +3374,8 @@ body {
 }
 .ui-textarea { min-height: 84px; padding: 7px 9px; line-height: 1.45; resize: vertical; }
 .ui-input--mono { font-family: var(--font-mono); font-size: 13px; }
-.ui-input::placeholder, .ui-textarea::placeholder { color: var(--text-muted); opacity: 1; }
+/* Fainter than muted text: at muted strength an example read as a question already typed (audit 2026-12-03 V2.2). */
+.ui-input::placeholder, .ui-textarea::placeholder { color: color-mix(in srgb, var(--text-muted) 62%, transparent); opacity: 1; }
 .ui-input:hover:not(:disabled), .ui-textarea:hover:not(:disabled), .ui-select__control:hover:not(:disabled) { border-color: var(--text-muted); }
 .ui-input:focus-visible, .ui-textarea:focus-visible, .ui-select__control:focus-visible { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 0; }
 .ui-input:disabled, .ui-textarea:disabled, .ui-select__control:disabled { cursor: not-allowed; opacity: 0.55; }
@@ -3435,6 +3448,8 @@ body {
 /* ── Tabs: an underlined row, the open one amber ── */
 .ui-tabs { display: grid; gap: 10px; min-width: 0; }
 .ui-tabs__list { display: flex; gap: 2px; min-width: 0; overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
+/* More tabs past the right edge: the strip fades out there (Tabs.tsx sets data-more). */
+.ui-tabs__list[data-more] { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
 /* Positioned, so a tab's status said in words (visually hidden, absolutely placed) stays inside the
    list's scroll rather than widening a phone's whole page. */
 .ui-tabs__tab { position: relative; display: inline-flex; flex: none; align-items: center; gap: 7px; min-height: 34px; margin-bottom: -1px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; color: var(--text-muted); background: none; font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
