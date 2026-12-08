@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Button, CodeBlock, Field, Notice, Panel, SecretInput, Select, TextInput, Textarea } from "../../ui";
+import { Button, CodeBlock, Field, Notice, Panel, SecretInput, Select, TextInput, Textarea, saveFile } from "../../ui";
 
 /*
  * Prepare a new server (M4.3, rebuilt in M33.12): the NoCloud user-data and meta-data for an
@@ -8,16 +8,6 @@ import { Button, CodeBlock, Field, Notice, Panel, SecretInput, Select, TextInput
  */
 
 interface Rendered { userData: string; metaData: string; ref: string; filename: string }
-
-function saveFile(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  // Revoking in the same tick can cancel the download before the browser has read the blob.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
 
 export function Autoinstall({ csrfToken, canGenerate = true }: { csrfToken: string; canGenerate?: boolean }) {
   const [hostname, setHostname] = useState("");

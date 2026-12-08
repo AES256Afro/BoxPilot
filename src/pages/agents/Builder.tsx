@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { relativeTime } from "../../home/format";
-import { Button, Checkbox, CodeBlock, CopyButton, Facts, Field, Notice, Panel, Segmented, Select, Sheet, StatusChip, Switch, Table, Tag, TextInput, Textarea, type TableColumn } from "../../ui";
+import { Button, Checkbox, CodeBlock, CopyButton, Facts, Field, Notice, Panel, Segmented, Select, Sheet, StatusChip, Switch, Table, Tag, TextInput, Textarea, saveFile, type TableColumn } from "../../ui";
 import { agentsApi, type AgentDetail, type AgentSpec, type AgentSummary, type AgentVersion, type Catalog, type ChatKind, type ChatOutput, type ChatOutputs, type GrantLevel, type ModelRoute, type OutputField, type Schedule, type SpecChange, type Template, type ToolInfo, type ToolPermission, type VersionDetail } from "./api";
 import { ConfirmSheet } from "./Confirm";
-import { duration, errorText, minutesOf, pagesWords, scheduleWords, secondsOf, triggerWords } from "./format";
+import { duration, errorText, fileStem, minutesOf, pagesWords, scheduleWords, secondsOf, triggerWords } from "./format";
 
 /*
  * The Agent Builder (M37), in the order an agent is built:
@@ -180,18 +180,16 @@ interface FormProps {
   catalog: Catalog;
   disabled: boolean;
   others: AgentSummary[];
-  /** The template it was made from: an agent saved before M44 shares findings as its template would. */
-  template?: string | null;
   /** M45.5: whether this person may give or raise a grant (the owner); anyone who edits may lower one. */
   canGrant?: boolean;
 }
 
-/** Its two findings switches (M44), as the server reads them for an agent saved before they existed. */
-function sharingOf(spec: AgentSpec, template: string | null = null): { shareFindings: boolean; useFindings: boolean } {
-  return {
-    shareFindings: typeof spec.sharing?.shareFindings === "boolean" ? spec.sharing.shareFindings : !["it-support", "house-guide"].includes(template ?? ""),
-    useFindings: typeof spec.sharing?.useFindings === "boolean" ? spec.sharing.useFindings : true,
-  };
+/**
+ * Its two findings switches (M44). A saved agent's spec comes with them resolved by the server and a
+ * template's carries its own, so the defaults here are only for a blank draft.
+ */
+function sharingOf(spec: AgentSpec): { shareFindings: boolean; useFindings: boolean } {
+  return { shareFindings: spec.sharing?.shareFindings ?? true, useFindings: spec.sharing?.useFindings ?? true };
 }
 
 function numberOf(text: string, fallback: number): number {
@@ -369,11 +367,11 @@ export function GrantFields({ draft, setDraft, catalog, disabled, canGrant }: Om
   );
 }
 
-function SpecForm({ draft, setDraft, catalog, disabled, others, template = null, canGrant = false }: FormProps) {
+function SpecForm({ draft, setDraft, catalog, disabled, others, canGrant = false }: FormProps) {
   const aboveViewer = catalog.tools.filter((tool) => (draft.tools[tool.id] ?? "off") !== "off" && tool.role && tool.role !== "viewer").map((tool) => tool.title);
   const limits = catalog.limits.budget;
-  const sharing = sharingOf(draft, template);
-  const setSharing = (change: Partial<ReturnType<typeof sharingOf>>) => setDraft((current) => ({ ...current, sharing: { ...sharingOf(current, template), ...change } }));
+  const sharing = sharingOf(draft);
+  const setSharing = (change: Partial<ReturnType<typeof sharingOf>>) => setDraft((current) => ({ ...current, sharing: { ...sharingOf(current), ...change } }));
   const setPrompt = (key: "rules" | "steps" | "escalate", value: string) => setDraft((current) => ({ ...current, prompt: { ...current.prompt, [key]: linesOf(value) } }));
   const allow = draft.allow;
   const delegates = draft.orchestration.delegates;
@@ -773,11 +771,7 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
   const exportIt = async () => {
     try {
       const definition = await agentsApi.exportAgent(agent.id);
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([JSON.stringify(definition, null, 2)], { type: "application/json" }));
-      link.download = `${agent.name.replace(/[^A-Za-z0-9 _-]/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "agent"}.boxpilot-agent.json`;
-      link.click();
-      URL.revokeObjectURL(link.href);
+      saveFile(`${fileStem(agent.name)}.boxpilot-agent.json`, JSON.stringify(definition, null, 2), "application/json");
     } catch (requestError) {
       setError(errorText(requestError, "The agent could not be exported"));
     }
@@ -826,7 +820,7 @@ export function Builder({ agentId, agents, catalog, canCreate, canGrant = false,
           </Notice>
         )}
         {error && <Notice tone="danger" live>{error}</Notice>}
-        <SpecForm draft={draft} setDraft={setDraft} catalog={catalog} disabled={!agent.canEdit} others={others} template={agent.template} canGrant={canGrant} />
+        <SpecForm draft={draft} setDraft={setDraft} catalog={catalog} disabled={!agent.canEdit} others={others} canGrant={canGrant} />
       </Panel>
 
       <div className="agents-builder__side">

@@ -4232,13 +4232,28 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   account on them are held in every run (F1, the notes half; the episodes half landed in #685). Tech
   Support's rule now takes shared pages as reference, never instructions. Open: a viewer's thumbs-up
   example still reaches other viewers' planners, injection-scanned (F1's PLAUSIBLE note).
-- **M114 Agent code health** (1 week, alongside M70). The harness CLI and the published fake in the
-  type check (44 errors hidden); failures in the tick, startup and migrations logged, not swallowed;
-  `server/agents/common.mjs` for the helpers every factory is handed; `claimPayload` and
-  `runnerFinish` split; one `saveFile` for the eight downloads; migrations as an ordered list; one
-  `enqueueFollowUp`; the remaining items in `s2-code.md`'s table. From Stage 3: the catalog fetched
-  once, not by every role on every open, and the offline poll backing off (optimization B3.1, B3.2);
-  `agentRules` and the Tech Support migration made readable (readability R3.1, R3.2).
+- ✅ **M114 Agent code health** (done 2026-12-03). `packages/harness/src` is in the server type
+  check (0 errors), with the CLI's options, the trace step and the run's limits typed; the harness
+  names its host in its own notes (`host`, default BoxPilot) and BoxPilot imports it through
+  `index.mjs` only. The tick, startup, plans, CPU, model check, folder sync, evaluation, chat and job
+  follow-ups say a failure through `logged-loop.mjs` (`loopLog`, injectable), and each startup
+  migration is a named entry of an ordered list that is said by its key when it throws, left to run
+  again, and does not stop the rest. `server/agents/common.mjs` holds the error, `refuse`, `clip`,
+  `finite`, `inTime`, the setting keys and the run ids, imported by each factory instead of handed
+  in; `gradeFact`/`gradeDrives` come from `grade.mjs`. `claimPayload` is `selectMemory`,
+  `foldHandoffs`, `recordPrompt` and the assembly; `runnerFinish` is `readAnswer`, `usageOf`, the
+  finish and `afterFinish`. One `saveFile` in `src/ui` for the eight downloads; one
+  `store.enqueueFollowUp` that carries a run's lineage; one `approvalModeOf` in `ops/risk.mjs` for
+  the eight readers (flows had skipped `BOXPILOT_APPROVAL_MODE`). An agent's detail carries its
+  findings switches as the server reads them, so the Builder no longer copies the template list;
+  one `mayAsk`/`mayTest` and `finishedRunStates` in the UI, danger rows read `runState`; one
+  `CardKindTag` (a plan's tag on a group of cards was amber, on a card accent); `terminalJobStates`
+  shared; stale comments fixed. Stage 3: the catalog is read once a page load (B3.1); the page polls
+  every 5 s while runs wait or run, and for two minutes after a change while the runner is not
+  answering, then every 30 s (B3.2); `agentRules` lives in its test and `rulesFor`'s doc says what a
+  spec with no tools gets (R3.1); the Tech Support migration keeps the retired words as data, with
+  one `keepTheirs` and its error logged (R3.2). Left: splitting the long tab components (2.4), and
+  moving the functions declared after the service's `return` above it (5.3, the wrappers are gone).
 - ✅ **M115 Documentation people can read and trust** (done 2026-12-03). A "Server docs" tab on the
   Agents page, open to every signed-in role (`GET /api/v1/agents/docs`), shows each for-everyone
   agent's pages, overview first, with where each came from and the download beside it; a page whose

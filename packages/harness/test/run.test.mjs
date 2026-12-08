@@ -35,7 +35,7 @@ function sessionOn(script, { clock = { at: 0 }, seconds = 600, maxTokens = 512 }
 }
 
 /** `limits` may be a function of the tokens the conversation starts at, for a context sized to it. */
-async function actWith(script, { tools = [disks], limits = {}, fields = null, approve, clock, seconds, maxTokens, beforeStep } = {}) {
+async function actWith(script, { tools = [disks], limits = {}, fields = null, approve, clock, seconds, maxTokens, beforeStep, host } = {}) {
   const on = sessionOn(script, { clock, seconds, maxTokens });
   const toolbox = createToolbox({ tools, approve });
   const steps = [];
@@ -44,7 +44,7 @@ async function actWith(script, { tools = [disks], limits = {}, fields = null, ap
   const acted = await act({
     session: on.session, run: on.run, conversation, callTool: (call) => toolbox.call(call), sources: () => toolbox.outputs(),
     record: async (step) => { steps.push(step); }, note: async (name, detail, state = "done") => { on.notes.push({ name, detail, state }); },
-    limits: { steps: 6, tokens: 20_000, maxToolCalls: 6, toolCallsPerStep: 3, ...(typeof limits === "function" ? limits(startTokens) : limits) }, tokensUsed: () => on.used.readTokens + on.used.completionTokens, fields, pace: fast, ...(beforeStep ? { beforeStep } : {}),
+    limits: { steps: 6, tokens: 20_000, maxToolCalls: 6, toolCallsPerStep: 3, ...(typeof limits === "function" ? limits(startTokens) : limits) }, tokensUsed: () => on.used.readTokens + on.used.completionTokens, fields, pace: fast, ...(beforeStep ? { beforeStep } : {}), ...(host ? { host } : {}),
   });
   return { ...on, acted, steps, toolbox, conversation, startTokens };
 }
@@ -90,6 +90,16 @@ describe("the loop", () => {
     expect(calls[1].messages.at(-1).content).toMatch(/no tool calls left\. Answer now/);
     expect(acted.answer).toMatch(/nvme0n1/);
     expect(run).toMatchObject({ limitReached: true, limitKind: "steps" });
+  });
+
+  it("names the host it is told in its own notes to the model, so another host is not called BoxPilot", async () => {
+    const { calls } = await actWith([
+      { toolCalls: [{ id: "c1", name: "disks_list", arguments: "{}" }] },
+      { toolCalls: [{ id: "c2", name: "disks_list", arguments: "{}" }] },
+      { content: "The system disk is /dev/nvme0n1 [T1]." },
+    ], { host: "Harness" });
+    expect(calls[2].messages.at(-1).content).toMatch(/^Harness: you already asked for exactly this/);
+    expect(JSON.stringify(calls.map((call) => call.messages))).not.toContain("BoxPilot:");
   });
 
   it("points the model at an output it asks for again, and ends the run the third time (M48.1)", async () => {

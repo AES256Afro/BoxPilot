@@ -4,6 +4,7 @@
  * card's steps go through the ordinary approval dialog (useOperation), like any other.
  */
 import { readJson } from "../../http";
+import { finishedRunStates } from "./format";
 import type { RiskTier } from "../../ui";
 
 export type ToolPermission = "auto" | "ask" | "off";
@@ -317,9 +318,13 @@ function checkedOverview(body: Overview): Overview {
 export type DocPage = { id: string; agentId: string; agentName: string; title: string; body: string; updatedAt: string; freshUntil: string | null; stale: boolean; tools: string[]; editedBy: string | null };
 export type ServerDocs = { pages: DocPage[]; held: number };
 
+// The catalog changes only with BoxPilot's version, and a new version's UI comes with a page load:
+// read once a page load, not at every open of Agents (about 96 KB, audit B3.1). A failed read is not kept.
+let catalogRead: Promise<Catalog> | null = null;
+
 export const agentsApi = {
   overview: () => get<Overview>("").then(checkedOverview),
-  catalog: () => get<Catalog>("/catalog"),
+  catalog: () => (catalogRead ??= get<Catalog>("/catalog").catch((error: unknown) => { catalogRead = null; throw error; })),
   usage: () => get<Usage>("/usage"),
   runtime: () => get<RuntimeState>("/runtime"),
   glance: () => get<Glance>("/glance"),
@@ -407,7 +412,7 @@ export function followRun(runId: string, onEvent: (event: RunEvent) => void): ()
   let streamed = false;
   // The stream said the run is over. The server then closes it, which reaches here as an error.
   let ended = false;
-  const finished = new Set<RunState>(["completed", "degraded", "failed", "cancelled", "killed", "interrupted", "refused", "timeout"]);
+  const finished = finishedRunStates;
   // One chain of reads at a time: the stream failing while a read was in flight started a second
   // chain beside it, each scheduling its own next read, so every snapshot arrived twice.
   let chain = 0;

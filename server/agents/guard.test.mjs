@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createRedactor } from "../redaction.mjs";
 import { finalRedaction } from "../assistant/prompt.mjs";
 import { checkCitations, detectInjection, sanitizeUntrusted, stripWrapperBlocks, wrapNote, wrapToolOutput } from "../../packages/harness/src/index.mjs";
-import { agentRules, fallbackAnswer, rulesFor, systemMessage, taskMessage } from "./prompt.mjs";
+import { fallbackAnswer, rulesFor, systemMessage, taskMessage } from "./prompt.mjs";
 import { agentTemplates, templateById } from "./templates.mjs";
 
 const redactor = createRedactor();
@@ -169,6 +169,9 @@ describe("a tag in prose or code is not a box (sweep 4, R4B1-5)", () => {
 });
 
 describe("what an agent is told", () => {
+  // The rules for a spec that names no tools.
+  const agentRules = rulesFor(null);
+
   it("puts BoxPilot's rules first and the owner's words after them, boxed", () => {
     const message = systemMessage({ name: "Keeper", purpose: "Keeps.", instructions: "Be terse.", outputs: { digest: true } });
     expect(message.indexOf(agentRules)).toBe(0);

@@ -10,14 +10,13 @@ import { boxLine, sanitizeUntrusted } from "../../packages/harness/src/index.mjs
 import { quietHoursStart } from "./budget.mjs";
 import { ConnectorError, boundSync, cleanDocumentText, connectors, textOfUpload } from "./connectors.mjs";
 import { encodeVector, readVector } from "./memory.mjs";
+import { agentsKnowledgeKey, clip, describePrompt, finite, imageDescribeAgentId, inTime, memoryIndexAgentId, refuse, visionKey } from "./common.mjs";
 
 /**
  * @param {{
  *   store: any, state: any, limits: Record<string, number>, now: () => Date,
  *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
- *   clip: (text: unknown, max: number) => string, finite: (value: unknown, max: number) => number,
- *   inTime: (read: () => any, ms: number, error: Error) => Promise<any>,
- *   refuse: (status: number, message: string, code?: string) => never, wake: () => void,
+ *   wake: () => void,
  *   personOf: (caller: any) => { id: string, role: string },
  *   agentFor: (caller: any, id: string, options?: { edit?: boolean }) => any,
  *   canEdit: (caller: any, agent: any) => boolean,
@@ -28,11 +27,9 @@ import { encodeVector, readVector } from "./memory.mjs";
  *   heldRun: (runId: string, lease: string) => any, runtimeClaim: (spec: any, cpuInfo?: any) => any,
  *   runEnded: (run: any, options?: { tree?: boolean }) => void, visionNow: () => any,
  *   presentModule: (person: any) => any, enqueueSystem: (agent: any, kind: string, trigger?: object) => any,
- *   agentsKnowledgeKey: string, visionKey: string, describePrompt: string, memoryIndexAgentId: string,
- *   imageDescribeAgentId: string,
  * }} deps
  */
-export function createAgentLibrary({ store, state, limits, now, audit, redact, clip, finite, inTime, refuse, wake, personOf, agentFor, canEdit, ownActor, knowledge, folderScan, moduleSettings, modulePaused, runtimeSettings, knowledgeSettings, moduleBudget, embedModelName, heldRun, runtimeClaim, runEnded, visionNow, presentModule, enqueueSystem, agentsKnowledgeKey, visionKey, describePrompt, memoryIndexAgentId, imageDescribeAgentId }) {
+export function createAgentLibrary({ store, state, limits, now, audit, redact, wake, personOf, agentFor, canEdit, ownActor, knowledge, folderScan, moduleSettings, modulePaused, runtimeSettings, knowledgeSettings, moduleBudget, embedModelName, heldRun, runtimeClaim, runEnded, visionNow, presentModule, enqueueSystem }) {
   /** A document in the pieces it is embedded as: at most 1,200 characters, twenty pieces. */
   function chunksOf(document) {
     const pieces = [];

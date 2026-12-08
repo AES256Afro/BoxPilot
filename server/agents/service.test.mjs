@@ -9,7 +9,8 @@ import { createAgentsHarness } from "../../test/agents-harness.mjs";
 import { ownerLikeStorage } from "../../test/fixtures/agents-storage.mjs";
 import { onWindows } from "../../test/platform.mjs";
 import { testedUnslothVersion } from "./models.mjs";
-import { agentsRuntimeKey, defaultRuntimeSettings, gradeFact, normalizeRuntimeSettings } from "./service.mjs";
+import { gradeFact } from "./grade.mjs";
+import { agentsRuntimeKey, defaultRuntimeSettings, normalizeRuntimeSettings } from "./service.mjs";
 
 let h;
 beforeEach(async () => { h = await createAgentsHarness(); });
@@ -538,5 +539,21 @@ describe("the runner's key, issued twice at once", () => {
     expect([first.issued, second.issued].sort()).toEqual([false, true]);
     const token = (await readFile(first.path, "utf8")).trim();
     expect(h.service.verifyRunnerToken(token)).toBe(true);
+  });
+});
+
+describe("background work that fails is said, not swallowed (M114, code audit 6.1)", () => {
+  it("says a card that could not be settled when its job ended, and the migration that threw at start, by name", async () => {
+    await h.close();
+    const said = [];
+    h = await createAgentsHarness({ serviceOptions: { loopLog: (name) => (error) => said.push(`${name}: ${error?.message ?? error}`) } });
+    h.store.listOpenProposalsForJob = () => { throw new Error("database is locked"); };
+    h.service.onJob({ id: "job-1", state: "completed", type: "op:app.backup" });
+    expect(said).toContain("agents.cards: database is locked");
+    // A migration that throws at start is said by its key; the service still starts.
+    h.store.listAgents = () => { throw new Error("agents table is gone"); };
+    const stop = h.service.start();
+    stop();
+    expect(said).toContain("agents.migrations.runSeconds: agents table is gone");
   });
 });

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentsHarness } from "../../test/agents-harness.mjs";
 import { boundarySet, describeEval, runEvalSet } from "../../test/agents-eval.mjs";
 import { ownerLikeStorage, ownersWrongAnswer } from "../../test/fixtures/agents-storage.mjs";
-import { gradeDrives, gradeFact } from "./service.mjs";
+import { gradeDrives, gradeFact } from "./grade.mjs";
 import { builtInQuestions, templateQuestions } from "./templates.mjs";
 import { drivesOf } from "./tool-text.mjs";
 

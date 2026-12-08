@@ -13,7 +13,7 @@ import { inspectOperation, type Job as ActivityJob } from "./operations";
 import { stateWords, stepWords } from "./JobLogView";
 import { jobStatus } from "./jobStatus";
 import { countOf, type ViewName } from "./data";
-import { Button, Field, Notice, PageHeader, Panel, RiskTag, SecretInput, StatusChip, Table, TextInput, type RiskTier, type Status, type TableColumn } from "./ui";
+import { Button, Field, Notice, PageHeader, Panel, RiskTag, SecretInput, StatusChip, Table, TextInput, saveFile, type RiskTier, type Status, type TableColumn } from "./ui";
 import { mayStart, riskOf, type KnownOperation } from "./ui/operationRisk";
 import { DriveAutoReconnect } from "./repair/DriveAutoReconnect";
 import { FindingCard, severityStatus } from "./repair/FindingCard";
@@ -422,12 +422,7 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
   const downloadRecoveryKit = (format: "json" | "markdown") => {
     if (!recoveryKit) return;
     const contents = format === "json" ? `${JSON.stringify(recoveryKit, null, 2)}\n` : recoveryKit.runbookMarkdown;
-    const url = URL.createObjectURL(new Blob([contents], { type: format === "json" ? "application/json" : "text/markdown" }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = format === "json" ? "boxpilot-recovery-kit.json" : "boxpilot-recovery-runbook.md";
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    saveFile(format === "json" ? "boxpilot-recovery-kit.json" : "boxpilot-recovery-runbook.md", contents, format === "json" ? "application/json" : "text/markdown");
   };
 
   // The admin service not answering is the verdict, said once at the top with what to run (M89).

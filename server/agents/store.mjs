@@ -372,6 +372,18 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     return Number(prepare("UPDATE agents SET deleted_at = ?, next_run_at = NULL, webhook_hash = NULL WHERE id = ? AND deleted_at IS NULL").run(iso(), agentId).changes) > 0;
   }
 
+  /**
+   * A run that follows `origin` in its tree - a hand-off, a supervisor's follow-up, a plan's report
+   * or check - with origin's lineage copied once: whose it is and what it reads (`requestedBy`,
+   * `readRole`, `readAs`, which decide who sees it and what it may read), and where it sits
+   * (`parentRunId`, `rootRunId`, `depth`). `depth` is origin's unless the follow-up goes deeper.
+   * @param {any} origin
+   * @param {any} run
+   */
+  function enqueueFollowUp(origin, { depth = origin.depth ?? 0, ...run }) {
+    return enqueueRun({ ...run, requestedBy: origin.requestedBy, readRole: origin.readRole, readAs: origin.readAs, parentRunId: origin.id, rootRunId: origin.rootRunId ?? origin.id, depth });
+  }
+
   /** The webhook's digest (never the token), or null to take the webhook away. */
   function setWebhook(agentId, hash) {
     return Number(prepare("UPDATE agents SET webhook_hash = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").run(hash, iso(), agentId).changes) > 0;
@@ -1093,7 +1105,7 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   return {
     databasePath, transaction,
     createAgent, getAgent, listAgents, getVersion, listVersions, addVersion, setPaused, setNextRun, noteEvent, deleteAgent, setWebhook,
-    enqueueRun, getRun, listRuns, listChildren, listTree, activeRuns, claimNext, holdsLease, extendLease, releaseRun, finishRun, mergeRunFlags, setEvalInfo, markAgentRan, usageSince, usageByAskerSince, findingsUseSince,
+    enqueueRun, enqueueFollowUp, getRun, listRuns, listChildren, listTree, activeRuns, claimNext, holdsLease, extendLease, releaseRun, finishRun, mergeRunFlags, setEvalInfo, markAgentRan, usageSince, usageByAskerSince, findingsUseSince,
     addStep, listSteps, countSteps, actionSteps, runForJob, countActionsSince, actionsSince,
     createPlan, getPlan, openPlans, savePlan,
     writeNote, listNotes, getNote, listSharedNotes, deleteNote, updateNote,

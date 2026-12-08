@@ -31,7 +31,9 @@ const ruleLines = {
  * BoxPilot's rules for one agent (2026-12-03): the same order and words for every run of it, but
  * only lines it can follow. An agent without plan_propose is not told to call it, one without a
  * calculator not to use one, and Spyware watch, whose job is to name the device TheySpy flags, is
- * not told never to. A spec that does not say which tools it has is told every line.
+ * not told never to. A spec that names no tools is told the lines for an agent with every tool,
+ * except the network line: it gets the strict one, because naming a device is allowed only to an
+ * agent that has TheySpy on, never by default.
  */
 export function rulesFor(spec = null) {
   const tools = spec?.tools ?? null;
@@ -46,9 +48,6 @@ export function rulesFor(spec = null) {
     ruleLines.brief, ruleLines.few,
   ].join("\n");
 }
-
-/** Every line, for an agent that has every tool: what the Builder shows as BoxPilot's rules. */
-export const agentRules = rulesFor(null);
 
 /** Who is asking, by role alone: no name or account reaches the model. */
 const askerLines = {

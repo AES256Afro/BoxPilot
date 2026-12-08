@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { countOf } from "../../data";
 import { errorWords, readJson } from "../../http";
 import { inspectOperation } from "../../operations";
-import { Button, CodeBlock, EmptyState, Notice, PageHeader, Panel, Segmented, Select, SearchField, Switch, TextInput, Toolbar, useUrlParam } from "../../ui";
+import { Button, CodeBlock, EmptyState, Notice, PageHeader, Panel, Segmented, Select, SearchField, Switch, TextInput, Toolbar, saveFile, useUrlParam } from "../../ui";
 import "./logs.css";
 
 /*
@@ -47,17 +47,6 @@ function useTargetParam(fallback: string): [string, (next: string) => void] {
 }
 
 const kindWords: Record<Kind, string> = { group: "journal group", unit: "unit", container: "container" };
-
-/** Save text as a file the browser downloads. */
-function saveFile(name: string, text: string, type: string) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  // Revoking in the same tick can cancel the download before the browser has read the blob.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
 
 export interface LogsPageProps {
   csrfToken?: string;

@@ -39,6 +39,7 @@ export { Table, type SortDirection, type TableColumn, type TableProps } from "./
 export { Tabs, useUrlParam, type TabItem, type TabsProps } from "./Tabs";
 export { Tag, type Reach, type TagProps, type TagTone } from "./Tag";
 export { SecretInput, TextInput, Textarea, type SecretInputProps, type TextInputProps, type TextareaProps } from "./TextInput";
+export { saveFile } from "./saveFile";
 export { ThemeSwitch } from "./ThemeSwitch";
 export { Tile, initials, type TileProps } from "./Tile";
 export { SearchField, Toolbar, type SearchFieldProps, type ToolbarProps } from "./Toolbar";

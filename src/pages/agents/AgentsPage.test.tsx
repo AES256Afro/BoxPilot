@@ -1608,9 +1608,11 @@ describe("findings (M44)", () => {
     await waitFor(() => expect((calls.find((call) => call.method === "PUT")?.body as { spec: AgentSpec } | undefined)?.spec.sharing).toEqual({ shareFindings: true, useFindings: false }));
   });
 
-  it("has an IT Support helper saved before them use findings and share none", async () => {
+  // The server resolves a helper saved before them (findings.test.mjs); the form shows what it is sent.
+  it("shows the findings switches the server sends for an IT Support helper saved before them", async () => {
     window.history.replaceState(null, "", `/?view=agents&tab=build&agent=${keeperId}`);
-    serve(base({ [`GET /api/v1/agents/${keeperId}`]: { ...detail(2, "IT Support helper"), template: "it-support" } }));
+    const saved = detail(2, "IT Support helper");
+    serve(base({ [`GET /api/v1/agents/${keeperId}`]: { ...saved, template: "it-support", spec: { ...saved.spec, sharing: { shareFindings: false, useFindings: true } } } }));
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
     expect((await screen.findByRole("switch", { name: "Shares its findings with the other agents" })).getAttribute("aria-checked")).toBe("false");
     expect(screen.getByRole("switch", { name: "Uses the other agents' findings" }).getAttribute("aria-checked")).toBe("true");
@@ -1732,5 +1734,30 @@ describe("the evaluation", () => {
     const rows = within(within(accuracy).getByRole("table", { name: "Each evaluation's score" })).getAllByRole("row").slice(1);
     expect(rows[0].getAttribute("data-status")).toBe("warning");
     expect(rows[0].textContent).toContain("60% · 3/5");
+  });
+});
+
+describe("the list's poll (audit B3.2)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("reads every five seconds for two minutes while the runner is not answering, then every half minute", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let at = now;
+    const calls = serve(base({
+      "GET /api/v1/agents": overview({ runner: { ...runner, online: false } }),
+      "GET /api/v1/agents/runtime": runtime,
+    }));
+    render(<AgentsPage csrfToken="csrf" now={() => at} />);
+    await screen.findByRole("table", { name: "Agents on this server" });
+    const reads = () => calls.filter((call) => call.method === "GET" && call.path === "/api/v1/agents").length;
+    const wait = async (ms: number) => { at += ms; await vi.advanceTimersByTimeAsync(ms); };
+    const first = reads();
+    await wait(30_000);
+    expect(reads() - first).toBe(6);
+    // Past two minutes with nothing changed: the half-minute rate.
+    await wait(100_000);
+    const later = reads();
+    await wait(30_000);
+    expect(reads() - later).toBe(1);
   });
 });

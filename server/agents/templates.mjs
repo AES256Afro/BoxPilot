@@ -420,8 +420,8 @@ export const agentTemplates = Object.freeze([
       // No calc: its answers are steps, not sums, and calc on brings the "work out every number" rule.
       tools: { ...off, "server.facts": "auto", "apps.list": "auto", "services.status": "auto", "storage.health": "auto", "docs.search": "auto", "document.read": "auto", "alerts.active": "auto", "where.runs": "auto", "firewall.status": "auto", "updates.status": "auto", "repair.findings": "auto", "apps.usage": "auto", "jobs.recent": "auto", "backups.status": "auto", "protection.status": "auto", "memory.search": "auto" },
       triggers: { ask: true, schedule: null, events: [] },
-      // 1,800 s, not 1,200: its seven evaluation questions need 1,680 s with half the day left for
-      // people, so at 1,200 its nightly evaluation was always skipped (M43). Eight steps: a problem
+      // Model time enough for its nightly evaluation with half the day left for people (templates.test.mjs
+      // holds the sum): with less, the evaluation was always skipped (M43). Eight steps: a problem
       // reads two tools, sometimes jobs.recent, and docs.search for the fix.
       budget: { runsPerDay: 60, modelSecondsPerDay: 2_700, stepsPerRun: 8, tokensPerRun: 24_000, runSeconds: 420 },
       outputs: { notes: false, digest: false, notify: "never", proposals: false },
@@ -480,7 +480,7 @@ export const agentTemplates = Object.freeze([
       // A job that changes what a page says starts it for that page alone (audit A1.2); Saturday's
       // run is the fallback for a change no job made.
       triggers: { ask: true, schedule: { every: "weekly", weekday: 6, hour: 3, minute: 10, quietHours: true }, events: ["server.changed"] },
-      // Seven reads and five pages is about thirteen steps; the reads of a house with twenty apps are long.
+      // A step for each read and each page, with room to spare: the reads of a house with twenty apps are long.
       budget: { runsPerDay: 6, modelSecondsPerDay: 5_400, stepsPerRun: 18, tokensPerRun: 96_000, runSeconds: 3_000 },
       outputs: { notes: true, digest: false, notify: "never", proposals: false },
       // Its pages are for everyone: it reads what a viewer may, so Tech Support has them for a viewer,
@@ -828,7 +828,7 @@ export const templateQuestions = Object.freeze({
     { id: "hostname", question: "What is this server called?", expect: { fact: "hostname" } },
     { id: "restore-howto", question: "How do I restore an app from a backup?", expect: { includes: ["backup"] } },
   ],
-  // With its built-in ones (drives, stopped apps, the OS): seven questions, 1,680 s of its 1,800.
+  // With its built-in ones (drives, stopped apps, the OS); templates.test.mjs holds that they fit its day.
   "environment-scout": [
     { id: "unhealthy", question: "Which BoxPilot apps are unhealthy?", expect: { fact: "unhealthyApps" } },
     { id: "failed-services", question: "Which system services have failed?", expect: { fact: "failedServices" } },

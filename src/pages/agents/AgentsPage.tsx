@@ -107,9 +107,16 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   }, [staff]);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => { agentsApi.catalog().then(setCatalog, () => undefined); }, []);
-  // While something runs or waits, or the runner is on its way, the list reads again every five
-  // seconds; otherwise every half minute.
-  const active = (overview?.queue.running ?? 0) + (overview?.queue.queued ?? 0) > 0 || Boolean(overview?.module.enabled && !overview.runner.online);
+  // While something runs or waits, the list reads again every five seconds; otherwise every half
+  // minute. A runner that is not answering gets the fast rate for two minutes after the page opened,
+  // Agents went on or a job ended (its install or start is one), not for as long as it stays off:
+  // nothing changes then until someone acts (audit B3.2).
+  const moduleOn = overview?.module.enabled ?? false;
+  const runnerOnline = overview?.runner.online ?? false;
+  const [changedAt, setChangedAt] = useState(() => now());
+  useEffect(() => { setChangedAt(now()); }, [jobsFinished, moduleOn, now]);
+  const working = (overview?.queue.running ?? 0) + (overview?.queue.queued ?? 0) > 0;
+  const active = working || (moduleOn && !runnerOnline && now() - changedAt < 120_000);
   useEffect(() => {
     // Not while the tab is hidden (M50): three reads every five seconds went on in the background.
     const timer = setInterval(() => { if (typeof document === "undefined" || document.visibilityState !== "hidden") void refresh(); }, active ? 5_000 : 30_000);
@@ -126,8 +133,6 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
     try { const next = await agentsApi.runtime(); setRuntime(next); return next; } catch { setRuntime(null); return null; }
   }, []);
   const loaded = overview !== null;
-  const runnerOnline = overview?.runner.online ?? false;
-  const moduleOn = overview?.module.enabled ?? false;
   useEffect(() => {
     if (staff && loaded && !runnerOnline) void readRuntime();
   }, [staff, loaded, runnerOnline, moduleOn, jobsFinished, readRuntime]);
