@@ -81,6 +81,10 @@ export const noticeKinds = Object.freeze({
   // M37: an agent that may notify found something it judged important (at most one per agent every
   // six hours, four a day in all).
   "agent.important": "An agent found something important",
+  // M59: the watch after an update put an app back (update-trials.mjs), and the reboot night's
+  // report of which apps came back (reboot-night.mjs).
+  "app.update.reverted": "An app was put back after its update",
+  "reboot.night": "The server restarted for its updates",
 });
 export const isNotice = (key) => Object.hasOwn(noticeKinds, String(key).split(":")[0]);
 export const noticeLimit = 20;

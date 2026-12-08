@@ -9,6 +9,7 @@ risk: medium
 image:
   reference: ghcr.io/advplyr/audiobookshelf:2.36.0@sha256:180acad33d69c99ed208676465d8edcb268fa46967735579a7810859885b1a8e
   version: 2.36.0
+  releaseNotes: https://github.com/advplyr/audiobookshelf/releases/tag/v{version}
 ports:
   - id: web
     label: Web UI
@@ -37,7 +38,9 @@ env:
     type: timezone
     default: Etc/UTC
 health:
-  kind: running
+  kind: http
+  port: web
+  path: /healthcheck
   stableSeconds: 10
   timeoutSeconds: 180
 notes: First run creates the root user. Add /audiobooks as a library.

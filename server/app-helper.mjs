@@ -154,6 +154,12 @@ export function isCatalogUpdate(installed, catalog) {
   return !pinsSameTag;
 }
 
+/** Words from an error or a request, as one bounded line for an app's record (M59). */
+function oneLineOf(value, max) {
+  const line = String(value ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
 export function createAppHelper({
   catalogRoot = process.env.BOXPILOT_CATALOG_ROOT ?? "/var/lib/boxpilot-managed/catalog",
   backupRoot = path.join(process.env.BOXPILOT_APPLICATION_BACKUP_ROOT ?? "/var/lib/boxpilot-managed/backups", "catalog"),
@@ -189,6 +195,12 @@ export function createAppHelper({
   // before `compose up`. This process runs with PrivateNetwork=true and sees none of them itself, so
   // the helper passes the root task that can (tasks/listeners.mjs). Null skips the listener half.
   hostListeners = null,
+  // An app's health check over HTTP (M59): waits for an answer at the address given, as a root task,
+  // since this process has no network. Without one, kind http fails and says so rather than passing.
+  httpWait = null,
+  // How long an updated app is watched afterwards (M59): the update-trials watcher in the web
+  // process puts it back if it keeps restarting or stops by itself before then.
+  soakMs = 24 * 60 * 60_000,
 } = {}) {
   const root = path.resolve(catalogRoot);
   const dirFor = (id) => path.join(root, id);
@@ -298,10 +310,45 @@ export function createAppHelper({
     return statuses;
   }
 
-  async function waitHealthy(manifest, progress = null) {
+  /**
+   * The address an app's health check over HTTP asks (M59): its own port, on loopback unless the
+   * deployed compose file binds that port to one address. `values` are the settings being deployed;
+   * without them, the stored ones.
+   * @param {any} manifest @param {any} [values]
+   */
+  async function healthUrl(manifest, values = null) {
+    const port = manifest.ports.find((candidate) => candidate.id === manifest.health.port && candidate.protocol === "tcp");
+    if (!port) return null;
+    const known = values ?? (await readState(manifest.id))?.values ?? {};
+    const route = manifest.health.path ?? "/";
+    const hostPort = known.ports?.[port.id] ?? port.host;
+    if ((known.networkMode ?? manifest.network) === "host") return `http://127.0.0.1:${port.containerFollowsHost ? hostPort : port.container}${route}`;
+    const entry = ((await publishedPortsOf(manifest.id)) ?? []).find((published) => published.host === hostPort && published.protocol === "tcp");
+    const bind = normalizeBind(entry?.bind ?? "");
+    const address = coversEveryAddress(bind) || bind === "*" ? "127.0.0.1" : bind.includes(":") ? `[${bind}]` : bind;
+    return `http://${address}:${hostPort}${route}`;
+  }
+
+  /** The app has run steadily; now its web page must answer before the deadline (M59). */
+  async function answersOverHttp(manifest, status, deadline, values, progress) {
+    const url = await healthUrl(manifest, values);
+    if (!url) throw new Error(`${manifest.name} cannot be checked over HTTP: its health check names no web port it has. This is a fault in the catalog, not yours.`);
+    if (!httpWait) throw new Error(`${manifest.name} cannot be checked over HTTP here, so it was not taken as started. This is a fault in how BoxPilot was set up, not yours.`);
+    const timeoutSeconds = Math.max(5, Math.min(900, Math.ceil((deadline - clock().getTime()) / 1000)));
+    progress?.(`Asking ${url} for an answer...`, "stdout");
+    const answer = await httpWait({ url, timeoutSeconds });
+    if (answer?.answered) {
+      progress?.(`${manifest.name} answered with HTTP ${answer.status}`, "stdout");
+      return status;
+    }
+    throw new Error(`${manifest.name} runs but its web page did not answer at ${url} within ${timeoutSeconds} seconds: ${String(answer?.last ?? "no answer").slice(0, 120)}`);
+  }
+
+  /** @param {any} manifest @param {((line: string, stream: string) => void) | null} [progress] @param {any} [values] the settings being deployed, for kind http */
+  async function waitHealthy(manifest, progress = null, values = null) {
     const deadline = clock().getTime() + manifest.health.timeoutSeconds * 1000;
     let stableSince = null; let lastRestarts = null; let last = "starting"; let reported = null;
-    progress?.(manifest.health.kind === "healthcheck" ? "Waiting for the container healthcheck to pass..." : `Waiting for the container to run steadily for ${manifest.health.stableSeconds}s...`, "stdout");
+    progress?.(manifest.health.kind === "healthcheck" ? "Waiting for the container healthcheck to pass..." : `Waiting for the container to run steadily for ${manifest.health.stableSeconds}s${manifest.health.kind === "http" ? ", then for its web page to answer" : ""}...`, "stdout");
     while (clock().getTime() < deadline) {
       const status = await containerStatus(manifest.id);
       last = `${status.status}/${status.health}`;
@@ -346,7 +393,7 @@ export function createAppHelper({
           if (lastRestarts !== null && status.restarts > lastRestarts) { stableSince = null; }
           lastRestarts = status.restarts;
           if (sidecarsSettled) stableSince ??= clock().getTime();
-          if (stableSince !== null && clock().getTime() - stableSince >= manifest.health.stableSeconds * 1000) return status;
+          if (stableSince !== null && clock().getTime() - stableSince >= manifest.health.stableSeconds * 1000) return manifest.health.kind === "http" ? await answersOverHttp(manifest, status, deadline, values, progress) : status;
         }
       } else {
         stableSince = null;
@@ -1028,7 +1075,8 @@ export function createAppHelper({
         const hostNetworked = (state.values?.networkMode ?? manifest.network) === "host";
         return manifest.ports.filter((port) => port.protocol === "tcp" && (port.tailnet ?? "serve") === "serve").map((port) => ({ id: port.id, label: port.label, host: hostNetworked ? port.container : state.values?.ports?.[port.id] ?? port.host, exposure: port.exposure, path: signInPortId(manifest) === port.id ? manifest.signIn?.path ?? null : null }));
       })() : [],
-      updateAvailable: Boolean(state?.installed && isCatalogUpdate(state.image?.reference, manifest.image.reference)),
+      // A newer catalog version is offered unless the app is held, or this version was skipped (M59).
+      ...updatePolicyOf(manifest, state),
       updateHistory: state?.updateHistory ?? [],
       installedImage: state?.image?.reference ?? null,
       folderProblems: await folderProblems(manifest, state).catch(() => []),
@@ -1131,7 +1179,7 @@ export function createAppHelper({
     const up = await compose(id, ["up", "--detach", "--remove-orphans"], { timeout: upBudgetMs, progress });
     try {
       if (!up.ok) throw stepTimedOut(up, "Downloading the images and starting the app", upBudgetMs) ?? await bindFailure(manifest, up.stderr, rendered.composeYaml, "Docker could not publish its ports.") ?? new Error(`docker compose up failed: ${redact(up.stderr).split("\n").slice(-4).join(" ")}`);
-      const status = await waitHealthy(manifest, progress);
+      const status = await waitHealthy(manifest, progress, values);
       progress?.(`${manifest.name} is up`, "stdout");
       await writeState(id, { id, installed: true, installedAt: clock().toISOString(), updatedAt: clock().toISOString(), manifestSha256: manifest.sha256 ?? null, image: { reference: manifest.image.reference, id: status.image }, values: storableValues(manifest, values, rendered.env), pinnedRollback: false });
       const setup = await applySetup(manifest, values, progress);
@@ -1237,6 +1285,8 @@ export function createAppHelper({
     const manifest = await ensureManifest(id);
     const state = await readState(id);
     if (!state?.installed) throw new Error(`${manifest.name} is not installed`);
+    // Held at its version (M59): nothing moves it, not a click and not the nightly run, until released.
+    if (state.updateHold) throw new Error(`${manifest.name} is held at its version, so it was not updated. Release the hold on its page to update it.`);
     const before = await containerStatus(id);
     // A catalog release can move a sidecar's tag too (a database major version, say). Rolling back
     // only the app image would leave the new database refusing the old data directory, while the
@@ -1276,7 +1326,7 @@ export function createAppHelper({
     const up = await compose(id, ["up", "--detach", "--remove-orphans"], { timeout: upBudgetMs, progress });
     try {
       if (!up.ok) throw stepTimedOut(up, "Starting the new version", upBudgetMs) ?? new Error(`docker compose up failed: ${redact(up.stderr).split("\n").slice(-4).join(" ")}`);
-      const status = await waitHealthy(manifest, progress);
+      const status = await waitHealthy(manifest, progress, values);
       const deployedNow = deployedImages(await readFileWithoutFollowing(path.join(dirFor(id), "compose.yaml")).catch(() => ""));
       // Keep what it came from, so going back is a click rather than an archaeology exercise. Only
       // when something actually moved: re-running an update that changes nothing is not history.
@@ -1284,7 +1334,13 @@ export function createAppHelper({
       const history = Object.keys(movedFrom).length
         ? [{ at: clock().toISOString(), from: movedFrom, ...digestsOf(digestsBefore, movedFrom), to: Object.fromEntries(Object.keys(movedFrom).map((service) => [service, deployedNow[service] ?? null])) }, ...(state.updateHistory ?? [])].slice(0, updateHistoryLimit)
         : state.updateHistory ?? [];
-      await writeState(id, { ...state, updatedAt: clock().toISOString(), manifestSha256: manifest.sha256 ?? null, image: { reference: manifest.image.reference, id: status.image }, values: storableValues(manifest, values, values.env), pinnedRollback: false, updateHistory: history });
+      // A version that came up is no longer skipped, and one that moved is watched for a while (M59):
+      // the update-trials watcher puts it back if it keeps restarting or stops by itself.
+      const { skipped: _taken, trial: earlierTrial, ...kept } = state;
+      const trial = Object.keys(movedFrom).length
+        ? { since: clock().toISOString(), until: new Date(clock().getTime() + soakMs).toISOString(), reference: manifest.image.reference, version: manifest.image.version ?? null, from: runningBefore[id] ?? state.image?.reference ?? null, restarts: Number.isInteger(status.restarts) ? status.restarts : 0 }
+        : earlierTrial;
+      await writeState(id, { ...kept, updatedAt: clock().toISOString(), manifestSha256: manifest.sha256 ?? null, image: { reference: manifest.image.reference, id: status.image }, values: storableValues(manifest, values, values.env), pinnedRollback: false, updateHistory: history, ...(trial ? { trial } : {}) });
       return { updated: true, id, previousImage: before.image, image: status.image, changed: before.image !== status.image, previousReference: runningBefore[id] ?? state.image?.reference ?? null, reference: manifest.image.reference, checkpoint: saved };
     } catch (error) {
       let rolledBack = false;
@@ -1304,7 +1360,14 @@ export function createAppHelper({
       if (restored) {
         const rollback = await compose(id, ["up", "--detach", "--remove-orphans"], { timeout: 10 * 60_000, progress });
         rolledBack = rollback.ok;
-        if (rolledBack && pinnedImages) await writeState(id, { ...state, pinnedRollback: true, image: { reference: before.image, id: before.image } }).catch(() => {});
+      }
+      // The new version started and did not come up (M59): skip it, so the nightly run does not pull
+      // the same failing image every night. A failure before anything started (a pull, a port) may
+      // pass by itself and is tried again. The catalog's next version is offered as usual.
+      const skipped = up.ok ? { reference: manifest.image.reference, version: manifest.image.version ?? null, at: clock().toISOString(), why: `the update failed: ${oneLineOf(error.message, 160)}` } : null;
+      if ((rolledBack && pinnedImages) || skipped) {
+        await writeState(id, { ...state, ...(rolledBack && pinnedImages ? { pinnedRollback: true, image: { reference: before.image, id: before.image } } : {}), ...(skipped ? { skipped } : {}) }).catch(() => {});
+        if (skipped) progress?.(`${manifest.name} ${manifest.image.version ?? manifest.image.reference} is skipped from now on; the catalog's next version will be offered.`, "stderr");
       }
       // rolledBack says which in a field the job records from, rather than reading it from the words.
       throw keepTimeout(error, Object.assign(new Error(`${manifest.name} update failed${rolledBack ? "; the previous image was restored" : " and automatic rollback also failed"}. ${error.message}`), { rolledBack }));
@@ -1320,7 +1383,7 @@ export function createAppHelper({
    * previous version and nothing else. Catalog references are version tags, never `latest`, so the
    * old image is re-pullable even after an unused-image prune has removed it locally.
    */
-  async function rollbackApp({ id, at = null, devices = null }, { progress = null, checkpoint: takeCheckpoint = true, timeScale = 1 } = {}) {
+  async function rollbackApp({ id, at = null, devices = null, why = null }, { progress = null, checkpoint: takeCheckpoint = true, timeScale = 1 } = {}) {
     const manifest = await ensureManifest(id);
     const state = await readState(id);
     if (!state?.installed) throw new Error(`${manifest.name} is not installed`);
@@ -1377,7 +1440,7 @@ export function createAppHelper({
       const upBudgetMs = scaled(15 * 60_000, timeScale);
       const up = await compose(id, ["up", "--detach", "--remove-orphans"], { timeout: upBudgetMs, progress });
       if (!up.ok) throw stepTimedOut(up, "Starting the previous version", upBudgetMs) ?? new Error(`${manifest.name} would not start on the previous version: ${redact(up.stderr).split("\n").slice(-4).join(" ")}`);
-      status = await waitHealthy(manifest, progress);
+      status = await waitHealthy(manifest, progress, values);
     } catch (error) {
       // Put back the compose file this app was running, as reconfigure and a compose edit do, and
       // start it again if the attempt got as far as replacing the containers.
@@ -1390,8 +1453,13 @@ export function createAppHelper({
     // The rollback is itself an entry, so going back twice steps back twice rather than ping-ponging.
     const movedFrom = Object.fromEntries(Object.keys(restoreTo).map((service) => [service, runningBefore[service] ?? last.to?.[service] ?? null]));
     const entry = { at: clock().toISOString(), from: movedFrom, ...digestsOf(digestsBefore, movedFrom), to: restoreTo, rolledBack: true };
+    // Going back is a verdict on the catalog's version (M59): it is skipped, or the nightly run would
+    // move the app forward onto it again that night. A version after it is offered as usual.
+    const leaves = isCatalogUpdate(restoreTo[id] ?? state.image?.reference ?? null, manifest.image.reference);
+    const { trial: _ended, ...rest } = state;
     await writeState(id, {
-      ...state,
+      ...rest,
+      ...(leaves ? { skipped: { reference: manifest.image.reference, version: manifest.image.version ?? null, at: clock().toISOString(), why: oneLineOf(why ?? "you went back from it", 160) } } : {}),
       updatedAt: clock().toISOString(),
       image: { reference: restoreTo[id] ?? state.image?.reference ?? null, id: status.image },
       pinnedRollback: true,
@@ -1400,7 +1468,7 @@ export function createAppHelper({
       updateHistory: [entry, ...history.slice(history.indexOf(last) + 1)].slice(0, updateHistoryLimit),
     });
     progress?.(`${manifest.name} is back on ${restoreTo[id] ?? "its previous version"}`, "stdout");
-    return { rolledBack: true, id, restored: restoreTo, from: movedFrom, checkpoint: saved };
+    return { rolledBack: true, id, restored: restoreTo, from: movedFrom, checkpoint: saved, ...(leaves ? { skipped: manifest.image.reference } : {}) };
   }
 
   /**
@@ -1464,7 +1532,7 @@ export function createAppHelper({
     const up = await compose(id, ["up", "--detach", "--remove-orphans"], { timeout: 15 * 60_000, progress });
     try {
       if (!up.ok) throw await bindFailure(manifest, up.stderr, rendered.composeYaml, "Docker could not publish its ports.") ?? new Error(`docker compose up failed: ${redact(up.stderr).split("\n").slice(-4).join(" ")}`);
-      await waitHealthy(manifest, progress);
+      await waitHealthy(manifest, progress, values);
       await writeState(id, { ...state, updatedAt: clock().toISOString(), values: storableValues(manifest, values, rendered.env) });
       const setup = await applySetup(manifest, values, progress);
       return { reconfigured: true, id, hostPorts: rendered.hostPorts, checkpoint: saved, setup, ...withPortWarnings(ports) };
@@ -1853,13 +1921,53 @@ export function createAppHelper({
     return { id, secrets: entries };
   }
 
+  /**
+   * What an installed app's update offer is (M59), from its record and the catalog. A newer version is
+   * offered unless the app is held, or that very version was skipped; a skip stops applying once the
+   * catalog moves past it. The trial is the watch after its last update, while it lasts.
+   * @param {any} manifest @param {any} state
+   */
+  function updatePolicyOf(manifest, state) {
+    const newer = Boolean(state?.installed && isCatalogUpdate(state.image?.reference, manifest.image.reference));
+    const skipped = newer && state?.skipped?.reference === manifest.image.reference ? state.skipped : null;
+    const hold = state?.installed && state.updateHold ? { at: state.updateHold.at ?? null } : null;
+    const trial = state?.installed && state.trial && Date.parse(state.trial.until) > clock().getTime() ? state.trial : null;
+    return {
+      updateAvailable: newer && !hold && !skipped,
+      newerInCatalog: newer,
+      updateHold: hold,
+      skippedVersion: skipped ? { reference: skipped.reference, version: skipped.version ?? manifest.image.version ?? null, at: skipped.at ?? null, why: skipped.why ?? null } : null,
+      trial: trial ? { since: trial.since, until: trial.until, version: trial.version ?? null, from: trial.from ?? null, restarts: trial.restarts ?? 0 } : null,
+    };
+  }
+
+  /**
+   * Hold an app at its version, or skip the catalog's version of it (M59). Neither touches the app:
+   * they change what Update, Update all and the nightly run do with it.
+   * @param {{ id: string, hold?: boolean, skip?: boolean }} request
+   */
+  async function setUpdatePolicy({ id, hold = undefined, skip = undefined }) {
+    const manifest = await ensureManifest(id);
+    const state = await readState(id);
+    if (!state?.installed) throw new Error(`${manifest.name} is not installed`);
+    const { updateHold, skipped, ...next } = state;
+    if (hold === true || (hold === undefined && updateHold)) next.updateHold = updateHold ?? { at: clock().toISOString() };
+    if (skip === true) {
+      if (!isCatalogUpdate(state.image?.reference, manifest.image.reference)) throw new Error(`${manifest.name} already runs the catalog's version, so there is no version to skip`);
+      next.skipped = skipped?.reference === manifest.image.reference ? skipped : { reference: manifest.image.reference, version: manifest.image.version ?? null, at: clock().toISOString(), why: "you chose to skip it" };
+    } else if (skip === undefined && skipped) next.skipped = skipped;
+    await writeState(id, next);
+    return { id, held: Boolean(next.updateHold), skipped: next.skipped?.reference ?? null, version: manifest.image.version ?? null };
+  }
+
   async function checkUpdates() {
     const { manifests } = await catalog.all();
     const results = [];
     for (const manifest of manifests) {
       const state = await readState(manifest.id);
       if (!state?.installed) continue;
-      results.push({ id: manifest.id, manifestChanged: state.manifestSha256 !== (manifest.sha256 ?? null), imageReference: manifest.image.reference, installedImage: state.image?.id ?? null });
+      const policy = updatePolicyOf(manifest, state);
+      results.push({ id: manifest.id, manifestChanged: state.manifestSha256 !== (manifest.sha256 ?? null), imageReference: manifest.image.reference, installedImage: state.image?.id ?? null, updateAvailable: policy.updateAvailable, held: Boolean(policy.updateHold), skipped: policy.skippedVersion?.reference ?? null });
     }
     return { applications: results };
   }
@@ -1951,5 +2059,5 @@ export function createAppHelper({
     return installed;
   }
 
-  return { syncHomepage, inspect, installedIds, dataUsage: shared(dataUsage), reachabilityFacts, vpnKillSwitchDrill, foreignProjects, foreignProjectAction, foreignProjectLogs, vpnStatus, listModels, pullModel, removeModel, countAppBackups, backupProtection, install, uninstall, reinstall, backupMany, interruptedBackups, waitForDocker, resumeInterruptedBackup, update, reconfigure, action, execIn, logs, config, readComposeConfig, editCompose, secrets, setPassword, backup, listAppBackups, verifyAppBackup, reviewAppBackup, reviewArchive, dataFoldersRefused, restoreAppBackup, rollbackApp, listAppBackupFiles, restoreAppBackupPath, deleteAppBackup, checkUpdates, catalogRoot: root, internals: { imageDeclaredOwner, parseModelList, containerStatus, waitHealthy, writeProject, readState, parseEnvFile } };
+  return { setUpdatePolicy, syncHomepage, inspect, installedIds, dataUsage: shared(dataUsage), reachabilityFacts, vpnKillSwitchDrill, foreignProjects, foreignProjectAction, foreignProjectLogs, vpnStatus, listModels, pullModel, removeModel, countAppBackups, backupProtection, install, uninstall, reinstall, backupMany, interruptedBackups, waitForDocker, resumeInterruptedBackup, update, reconfigure, action, execIn, logs, config, readComposeConfig, editCompose, secrets, setPassword, backup, listAppBackups, verifyAppBackup, reviewAppBackup, reviewArchive, dataFoldersRefused, restoreAppBackup, rollbackApp, listAppBackupFiles, restoreAppBackupPath, deleteAppBackup, checkUpdates, catalogRoot: root, internals: { imageDeclaredOwner, parseModelList, containerStatus, waitHealthy, writeProject, readState, parseEnvFile } };
 }

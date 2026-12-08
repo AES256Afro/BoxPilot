@@ -946,7 +946,10 @@ api.get("/flows", (_request, response) => json(response, {
     ] },
   ],
 }));
+// Schedules added in the demo stay for as long as it runs, so a page that sets one up sees it.
+const addedSchedules = [];
 api.get("/schedules", (_request, response) => json(response, { schedules: [
+  ...addedSchedules,
   { id: "s1", operationId: "app.backup", parameters: { subject: "immich" }, frequency: "daily", minute: 0, hour: 3, weekday: null, enabled: true, title: "Back up application data", cadence: "daily at 03:00", createdBy: "owner-demo", createdAt: ago(200), nextDueAt: ago(-8), lastRunAt: ago(16), lastResult: "completed", lastOutcome: "ran", lastReason: null },
   { id: "s2", operationId: "backup.cloud.sync", parameters: {}, frequency: "daily", minute: 30, hour: 4, weekday: null, enabled: true, title: "Mirror local backups to the cloud destination", cadence: "daily at 04:30", createdBy: "owner-demo", createdAt: ago(200), nextDueAt: ago(-7), lastRunAt: ago(26), lastJobId: "d3", lastResult: "completed", lastOutcome: "ran", lastReason: null },
   { id: "s3", operationId: "apt.refresh", parameters: {}, frequency: "weekly", minute: 0, hour: 5, weekday: 0, enabled: true, title: "Refresh package lists", cadence: "Sundays at 05:00", createdBy: "owner-demo", createdAt: ago(400), nextDueAt: ago(-60), lastRunAt: ago(108), lastJobId: "j2", lastResult: "completed", lastOutcome: "ran", lastReason: null },
@@ -1148,7 +1151,32 @@ api.get("/remediations", (request, response) => json(response, demoScan(scenario
 api.post("/remediations/dismissals", (request, response) => response.status(201).json({ dismissed: request.body?.id ?? `job:${request.body?.jobId}` }));
 api.delete("/remediations/dismissals/:id", (request, response) => response.json({ restored: request.params.id }));
 api.post("/remediations/attempts", (request, response) => response.status(201).json({ recorded: request.body?.jobId ?? null }));
-api.post("/schedules", (request, response) => response.status(201).json({ schedule: { id: "demo-schedule", ...request.body, enabled: true, createdBy: "owner-demo", createdAt: now().toISOString() } }));
+api.post("/schedules", (request, response) => {
+  const { operationId, parameters = {}, frequency, minute = 0, hour = null, weekday = null } = request.body ?? {};
+  const clock = `${String(hour ?? 0).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  const schedule = { id: `demo-schedule-${addedSchedules.length + 1}`, operationId, parameters, frequency, minute, hour, weekday, enabled: true, title: operationId, cadence: frequency === "hourly" ? `hourly at :${String(minute).padStart(2, "0")}` : frequency === "daily" ? `daily at ${clock}` : `weekly at ${clock}`, createdBy: "owner-demo", createdAt: now().toISOString(), nextDueAt: ago(-6), lastRunAt: null, lastJobId: null, lastResult: null };
+  addedSchedules.push(schedule);
+  response.status(201).json({ schedule });
+});
+// M59: one app held at its version, one with a version skipped after it failed, one watched after its update.
+const olderImages = { jellyfin: "jellyfin/jellyfin:10.11.10", vaultwarden: "vaultwarden/server:1.36.0-alpine", immich: "ghcr.io/immich-app/immich-server:v2.3.1" };
+function updatePolicyOf(manifest) {
+  const version = manifest.image.version ?? manifest.image.reference;
+  return {
+    newerInCatalog: ["jellyfin", "vaultwarden", "immich"].includes(manifest.id),
+    ...(olderImages[manifest.id] ? { installedImage: olderImages[manifest.id] } : {}),
+    updateHold: manifest.id === "vaultwarden" ? { at: ago(72) } : null,
+    skippedVersion: manifest.id === "immich" ? { reference: manifest.image.reference, version, at: ago(20), why: "it did not become healthy" } : null,
+    trial: manifest.id === "homepage" ? { since: ago(3), until: ago(-21), reference: manifest.image.reference, version, from: "ghcr.io/gethomepage/homepage:v1.12.0", restarts: 0 } : null,
+  };
+}
+api.get("/catalog/:id/release-notes", async (request, response) => {
+  const { manifests } = await loadCatalog();
+  const manifest = manifests.find((entry) => entry.id === request.params.id);
+  if (!manifest) return response.status(404).json({ error: "Not in the catalog" });
+  const url = manifest.image.releaseNotes ?? null;
+  json(response, { url, version: manifest.image.version ?? null, notes: url?.startsWith("https://github.com/") ? `## What's changed\n\n- Faster library scans on large folders\n- Fixes subtitles that were out of step after seeking\n- The web player remembers the audio track per item\n\n**Full changelog**: ${url}` : null, publishedAt: url ? ago(5 * 24) : null });
+});
 api.get("/catalog", async (request, response) => {
   const { manifests, problems } = await loadCatalog();
   const scenario = scenarioOf(request.get("referer"));
@@ -1158,7 +1186,7 @@ api.get("/catalog", async (request, response) => {
       const port = present[manifest.id] ?? (scenario !== "fresh" && installedWithoutPorts.has(manifest.id) ? "no ports" : undefined);
       // As describe() says it (the Dockge port trap, 2026-09-29): each published port and the address it binds.
       const published = port && manifest.network !== "host" ? manifest.ports.map((entry) => ({ id: entry.id, host: entry.host, protocol: entry.protocol, bind: entry.exposure === "loopback" || (tailnetOnly.has(manifest.id) && entry.protocol === "tcp" && (entry.tailnet ?? "serve") === "serve") ? "127.0.0.1" : "0.0.0.0", fixed: Boolean(entry.fixed), web: entry.protocol === "tcp" && (entry.tailnet ?? "serve") === "serve" })) : [];
-      const live = { id: manifest.id, name: manifest.name, published, installed: Boolean(port), dataPresent: Boolean(port), state: port ? { installedAt: ago(19 * 24), updatedAt: ago(50), manifestSha256: manifest.sha256, image: { reference: manifest.image.reference, id: "sha256:demo" }, values: { ports: {}, env: {}, volumes: {}, setup: [], ...(tailnetOnly.has(manifest.id) ? { exposure: "tailnet" } : {}) }, pinnedRollback: false, uninstalledAt: null, secretsSaved: manifest.env.filter((entry) => entry.secret && !entry.generate && !entry.fixed).map((entry) => entry.name) } : null, container: port ? { exists: true, running: true, status: manifest.id === "open-webui" ? "paused" : "running", health: manifest.health.kind === "healthcheck" ? "healthy" : "none", restarts: 0, image: "sha256:demo" } : { exists: false, running: false, status: "absent", health: "none", restarts: 0, image: null }, sidecars: port ? (manifest.sidecars ?? []).map((entry) => ({ id: entry.id, running: true, status: "running", restarts: 0 })) : [], urls: port ? manifest.ports.filter((entry) => entry.protocol === "tcp").map((entry) => ({ id: entry.id, label: entry.label, host: entry.host, exposure: entry.exposure })) : [], updateAvailable: manifest.id === "jellyfin", installedImage: port ? manifest.image.reference : null, updateHistory: port && manifest.id === "pi-hole" ? [{ at: ago(30), from: { "pi-hole": "pihole/pihole:2025.07.1" }, to: { "pi-hole": manifest.image.reference } }, { at: ago(30 * 24), from: { "pi-hole": "pihole/pihole:2025.05.0" }, to: { "pi-hole": "pihole/pihole:2025.07.1" } }] : [], backupVerification: port && manifest.id === "jellyfin" ? { verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11), history: [{ verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11) }, { verified: true, backup: "20260818T031400Z.tar.gz", reason: null, checkedAt: ago(11 + 168) }, { verified: false, backup: "20260811T031400Z.tar.gz", reason: "The archive could not be unpacked: unexpected end of file", checkedAt: ago(11 + 336) }] } : null };
+      const live = { id: manifest.id, name: manifest.name, published, installed: Boolean(port), dataPresent: Boolean(port), state: port ? { installedAt: ago(19 * 24), updatedAt: ago(50), manifestSha256: manifest.sha256, image: { reference: manifest.image.reference, id: "sha256:demo" }, values: { ports: {}, env: {}, volumes: {}, setup: [], ...(tailnetOnly.has(manifest.id) ? { exposure: "tailnet" } : {}) }, pinnedRollback: false, uninstalledAt: null, secretsSaved: manifest.env.filter((entry) => entry.secret && !entry.generate && !entry.fixed).map((entry) => entry.name) } : null, container: port ? { exists: true, running: true, status: manifest.id === "open-webui" ? "paused" : "running", health: manifest.health.kind === "healthcheck" ? "healthy" : "none", restarts: 0, image: "sha256:demo" } : { exists: false, running: false, status: "absent", health: "none", restarts: 0, image: null }, sidecars: port ? (manifest.sidecars ?? []).map((entry) => ({ id: entry.id, running: true, status: "running", restarts: 0 })) : [], urls: port ? manifest.ports.filter((entry) => entry.protocol === "tcp").map((entry) => ({ id: entry.id, label: entry.label, host: entry.host, exposure: entry.exposure })) : [], updateAvailable: manifest.id === "jellyfin", installedImage: port ? manifest.image.reference : null, ...(port ? updatePolicyOf(manifest) : {}), updateHistory: port && manifest.id === "pi-hole" ? [{ at: ago(30), from: { "pi-hole": "pihole/pihole:2025.07.1" }, to: { "pi-hole": manifest.image.reference } }, { at: ago(30 * 24), from: { "pi-hole": "pihole/pihole:2025.05.0" }, to: { "pi-hole": "pihole/pihole:2025.07.1" } }] : [], backupVerification: port && manifest.id === "jellyfin" ? { verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11), history: [{ verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11) }, { verified: true, backup: "20260818T031400Z.tar.gz", reason: null, checkedAt: ago(11 + 168) }, { verified: false, backup: "20260811T031400Z.tar.gz", reason: "The archive could not be unpacked: unexpected end of file", checkedAt: ago(11 + 336) }] } : null };
       // As the product's summary says it (M36): whether an app backup archives anything of it.
       return { manifest: { ...manifest, keepsBackup: keepsBackupData(manifest) }, live };
     }),

@@ -453,6 +453,8 @@ const dataRoutes = {
       expect(live.killSwitchDrill, role).toMatchObject({ held: true, by: who });
     },
   }],
+  // M59: an app's release notes are its project's public text; the stub's manifest names none.
+  "GET /api/v1/catalog/:id/release-notes": [{ ...open, params: () => ({ id: "jellyfin" }), check: ({ role, body }) => expect(body.url, role).toBeNull() }],
   // Apps Today reads (M51): every role, as the apps' own reading is open; none of the stub's apps has a reader.
   "GET /api/v1/apps/glances": [{ ...open, check: ({ role, body }) => expect(body, role).toEqual({ glances: [], liveKnown: true }) }],
   "GET /api/v1/ssh-keys/github/:user": [{ viewer: 403, operator: 400, owner: 400, params: () => ({ user: "-not-a-user-" }) }],

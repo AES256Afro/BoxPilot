@@ -101,6 +101,8 @@ import { createVmRetentionService } from "./vm-retention.mjs";
 import { createVmRestoreDrillService } from "./vm-restore-drill.mjs";
 import { foldVerdict, verdictFrom } from "./backup-verdicts.mjs";
 import { appStopClearingOperations, foldAppStop, seedAppStops } from "./app-stops.mjs";
+import { createUpdateTrials } from "./update-trials.mjs";
+import { createRebootNight, rebootNightRecord, rebootNightSetting } from "./reboot-night.mjs";
 import { jsonGzip, precompressedAssets } from "./compress.mjs";
 import { rootFileHeaders, securityHeaders } from "./security-headers.mjs";
 import { serveSocketPath, startServeSocketListener } from "./serve-socket.mjs";
@@ -258,6 +260,11 @@ const jobs = createJobService(state, helper, {
     "notifications.ntfy.connect": (job, result) => { notifications.adoptLocalNtfy(result, { updatedBy: job.createdBy }); },
     // M37: the helper checked the model is downloaded whole; the runner uses it from its next run.
     "agents.model.switch": (job, result) => agents.useModel(result, { actorId: job.createdBy }),
+    // M59: which apps were running before the reboot night restarted the server, for its report after.
+    "system.reboot.when-needed": (job, result) => {
+      const record = rebootNightRecord(result, new Date());
+      if (record) state.setSetting(rebootNightSetting, record, { updatedBy: job.createdBy });
+    },
     "agents.runtime.install": (job, result) => agents.noteRuntimeInstalled(result, { actorId: job.createdBy }),
     // M37: a connector's documents, read in the root task with its credential, into the library.
     "agents.connector.sync": (job, result) => agents.ingestConnector(result, { actorId: job.createdBy }),
@@ -416,6 +423,11 @@ const weeklyReport = createWeeklyReport({
 });
 weeklyReport.start();
 healthAlerts.start();
+// M59: an app that falls over in the day after its update is put back, and the reboot night says
+// which apps came back once the server is up again.
+const readAppsForWatch = () => helper.request("app.inspect", {}, { timeoutMs: 60_000 });
+createUpdateTrials({ readApps: readAppsForWatch, store: state, jobs, alerts: healthAlerts }).start();
+createRebootNight({ store: state, readApps: readAppsForWatch, alerts: healthAlerts, bootedAt: () => new Date(Date.now() - os.uptime() * 1000) }).start();
 // How the boot before this one ended (2026-09-29): a power cut that took Pi-hole, and the house's
 // DNS, down with the server for 3.6 hours left nothing on the server saying so. Said once, on Home
 // and through the health ledger, until someone says "Got it".

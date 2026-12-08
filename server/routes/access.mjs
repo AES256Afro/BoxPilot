@@ -108,6 +108,8 @@ const everyonesFamilies = new Set([
   "joblog.unreadable", "release.available", "drive.reconnected", "boxpilot.restart",
   // M42.2: a public name is the internet's to know; its state names no account's work.
   "hosted.down", "hosted.cert",
+  // M59: an app put back after its update, and how the reboot night went; apps and packages every role already sees.
+  "app.update.reverted", "reboot.night",
 ]);
 
 /**
