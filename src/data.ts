@@ -19,6 +19,7 @@ export type ViewName =
   | "backups"
   | "github"
   | "logs"
+  | "changes"
   | "settings"
   | "setup";
 
@@ -49,6 +50,7 @@ export const navItems: Array<{ id: ViewName; label: string; short: string }> = [
   { id: "backups", label: "Backups", short: "BK" },
   { id: "github", label: "GitHub", short: "GH" },
   { id: "logs", label: "Logs", short: "LG" },
+  { id: "changes", label: "Changes", short: "CH" },
   { id: "settings", label: "Settings", short: "ST" },
 ];
 

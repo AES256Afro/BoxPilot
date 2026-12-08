@@ -5,6 +5,7 @@ import { inspectBoots } from "../power-loss.mjs";
 import { inspectControllerFiles } from "../controller-doctor.mjs";
 import { runtimeDiagnostics } from "../runtime-diagnostics.mjs";
 import { hostnamePattern, timezonePattern } from "../tasks/system.mjs";
+import { acceptManagedFile, inspectManagedFiles, managedFiles } from "../managed-files.mjs";
 
 const systemctl = process.env.BOXPILOT_SYSTEMCTL_BINARY ?? "/usr/bin/systemctl";
 const timedatectl = "/usr/bin/timedatectl";
@@ -154,6 +155,19 @@ export function systemOperations() {
       description: "Sets the system time zone with timedatectl. Timestamps in logs and schedules follow it.",
       parameters: { fields: { timezone: { type: "string", maxLength: 64, pattern: timezonePattern } } },
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("system.timezone", { timezone: parameters.timezone }, { timeoutMs: 60_000, logPath: jobLog?.path ?? null }),
+    }),
+    // ADR-003: the helper reads files under /etc that a viewer cannot (the SSH drop-in, fail2ban's jail).
+    defineOperation({
+      id: "managed-files.inspect", title: "Check the files BoxPilot writes", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: 30_000,
+      description: "Compares each configuration file BoxPilot writes whole with what it last wrote, and says which were changed or removed outside BoxPilot. Nothing is changed.",
+      parameters: { fields: {} },
+      run: () => inspectManagedFiles(),
+    }),
+    defineOperation({
+      id: "managed-files.accept", title: "Keep a file changed outside BoxPilot", risk: "low", minimumRole: "operator", timeoutMs: 30_000,
+      description: "Takes a file BoxPilot writes, as it is now, as BoxPilot's own, so Repair stops reporting the change. Nothing on the server changes.",
+      parameters: { fields: { path: { type: "string", enum: managedFiles.map((file) => file.path) } } },
+      run: (parameters) => acceptManagedFile(parameters.path),
     }),
     defineOperation({
       id: "system.swappiness.set", title: "Set how readily memory moves to swap", risk: "medium", timeoutMs: 2 * 60_000,

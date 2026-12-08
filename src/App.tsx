@@ -52,6 +52,7 @@ const NetworkPage = lazy(() => import("./pages/network/NetworkPage"));
 const HostedPage = lazy(() => import("./pages/hosted/HostedPage"));
 const RepairCenter = lazy(() => import("./RepairCenter"));
 const LogsPage = lazy(() => import("./pages/logs/LogsPage"));
+const ChangesPage = lazy(() => import("./pages/changes/ChangesPage"));
 const UpdatesPage = lazy(() => import("./pages/updates/UpdatesPage"));
 const CatalogPage = lazy(() => import("./pages/catalog/CatalogPage"));
 const AutomationsPage = lazy(() => import("./pages/automations/AutomationsPage"));
@@ -74,7 +75,7 @@ const Settings = lazy(() => import("./pages/settings/SettingsPage"));
  * page its verdict and facts; since M33.14 that is all of them. A page not listed would get a
  * plain one from the shell, its name in the bar and what it is for behind the info toggle.
  */
-const ownHeader = new Set<ViewName>(["home", "ops", "today", "services", "logs", "repairs", "network", "hosted", "firewall", "users", "github", "settings", "virtualization", "system", "setup", "storage", "backups", "updates", "catalog", "automations", "performance", "agents"]);
+const ownHeader = new Set<ViewName>(["home", "ops", "today", "services", "logs", "changes", "repairs", "network", "hosted", "firewall", "users", "github", "settings", "virtualization", "system", "setup", "storage", "backups", "updates", "catalog", "automations", "performance", "agents"]);
 
 /**
  * Deep link: /?view=firewall opens that page, and a reload keeps the page you were on (Setup
@@ -290,6 +291,7 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
     if (view === "backups") return <BackupsPage csrfToken={csrfToken} role={role} onNavigate={setView} />;
     if (view === "github") return <GitHubPage />;
     if (view === "logs") return <LogsPage csrfToken={csrfToken} role={role} />;
+    if (view === "changes") return <ChangesPage onNavigate={setView} />;
     if (view === "agents") return <AgentsPage csrfToken={csrfToken} role={role} />;
     return <Settings csrfToken={csrfToken} role={role} />;
   }, [accountId, csrfToken, drawnLook, focusApp, focusRequest, role, setView, view]);

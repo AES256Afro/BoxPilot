@@ -11,7 +11,7 @@ import { JobActions } from "./JobActions";
 import { AskTechSupport } from "./pages/agents/AskTechSupport";
 import { useAutoReconnect } from "./AutoReconnect";
 import { inspectOperation, type Job as ActivityJob } from "./operations";
-import { stateWords, stepWords } from "./JobLogView";
+import { stateWords, stepWords } from "./jobStepWords";
 import { jobStatus } from "./jobStatus";
 import { countOf, type ViewName } from "./data";
 import { Button, Field, Notice, PageHeader, Panel, RiskTag, SecretInput, StatusChip, Table, TextInput, saveFile, type RiskTier, type Status, type TableColumn } from "./ui";

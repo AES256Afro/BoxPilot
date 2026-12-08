@@ -145,7 +145,7 @@ export const findingsParagraph = [
  * that sound right and do not exist, "the Performance page" for Metrics (audit 2026-12-03 U2.2).
  * Fixed words, so the prompt's head stays the same from run to run.
  */
-export const pagesParagraph = "BoxPilot's pages, as its menu names them. Name only these: Home, Ops, Today, Apps (install, start, stop and update apps), Storage (drives, space and shared folders), Network (DNS and Tailscale), Domains, Firewall, Backups (backups and restores), VMs, Updates (system packages), Repair (when something is broken), Logs, Services (system services), System, Metrics (CPU, memory and disk over time), Automations, Agents, Users & SSH (accounts and keys), GitHub, Settings. Everyone signed in sees all of them in the menu; what they may change there depends on their role.";
+export const pagesParagraph = "BoxPilot's pages, as its menu names them. Name only these: Home, Ops, Today, Apps (install, start, stop and update apps), Storage (drives, space and shared folders), Network (DNS and Tailscale), Domains, Firewall, Backups (backups and restores), VMs, Updates (system packages), Repair (when something is broken), Logs, Changes (what changed and who changed it), Services (system services), System, Metrics (CPU, memory and disk over time), Automations, Agents, Users & SSH (accounts and keys), GitHub, Settings. Everyone signed in sees all of them in the menu; what they may change there depends on their role.";
 
 /**
  * `offered`: the ids of the tools this run is sent. The rules and the line on what to escalate then

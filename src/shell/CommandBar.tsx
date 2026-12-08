@@ -10,7 +10,7 @@ import { AreaIcon, BellIcon, ExternalIcon, PlusIcon, RunIcon, SearchIcon, SparkI
 import "./command.css";
 import { actionCommands, buildCommands, searchCommands, suggestedCommands, type AppActionFacts, type CatalogEntry, type Command, type CommandGroup } from "./commandIndex";
 import { useApprovalsWaiting, useLatestFailure } from "./approvalsWaiting";
-import { openActivity, openNotifications } from "../activityEvents";
+import { askAssistantEvent, openActivity, openNotifications, type AskContext } from "../activityEvents";
 
 /*
  * The command bar (M33.2): Ctrl K or Cmd K anywhere, "/" when nothing is being typed into, or the
@@ -48,8 +48,22 @@ const typingPlaces = 'input, textarea, select, [contenteditable=""], [contentedi
 
 const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
+interface FirstAsk { question: string; context: AskContext }
+
 export function CommandBar({ csrfToken, onNavigate, onStart, role = null, onSignOut }: CommandBarProps) {
   const [open, setOpen] = useState(false);
+  // A question asked from elsewhere (a failed job's "Ask the assistant"), put as the bar opens.
+  const [firstAsk, setFirstAsk] = useState<FirstAsk | null>(null);
+  useEffect(() => {
+    const onAsk = (event: Event) => {
+      const detail = (event as CustomEvent<Partial<FirstAsk>>).detail;
+      if (typeof detail?.question !== "string" || !detail.question.trim()) return;
+      setFirstAsk({ question: detail.question.trim().slice(0, 2_000), context: detail.context ?? {} });
+      setOpen(true);
+    };
+    window.addEventListener(askAssistantEvent, onAsk);
+    return () => window.removeEventListener(askAssistantEvent, onAsk);
+  }, []);
   // Attached as the bar is drawn, so the shortcut works the moment the bar can be seen.
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -77,7 +91,7 @@ export function CommandBar({ csrfToken, onNavigate, onStart, role = null, onSign
         <span className="command-trigger__label">Search pages, apps and settings</span>
         <kbd className="command-trigger__keys" aria-hidden="true">{mac ? "⌘K" : "Ctrl K"}</kbd>
       </button>
-      {open && <CommandDialog csrfToken={csrfToken} role={role} onClose={() => setOpen(false)} onNavigate={onNavigate} onStart={onStart} onSignOut={onSignOut} />}
+      {open && <CommandDialog key={firstAsk ? `ask-${firstAsk.question}` : "search"} csrfToken={csrfToken} role={role} firstAsk={firstAsk} onClose={() => { setOpen(false); setFirstAsk(null); }} onNavigate={onNavigate} onStart={onStart} onSignOut={onSignOut} />}
     </>
   );
 }
@@ -91,7 +105,7 @@ const groupIcon = (command: Command): ReactNode => {
   return command.view ? <AreaIcon view={command.view} /> : null;
 };
 
-function CommandDialog({ csrfToken, onClose, onNavigate, onStart, role, onSignOut }: CommandBarProps & { onClose: () => void }) {
+function CommandDialog({ csrfToken, onClose, onNavigate, onStart, role, onSignOut, firstAsk = null }: CommandBarProps & { onClose: () => void; firstAsk?: FirstAsk | null }) {
   const dialogRef = useRef<HTMLElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listId = useId();
@@ -173,7 +187,7 @@ function CommandDialog({ csrfToken, onClose, onNavigate, onStart, role, onSignOu
   const firstOption = options[0]?.kind === "command" ? options[0].command.id : options[0]?.kind ?? null;
   useEffect(() => setActive(0), [query, options.length, firstOption]);
 
-  const ask = useCallback(async (question: string) => {
+  const ask = useCallback(async (question: string, context?: AskContext) => {
     asking.current?.abort();
     const controller = new AbortController();
     asking.current = controller;
@@ -182,7 +196,7 @@ function CommandDialog({ csrfToken, onClose, onNavigate, onStart, role, onSignOu
       const response = await fetch("/api/v1/assistant/ask", {
         method: "POST", signal: controller.signal,
         headers: { "Content-Type": "application/json", Accept: "application/json", "X-BoxPilot-CSRF": csrfToken },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify(context && Object.keys(context).length ? { question, context } : { question }),
       });
       const result = await readJson<AskResult>(response);
       if (!controller.signal.aborted) setAsked({ question, result, error: null });
@@ -190,6 +204,16 @@ function CommandDialog({ csrfToken, onClose, onNavigate, onStart, role, onSignOu
       if (!controller.signal.aborted) setAsked({ question, result: null, error: error instanceof Error ? error.message : "The assistant could not answer" });
     }
   }, [csrfToken]);
+
+  // Asked from elsewhere: put once the assistant says it is set up; otherwise the question waits in
+  // the box and the foot of the bar says why it was not asked.
+  const askedFirst = useRef(false);
+  useEffect(() => {
+    if (!firstAsk || askedFirst.current || assistant === null) return;
+    askedFirst.current = true;
+    setQuery(firstAsk.question);
+    if (ready) void ask(firstAsk.question, firstAsk.context);
+  }, [firstAsk, assistant, ready, ask]);
 
   const choose = (option: Option | undefined) => {
     if (!option) return;

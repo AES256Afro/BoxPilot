@@ -1,5 +1,5 @@
 import { access, readFile, readdir, unlink } from "node:fs/promises";
-import { writeFileDurably as writeFile } from "../durable-file.mjs";
+import { writeManagedFile as writeFile } from "../managed-files.mjs";
 import path from "node:path";
 import { fixedRun } from "../exec.mjs";
 import { readBounded } from "../../packages/harness/src/index.mjs";

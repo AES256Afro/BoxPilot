@@ -1,11 +1,11 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { navItems } from "../data";
 import { CommandBar } from "./CommandBar";
 import { act } from "react";
 import { publishWaiting } from "./approvalsWaiting";
 import { actionCommands, buildCommands, searchCommands, suggestedCommands } from "./commandIndex";
-import { openActivityEvent, openNotificationsEvent } from "../activityEvents";
+import { askAssistant, openActivityEvent, openNotificationsEvent } from "../activityEvents";
 import type { Job } from "../operations";
 import { dockAreas } from "./ShellNav";
 
@@ -119,6 +119,32 @@ describe("the command bar", () => {
     expect(review.getAttribute("data-risk")).toBe("medium");
     fireEvent.click(review);
     expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ operationId: "app.backup", title: "Back up application data", parameters: { id: "vaultwarden" } }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens with a question asked from elsewhere, with its context, once the assistant is set up (M60)", async () => {
+    vi.stubGlobal("fetch", stub({ ready: true, chatModel: "hermes3:8b", problem: null }));
+    render(<CommandBar csrfToken="csrf" onNavigate={vi.fn()} onStart={vi.fn()} />);
+    const jobId = "22222222-2222-4222-8222-222222222222";
+    act(() => askAssistant('Why did "Back up Jellyfin" fail?', { jobId }));
+    const dialog = screen.getByRole("dialog", { name: "Search BoxPilot" });
+    expect(await within(dialog).findByText("Vaultwarden has never been backed up [S1].")).toBeTruthy();
+    expect(vi.mocked(fetch)).toHaveBeenCalledWith("/api/v1/assistant/ask", expect.objectContaining({ body: JSON.stringify({ question: 'Why did "Back up Jellyfin" fail?', context: { jobId } }) }));
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/assistant/ask")).toHaveLength(1);
+  });
+
+  it("leaves a question asked from elsewhere in the box, unasked, where no assistant is set up", async () => {
+    vi.stubGlobal("fetch", stub({ ready: false, problem: { reason: "no-model", message: "No local model is set up." } }));
+    render(<CommandBar csrfToken="csrf" onNavigate={vi.fn()} onStart={vi.fn()} />);
+    act(() => askAssistant("Why did it fail?", { jobId: "22222222-2222-4222-8222-222222222222" }));
+    const dialog = screen.getByRole("dialog", { name: "Search BoxPilot" });
+    expect(await within(dialog).findByText(/The local assistant is not set up/)).toBeTruthy();
+    // The question is put in the box by an effect once the status is in: a render after the words above.
+    await waitFor(() => expect((within(dialog).getByRole("combobox") as HTMLInputElement).value).toBe("Why did it fail?"));
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => url === "/api/v1/assistant/ask")).toBe(false);
+    // Nothing to ask is nothing to open.
+    fireEvent.keyDown(document, { key: "Escape" });
+    act(() => askAssistant("   "));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

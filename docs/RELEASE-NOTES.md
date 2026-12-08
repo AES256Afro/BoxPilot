@@ -4,6 +4,16 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+Changes:
+
+- A Changes page lists what changed on the server and who changed it, a day at a time: each job when it ended, and each schedule, automation, setting and person added or changed.
+- Today opens with what changed since you last looked.
+- An alert can be snoozed for an hour, four hours, a day or a week, or switched off, from Settings. It still shows; it is not pushed.
+- A failed job's log says why it failed: the step, the lines of output that read like the cause, what to do next, and a button to ask the assistant about it.
+- An app's Logs tab can find text, show only errors and warnings, show the lines around a match, copy what is shown, and read the last 1,000 lines.
+- Metrics answers "Why is it slow?": what is holding the server up right now, and the processes doing it.
+- Repair says when a file BoxPilot writes (SSH settings, fail2ban, the sysctl and NFS settings) was changed outside BoxPilot, and can keep the change.
+
 Updates:
 
 - Hold an app at its version from its sheet: Update all and the nightly updates leave it alone until the hold is released.

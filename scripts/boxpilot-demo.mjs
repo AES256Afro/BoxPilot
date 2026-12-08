@@ -423,6 +423,19 @@ export const inspections = {
     const totalBytes = categories.filter((category) => category.safe).reduce((sum, category) => sum + category.bytes, 0);
     return { generatedAt: now().toISOString(), categories, totalBytes, totalHumanBytes: humanBytes(totalBytes) };
   })(),
+  // Why is it slow (M60): Immich making thumbnails, read twice a second apart on the demo's box.
+  "system.slowness.inspect": (() => {
+    const MiB = 1_048_576;
+    const busiest = [
+      { pid: 41822, name: "ffmpeg", container: "immich", cpuPercent: 312.4, memoryBytes: 640 * MiB, readBytesPerSecond: 18 * MiB, writeBytesPerSecond: 4 * MiB },
+      { pid: 2210, name: "jellyfin", container: "jellyfin", cpuPercent: 34.2, memoryBytes: 412 * MiB, readBytesPerSecond: 0, writeBytesPerSecond: 0 },
+      { pid: 3302, name: "postgres", container: "immich-database", cpuPercent: 11.5, memoryBytes: 280 * MiB, readBytesPerSecond: 2 * MiB, writeBytesPerSecond: 9 * MiB },
+    ];
+    const reading = { at: now().toISOString(), available: true, seconds: 1, cpu: { busyPercent: 88.4, iowaitPercent: 6.1 }, memory: { totalBytes: 32_000 * MiB, availableBytes: 14_200 * MiB, swapPagesPerSecond: 0 }, pressure: { cpu: { some: { avg10: 46.2 } }, memory: null, io: { full: { avg10: 2.1 } } }, busiest, disk: [busiest[0], busiest[2]] };
+    return { ...reading, explanation: { verdict: "slow", lines: [
+      { resource: "cpu", status: "danger", words: "The processors are the hold-up: 88.4% in use, and work waited for them 46.2% of the last ten seconds. The busiest is ffmpeg (in immich), at 312.4% of one thread." },
+    ] } };
+  })(),
   "system.performance.inspect": (() => {
     const perApp = { jellyfin: [34.2, 412], immich: [11.8, 1430], "pi-hole": [0.9, 96], nextcloud: [4.1, 620], "uptime-kuma": [1.2, 120], homepage: [0.3, 70], vaultwarden: [0.2, 48], scrutiny: [0.4, 110] };
     return {
@@ -771,6 +784,20 @@ api.get("/notifications", (_request, response) => json(response, { seenAt: ago(3
   { id: "n5", kind: "approval", key: "approval.waiting:0f8b3c1e-1111-4222-8333-444455556666", family: "approval.waiting", title: "Update an app (Immich): approve?", message: "Medium risk. Tap to review it in BoxPilot; nothing runs until you approve it there.", at: ago(120), delivered: true, reason: null, deliveredAt: ago(120), resolvedAt: null, live: false },
 ] }));
 api.post("/notifications/seen", (_request, response) => json(response, { seenAt: now().toISOString() }));
+// M60: the audit trail in words, for the Changes page and Today's "since you last looked".
+const demoChange = (id, hoursAgo, type, words, extra = {}) => ({ id, at: ago(hoursAgo), cursor: `${ago(hoursAgo)}~${id}`, type, words, who: "alex", failed: type === "job.failed", routine: false, jobId: null, view: null, ...extra });
+const demoChanges = [
+  demoChange("c1", 0.5, "job.completed", "Done: Back up Immich", { jobId: "j1", view: "catalog" }),
+  demoChange("c2", 3, "job.failed", "Failed: Update Immich", { jobId: "j4", view: "catalog" }),
+  demoChange("c3", 6, "job.completed", "Done: Update Homepage", { jobId: "j2", view: "catalog" }),
+  demoChange("c4", 9, "schedule.created", "Schedule created: Restart the server if an update needs it", { view: "automations" }),
+  demoChange("c5", 20, "people.added", "People added: sam", { view: "settings" }),
+  demoChange("c6", 26, "job.completed", "Done: Install all package updates", { jobId: "j3", view: "updates", who: "sam" }),
+  demoChange("c7", 30, "settings.backup-destination.changed", "Settings backup destination changed", { view: "settings" }),
+  demoChange("c8", 50, "job.completed", "Done: Mirror backups to the cloud destination", { view: "backups" }),
+];
+api.get("/changes", (request, response) => json(response, request.query.before ? { entries: [], next: null, everyone: true } : { entries: demoChanges, next: demoChanges.at(-1).cursor, everyone: true }));
+api.post("/changes/look", (_request, response) => json(response, { since: ago(13), first: false, more: false, everyone: true, entries: demoChanges.slice(0, 4) }));
 // Check again runs a health round (M88); the demo has no host to look at, so it says it just did.
 api.post("/settings/watch/check", (_request, response) => json(response, { checkedAt: now().toISOString(), fresh: true }));
 /**

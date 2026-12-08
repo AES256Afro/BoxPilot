@@ -313,4 +313,41 @@ describe("Notification settings", () => {
     expect(await within(panel).findByText("Pushes wait from 23:00 to 06:30, server time.")).toBeTruthy();
     expect(saved).toEqual({ enabled: true, start: "23:00", end: "06:30", holdHigh: false });
   });
+
+  it("switches a watched condition's push off, snoozes another and ends the snooze, for the owner only (M60)", async () => {
+    const sent: Array<[string, unknown]> = [];
+    let conditions = [
+      { key: "storage.root.full", label: "Root disk nearly full", active: true, details: [{ title: "Root disk is 92% full", since: null }], enabled: true, snoozedUntil: null as string | null },
+      { key: "docker.unhealthy", label: "A container is unhealthy", active: false, details: [], enabled: true, snoozedUntil: null as string | null },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.includes("/settings/watch/") && init?.method === "PUT") {
+        const key = decodeURIComponent(url.split("/settings/watch/")[1]);
+        const body = JSON.parse(String(init.body)) as { enabled?: boolean; snoozeHours?: number };
+        sent.push([key, body]);
+        conditions = conditions.map((condition) => condition.key !== key ? condition : { ...condition, ...(body.enabled !== undefined ? { enabled: body.enabled } : {}), ...(body.snoozeHours !== undefined ? { snoozedUntil: body.snoozeHours ? "2026-12-04T03:00:00.000Z" : null } : {}) });
+        return json({ key });
+      }
+      if (url.endsWith("/settings/watch")) return json({ targetConfigured: true, activeCount: 1, conditions });
+      if (url.endsWith("/settings/notifications")) return json({ configured: true, kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot", hasToken: false });
+      return json({ applications: [], host: {} });
+    }));
+    render(<NotificationSettings csrfToken="csrf-token" />);
+    const list = await screen.findByRole("list", { name: "Conditions BoxPilot watches for" });
+    fireEvent.click(within(list).getByRole("switch", { name: "Push Root disk nearly full" }));
+    expect(await within(list).findByText("not pushed")).toBeTruthy();
+    fireEvent.change(within(list).getByLabelText("Snooze A container is unhealthy"), { target: { value: "4" } });
+    expect(await within(list).findByText(/^snoozed until /)).toBeTruthy();
+    fireEvent.click(within(list).getByRole("button", { name: "End the snooze on A container is unhealthy" }));
+    await vi.waitFor(() => expect(within(list).queryByText(/^snoozed until /)).toBeNull());
+    expect(sent).toEqual([["storage.root.full", { enabled: false }], ["docker.unhealthy", { snoozeHours: 4 }], ["docker.unhealthy", { snoozeHours: 0 }]]);
+    cleanup();
+
+    render(<NotificationSettings csrfToken="csrf-token" decides={false} />);
+    const theirs = await screen.findByRole("list", { name: "Conditions BoxPilot watches for" });
+    expect(within(theirs).queryByRole("switch")).toBeNull();
+    expect(within(theirs).queryByLabelText(/^Snooze /)).toBeNull();
+    expect(within(theirs).getByText("not pushed")).toBeTruthy();
+  });
 });

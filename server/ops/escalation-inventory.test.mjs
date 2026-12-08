@@ -9,6 +9,7 @@ import { registry } from "./index.mjs";
  * it needs neither. The reasons are the 2026-10 reviews' findings, kept short.
  */
 const reviewed = {
+  "managed-files.accept": "one of five fixed paths, and it writes only BoxPilot's own ledger: the server's files are not touched",
   "prerequisite.smartmontools.install": "installs one pinned package version the web side approved",
   "prerequisite.drive-tools.install": "installs a fixed package set, versions pinned",
   "prerequisite.restic.install": "installs one pinned package version",

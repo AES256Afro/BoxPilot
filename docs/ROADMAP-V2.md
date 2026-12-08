@@ -4068,10 +4068,25 @@ feature sweeps, in the order they earn their place. Sizes are a person-week unle
   `/run/reboot-required` is there, names the packages that asked, and ten minutes after the server
   is back one notice says which of the apps that were running came back. Updates sets it up at
   04:00 with one button; Schedules offers it to the owner.
-- **M60: Know what changed** (2 weeks). A change log page over the audit trail (`GET /audit` has no
-  reader); Today's "since you last looked" (mockup one); find in the logs (mockup two); explain a
-  failed job; snooze an alert and a switch per condition; "why is it slow right now"; drift findings
-  for the files BoxPilot writes.
+- ✅ **M60 Know what changed** (done 2026-12-03). The Changes page reads the audit table
+  (`server/change-log.mjs`): a day a panel, newest first, a job once when it ended and by its own
+  title, each entry with who and the page it belongs to; sign-ins, notices and a job's steps only
+  when asked for; the owner sees every account's, anyone else their own; paged by a
+  `createdAt~rowid` cursor. `GET /audit` now reads that table too, and the file log only one event
+  ever wrote is gone. Today opens with "Since you last looked" (`POST /changes/look`, a look counts
+  for an hour, a first look shows the last day). Each watched condition can be snoozed (1, 4, 24 or
+  168 hours) or switched off by the owner (`PUT /settings/watch/:key`): it stays on the watch list
+  and in the bell, marked, and is not pushed; a snoozed alert is pushed once the snooze ends. A
+  failed job's log says why: the step it stopped at, the output's last lines that read like the
+  cause, what to do next from the same reading of the error Home's "Try again" uses, and "Ask the
+  assistant" with the job as its context (the search bar opens with the question asked). An app's
+  Logs tab finds: a match count, errors and warnings only, the lines between counted, the lines
+  around a match, copy what is shown, and 1,000 lines on request. Metrics asks "Why is it slow?"
+  (`system.slowness.inspect`, operator): two readings of /proc a second apart, the pressure figures,
+  iowait and swapping, and the busiest processes by CPU and by disk with their containers, in words.
+  The files BoxPilot writes whole (the SSH drop-in, fail2ban's jail, the sysctl and NFS drop-ins)
+  are recorded by hash as they are written (`server/managed-files.mjs`); Repair says when one was
+  changed or removed outside BoxPilot and offers "Keep this version" (`managed-files.accept`, low).
 - **M61: The first hour and the worst day** (2 weeks). "Protect this server in ten minutes" (backup
   destination, first backup, restore drill, notifications, recovery kit) as one guided path; an
   installer preflight; "if this drive died right now" per drive; a printable recovery kit and an

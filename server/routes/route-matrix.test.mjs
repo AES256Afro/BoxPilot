@@ -36,7 +36,6 @@ import { createHealthAlerts } from "../health-alerts.mjs";
 import { createRecoveryKitService } from "../recovery-kit.mjs";
 import { createActionCenterService } from "../action-center.mjs";
 import { createSupportBundleService } from "../support-bundle.mjs";
-import { createAuditLog } from "../audit.mjs";
 import { createSetupService } from "../setup-profiles.mjs";
 import { createControllerProtectionService } from "../controller-protection.mjs";
 import { createControllerRetentionService } from "../controller-retention.mjs";
@@ -203,6 +202,8 @@ const selfRoutes = [
   "POST /api/v1/auth/identity/tailscale", "DELETE /api/v1/auth/identity/tailscale", "POST /api/v1/auth/identity/github/start", "DELETE /api/v1/auth/identity/github",
   // M36: the notification centre's "mark seen", which only moves the caller's own marker.
   "POST /api/v1/notifications/seen",
+  // M60: Today's "since you last looked", which only moves the caller's own look.
+  "POST /api/v1/changes/look",
 ];
 
 /** Registered operations: the registry decides (minimumRole, ADR-003, elevation). Tested below and in authorization.test.mjs. */
@@ -228,6 +229,8 @@ const changeRoutes = [
   "PUT /api/v1/settings/weekly-report", "POST /api/v1/settings/weekly-report/send", "PUT /api/v1/settings/notifications", "POST /api/v1/settings/notifications/test", "PUT /api/v1/settings/quiet-hours",
   "PUT /api/v1/settings/approval-mode", "PUT /api/v1/settings/backup-destination", "PUT /api/v1/settings/github-client-id", "PUT /api/v1/settings/assistant",
   "PUT /api/v1/settings/storage-wake",
+  // M60: a watched condition snoozed or switched off, for everyone's push.
+  "PUT /api/v1/settings/watch/:key",
   // M42.2: the owner's cadence for the hosted-domains checks, and names added or removed by hand.
   "PUT /api/v1/hosted-domains/settings", "POST /api/v1/hosted-domains/manual", "DELETE /api/v1/hosted-domains/manual/:hostname",
   "POST /api/v1/storage/shares/list", "POST /api/v1/virtualization/media/uploads", "POST /api/v1/virtualization/plans",
@@ -466,7 +469,7 @@ const dataRoutes = {
       const operatorReads = role !== "viewer";
       expect(calls.includes("samba.inspect") && calls.includes("storage.usb.events") && calls.includes("storage.unclean.events") && calls.includes("storage.volumes.state"), role).toBe(operatorReads);
       expect(body.findings.some((finding) => finding.id === "flaky-drive:2-1"), role).toBe(operatorReads);
-      expect(body.unavailableChecks, role).toEqual(operatorReads ? [] : ["File sharing (needs an operator)", "USB history (needs an operator)", "Unclean unmounts (needs an operator)", "Drive filesystems (needs an operator)", "Signed releases (needs an operator)"]);
+      expect(body.unavailableChecks, role).toEqual(operatorReads ? [] : ["File sharing (needs an operator)", "USB history (needs an operator)", "Unclean unmounts (needs an operator)", "Drive filesystems (needs an operator)", "Signed releases (needs an operator)", "Files BoxPilot writes (needs an operator)"]);
     },
   }],
   "GET /api/v1/tls/ca.crt": [open],
@@ -498,7 +501,8 @@ const dataRoutes = {
   }],
   "GET /api/v1/controller-backup-protection": [{ ...open, check: ({ role, body }) => expect(body.protections.length, role).toBe(2) }],
   "GET /api/v1/controller-backup-retention": [{ ...open, check: ({ role, body }) => expect(body.retentionRuns.length, role).toBe(1) }],
-  "GET /api/v1/audit": [{ ...open, check: ({ role, body }) => expect(body.events.length, role).toBe({ viewer: 0, operator: 1, owner: 2 }[role]) }],
+  "GET /api/v1/audit": [{ ...open, check: ({ role, body }) => expect(body.events.filter((event) => event.type === "vm.plan.created").map((event) => event.details.domain).sort(), role).toEqual({ viewer: [], operator: ["operator-marker-vm"], owner: ["operator-marker-vm", "owner-marker-vm"] }[role]) }],
+  "GET /api/v1/changes": [{ ...open, check: ({ role, body }) => expect(body.everyone, role).toBe(role === "owner") }],
   "GET /api/v1/oidc/clients": [ownerOnly],
   // The server runbook (M34.4). Generating it needs an operator (ADR-003): it lays out private
   // paths and is built from operator reads. The full download, which names where every second copy
@@ -636,8 +640,7 @@ beforeAll(async () => {
   const libvirt = { getStatus: async () => ({ connected: true }), listDomains: async () => ({ connected: true, domains: [] }), listResources: async () => ({ connected: true }), getConsoleGuidance: async () => ({}) };
   const recoveryKit = createRecoveryKitService({ store: state, prerequisites, helper, libvirt });
   const actionCenter = createActionCenterService({ recoveryKit, inventory, listJobs: (createdBy) => state.listJobs(100, { createdBy }) });
-  const audit = createAuditLog({ stateDirectory: directory });
-  const supportBundle = createSupportBundleService({ inventory, prerequisites, actionCenter, audit, helper, store: state, loadPolicy: async () => { throw new Error("no policy file in a test"); } });
+  const supportBundle = createSupportBundleService({ inventory, prerequisites, actionCenter, helper, store: state, loadPolicy: async () => { throw new Error("no policy file in a test"); } });
   const manifest = { id: "jellyfin", name: "Jellyfin", category: "media", description: "Media server", ports: [], volumes: [] };
   const catalogService = { all: async () => ({ manifests: [manifest], problems: [] }), get: async (id) => (id === manifest.id ? manifest : null) };
   const oidc = { status: () => ({ available: true }), listClients: () => [] };
@@ -650,7 +653,7 @@ beforeAll(async () => {
   routers.createVirtualizationRouter = createVirtualizationRouter({
     auth,
     libvirt, libvirtFoundation: { inspect: async () => ({ connectionReady: true }) }, vmPlanner: { getOptions: async () => ({}) }, vmMedia: { inspect: async () => ({ media: [] }) }, vmCreation: { preview: async () => ({ ok: false, errors: [] }) },
-    vmExports: createVmExportService({ store: state, libvirt, helper }), vmProtection: createVmProtectionService({ store: state, helper }), vmRetention: createVmRetentionService({ store: state, helper }), vmRecoveries: createVmRecoveryService({ store: state, helper }), audit,
+    vmExports: createVmExportService({ store: state, libvirt, helper }), vmProtection: createVmProtectionService({ store: state, helper }), vmRetention: createVmRetentionService({ store: state, helper }), vmRecoveries: createVmRecoveryService({ store: state, helper }), recordAudit: (type, entry) => state.recordAudit(type, entry),
   });
   const healthAlerts = createHealthAlerts({ inventory, notifications, store: state });
   routers.createSettingsRouter = createSettingsRouter({ state, notifications, weeklyReport, healthAlerts, auth });
@@ -667,7 +670,7 @@ beforeAll(async () => {
     dnsResilience: { check: async () => ({ state: "unknown", status: "unknown", headline: "Not known what your router hands out", detail: "", source: "none", servers: [] }) },
     controllerProtection: createControllerProtectionService({ store: state, helper }), controllerRetention: createControllerRetentionService({ store: state, helper }),
     githubProvenance: { inspect: async () => ({ repositories: [] }) }, releaseUpdates: { inspect: async () => ({ current: "0.0.0" }) },
-    setup: createSetupService({ helper, scheduler }), supportBundle, audit, auth, identity, tlsDir,
+    setup: createSetupService({ helper, scheduler }), supportBundle, auth, identity, tlsDir,
     collect: async () => ({ devices: [], mounts: [], fstab: [] }), inspectNames: async () => null,
   });
   routers.createOidcAdminRouter = createOidcAdminRouter({ oidc, auth });
@@ -784,8 +787,8 @@ beforeAll(async () => {
     { id: "n3", key: `job.failed:${fixtures.ownerJob.id}`, kind: "job", title: "Refresh package lists (owner-marker) failed", message: "owner-marker error", at: new Date(Date.now() - 2 * 60_000).toISOString(), delivered: true, deliveredAt: checkedAt },
     { id: "n4", key: `job.failed:${fixtures.operatorJob.id}`, kind: "job", title: "Refresh package lists (operator-marker) failed", message: "operator-marker error", at: new Date(Date.now() - 60_000).toISOString(), delivered: true, deliveredAt: checkedAt },
   ]);
-  await audit.record("vm.plan.created", { actorId: owner.id, domain: "owner-marker-vm" });
-  await audit.record("vm.plan.created", { actorId: operator.id, domain: "operator-marker-vm" });
+  state.recordAudit("vm.plan.created", { actorId: owner.id, details: { domain: "owner-marker-vm" } });
+  state.recordAudit("vm.plan.created", { actorId: operator.id, details: { domain: "operator-marker-vm" } });
 
   // Agents (M37): the owner's Server Keeper (not borrowable) with a run, a card and a note that
   // carry the owner's marker, and the IT helper (anyone may ask it) with the operator's question.

@@ -77,7 +77,7 @@ describe("GET /settings/watch", () => {
     expect(body.activeCount).toBe(4);
     expect(body.unannouncedCount).toBe(3);
     const byKey = Object.fromEntries(body.conditions.map((condition) => [condition.key, condition]));
-    expect(byKey["schedule.failed"].details).toEqual([{ title: "Scheduled task failed: Back up application data (jellyfin)", since: "2026-09-27T03:00:00Z", announced: false }]);
+    expect(byKey["schedule.failed"].details).toEqual([{ title: "Scheduled task failed: Back up application data (jellyfin)", since: "2026-09-27T03:00:00Z", announced: false, muted: false }]);
     expect(byKey["flow.failed"].details[0].announced).toBe(true);
     expect(byKey["record.failed"].active).toBe(true);
     // The words kept for a later send are not handed to every signed-in viewer; the title is enough here.

@@ -26,7 +26,7 @@ async function serve({ upload = async () => ({ name: "disk.iso" }), preview = as
     vmCreation: { preview: async (input) => { previewed.push(input); return preview(input); } },
     vmExports: { list: () => ({ exports: [{ id: "e1", createdBy: "olly" }, { id: "e2", createdBy: "otto" }] }) },
     vmRecoveries: { list: () => [{ id: "r1", actorId: "otto", steps: [{ by: "olly" }] }] },
-    audit: { record: async (type, details) => { recorded.push([type, details.actorId, details.domain]); } },
+    recordAudit: (type, entry) => { recorded.push([type, entry.actorId, entry.details.domain]); },
     auth: { requireCsrf: (request, response, next) => { csrfChecked.push(request.path); return request.get("x-boxpilot-csrf") === "csrf" ? next() : response.status(403).json({ code: "csrf_required" }); } },
   }));
   const server = app.listen(0, "127.0.0.1");
