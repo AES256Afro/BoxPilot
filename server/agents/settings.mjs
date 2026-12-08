@@ -30,6 +30,9 @@ export const defaultModuleSettings = Object.freeze({
   webSearch: Object.freeze({ enabled: false, endpoint: null }),
   folder: Object.freeze({ enabled: false, path: null }),
   connectors: Object.freeze({ notion: Object.freeze({ enabled: false, credential: null }), slack: Object.freeze({ enabled: false, credential: null, channels: [] }) }),
+  // M58: how far BoxPilot may raise an agent's own limits past its template when two scheduled runs
+  // in a row ran out, set once by the owner. Unset, the template's figure is as far as it goes.
+  raiseCeiling: Object.freeze({ stepsPerRun: null, tokensPerRun: null, runSeconds: null }),
 });
 export const moduleBudgetCeilings = Object.freeze({ runsPerDay: { min: 10, max: 2_000 }, modelSecondsPerDay: { min: 60, max: 86_400 } });
 

@@ -4,7 +4,7 @@
  * and Ops all say the same thing.
  */
 import type { Status } from "../../ui";
-import type { AgentStatus, AgentSummary, LimitField, ModuleState, RunKind, RunState, Schedule } from "./api";
+import type { AgentStatus, AgentSummary, LimitField, ModuleState, RunKind, RunState, Schedule, TrackRecord } from "./api";
 
 export const finishedRunStates: ReadonlySet<RunState> = new Set<RunState>(["completed", "degraded", "failed", "cancelled", "killed", "interrupted", "refused", "timeout"]);
 
@@ -280,3 +280,28 @@ const onMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(n
 const coarsePointer = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && Boolean(window.matchMedia("(pointer: coarse)")?.matches);
 /** "Ctrl+Enter sends. ", the send key named as this keyboard has it, and nothing on a touch screen, which has neither. */
 export const sendKeyHint = (verb = "sends") => (coarsePointer() ? "" : `${onMac() ? "Cmd" : "Ctrl"}+Enter ${verb}. `);
+
+/**
+ * The line under a digest that is not the latest run's (M58): that run wrote none, and the page shows
+ * the last one the model did write rather than what its tools returned.
+ */
+export function digestMissed(missed: { at: string; why: string }, ago: string | null): string {
+  return `The latest run${ago ? `, ${ago},` : ""} wrote no digest because ${missed.why}. This is the last one it wrote.`;
+}
+
+const counted = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+/** An agent's track record (M58) as the Evaluation tab says it: its runs, its plans, and people's verdicts. */
+export function trackRecordLines(record: TrackRecord): string[] {
+  const { runs, cards, feedback } = record;
+  const parts = [`${runs.answered} answered`, `${runs.cutShort} cut short`, `${runs.failed} failed`, ...(runs.stopped ? [`${runs.stopped} stopped`] : [])];
+  const runLine = runs.total
+    ? `${counted(runs.total, "run")}: ${parts.join(", ")}. ${runs.limits ? `${runs.limits} stopped at a limit` : "None stopped at a limit"}${runs.pasted ? `; ${runs.pasted} gave its tools' lines for want of the model's words` : ""}.`
+    : `No runs in the last ${record.days} days.`;
+  const cardLine = cards.proposed
+    ? `${counted(cards.proposed, "plan")} proposed: ${cards.approved} approved, ${cards.dismissed} dismissed, ${cards.expired} expired, ${cards.open} waiting.`
+    : "No plans proposed.";
+  const feedbackLine = feedback.up + feedback.down ? `People marked ${counted(feedback.up, "answer")} right and ${feedback.down} wrong.` : "No one marked an answer right or wrong.";
+  return [runLine, cardLine, feedbackLine];
+}
+

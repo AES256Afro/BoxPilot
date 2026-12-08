@@ -243,6 +243,21 @@ export const toolCatalog = Object.freeze([
     askedFor: [/\b(shares?|shared folders?|samba|smb|network (drive|folder)|map(ped)? (a )?drive|cifs)\b/i],
     params: {},
   },
+  // M58: the two reads the morning survey had no tool for.
+  {
+    id: "backups.growth", title: "Backup growth", category: "boxpilot", role: "viewer", cost: "cheap",
+    description: "Each app's newest backup against its oldest in the last 30 days: the size now, the change, and about how much a week, fastest growing first, with the newest copies' total.",
+    use: "how big the backups are, which app's backup grows fastest, how fast backups fill their destination",
+    askedFor: [/\bbackups?\b.*\b(grow\w*|bigger|size|how (big|much|large)|fill\w*)\b|\b(grow\w*|bigger|size|how (big|much|large))\b.*\bbackups?\b/i],
+    params: {},
+  },
+  {
+    id: "exposure.summary", title: "What is open to whom", category: "boxpilot", role: "viewer", cost: "moderate",
+    description: "What is open to whom: the firewall, each app's addresses by how far they reach (every device on the network, the tailnet only, this server only), containers BoxPilot did not start that publish on every address, and, for the owner, how many names the Cloudflare Tunnel publishes.",
+    use: "what is exposed, which apps anyone on the network can reach, what is open to the internet",
+    askedFor: [/\b(expos\w*|open to|reachable|who can reach|open ports?|internet[- ]facing|public(ly)?)\b/i],
+    params: {},
+  },
   {
     id: "jobs.recent", title: "BoxPilot jobs", category: "records", role: "viewer", cost: "cheap",
     description: "Recent BoxPilot jobs the run may see: what ran, whether it failed and its error.",

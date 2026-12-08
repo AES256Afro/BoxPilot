@@ -70,27 +70,49 @@ describe("a limit card with the raise on it", () => {
 
   it("raises each limit a run can reach: tokens, the time a run takes, and the day's model time", async () => {
     const scout = make("environment-scout", { tokensPerRun: 10_000, runSeconds: 600, modelSecondsPerDay: 60 });
-    await finishHitting(scout, { limit: "tokens" });
-    await finishHitting(scout, { degraded: "timeout" });
-    await finishHitting(scout, { degraded: "budget", usage: { modelMs: 60_000 } });
-    const raises = openCards(scout).map((card) => card.flags.raise);
-    expect(raises).toEqual(expect.arrayContaining([
-      { field: "tokensPerRun", from: 10_000, to: 15_000 },
-      { field: "runSeconds", from: 600, to: 900 },
-      { field: "modelSecondsPerDay", from: 60, to: 360 },
-    ]));
-    for (const card of openCards(scout)) h.service.raiseLimit(owner(), card.id);
+    // One card at a time (M58): each raise is taken from it before the next limit is met.
+    const hits = [
+      [{ limit: "tokens" }, { field: "tokensPerRun", from: 10_000, to: 15_000 }],
+      [{ degraded: "timeout" }, { field: "runSeconds", from: 600, to: 900 }],
+      [{ degraded: "budget", usage: { modelMs: 60_000 } }, { field: "modelSecondsPerDay", from: 60, to: 360 }],
+    ];
+    for (const [flags, raise] of hits) {
+      await finishHitting(scout, flags);
+      const [card] = openCards(scout);
+      expect(card.flags.raise).toEqual(raise);
+      h.service.raiseLimit(owner(), card.id);
+      expect(openCards(scout)).toEqual([]);
+    }
     expect(budgetOf(scout)).toMatchObject({ tokensPerRun: 15_000, runSeconds: 900, modelSecondsPerDay: 360 });
+  });
+
+  it("keeps a run that read something like an instruction on a card of its own, beside the rolling one (M58)", async () => {
+    const scout = make("environment-scout", { stepsPerRun: 8 });
+    await finishHitting(scout, { limit: "steps" });
+    // The next run read tool output that looked like an instruction, and met the limit too.
+    const run = h.service.startRun(owner(), scout.id, { kind: "manual" });
+    const claim = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    h.store.mergeRunFlags(run.id, { injection: true });
+    await h.service.runnerFinish(run.id, claim.lease, { outcome: "completed", answer: "Done [T1].", usage: { modelMs: 1_000 }, limitReached: true, limit: "steps" });
+    const cards = openCards(scout);
+    expect(cards).toHaveLength(2);
+    const [rolling, own] = [cards.find((card) => card.flags.health), cards.find((card) => !card.flags.health)];
+    expect(rolling.flags.runs).toBe(1);
+    expect(own.runId).toBe(run.id);
+    expect(own.reason).toMatch(/looked like an instruction/);
   });
 
   it("offers no raise for the model's context, an answer cut short, a limit at its ceiling, or a day all agents spent together", async () => {
     const scout = make("environment-scout", { stepsPerRun: 20 });
-    await finishHitting(scout, { limit: "context" });
-    await finishHitting(scout, { limit: "answer" });
-    await finishHitting(scout, { limit: "steps" });
-    expect(openCards(scout)).toHaveLength(3);
-    expect(openCards(scout).map((card) => card.flags.raise ?? null)).toEqual([null, null, null]);
-    expect(openCards(scout).map((card) => shown(owner(), card).raise)).toEqual([null, null, null]);
+    // Each lands on the agent's one rolling card (M58), and none leaves a raise on it.
+    for (const flags of [{ limit: "context" }, { limit: "answer" }, { limit: "steps" }]) {
+      await finishHitting(scout, flags);
+      expect(openCards(scout)).toHaveLength(1);
+      expect(openCards(scout)[0].flags.raise ?? null, JSON.stringify(flags)).toBeNull();
+      expect(shown(owner(), openCards(scout)[0]).raise).toBeNull();
+    }
+    expect(openCards(scout)[0]).toMatchObject({ flags: { health: true, runs: 3 } });
+    expect(openCards(scout)[0].reason).toMatch(/^3 runs since \d{4}-\d{2}-\d{2} needed you\. The latest: It reached its limit of 20 tool rounds/);
     // All agents' day is nearer its end than this one's: raising its own would change nothing.
     const watch = make("environment-scout", { modelSecondsPerDay: 3_600 });
     h.state.setSetting(agentsSettingKey, { ...h.state.getSetting(agentsSettingKey), budget: { runsPerDay: 500, modelSecondsPerDay: 40 } });

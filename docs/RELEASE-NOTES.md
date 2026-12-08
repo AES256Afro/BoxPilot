@@ -6,6 +6,10 @@ One section per release, newest first. Changes merged since the last release go 
 
 Agents:
 
+- The morning digest is two sentences from the agent and a line for each thing it checked. A morning it did not finish shows the last one it wrote, and says why.
+- An agent's limits and doubts are one card that keeps up with its latest run, with the fix on it, instead of a card a run.
+- The Usage tab sets how far BoxPilot may raise an agent's limits on its own when its scheduled work keeps running out.
+- Agents can read how fast each app's backups grow and what is open to whom on the network. The Evaluation tab shows an agent's last 30 days of work beside its questions.
 - Eight new templates: Restore Prover, First Hour Guide, Change Narrator, VM Keeper, DNS Resilience Watch, Media Librarian, Docker Tidy and Shares Helper. Media Librarian asks which media server and drive when it is made.
 - A change to a template reaches the agents made from it: what their makers left alone is brought in at start-up, and what both changed is shown on the agent's page under "Behind its template" to keep or take.
 - Agents can read the setup checklist, what changed since a given time, the virtual machines, DNS with this server off, an app's disk use, the Docker stacks BoxPilot did not start, and the file shares.

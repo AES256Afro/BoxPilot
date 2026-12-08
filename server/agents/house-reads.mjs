@@ -1,6 +1,7 @@
 /**
  * What the seven reads behind the M69 templates say: the setup list, what changed, the VMs, DNS, an
- * app's disk, what runs in Docker outside BoxPilot, and the file shares. Each states its facts
+ * app's disk, what runs in Docker outside BoxPilot, and the file shares; and M58's two, how the
+ * backups grow and what is open to whom. Each states its facts
  * outright, a summary line first, as tool-text.mjs does for the older reads, so a 4B model has
  * nothing to fill in; and each takes what its read returned, checked field by field, since a
  * helper's answer is a remote reply.
@@ -226,3 +227,97 @@ export function describeShares(result) {
   }
   return lines.join("\n");
 }
+
+const weekMs = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * backups.growth (M58): each app's newest backup against its oldest in the last 30 days, and how
+ * much that is a week, fastest first; the newest copies' total leads.
+ *
+ * @param {any[]} backups state.listBackups(), newest first
+ * @param {{ now: number, allowed?: (app: string) => boolean }} options
+ */
+export function describeBackupGrowth(backups, { now, allowed = () => true }) {
+  const byApp = new Map();
+  for (const backup of list(backups)) {
+    const app = text(backup?.applicationId, 64);
+    const at = Date.parse(backup?.createdAt);
+    const size = Number(backup?.sizeBytes);
+    if (!app || !allowed(app) || !Number.isFinite(at) || !Number.isFinite(size) || size < 0) continue;
+    if (!byApp.has(app)) byApp.set(app, []);
+    byApp.get(app).push({ at, size });
+  }
+  if (!byApp.size) return "No backups to measure yet.";
+  const rows = [...byApp].map(([app, copies]) => {
+    copies.sort((a, b) => a.at - b.at);
+    const newest = copies.at(-1);
+    const window = copies.filter((copy) => copy.at >= now - 30 * 24 * 60 * 60 * 1000 && copy.at < newest.at);
+    const from = window[0] ?? null;
+    const perWeek = from && newest.at - from.at >= 24 * 60 * 60 * 1000 ? ((newest.size - from.size) / (newest.at - from.at)) * weekMs : null;
+    return { app, newest, from, perWeek };
+  }).sort((a, b) => (b.perWeek ?? -Infinity) - (a.perWeek ?? -Infinity));
+  const total = rows.reduce((sum, row) => sum + row.newest.size, 0);
+  const lines = [`${plural(rows.length, "app")} with backups; their newest copies take ${sizeWords(total)}.`];
+  for (const row of rows.slice(0, 15)) {
+    const newestWords = `${row.app}: ${sizeWords(row.newest.size)} on ${day(new Date(row.newest.at).toISOString())}`;
+    if (!row.from || row.perWeek === null) { lines.push(`- ${newestWords}; no earlier copy in the last 30 days to compare.`); continue; }
+    const change = row.newest.size - row.from.size;
+    const percent = row.from.size > 0 ? Math.round((change / row.from.size) * 100) : null;
+    const trend = change === 0 ? "unchanged" : `${change > 0 ? "+" : "-"}${sizeWords(Math.abs(change))}${percent === null ? "" : ` (${percent > 0 ? "+" : ""}${percent}%)`}`;
+    lines.push(`- ${newestWords}, from ${sizeWords(row.from.size)} on ${day(new Date(row.from.at).toISOString())}: ${trend}, about ${row.perWeek >= 0 ? "+" : "-"}${sizeWords(Math.abs(row.perWeek))} a week.`);
+  }
+  if (rows.length > 15) lines.push(`(${rows.length - 15} more apps not shown.)`);
+  return lines.join("\n");
+}
+
+const everyAddress = new Set(["0.0.0.0", "::", "[::]", "*", ""]);
+
+/** "0.0.0.0:8080->80/tcp, :::8080->80/tcp" as the host ports published on every address. */
+function openPorts(ports) {
+  const found = new Set();
+  for (const mapping of String(ports ?? "").split(",")) {
+    const match = /^(.*):(\d+)(?:-\d+)?->[\d-]+\/(tcp|udp)$/.exec(mapping.trim());
+    if (match && everyAddress.has(match[1])) found.add(`${match[2]}/${match[3]}`);
+  }
+  return [...found];
+}
+
+/**
+ * exposure.summary (M58): what is open to whom, from the reads BoxPilot already has: the firewall,
+ * each app's addresses by how far they reach, containers BoxPilot did not start that publish on
+ * every address, and, for the owner, how many names the Cloudflare Tunnel puts on the internet.
+ *
+ * @param {{ firewall?: any, apps?: any, containers?: any[] | null, tunnel?: any, tunnelRead?: boolean }} input
+ */
+export function describeExposure({ firewall = null, apps = null, containers = null, tunnel = null, tunnelRead = false }) {
+  const lines = [];
+  const groups = { lan: [], tailnet: [], loopback: [] };
+  const applications = list(apps?.applications).filter((app) => app?.installed !== false);
+  for (const app of applications) {
+    for (const url of list(app.urls)) {
+      const port = Number.isInteger(url?.host) ? url.host : null;
+      const where = ["lan", "tailnet", "loopback"].includes(url?.exposure) ? url.exposure : null;
+      if (where) groups[where].push(`${text(app.name ?? app.id, 48)}${port ? ` (${port})` : ""}`);
+    }
+  }
+  const stray = list(containers).filter((container) => !container?.app && !String(container?.name ?? "").startsWith("bp-"))
+    .map((container) => ({ name: text(container.name, 64), open: openPorts(container.ports) })).filter((container) => container.open.length);
+  const lan = groups.lan.length + stray.length;
+  lines.push(apps ? `${plural(lan, "app or container", "apps or containers")} open to every device on your network; ${groups.tailnet.length} on your tailnet only; ${groups.loopback.length} on this server only.` : "The apps' addresses could not be read.");
+  if (!firewall) lines.push("Firewall: could not be read.");
+  else if (!firewall.installed) lines.push("Firewall: ufw is not installed, so nothing filters what is open.");
+  else lines.push(`Firewall: ${firewall.enabled === true ? "on" : firewall.enabled === false ? "off" : "state unknown"}${firewall.defaults?.incoming ? `, incoming ${text(firewall.defaults.incoming, 16)} by default` : ""}.${firewall.dockerRules ? " Docker's published ports are reachable whatever ufw says." : ""}`);
+  if (groups.lan.length) lines.push(`- On your network: ${groups.lan.slice(0, 20).join(", ")}.`);
+  for (const container of stray.slice(0, 10)) lines.push(`- On your network, not started by BoxPilot: ${container.name} publishes ${container.open.slice(0, 6).join(", ")} on every address.`);
+  if (groups.tailnet.length) lines.push(`- On your tailnet only: ${groups.tailnet.slice(0, 20).join(", ")}.`);
+  if (groups.loopback.length) lines.push(`- On this server only: ${groups.loopback.slice(0, 20).join(", ")}.`);
+  if (!tunnelRead) lines.push("Cloudflare Tunnel: only the owner's agents read it (tunnel.exposure).");
+  else if (!tunnel) lines.push("Cloudflare Tunnel: could not be read.");
+  else if (tunnel.installed === false || tunnel.configured === false) lines.push("Cloudflare Tunnel: not set up, so nothing is published to the internet through it.");
+  else {
+    const routes = list(tunnel.routes).filter((route) => typeof route?.hostname === "string");
+    lines.push(routes.length ? `Cloudflare Tunnel: ${plural(routes.length, "name")} published to the internet; tunnel.exposure lists them.` : "Cloudflare Tunnel: set up, publishing no names.");
+  }
+  return lines.join("\n");
+}
+

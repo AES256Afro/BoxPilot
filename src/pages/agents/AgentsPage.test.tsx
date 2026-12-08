@@ -159,7 +159,20 @@ describe("quality of life (M48.7)", () => {
     render(<AgentsPage csrfToken="csrf" now={() => now} />);
     const digest = await screen.findByRole("region", { name: "Latest digest" });
     await waitFor(() => expect(digest.textContent).toContain("Facts only"));
-    expect(digest.textContent).toContain("The model's words are missing from this run, so this is what its tools found.");
+    // M58: shown only while the model has written no digest at all.
+    expect(digest.textContent).toContain("The model has not finished a digest yet, so this is what its tools found.");
+  });
+
+  it("shows the last digest the model wrote when the latest run wrote none, and links to that run (M58)", async () => {
+    const glance = { enabled: true, paused: false, runnerOnline: true, cardsWaiting: 0,
+      digest: { agentId: keeperId, agentName: "Server Keeper", runId: finishedRun.id, at: ago(24 * 60), excerpt: "All is well.", state: "completed", missed: { runId: "late-run", at: ago(180), why: "the model took too long" } } };
+    serve(base({ "GET /api/v1/agents/glance": glance }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const digest = await screen.findByRole("region", { name: "Latest digest" });
+    await waitFor(() => expect(digest.textContent).toContain("All is well."));
+    expect(digest.textContent).toMatch(/The latest run, 3 hours ago, wrote no digest because the model took too long\. This is the last one it wrote\./);
+    expect(digest.textContent).not.toContain("Facts only");
+    expect(within(digest).getByRole("button", { name: "Open that run" })).toBeTruthy();
   });
 
   it("opens the evaluation from the accuracy chip", async () => {

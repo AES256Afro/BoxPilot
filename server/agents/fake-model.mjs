@@ -61,6 +61,9 @@ const topics = [
   [/\b(reboot|package updates?|system updates?|security updates?|upgradable)\b/i, ["updates.status"]],
   [/\b(called|named|hostname|operating system|kernel|memory|processor|cpu|uptime|address)\b/i, ["server.facts"]],
   [/they ?spy|spyware|stalkerware|indicators?|exploited/i, ["theyspy.status"]],
+  // M58: how the backups grow and what is open to whom, before "backup" and "ports" take them.
+  [/\bbackups?\b.*\b(grow\w*|bigger|how (big|much))\b|\b(grow\w*|bigger|how (big|much))\b.*\bbackups?\b/i, ["backups.growth"]],
+  [/\b(expos\w*|open to|who can reach|internet[- ]facing)\b/i, ["exposure.summary"]],
   // M69: the reads behind the eight new templates, before the broader words (backup, dns, disk, app).
   [/\b(set ?up|setup|get(ting)? started|first hour|next step)\b/i, ["setup.status"]],
   [/\bwhat (has )?(changed|happened)\b|\bsince (i|you) (last )?looked\b/i, ["changes.since"]],

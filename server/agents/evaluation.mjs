@@ -109,9 +109,32 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
       drop: accuracyDrop(history),
       people: peopleOf(agent),
       nightly: { quietHours: moduleSettings().quietHours, next: nightlyDue(agent, last) ? "tonight" : "tomorrow night", compare: moduleSettings().evaluation?.compareNightly === true },
+      // M58: beside the questions it is graded on, how its real work went this month.
+      trackRecord: trackRecordOf(agent.id),
       // M45.7: the routes side by side, newest first; and whether a comparison may be started now.
       comparisons: comparisonsOf(runs),
       canCompare: person.role === "owner" && claudeAllowed(agent.spec, { readRole: "owner" }).ok,
+    };
+  }
+
+  /** The last 30 days of an agent's work, in the counts the Evaluation tab says it in. */
+  function trackRecordOf(agentId) {
+    const days = 30;
+    const record = store.trackRecord(agentId, new Date(now().getTime() - days * 24 * 60 * 60 * 1000).toISOString());
+    const runs = Object.values(record.runs);
+    const count = (state) => record.runs[state]?.count ?? 0;
+    return {
+      days,
+      runs: {
+        total: runs.reduce((sum, row) => sum + row.count, 0), answered: count("completed"), cutShort: count("degraded"),
+        failed: count("failed") + count("interrupted") + count("timeout"), stopped: count("cancelled") + count("killed") + count("refused"),
+        limits: runs.reduce((sum, row) => sum + row.limited, 0), pasted: runs.reduce((sum, row) => sum + row.pasted, 0),
+      },
+      cards: {
+        proposed: Object.values(record.cards).reduce((sum, value) => sum + value, 0), approved: record.cards.staged ?? 0,
+        dismissed: record.cards.dismissed ?? 0, expired: record.cards.expired ?? 0, open: record.cards.open ?? 0,
+      },
+      feedback: { up: record.feedback.up ?? 0, down: record.feedback.down ?? 0 },
     };
   }
 

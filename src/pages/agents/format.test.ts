@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bytes, duration, fileStem, minutesOf, notesMarkdown, pagesWords, secondsOf, toolTitle } from "./format";
+import { bytes, digestMissed, duration, fileStem, minutesOf, notesMarkdown, pagesWords, secondsOf, toolTitle, trackRecordLines } from "./format";
 
 /*
  * The words the Agents section uses for a budget and a tool (M48.7): "1800 s" and "apps.usage" said
@@ -133,3 +133,26 @@ describe("an agent's facts as Markdown", () => {
     expect(fileStem("???")).toBe("agent");
   });
 });
+
+describe("M58's words", () => {
+  it("say an agent's month of work in three lines, and plainly when there was none", () => {
+    expect(trackRecordLines({
+      days: 30,
+      runs: { total: 12, answered: 9, cutShort: 2, failed: 1, stopped: 0, limits: 3, pasted: 1 },
+      cards: { proposed: 4, approved: 2, dismissed: 1, expired: 0, open: 1 },
+      feedback: { up: 5, down: 1 },
+    })).toEqual([
+      "12 runs: 9 answered, 2 cut short, 1 failed. 3 stopped at a limit; 1 gave its tools' lines for want of the model's words.",
+      "4 plans proposed: 2 approved, 1 dismissed, 0 expired, 1 waiting.",
+      "People marked 5 answers right and 1 wrong.",
+    ]);
+    expect(trackRecordLines({ days: 30, runs: { total: 0, answered: 0, cutShort: 0, failed: 0, stopped: 0, limits: 0, pasted: 0 }, cards: { proposed: 0, approved: 0, dismissed: 0, expired: 0, open: 0 }, feedback: { up: 0, down: 0 } }))
+      .toEqual(["No runs in the last 30 days.", "No plans proposed.", "No one marked an answer right or wrong."]);
+  });
+
+  it("say why the digest shown is not the latest run's", () => {
+    expect(digestMissed({ at: "2026-12-03T05:31:00Z", why: "the model took too long" }, "3 hours ago")).toBe("The latest run, 3 hours ago, wrote no digest because the model took too long. This is the last one it wrote.");
+    expect(digestMissed({ at: "2026-12-03T05:31:00Z", why: "the model did not finish" }, null)).toBe("The latest run wrote no digest because the model did not finish. This is the last one it wrote.");
+  });
+});
+
