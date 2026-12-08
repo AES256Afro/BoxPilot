@@ -18,10 +18,10 @@ export const terminalJobStates = new Set(["completed", "failed", "cancelled"]);
 
 /**
  * @param {{
- *   store: any, state: any, registry: any, jobs: any, now: () => Date,
- *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
+ *   store: any, state: any, registry: any, jobs: any, now: BoxPilot.Agents.Now,
+ *   audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
  *   wake: () => void,
- *   personOf: (caller: any) => { id: string, role: string },
+ *   personOf: BoxPilot.Agents.PersonOf,
  *   canSeeRun: (caller: any, run: any, agent?: any) => boolean, moduleSettings: () => any,
  *   modulePaused: (settings?: any) => boolean, agentPaused: (agent: any) => boolean,
  * }} deps

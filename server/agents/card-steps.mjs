@@ -8,8 +8,8 @@ import { refuse } from "./common.mjs";
 
 /**
  * @param {{
- *   store: any, state: any, audit: (type: string, entry: object) => void,
- *   personOf: (caller: any) => { id: string, role: string },
+ *   store: any, state: any, audit: BoxPilot.Agents.Audit,
+ *   personOf: BoxPilot.Agents.PersonOf,
  *   canSeeProposal: (caller: any, proposal: any) => boolean,
  *   presentProposal: (caller: any, proposal: any) => any, rememberProposal: (proposal: any) => any,
  * }} deps

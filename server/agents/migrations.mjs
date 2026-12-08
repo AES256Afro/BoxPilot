@@ -27,7 +27,7 @@ const retiredItSupport = Object.freeze({
 
 /**
  * @param {{
- *   store: any, state: any, now: () => Date, audit: (type: string, entry: object) => void,
+ *   store: any, state: any, now: BoxPilot.Agents.Now, audit: BoxPilot.Agents.Audit,
  *   nextRunFor: (spec: any) => string | null,
  *   sharingFor: (agent: any, spec?: any) => { shareFindings: boolean, useFindings: boolean },
  *   seedAgentExamples: (agent: any) => number,

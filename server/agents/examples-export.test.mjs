@@ -8,7 +8,8 @@
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentsHarness } from "../../test/agents-harness.mjs";
-import { nearestExample, plannerToolsOf, preferencePairs, toJsonl, trainingRecords, understandingOf } from "./examples-export.mjs";
+import { isEvaluationExample, nearestExample, plannerToolsOf, preferencePairs, toJsonl, trainingRecords, understandingOf } from "./examples-export.mjs";
+import { benchQuestions } from "./training-split.mjs";
 import { templateById } from "./templates.mjs";
 
 let h;
@@ -104,15 +105,18 @@ describe("exporting the book", () => {
     h = await createAgentsHarness();
     h.enable();
     const keeper = h.service.createAgent(h.caller("owner"), { template: "server-keeper" });
-    h.service.startRun(h.caller("owner"), keeper.id, { kind: "ask", question: "Which BoxPilot apps are stopped?" });
+    h.service.startRun(h.caller("owner"), keeper.id, { kind: "ask", question: "Is every container up, or has one exited?" });
     const run = await h.runNext();
     h.service.giveFeedback(h.caller("owner"), run.id, { verdict: "up" });
     const exported = h.service.exportExamples(h.caller("owner"), keeper.id, {});
     expect(exported.filename).toMatch(/^boxpilot-examples-server-keeper-\d{4}-\d{2}-\d{2}\.jsonl$/);
     const records = exported.jsonl.trim().split("\n").map((line) => JSON.parse(line));
-    expect(records.length).toBe(h.service.examplesOf(h.caller("owner"), keeper.id).counts.total);
+    // M70: the book less the examples that are evaluation questions (seeds worded like the bench's own).
+    const book = h.service.examplesOf(h.caller("owner"), keeper.id);
+    expect(records.length).toBe(book.counts.total - book.examples.filter((example) => isEvaluationExample(example, benchQuestions)).length);
+    expect(records.every((record) => ["train", "heldOut"].includes(record.meta.split))).toBe(true);
     const kept = records.find((record) => !record.meta.seed);
-    expect(kept.messages[1].content).toMatch(/^Which BoxPilot apps are stopped\?/);
+    expect(kept.messages[1].content).toMatch(/^Is every container up, or has one exited\?/);
     expect(JSON.parse(kept.messages[2].content).plan.some((entry) => entry.tool === "apps_list")).toBe(true);
     expect(typeof JSON.parse(kept.messages[2].content).confidence).toBe("number");
     // Seeds out, and a covering subset, on request.

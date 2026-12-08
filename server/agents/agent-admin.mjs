@@ -16,10 +16,10 @@ import { AgentError, clip, refuse } from "./common.mjs";
 
 /**
  * @param {{
- *   store: any, registry: any, cloud: any, limits: Record<string, number>, now: () => Date,
- *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
+ *   store: any, registry: any, cloud: any, limits: Record<string, number>, now: BoxPilot.Agents.Now,
+ *   audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
  *   productVersion: string | null,
- *   personOf: (caller: any) => { id: string, role: string },
+ *   personOf: BoxPilot.Agents.PersonOf,
  *   agentFor: (caller: any, id: string, options?: { edit?: boolean }) => any,
  *   canEdit: (caller: any, agent: any) => boolean,
  *   canSeeRun: (caller: any, run: any, agent?: any) => boolean,

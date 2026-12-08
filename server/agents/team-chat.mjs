@@ -13,8 +13,8 @@ import { AgentError, refuse } from "./common.mjs";
 
 /**
  * @param {{
- *   state: any, store: any, helper: any, chat: any, audit: (type: string, entry: object) => void,
- *   personOf: (caller: any) => { id: string, role: string },
+ *   state: any, store: any, helper: any, chat: any, audit: BoxPilot.Agents.Audit,
+ *   personOf: BoxPilot.Agents.PersonOf,
  *   canAsk: (caller: any, agent: any) => boolean, agentPaused: (agent: any) => boolean,
  *   makerOf: (agent: any) => any,
  *   startRun: (caller: any, agentId: string, body?: object, options?: { trigger?: object }) => any,

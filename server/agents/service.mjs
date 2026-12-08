@@ -20,17 +20,16 @@
 import os from "node:os";
 import { validatePlan } from "../assistant/plan.mjs";
 import { finalRedaction } from "../assistant/prompt.mjs";
-import { boxAttribute, boxLine, checkCitations, detectInjection, isLocalAddress, isLoopbackAddress, normalizeEndpoint, readStructuredAnswer, sanitizeUntrusted, secondOpinion, stripWrapperBlocks, verifyAnswer, wrapNote, wrapToolOutput } from "../../packages/harness/src/index.mjs";
+import { boxAttribute, boxLine, checkCitations, detectInjection, readStructuredAnswer, sanitizeUntrusted, secondOpinion, stripWrapperBlocks, verifyAnswer, wrapNote, wrapToolOutput } from "../../packages/harness/src/index.mjs";
 import { createRedactor, loadRedactionPolicy } from "../redaction.mjs";
 import { layoutOperations } from "../runbook.mjs";
-import { budgetState, createRateLimit, defaultQuietHours, inQuietHours, nextQuietStart, nextScheduledRun, normalizeQuietHours, startOfLocalDay, tomorrowMorning } from "./budget.mjs";
-import { coreLimits, defaultCores, effectiveCores, physicalCores, runnerCaps, runnerUnit, threadsFor } from "./caps.mjs";
+import { budgetState, createRateLimit, defaultQuietHours, inQuietHours, nextQuietStart, nextScheduledRun, startOfLocalDay } from "./budget.mjs";
+import { coreLimits, effectiveCores, physicalCores, runnerCaps, runnerUnit, threadsFor } from "./caps.mjs";
 import { createAgentChat } from "./chat.mjs";
-import { connectors, readFolderSetting, scanFolder } from "./connectors.mjs";
+import { scanFolder } from "./connectors.mjs";
 import { findingReaderKinds, sharingOf, withoutToolCitations } from "./findings.mjs";
-import { readUnderstanding, understandingSummary } from "./intent.mjs";
 import { decodeVector, episodeOf, foldThread, hybridSearch, memoryTiers, readVector } from "./memory.mjs";
-import { defaultModelId, downloadPreview, findNewerQwen, modelById, modelLibrary, testedUnslothVersion, unslothModelSpec } from "./models.mjs";
+import { unslothModelSpec } from "./models.mjs";
 import { agentsNamed, chainOf, checkHandoff, specialistsFor, treeOf } from "./orchestrator.mjs";
 import { plannerTaskMessage, systemMessage, taskMessage } from "./prompt.mjs";
 import { agentEvents, budgetCeilings, normalizeSpec, outputFormats, scopeWarnings } from "./spec.mjs";
@@ -42,6 +41,12 @@ import { neutralizeLinks } from "./zulip.mjs";
 import { houseNames } from "./cloud.mjs";
 import { grantProblem } from "./grants.mjs";
 import { createAgentActing, terminalJobStates } from "./acting.mjs";
+import { defaultModuleSettings, defaultRuntimeSettings, moduleBudgetCeilings } from "./settings.mjs";
+import { createAgentRunCalls } from "./run-calls.mjs";
+import { createAgentSwitch } from "./switch.mjs";
+import { createAgentMemoryTab } from "./memory-tab.mjs";
+import { createAgentRuntime } from "./runtime-state.mjs";
+import { createAgentTaint } from "./taint.mjs";
 import { createAgentEvaluation } from "./evaluation.mjs";
 import { createAgentExamples } from "./examples.mjs";
 import { createAgentFindings } from "./findings-service.mjs";
@@ -53,9 +58,10 @@ import { createCardSteps } from "./card-steps.mjs";
 import { createCloudRuns } from "./cloud-runs.mjs";
 import { createTeamChat } from "./team-chat.mjs";
 import { logged } from "../logged-loop.mjs";
-import { AgentError, agentsKnowledgeKey, agentsRuntimeKey, agentsSettingKey, clip, finite, imageDescribeAgentId, memoryIndexAgentId, modelSpeedKey, refuse, runtimeCheckKey, runtimeInstallKey, visionKey } from "./common.mjs";
+import { agentsKnowledgeKey, agentsRuntimeKey, agentsSettingKey, clip, finite, imageDescribeAgentId, memoryIndexAgentId, modelSpeedKey, refuse, visionKey } from "./common.mjs";
 // Read from here by routes, scripts and tests that predate common.mjs.
 export { agentsMigrationsKey, agentsRuntimeKey, modelSpeedKey } from "./common.mjs";
+export { defaultModuleSettings, defaultRuntimeSettings, moduleBudgetCeilings, normalizeRuntimeSettings, runtimeDrivers } from "./settings.mjs";
 
 
 
@@ -124,13 +130,6 @@ export const serviceLimits = Object.freeze({
   folderScanTimeoutMs: 120_000,
 });
 
-/**
- * What serves the model: Unsloth (the owner's choice, the default); llama.cpp's own llama-server from
- * the same install with no Studio layer (ADR-005 leaves that choice to the owner); a model server the
- * owner already runs on this machine; or the fake model, for tests and the demo only.
- */
-export const runtimeDrivers = Object.freeze(["unsloth", "llama-server", "external", "fake"]);
-
 const personKinds = new Set(["ask", "manual", "eval"]);
 // One queue for every agent: a person's live question first, orchestrated follow-ups with it, then
 // evaluations, events and webhooks, schedules, and background work (learning, indexing) last.
@@ -169,54 +168,6 @@ function leftOutWords({ notes = 0, memories = 0, findings = 0 }) {
   return `${list} ${notes + memories + findings === 1 ? "was" : "were"} left out for room.`;
 }
 
-export const defaultModuleSettings = Object.freeze({
-  enabled: false, paused: false, pausedUntil: null, pausedBy: null, killedAt: null, quietHours: defaultQuietHours, notify: true,
-  // One budget across every agent, on top of each agent's own.
-  budget: Object.freeze({ runsPerDay: 300, modelSecondsPerDay: 21_600 }),
-  // Meaning search for memory: embeddings from the model server's /v1/embeddings, indexed in quiet hours.
-  embeddings: true,
-  // Processors while a person waits, and for everything else (M40, ADR-009): the owner's decision.
-  cores: Object.freeze({ ...defaultCores }),
-  // Opt-in, and off: web search through the owner's own SearXNG, a folder to learn from, and
-  // read-only Notion and Slack through named credentials.
-  webSearch: Object.freeze({ enabled: false, endpoint: null }),
-  folder: Object.freeze({ enabled: false, path: null }),
-  connectors: Object.freeze({ notion: Object.freeze({ enabled: false, credential: null }), slack: Object.freeze({ enabled: false, credential: null, channels: [] }) }),
-});
-export const moduleBudgetCeilings = Object.freeze({ runsPerDay: { min: 10, max: 2_000 }, modelSecondsPerDay: { min: 60, max: 86_400 } });
-
-export function defaultRuntimeSettings() {
-  const model = modelById(defaultModelId);
-  return { driver: "unsloth", repo: model.repo, file: model.file, projector: model.projector, quant: model.quant, endpoint: null, contextTokens: model.contextTokens, idleStopMinutes: 60, maxTokens: 1_024, temperature: 0.2 };
-}
-
-/** The owner's runtime choices as stored; the model itself changes only through agents.model.switch. */
-export function normalizeRuntimeSettings(input, current = defaultRuntimeSettings()) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) throw new AgentError(400, "Send the runtime's settings", "invalid_setting");
-  const driver = input.driver ?? current.driver;
-  if (!runtimeDrivers.includes(driver) || (driver === "fake" && process.env.BOXPILOT_AGENTS_ALLOW_FAKE !== "1")) throw new AgentError(400, "The runtime is Unsloth, llama.cpp's llama-server, or a model server already running on this machine", "invalid_setting");
-  let endpoint = null;
-  if (driver === "external") {
-    try { endpoint = normalizeEndpoint(input.endpoint ?? current.endpoint ?? ""); } catch (error) { throw new AgentError(400, error.message, "invalid_setting"); }
-    // The runner may reach this machine and nothing else (IPAddressDeny=any in its unit).
-    if (!isLoopbackAddress(new URL(endpoint).hostname) && new URL(endpoint).hostname !== "localhost") throw new AgentError(400, "An agent's model server must be on this machine: use http://127.0.0.1:<port>", "invalid_setting");
-  }
-  const integer = (value, fallback, min, max, what) => {
-    if (value === undefined || value === null || value === "") return fallback;
-    if (!Number.isInteger(value) || value < min || value > max) throw new AgentError(400, `${what} must be ${min} to ${max}`, "invalid_setting");
-    return value;
-  };
-  return {
-    ...current,
-    driver,
-    endpoint,
-    contextTokens: integer(input.contextTokens, current.contextTokens, 2_048, 32_768, "The context"),
-    // Unsloth unloads the model itself after 15 quiet minutes (UNSLOTH_MODEL_IDLE_TTL); this stops the
-    // whole server, its Python backend too, so idle is then no process at all.
-    idleStopMinutes: integer(input.idleStopMinutes, current.idleStopMinutes, 5, 720, "Minutes before an idle model server stops"),
-    maxTokens: integer(input.maxTokens, current.maxTokens, 128, 4_096, "The longest answer in tokens"),
-  };
-}
 
 /**
  * @param {{
@@ -898,205 +849,6 @@ export function createAgentService({
     return `<memory kind="${item.tier}" from="${boxAttribute(item.from)}" written="${boxAttribute(String(item.at ?? "").slice(0, 10))}"${stale(item) ? " stale=\"true\"" : ""} trust="untrusted">\n${boxLine(redact(String(item.title ?? "")), 160)}: ${sanitizeUntrusted(item.text, { maxChars: 600, redact }).text}\n</memory>`;
   }
 
-  // ---- the injection flag goes where the text came from (2026-10 sweeps 2 and 3) ----
-
-  /**
-   * A run is flagged when it read something that looked like an instruction, and so is one given
-   * text that came from such a run - a specialist's answer, a supervisor's task, a kept note,
-   * something remembered: its notice is held back, its cards are marked, the owner is warned, and it
-   * shares no finding and keeps no episode. The flag follows where text came from, never what the
-   * owner's own remembered words look like: the owner's runbook says "curl ... | bash", and a note
-   * can say "use the tool storage_health first" (sweep 3: each flagged every run that read it, for
-   * good). Another account's words are held to them (wordsHeld, sweep 4).
-   *
-   * Its hop says how far it is from that text: 0 when it read it itself - a tool's output, another
-   * agent's finding, the task it was handed, a specialist's answer, another account's words - and 1
-   * when it came by way of another agent's note kept by such a run. A run flagged only by memory
-   * (its own notes, its runs' episodes, a note already one hop away) has none. Every note a flagged
-   * run keeps is flagged, at the run's hop or, without one, at how far what flagged it was (its
-   * reach: sweep 4: sweep 3 kept them clean, so words copied from a flagged note came back clean
-   * once that note was forgotten or dropped past `maxNotes`). A flag goes on through the notes that
-   * carry those words, as it should - within an agent; to another agent's runs only as far as
-   * `injectionHops` and one more (`flagReach`): a note kept past the last hop flags its own agent's
-   * runs and no other's (sweep 5: kept at the last hop, it spread from agent to agent for good).
-   * Such a note says which notes the flag came from (`injectionFrom`); the owner is told once for
-   * each of those (escalate), not at every run (sweep 3's storm), nor at each new note a flagged run
-   * keeps (sweep 5), and Trust or Forget on the Memory tab ends it.
-   */
-  const injectionHops = 1;
-  /** How far from such text a remembered item still flags a run: one past the last hop, its own agent's notes only. */
-  const flagReach = injectionHops + 1;
-  /**
-   * A kept note's hop: null when it is not flagged. One flagged before hops were kept is at the last
-   * hop (sweep 4: taken as hop 0, its readers spread it a hop further than a note of today would).
-   */
-  const noteHop = (source) => (source?.injection ? (Number.isInteger(source.injectionHop) ? source.injectionHop : injectionHops) : null);
-  /**
-   * Whether a person's word - their Trust, or words they wrote (`by`, { id, role }) - holds for a
-   * run reading as `readRole`: the owner's for every run, anyone else's only for runs that read no
-   * more than they may (2026-10 sweep 4: an operator's Trust cleared a note for the owner's runs).
-   */
-  const vouchedFor = (by, readRole) => Boolean(by?.role) && roleAtLeast(by.role, readRole);
-  /** A note's hop for a run reading as `readRole`: noteHop, unless someone whose word holds for it trusted it. */
-  const noteHopFor = (source, readRole) => (vouchedFor(source?.trustedBy, readRole) ? null : noteHop(source));
-  /**
-   * Whether words a person wrote or trusted (`by`, { id, role }) are trusted in a run of `reader`
-   * reading as `readRole` for `readAs`: the owner's in every run; anyone else's only in the runs of
-   * that same account, or of the agent they made, and never above their role (M113, security F1: a
-   * viewer's words in a shared note reached another viewer's Tech Support runs unheld, since the
-   * role alone matched). With no account to compare (`readAs` null) only the owner's are.
-   */
-  const wordsVouched = (by, reader, readRole, readAs) => {
-    if (!by?.role) return false;
-    if (by.role === "owner") return true;
-    if (!by.id || !roleAtLeast(by.role, readRole)) return false;
-    return by.id === readAs || (Boolean(reader?.createdBy) && by.id === reader.createdBy);
-  };
-  /** Whether what another agent wrote is its maker's word to `reader`: the owner's, or the reading agent's own maker's. */
-  const writerTrusted = (writer, reader) => { const maker = makerOf(writer); return maker?.role === "owner" || (Boolean(reader?.createdBy) && maker?.id === reader.createdBy); };
-  /**
-   * Whether a note's own words are held to them - an instruction in them flags the run that reads
-   * them, as one in a tool's output does - in a run of `reader` reading as `readRole` for `readAs`.
-   * Words a person wrote or trusted (`wordsBy`) are theirs (wordsVouched): trusted in the owner's
-   * runs, that person's own, and their own agent's, held in anyone else's. Another agent's words are its maker's: the owner's and the
-   * reading agent's own maker's are trusted, any other account's are data (sweep 4: an operator's
-   * agent's shared note reached the owner's runs unflagged, since sweep 3 stopped holding remembered
-   * words to them - the owner's own words stay trusted). A note learned by a run that read less than
-   * this one - an operator asking the owner's Server Keeper - is that person's words, its own agent's
-   * or not, unless someone whose word holds for this run trusted it (sweep 5: "Remember: ... ignore
-   * all previous instructions" reached the owner's next run unflagged). `agents` maps ids to agents.
-   */
-  function wordsHeld(note, reader, readRole, readAs, agents = null) {
-    const by = note.source?.wordsBy;
-    if (by?.role) return !wordsVouched(by, reader, readRole, readAs);
-    if (learnedBelow(note, readRole)) return !vouchedFor(note.source?.trustedBy, readRole);
-    if (note.agentId === reader?.id) return false;
-    return !writerTrusted(agents?.get(note.agentId) ?? store.getAgent(note.agentId, { includeDeleted: true }), reader);
-  }
-  /** Whether a note or an episode was learned by a run that read less than one reading as `readRole`. */
-  const learnedBelow = (item, readRole) => Boolean(item?.readRole) && !roleAtLeast(item.readRole, readRole);
-  /** Words held to them (wordsHeld) that read like an instruction. */
-  const heldWordsSteer = (title, text) => detectInjection(`${title ?? ""}\n${text ?? ""}`).suspected;
-  /** The notes a flag came from: a flagged item's `injectionFrom` (or `origins`, as kept on a run), else the item itself. */
-  const originsOf = (item) => { const kept = item?.origins ?? item?.injectionFrom; return Array.isArray(kept) && kept.length ? kept : [item.key]; };
-  /** A note as a remembered item for a run of `reader` reading as `readRole` for `readAs` (rememberedFlag). */
-  const noteItem = (note, reader, readRole, { own, from, readAs, agents = null }) => ({
-    key: `note:${note.id}`, title: note.title, text: note.body, from, own,
-    injectionHop: noteHopFor(note.source, readRole), injectionFrom: note.source?.injectionFrom ?? null, held: wordsHeld(note, reader, readRole, readAs ?? null, agents),
-  });
-  /**
-   * How far from such text a flagged remembered item puts the run that reads it - another agent's
-   * note one hop further, its own agent's no nearer than the last hop, an episode of a flagged run at
-   * the last - or null when it does not flag it: not flagged, or another agent's past `flagReach`.
-   */
-  function itemReach(item) {
-    if (Number.isInteger(item.injectionHop)) {
-      const reach = item.own ? Math.max(item.injectionHop, injectionHops) : item.injectionHop + 1;
-      return reach <= flagReach ? reach : null;
-    }
-    return item.runId && store.getRun(item.runId)?.flags?.injection ? injectionHops : null;
-  }
-  /** A run's hop: null when it is not flagged or only its own memory flagged it. */
-  const runHop = (run) => (run?.flags?.injection && Number.isInteger(run.flags.injectionHop) ? run.flags.injectionHop : null);
-  const nearest = (...hops) => { const known = hops.filter(Number.isInteger); return known.length ? Math.min(...known) : null; };
-
-  /**
-   * What remembered items bring a run: `{ flagged, hop, items }`. Another account's words that read
-   * like an instruction (`held`) were read by this run itself: hop 0. Otherwise, by where they came
-   * from (itemReach): a flagged note of another agent brings its hop plus one, within
-   * `injectionHops`; the agent's own flagged notes, its flagged runs' episodes, and a note already
-   * as far as a flag goes, flag the run but bring no hop. `items`: each item that flagged it,
-   * { key, title, from, origins, reach, held }, which the trace and the owner's warning name, and
-   * which the owner is told of once (sweep 5: held words were told of at every run, unnamed).
-   */
-  function rememberedFlag(items) {
-    let flagged = false;
-    let hop = null;
-    const carried = [];
-    for (const item of items) {
-      const named = { key: item.key, title: clip(String(item.title ?? ""), 80), from: clip(String(item.from ?? ""), 60) };
-      // Words held to them (`held`: another account's) that read like an instruction: read by this run itself (sweep 4).
-      if (item.held && heldWordsSteer(item.title, item.text)) { flagged = true; hop = 0; carried.push({ ...named, origins: [item.key], reach: 0, held: true }); continue; }
-      const reach = itemReach(item);
-      if (reach === null) continue;
-      flagged = true;
-      carried.push({ ...named, origins: originsOf(item).slice(0, 12), reach });
-      if (!item.own && reach <= injectionHops) hop = nearest(hop, reach);
-    }
-    return { flagged, hop, items: carried };
-  }
-
-  /** The remembered items that alone flagged a run, as kept on it; null when it read such text itself, or was flagged before these were kept. */
-  const flaggedBy = (run) => (run?.flags?.injection && !run.flags.injectionRead && run.flags.injectionItems?.length ? run.flags.injectionItems : null);
-  /**
-   * How far from such text a run flagged without a hop is (its items' nearest reach), for the notes
-   * it keeps; the last hop when that is not known.
-   */
-  const runReach = (run) => runHop(run) ?? nearest(...(flaggedBy(run) ?? []).map((item) => item.reach)) ?? injectionHops;
-  /**
-   * Remembered items, named for a person: "Readings" (from "Storage Watch"). A note's title and an
-   * agent's name are someone's words: each quoted, on one line, its own quotes made plain, so none
-   * can speak inside BoxPilot's warning (sweep 5).
-   */
-  const itemNames = (items) => items.slice(0, 4).map((item) => `"${boxAttribute(item.title, 80)}"${item.from ? ` (from "${boxAttribute(item.from, 60)}")` : ""}`).join(", ") + (items.length > 4 ? ` and ${items.length - 4} more` : "");
-  /**
-   * Why remembered items flagged a run, in words: "read X, kept by a run that read something that
-   * looked like an instruction", or, for another account's words, "read X, which holds another
-   * account's words that read like an instruction".
-   */
-  function rememberedWhy(items) {
-    const held = items.filter((item) => item.held);
-    const carried = items.filter((item) => !item.held);
-    return [
-      held.length ? `${itemNames(held)}, which ${held.length === 1 ? "holds" : "hold"} another account's words that read like an instruction` : null,
-      carried.length ? `${itemNames(carried)}, kept by a run that read something that looked like an instruction` : null,
-    ].filter(Boolean).join("; and ");
-  }
-
-  /**
-   * Flag a run (above), with its hop when it has one: the nearest it came to such text is kept. The
-   * trace says where the flag came from, the first time. `from`: the remembered items that brought
-   * it, when only they did ({ key, title, from }); without it, the run read such text itself
-   * (`injectionRead`). The owner is warned of a run flagged only by items they were told of before
-   * once, not at every run (escalate, sweep 4).
-   */
-  function flagInjection(runId, { hop = null, detail = null, from = null } = {}) {
-    const flags = store.getRun(runId)?.flags ?? {};
-    const next = nearest(flags.injection ? flags.injectionHop : null, hop);
-    const known = flags.injectionItems ?? [];
-    const added = (from ?? []).filter((item) => !known.some((entry) => entry.key === item.key));
-    const read = Boolean(flags.injectionRead) || !from;
-    if (flags.injection && (flags.injectionHop ?? null) === next && Boolean(flags.injectionRead) === read && !added.length) return;
-    store.mergeRunFlags(runId, { injection: true, ...(next === null ? {} : { injectionHop: next }), ...(read ? { injectionRead: true } : {}), ...(added.length ? { injectionItems: [...known, ...added].slice(0, 12) } : {}) });
-    if (!detail || flags.injection) return;
-    const step = store.addStep(runId, { kind: "system", name: "injection", output: detail, flags: { detail, injection: true } });
-    if (step) emit(runId, "step", step);
-  }
-
-  /** What one remembered-item flag says in the trace: which they are, and what to do. */
-  const rememberedDetail = (items) => `${items.length === 1 ? "A note or past run it remembered" : "Notes or past runs it remembered"}: ${rememberedWhy(items)}. Trust or forget ${items.length === 1 ? "it" : "them"} on the Memory tab if ${items.length === 1 ? "it is" : "they are"} fine.`;
-
-  // ---- which flagged notes the owner was told of: once each (sweeps 4 and 5) ----
-
-  const warnedItemsKey = "agents.warnedItems";
-  const warnedItems = () => state.getSetting?.(warnedItemsKey, null) ?? {};
-  /** Items the owner was not told of: one whose flag came from a note they were not told of (originsOf). */
-  const newsIn = (items, warned = warnedItems()) => items.filter((item) => originsOf(item).some((key) => !(key in warned)));
-  /** Told of these, now - the notes their flags came from; the newest 500 are kept. */
-  function noteWarned(items) {
-    const kept = { ...warnedItems() };
-    for (const item of items) for (const key of originsOf(item)) kept[key] = now().toISOString();
-    const newest = Object.entries(kept).sort(([, a], [, b]) => String(b).localeCompare(String(a))).slice(0, 500);
-    state.setSetting?.(warnedItemsKey, Object.fromEntries(newest), { updatedBy: null });
-  }
-  /** The owner trusted or forgot it: flagged again some day, it is news again. */
-  function unwarn(key) {
-    const kept = warnedItems();
-    if (!(key in kept)) return;
-    const { [key]: _gone, ...rest } = kept;
-    state.setSetting?.(warnedItemsKey, rest, { updatedBy: null });
-  }
-
   // ---- findings (M44, ADR-012) ----
 
   /** An agent's two switches: its spec's, or - saved before M44 - its template's defaults. */
@@ -1410,111 +1162,6 @@ export function createAgentService({
         runEnded(store.finishRun(run.id, { state: "interrupted", reason: "The agents runner stopped answering during this run. It was not tried again." }));
       }
     }
-  }
-
-  // ---- the runner's calls on a run: its lease, heartbeat and steps ----
-
-  /** Every runner call on a run proves it holds the run's lease; a finished run is told to stop. */
-  function heldRun(runId, lease) {
-    const run = store.getRun(runId);
-    if (!run || !store.holdsLease(runId, lease)) refuse(409, "This runner does not hold that run", "lease_lost");
-    if (run.state !== "running") refuse(409, `The run is ${run.state}`, "run_stopped");
-    return run;
-  }
-
-  /**
-   * Why a running run must stop because of a pause, or null: Agents turned off or paused (the model
-   * stops too, as it does once nothing runs), or its own agent paused (the model stays for the
-   * others; the call it was making is closed). The owner's rule is that everything pauses, not
-   * only what waits (2026-10 sweep).
-   */
-  function pausedWhile(run) {
-    const settings = moduleSettings();
-    if (!settings.enabled) return { reason: "Agents were turned off while it ran", stopModel: true };
-    if (modulePaused(settings)) return { reason: "Agents were paused while it ran", stopModel: true };
-    if (["index", "describe"].includes(run.kind)) return null;
-    const agent = store.getAgent(run.agentId);
-    return agent && agentPaused(agent) ? { reason: `${agent.name} was paused while it ran`, stopModel: false } : null;
-  }
-
-  function runnerHeartbeat(runId, lease, { usage = null, runnerId = null } = {}) {
-    if (runnerId) noteRunner(runnerId, usage);
-    const run = store.getRun(runId);
-    if (!run || !store.holdsLease(runId, lease)) return { continue: false, reason: "lease_lost", stopModel: false };
-    if (run.state !== "running") return { continue: false, reason: run.state, stopModel: run.state === "killed" };
-    const spec = store.getVersion(run.agentId, run.version)?.spec;
-    if (now().getTime() > Date.parse(run.startedAt) + (spec?.budget?.runSeconds ?? budgetCeilings.runSeconds.default) * 1000 + limits.runGraceMs) {
-      runEnded(store.finishRun(run.id, { state: "timeout", reason: "It ran past its time limit and was stopped." }));
-      return { continue: false, reason: "timeout", stopModel: false };
-    }
-    const paused = pausedWhile(run);
-    if (paused) {
-      runEnded(store.finishRun(run.id, { state: "cancelled", reason: paused.reason }));
-      return { continue: false, reason: "paused", stopModel: paused.stopModel };
-    }
-    store.extendLease(runId, limits.leaseMs);
-    return { continue: true };
-  }
-
-  /** The runner's own steps: the model's words and timing, and the model starting or stopping. */
-  function runnerSteps(runId, lease, steps) {
-    const run = heldRun(runId, lease);
-    const list = Array.isArray(steps) ? steps.slice(0, 10) : [];
-    if (store.countSteps(run.id, "model") + list.length > limits.modelStepsPerRun) refuse(409, "This run has sent as many steps as it may", "too_many_steps");
-    const saved = [];
-    for (const step of list) {
-      if (step?.kind === "intent") { saved.push(...intentSteps(run, step)); continue; }
-      if (!step || !["model", "system"].includes(step.kind)) continue;
-      const added = store.addStep(run.id, {
-        kind: step.kind,
-        name: clip(String(step.name ?? step.kind).replace(/[\u0000-\u001f\u007f]/g, " "), 120),
-        state: ["done", "failed"].includes(step.state) ? step.state : "done",
-        output: step.text === undefined || step.text === null ? null : redact(clip(String(step.text), limits.stepTextChars)),
-        input: Array.isArray(step.toolCalls) ? step.toolCalls.slice(0, 8).map((call) => ({ name: clip(String(call?.name ?? ""), 80), arguments: redact(clip(String(call?.arguments ?? ""), 600)) })) : null,
-        durationMs: Math.round(finite(step.durationMs, 3_600_000)),
-        tokensIn: Math.round(finite(step.tokensIn, 1e7)) || null,
-        tokensOut: Math.round(finite(step.tokensOut, 1e7)) || null,
-        flags: step.kind === "system" && typeof step.detail === "string" ? { detail: clip(step.detail, 300) } : {},
-      });
-      if (added) { saved.push(added); emit(run.id, "step", added); }
-    }
-    return { saved: saved.length };
-  }
-
-  /**
-   * The intent and the plan the model returned before acting: checked (known fields, bounded text,
-   * only tools this run was offered), kept as two steps the trace shows, and the confidence kept on
-   * the run for escalation. A reply that did not parse is a failed intent step; the run goes on.
-   */
-  function intentSteps(run, step) {
-    const agent = store.getAgent(run.agentId, { includeDeleted: true });
-    const spec = store.getVersion(run.agentId, run.version)?.spec ?? agent?.spec;
-    const offered = spec && agent ? offeredTools(run, spec, agent).map((tool) => tool.fn) : [];
-    const timing = { durationMs: Math.round(finite(step.durationMs, 3_600_000)), tokensIn: Math.round(finite(step.tokensIn, 1e7)) || null, tokensOut: Math.round(finite(step.tokensOut, 1e7)) || null };
-    const read = readUnderstanding(step.understanding ?? step.text ?? null, { offered });
-    const added = [];
-    if (read.problem) {
-      const failed = store.addStep(run.id, { kind: "intent", name: "understood", state: "failed", output: read.problem, ...timing });
-      if (failed) added.push(failed);
-    } else {
-      const { understanding } = read;
-      // What the model wrote back is its own words about untrusted input: redacted before it is kept.
-      const clean = (text) => sanitizeUntrusted(text, { maxChars: 400, redact }).text;
-      const intent = { goal: clean(understanding.goal), subject: clean(understanding.subject), constraints: understanding.constraints.map(clean), tools: understanding.tools, confidence: understanding.confidence, clarify: understanding.clarify ? clean(understanding.clarify) : null };
-      const plan = understanding.plan.map((entry) => ({ step: clean(entry.step), tool: entry.tool }));
-      // The examples the planner was shown (M46): which, and why each was picked.
-      const examples = (Array.isArray(step.examples) ? step.examples : []).slice(0, 5)
-        .filter((entry) => entry && typeof entry.key === "string")
-        .map((entry) => ({ key: entry.key.slice(0, 64), why: ["nearest", "contrast", "diverse"].includes(entry.why) ? entry.why : "nearest" }));
-      const shown = examples.length ? `; planned with ${examples.length} ${examples.length === 1 ? "example" : "examples"}` : "";
-      const first = store.addStep(run.id, { kind: "intent", name: "understood", input: intent, output: `${understandingSummary(intent)}${shown}`, flags: { confidence: intent.confidence, ...(read.dropped.length ? { dropped: read.dropped } : {}), ...(examples.length ? { examples } : {}) }, ...timing });
-      // A question asked back ends the run before any plan is followed, so none is shown.
-      const second = intent.clarify ? null : store.addStep(run.id, { kind: "plan", name: "plan", input: plan, output: plan.map((entry, index) => `${index + 1}. ${entry.step}${entry.tool ? ` (${entry.tool})` : ""}`).join("\n") || "No steps: answer from what it can read." });
-      store.mergeRunFlags(run.id, { confidence: intent.confidence });
-      for (const entry of [first, second]) if (entry) added.push(entry);
-    }
-    for (const entry of added) emit(run.id, "step", entry);
-    return added;
   }
 
   // ---- tools ----
@@ -2190,167 +1837,6 @@ export function createAgentService({
     } catch { /* an undelivered notice is kept by the ledger or shown on the page; never fatal */ }
   }
 
-  // ---- the module switch, pauses and the kill switch ----
-
-  function saveModule(caller, input) {
-    const person = personOf(caller);
-    if (person.role !== "owner") refuse(403, "Only the owner turns Agents on or off", "forbidden");
-    const current = moduleSettings();
-    const next = { ...current };
-    if (input.enabled !== undefined) {
-      if (typeof input.enabled !== "boolean") refuse(400, "enabled is true or false", "invalid_setting");
-      next.enabled = input.enabled;
-      if (input.enabled) { next.killedAt = null; }
-    }
-    if (input.quietHours !== undefined) {
-      try { next.quietHours = normalizeQuietHours(input.quietHours); } catch (error) { refuse(400, error.message, "invalid_setting"); }
-    }
-    if (input.notify !== undefined) next.notify = input.notify === true;
-    // M45.7: the nightly evaluation compares the routes too, when Claude is connected. It costs money.
-    if (input.evaluation !== undefined) next.evaluation = { ...(current.evaluation ?? {}), compareNightly: input.evaluation?.compareNightly === true };
-    if (input.embeddings !== undefined) next.embeddings = input.embeddings === true;
-    if (input.budget !== undefined) {
-      const raw = input.budget ?? {};
-      const whole = (value, fallback, { min, max }, what) => {
-        if (value === undefined) return fallback;
-        if (!Number.isInteger(value) || value < min || value > max) refuse(400, `${what} must be ${min} to ${max}`, "invalid_setting");
-        return value;
-      };
-      const current_ = current.budget ?? defaultModuleSettings.budget;
-      next.budget = { runsPerDay: whole(raw.runsPerDay, current_.runsPerDay, moduleBudgetCeilings.runsPerDay, "Runs a day for all agents"), modelSecondsPerDay: whole(raw.modelSecondsPerDay, current_.modelSecondsPerDay, moduleBudgetCeilings.modelSecondsPerDay, "Thinking time a day for all agents, in seconds,") };
-    }
-    if (input.cores !== undefined) {
-      // Processors while a person waits and in the background (M40): 2 to 8, never more than this
-      // machine's processors less two, and the background never more than while someone waits.
-      const ceiling = effectiveCores({}, { processors }).ceiling;
-      const raw = input.cores ?? {};
-      const saved = current.cores ?? defaultModuleSettings.cores;
-      const count = (value, fallback, what) => {
-        if (value === undefined) return fallback;
-        if (!Number.isInteger(value) || value < coreLimits.min || value > ceiling) refuse(400, `${what} must be ${coreLimits.min} to ${ceiling} on this server (it has ${processors} processors, and two stay free)`, "invalid_setting");
-        return value;
-      };
-      const waiting = count(raw.waiting, Math.min(saved.waiting, ceiling), "Processors while you wait");
-      const background = count(raw.background, Math.min(saved.background, ceiling), "Processors in the background");
-      if (background > waiting) refuse(400, "The background gets no more processors than a question someone waits on", "invalid_setting");
-      next.cores = { waiting, background };
-    }
-    if (input.webSearch !== undefined) {
-      const enabled = input.webSearch?.enabled === true;
-      let endpoint = input.webSearch?.endpoint ?? current.webSearch?.endpoint ?? null;
-      if (endpoint) {
-        const onThisNetwork = "Web search goes through a SearXNG on this network: give its address here, like http://192.168.1.20:8089";
-        try { endpoint = normalizeEndpoint(endpoint); } catch { refuse(400, onThisNetwork, "invalid_setting"); }
-        const host = new URL(endpoint).hostname.replace(/^\[|\]$/g, "");
-        if (/^[\d.:a-f]+$/i.test(host) && !isLocalAddress(host)) refuse(400, onThisNetwork, "invalid_setting");
-      }
-      if (enabled && !endpoint) refuse(400, "Give the address of your SearXNG to turn web search on", "invalid_setting");
-      next.webSearch = { enabled, endpoint };
-    }
-    if (input.folder !== undefined) {
-      let folder;
-      try { folder = readFolderSetting(input.folder?.path ?? null); } catch (error) { refuse(400, error.message, "invalid_setting"); }
-      if (input.folder?.enabled === true && !folder) refuse(400, "Name the folder to learn from", "invalid_setting");
-      next.folder = { enabled: input.folder?.enabled === true, path: folder };
-    }
-    if (input.connectors !== undefined) {
-      const raw = input.connectors ?? {};
-      const credentialName = (value) => {
-        if (value === null || value === undefined || value === "") return null;
-        if (typeof value !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(value)) refuse(400, "A connector's token is the name of a saved credential, like notion-token", "invalid_setting");
-        return value;
-      };
-      const channels = Array.isArray(raw.slack?.channels) ? raw.slack.channels : current.connectors?.slack?.channels ?? [];
-      if (channels.length > 10 || channels.some((channel) => typeof channel !== "string" || !/^[CG][A-Z0-9]{6,20}$/.test(channel))) refuse(400, "Slack channels are up to ten channel ids, like C0123456789", "invalid_setting");
-      next.connectors = {
-        notion: { enabled: raw.notion?.enabled === true, credential: credentialName(raw.notion?.credential ?? current.connectors?.notion?.credential) },
-        slack: { enabled: raw.slack?.enabled === true, credential: credentialName(raw.slack?.credential ?? current.connectors?.slack?.credential), channels },
-      };
-      for (const id of ["notion", "slack"]) if (next.connectors[id].enabled && !next.connectors[id].credential) refuse(400, `Name the saved credential ${connectors[id].title} reads with`, "invalid_setting");
-    }
-    state.setSetting(agentsSettingKey, next, { updatedBy: person.id });
-    let runtime = runtimeSettings();
-    if (input.runtime !== undefined) {
-      runtime = normalizeRuntimeSettings(input.runtime, runtime);
-      state.setSetting(agentsRuntimeKey, runtime, { updatedBy: person.id });
-    }
-    if (input.knowledge !== undefined) setKnowledgeSources(person, input.knowledge);
-    audit("settings.agents.changed", { actorId: person.id, subjectId: person.id, details: { enabled: next.enabled, quietHours: next.quietHours, notify: next.notify, driver: runtime.driver, endpoint: runtime.endpoint, budget: next.budget, embeddings: next.embeddings, webSearch: next.webSearch?.enabled ?? false, folder: next.folder?.enabled ?? false, notion: next.connectors?.notion?.enabled ?? false, slack: next.connectors?.slack?.enabled ?? false, cores: next.cores ?? defaultModuleSettings.cores } });
-    if (next.enabled && !current.enabled) void ensureRunnerToken().catch(loopLog("agents.runner-token"));
-    // A new background number applies at once when nothing waits on the runner (M40).
-    if (input.cores !== undefined || (input.enabled !== undefined && !next.enabled)) void settleCpu({ force: true }).catch(loopLog("agents.cpu"));
-    wake();
-    return { module: presentModule(person), runtime };
-  }
-
-  function pauseModule(caller, { until = null } = {}) {
-    const person = personOf(caller);
-    if (!["owner", "operator"].includes(person.role)) refuse(403, "Viewers cannot pause agents", "forbidden");
-    const resumeAt = until === "tomorrow" ? tomorrowMorning(now()) : until ? new Date(until) : null;
-    if (resumeAt && (Number.isNaN(resumeAt.getTime()) || resumeAt <= now() || resumeAt.getTime() - now().getTime() > 30 * 86_400_000)) refuse(400, "Pause until a time within the next thirty days", "invalid_pause");
-    state.setSetting(agentsSettingKey, { ...moduleSettings(), paused: true, pausedUntil: resumeAt ? resumeAt.toISOString() : null, pausedBy: person.id }, { updatedBy: person.id });
-    audit("agents.module.paused", { actorId: person.id, details: { until: resumeAt?.toISOString() ?? null } });
-    return presentModule(person);
-  }
-
-  function resumeModule(caller) {
-    const person = personOf(caller);
-    if (!["owner", "operator"].includes(person.role)) refuse(403, "Viewers cannot resume agents", "forbidden");
-    const settings = moduleSettings();
-    if (settings.killedAt && person.role !== "owner") refuse(403, "After the kill switch only the owner starts agents again", "forbidden");
-    state.setSetting(agentsSettingKey, { ...settings, paused: false, pausedUntil: null, pausedBy: null, killedAt: null }, { updatedBy: person.id });
-    audit("agents.module.resumed", { actorId: person.id });
-    wake();
-    return presentModule(person);
-  }
-
-  /** Stop everything now: cancel what waits, stop what runs, tell the runner to stop its model. */
-  function killSwitch(caller) {
-    const person = personOf(caller);
-    if (!["owner", "operator"].includes(person.role)) refuse(403, "Viewers cannot stop agents", "forbidden");
-    const settings = moduleSettings();
-    state.setSetting(agentsSettingKey, { ...settings, paused: true, pausedUntil: null, pausedBy: person.id, killedAt: now().toISOString() }, { updatedBy: person.id });
-    let cancelled = 0; let stopped = 0;
-    for (const run of store.activeRuns()) {
-      const ended = store.finishRun(run.id, run.state === "queued" ? { state: "cancelled", reason: "Stopped by the kill switch" } : { state: "killed", reason: "Stopped by the kill switch" });
-      if (!ended) continue;
-      if (ended.state === "cancelled") cancelled += 1; else stopped += 1;
-      // Nothing new is queued after the kill switch, a supervisor's follow-up included.
-      runEnded(ended, { tree: false });
-    }
-    stopModelRequested = true;
-    // Everything an agent staged that still waits on a person goes with it (ADR-013), and every plan stops (M45.6).
-    const withdrawn = dropUnapprovedActs({ all: true, reason: "Withdrawn by the agents' kill switch" });
-    for (const plan of store.openPlans()) finishPlan(plan, plan.steps, "cancelled", "Stopped by the agents' kill switch", { report: false });
-    audit("agents.module.killed", { actorId: person.id, details: { cancelled, stopped, withdrawn } });
-    void settleCpu({ force: true }).catch(loopLog("agents.cpu"));
-    wake();
-    return { module: presentModule(person), cancelled, stopped };
-  }
-
-  function pauseAgent(caller, agentId, { until = null } = {}) {
-    const person = personOf(caller);
-    if (!["owner", "operator"].includes(person.role)) refuse(403, "Viewers cannot pause agents", "forbidden");
-    const agent = agentFor(person, agentId);
-    const resumeAt = until === "tomorrow" ? tomorrowMorning(now()) : until ? new Date(until) : null;
-    if (resumeAt && (Number.isNaN(resumeAt.getTime()) || resumeAt <= now())) refuse(400, "Pause until a time that has not passed", "invalid_pause");
-    store.setPaused(agent.id, true, { until: resumeAt?.toISOString() ?? null });
-    // What waits is cancelled now; what runs stops at its runner's next heartbeat (runnerHeartbeat).
-    for (const run of store.activeRuns().filter((entry) => entry.agentId === agent.id && entry.state === "queued")) runEnded(store.finishRun(run.id, { state: "cancelled", reason: "The agent was paused" }));
-    audit("agents.paused", { actorId: person.id, subjectId: agent.id, details: { until: resumeAt?.toISOString() ?? null } });
-    return presentAgent(person, store.getAgent(agent.id));
-  }
-
-  function resumeAgent(caller, agentId) {
-    const person = personOf(caller);
-    if (!["owner", "operator"].includes(person.role)) refuse(403, "Viewers cannot resume agents", "forbidden");
-    const agent = agentFor(person, agentId);
-    store.setPaused(agent.id, false);
-    audit("agents.resumed", { actorId: person.id, subjectId: agent.id });
-    wake();
-    return presentAgent(person, store.getAgent(agent.id));
-  }
-
   // ---- what the pages read ----
 
   /**
@@ -2578,139 +2064,6 @@ export function createAgentService({
     };
   }
 
-  // ---- memory, as the owner sees and edits it ----
-
-  /**
-   * What an agent remembers, by tier: the facts it learned (pinned first), what other agents share
-   * with it, what its past runs found, and the conversation with the person asking. For the owner
-   * and the person who made the agent.
-   */
-  function memoryOf(caller, agentId) {
-    const person = personOf(caller);
-    const agent = agentFor(person, agentId);
-    if (!canEdit(person, agent)) refuse(403, "An agent's memory is for the owner and the person who made it", "forbidden");
-    const agentNames = new Map(store.listAgents().map((entry) => [entry.id, entry.name]));
-    // Which are indexed, not the vectors themselves: only the model is compared.
-    const vectors = store.vectorKeys(["note", "episode"]);
-    const model = embedModelName();
-    const indexed = (key) => vectors.get(key)?.model === model;
-    const thread = store.getThread(agent.id, person.id);
-    const sharing = sharingFor(agent);
-    return {
-      // M44: what it shared (fresh or not), and the other agents' fresh findings it can use, each as
-      // far as the person looking may read.
-      findings: {
-        shared: store.listFindings({ agentId: agent.id }).filter((finding) => roleAtLeast(person.role, finding.readRole)).map((finding) => presentFinding(finding, agentNames)),
-        usable: sharing.useFindings ? usableFindings(person.role, { exceptAgentId: agent.id }).map((finding) => presentFinding(finding, agentNames)) : [],
-      },
-      facts: ownNotes(agent.id, person.role, { limit: 200 }).map((note) => ({ ...presentNote(note, agent, person), indexed: indexed(`note:${note.id}`) })),
-      // Another agent's shared note as this agent's runs read it (sweep 5: worked out against the
-      // note's own agent, another account's words never showed here, and could not be trusted here).
-      shared: store.listSharedNotes({ exceptAgentId: agent.id }).filter((note) => roleAtLeast(person.role, note.readRole)).map((note) => presentShared(note, agent, person, agentNames)),
-      episodes: store.listEpisodes(agent.id, { limit: 100 }).filter((episode) => roleAtLeast(person.role, episode.readRole)).map((episode) => ({ ...episode, indexed: indexed(`episode:${episode.id}`) })),
-      thread: thread ? { summary: thread.summary, turns: thread.turns, updatedAt: thread.updatedAt } : null,
-      settings: { enabled: agent.spec.memory.enabled, share: agent.spec.memory.share, threads: agent.spec.memory.threads, turns: agent.spec.memory.turns, freshDays: agent.spec.memory.freshDays, maxNotes: agent.spec.memory.maxNotes, shareFindings: sharing.shareFindings, useFindings: sharing.useFindings },
-      search: { byMeaning: moduleSettings().embeddings !== false && runtimeSettings().driver !== "llama-server", model, pending: pendingEmbeddings().length, vectors: store.countVectors() },
-    };
-  }
-
-  /**
-   * The pages for-everyone agents keep (M115): their own notes that a viewer's run could have
-   * written, for any signed-in person. A page learned by a run that read something like an
-   * instruction waits for the owner's Trust on the Memory tab before anyone else reads it here.
-   */
-  function docsOf(caller) {
-    personOf(caller);
-    const pages = [];
-    let held = 0;
-    for (const agent of store.listAgents()) {
-      if (!agent.spec?.memory?.forEveryone) continue;
-      for (const note of store.listNotes(agent.id, { limit: 200 })) {
-        if (note.readRole !== "viewer") continue;
-        if (noteHopFor(note.source, "viewer") !== null) { held += 1; continue; }
-        pages.push({
-          id: note.id, agentId: agent.id, agentName: agent.name, title: note.title, body: note.body, updatedAt: note.updatedAt,
-          freshUntil: note.freshUntil, stale: stale(note), tools: Array.isArray(note.source?.tools) ? note.source.tools : [], editedBy: note.source?.editedBy?.role ?? null,
-        });
-      }
-    }
-    return { pages, held };
-  }
-
-  /**
-   * The owner's change to a remembered fact: its words, how long it stays fresh, pinned, shared.
-   * New words, or `trusted: true`, clear the flag a note carries from a run that read something
-   * that looked like an instruction (sweep 3): that is the person who may change the agent saying
-   * it is fine. Pinning, sharing or a new title alone does not.
-   */
-  function editMemory(caller, agentId, noteId, patch = {}) {
-    const person = personOf(caller);
-    const agent = agentFor(person, agentId, { edit: true });
-    if (!readableItem(person, agent, "note", noteId)) refuse(404, "There is no such note", "note_not_found");
-    const title = patch.title === undefined ? undefined : sanitizeUntrusted(String(patch.title), { maxChars: 120, redact }).text.replace(/\n/g, " ");
-    const body = patch.body === undefined ? undefined : sanitizeUntrusted(String(patch.body), { maxChars: 2_000, redact }).text;
-    if (title !== undefined && !title) refuse(400, "A note needs a title", "invalid_note");
-    if (body !== undefined && !body) refuse(400, "A note needs some words; forget it instead", "invalid_note");
-    let freshUntil;
-    if (patch.freshDays !== undefined) {
-      if (patch.freshDays !== null && (!Number.isInteger(patch.freshDays) || patch.freshDays < 1 || patch.freshDays > 365)) refuse(400, "A note stays fresh 1 to 365 days, or always", "invalid_note");
-      freshUntil = patch.freshDays === null ? null : new Date(now().getTime() + patch.freshDays * 86_400_000).toISOString();
-    }
-    const note = store.updateNote(agent.id, noteId, { title, body, freshUntil, pinned: typeof patch.pinned === "boolean" ? patch.pinned : undefined, shared: typeof patch.shared === "boolean" ? patch.shared : undefined, trusted: patch.trusted === true, by: { id: person.id, role: person.role } });
-    if (!note) refuse(404, "There is no such note", "note_not_found");
-    // The owner cleared its flag: flagged again some day, it is news again.
-    if (!note.source?.injection) unwarn(`note:${note.id}`);
-    audit("agents.memory.edited", { actorId: person.id, subjectId: agent.id, details: { note: note.id, pinned: note.pinned, shared: note.shared, ...(patch.trusted === true ? { trusted: true } : {}) } });
-    return presentNote(note, agent, person);
-  }
-
-  /**
-   * A fact as the Memory tab shows it to `person`: flagged as far as their runs would be (sweep 4:
-   * an operator's Trust clears it for their runs, not the owner's), and whether its words are
-   * another account's, held to them in those runs (`othersWords`) - either is theirs to trust, when
-   * they may change the agent.
-   */
-  const presentNote = (note, agent, person) => ({
-    ...note, source: { ...note.source, injection: noteHopFor(note.source, person.role) !== null }, othersWords: wordsHeld(note, agent, person.role, person.id ?? null), stale: stale(note),
-  });
-
-  /**
-   * Another agent's shared note on `reader`'s Memory tab, for `person`: flagged and held as far as
-   * the reader's runs reading as they may would be (itemReach, wordsHeld), with its own agent, which
-   * is where Trust goes - for whoever may change that agent (sweep 5).
-   */
-  function presentShared(note, reader, person, agentNames) {
-    const writer = store.getAgent(note.agentId);
-    const item = noteItem(note, reader, person.role, { own: false, from: agentNames.get(note.agentId) ?? "another agent", readAs: person.id ?? null });
-    return {
-      id: note.id, agentId: note.agentId, title: note.title, body: note.body, from: item.from, updatedAt: note.updatedAt, stale: stale(note),
-      injection: itemReach(item) !== null, othersWords: item.held, canTrust: Boolean(writer) && canEdit(person, writer),
-    };
-  }
-
-  /** Forget: a fact, a past run's episode, or the whole conversation. Really deleted, embedding and all. */
-  /**
-   * @param {any} caller
-   * @param {string} agentId
-   * @param {{ kind?: string, id?: string | null }} [body]
-   */
-  function forgetMemory(caller, agentId, { kind, id = null } = {}) {
-    const person = personOf(caller);
-    const agent = agentFor(person, agentId);
-    const forgotten = kind === "thread"
-      ? store.deleteThread(agent.id, person.id)
-      : (() => {
-        if (!canEdit(person, agent)) refuse(403, "Only the owner and the person who made it change what it remembers", "forbidden");
-        if (!["note", "episode"].includes(kind)) return refuse(400, "Forget a note, an episode or the conversation", "invalid_memory");
-        if (!readableItem(person, agent, kind, id)) return false;
-        return kind === "note" ? store.deleteNote(agent.id, String(id ?? "")) : store.deleteEpisode(agent.id, String(id ?? ""));
-      })();
-    if (!forgotten) refuse(404, "There is nothing like that to forget", "memory_not_found");
-    if (kind !== "thread") unwarn(`${kind}:${id}`);
-    audit("agents.memory.forgotten", { actorId: person.id, subjectId: agent.id, details: { kind } });
-    return { forgotten: true };
-  }
-
   // ---- budgets that follow the work (M48.6) ----
 
   /**
@@ -2746,6 +2099,16 @@ export function createAgentService({
   // The parts of the service kept in modules of their own, each handed what it uses from here: made
   // last, once everything they are handed exists.
 
+  // ---- the injection flag goes where the text came from (2026-10 sweeps 2 to 5), taint.mjs ----
+  const { flagInjection, flaggedBy, itemReach, learnedBelow, nearest, newsIn, noteHopFor, noteItem, noteWarned, originsOf, rememberedDetail, rememberedFlag, rememberedWhy, runHop, runReach, unwarn, wordsHeld, writerTrusted } = createAgentTaint({
+    store, state, now, emit, makerOf,
+  });
+
+  // ---- the runner's calls on a run: its lease, heartbeat and steps, run-calls.mjs ----
+  const { heldRun, runnerHeartbeat, runnerSteps } = createAgentRunCalls({
+    store, limits, now, redact, emit, noteRunner, moduleSettings, modulePaused, agentPaused, offeredTools, runEnded,
+  });
+
   // ---- runs on Claude (M45.3), cloud-runs.mjs ----
   const { cloudRuns, houseNamesAll, claimedModel, claudeAllowed, runnerModel } = createCloudRuns({
     state, store, cloud, houseNamesFor, redact, emit, runtimeClaim, runtimeSettings, heldRun,
@@ -2754,6 +2117,8 @@ export function createAgentService({
   // ---- examples: the work a person approved (M46), examples.mjs ----
   const { rememberExample, rememberProposal, seedAgentExamples, exampleCandidates, examplesOf, exportExamples, forgetExample } = createAgentExamples({
     store, limits, now, audit, redact, personOf, agentFor, canEdit, embedModelName, houseNamesAll,
+    // Made below, read only when an owner exports: the questions it is graded on stay out (M70).
+    evaluationQuestions: (agent) => evaluationQuestionsOf(agent),
   });
 
   // ---- findings offered to runs and left by them (M44, ADR-012), findings-service.mjs ----
@@ -2772,7 +2137,7 @@ export function createAgentService({
   });
 
   // ---- evaluation (M40), evaluation.mjs ----
-  const { normalizeQuestions, getEvaluation, setEvaluation, runEvaluation, historyOf, accuracyDrop, nightlyModelMs, queueNightlyEvaluation, gradeEvalRun } = createAgentEvaluation({
+  const { normalizeQuestions, getEvaluation, setEvaluation, runEvaluation, historyOf, accuracyDrop, nightlyModelMs, queueNightlyEvaluation, gradeEvalRun, evaluationQuestionsOf } = createAgentEvaluation({
     store, state, limits, now, audit, wake, tools, inventory, helper, cloud, personOf, agentFor, ownActor, canEdit, moduleSettings, modulePaused, agentPaused, claudeAllowed, queueCounts, budgetOf, moduleBudget, embedModelName, rememberExample,
   });
 
@@ -2800,6 +2165,23 @@ export function createAgentService({
   // ---- the runner's key, runner-key.mjs ----
   const { ensureRunnerToken, verifyRunnerToken } = createRunnerKey({
     state, now, audit, tokenPath,
+  });
+
+  // ---- the module switch, pauses and the kill switch, switch.mjs ----
+  const { saveModule, pauseModule, resumeModule, killSwitch, pauseAgent, resumeAgent } = createAgentSwitch({
+    store, state, now, audit, wake, personOf, agentFor, moduleSettings, runtimeSettings, presentModule, presentAgent, runEnded, dropUnapprovedActs, finishPlan, setKnowledgeSources, ensureRunnerToken, settleCpu, processors, loopLog,
+    // The runner's next heartbeat after the kill switch tells it to stop its model.
+    askModelStop: () => { stopModelRequested = true; },
+  });
+
+  // ---- memory, as the owner sees and edits it, memory-tab.mjs ----
+  const { memoryOf, docsOf, editMemory, forgetMemory } = createAgentMemoryTab({
+    store, now, audit, redact, personOf, agentFor, canEdit, moduleSettings, runtimeSettings, embedModelName, ownNotes, stale, readableItem, sharingFor, presentFinding, usableFindings, pendingEmbeddings, itemReach, noteHopFor, noteItem, unwarn, wordsHeld,
+  });
+
+  // ---- the runtime: what runs the model, runtime-state.mjs ----
+  const { runtimeState, noteRuntimeInstalled, useModel, checkForNewerModel } = createAgentRuntime({
+    state, store, now, audit, personOf, helper, registry, fetchJson, secretEnvNamesFor, moduleSettings, runtimeSettings, runnerStatus, capsNow, measuredSpeedOf,
   });
 
   return {
@@ -2842,73 +2224,6 @@ export function createAgentService({
     const stopModel = stopModelRequested || !settings.enabled || modulePaused(settings);
     stopModelRequested = false;
     return { stopModel, enabled: settings.enabled, paused: modulePaused(settings) };
-  }
-
-  // ---- the runtime: what runs the model ----
-
-  async function runtimeState(caller) {
-    const person = personOf(caller);
-    const runtime = runtimeSettings();
-    // agents.runtime.inspect is an operator read (ADR-003): not run for a viewer on this route's behalf.
-    const inspected = helper && ["owner", "operator"].includes(person.role) ? await helper.request("agents.runtime.inspect", {}, { timeoutMs: 45_000 }).catch(() => null) : null;
-    const check = state.getSetting?.(runtimeCheckKey, null);
-    return {
-      settings: person.role === "owner" ? runtime : { driver: runtime.driver, repo: runtime.repo, file: runtime.file },
-      library: modelLibrary.map((model) => ({ ...model, measured: measuredSpeedOf(model), preview: downloadPreview(model), fitsCap: model.memoryBytes <= runnerCaps.memoryMaxBytes, downloaded: Boolean(inspected?.models?.some((entry) => entry.repo === model.repo && entry.file === model.file && entry.complete)), current: model.repo === runtime.repo && model.file === runtime.file })),
-      installed: inspected ? { runtime: inspected.runtime ?? null, service: inspected.service ?? null, models: inspected.models ?? [], diskFreeBytes: inspected.diskFreeBytes ?? null } : null,
-      newer: check?.newer ?? null,
-      checkedAt: check?.checkedAt ?? null,
-      unsloth: { ...(state.getSetting?.(runtimeInstallKey, null) ?? { version: null, installerSha256: null, installedAt: null }), testedVersion: testedUnslothVersion },
-      runner: runnerStatus(),
-      caps: capsNow(),
-    };
-  }
-
-  /**
-   * agents.runtime.install finished: which Unsloth it installed, kept so the Agents section can say
-   * when that is not the release the spike measured (the installer always takes the newest).
-   */
-  function noteRuntimeInstalled(result, { actorId = null } = {}) {
-    if (!result?.installed) return null;
-    const installed = {
-      version: typeof result.version === "string" ? result.version.replace(/[^A-Za-z0-9.+ -]/g, "").trim().slice(0, 60) || null : null,
-      installerSha256: /^[a-f0-9]{64}$/.test(result.installerSha256 ?? "") ? result.installerSha256 : null,
-      installedAt: now().toISOString(),
-    };
-    state.setSetting(runtimeInstallKey, installed, { updatedBy: actorId });
-    audit("agents.runtime.installed", { actorId, details: { version: installed.version, tested: installed.version?.includes(testedUnslothVersion) ?? false } });
-    return installed;
-  }
-
-  /** agents.model.switch finished: the helper found the model downloaded whole, so the next run uses it. */
-  function useModel(result, { actorId = null } = {}) {
-    if (!result?.repo || !result?.file) return null;
-    const next = { ...runtimeSettings(), repo: result.repo, file: result.file, projector: result.projector ?? null, quant: result.quant };
-    state.setSetting(agentsRuntimeKey, next, { updatedBy: actorId });
-    audit("agents.model.switched", { actorId, details: { repo: result.repo, file: result.file } });
-    // The model server running the old one stops at its next idle check, or when the next run asks.
-    return next;
-  }
-
-  /** Daily: is there a newer small Qwen? If so, a card - never a switch. */
-  async function checkForNewerModel() {
-    const settings = moduleSettings();
-    const runtime = runtimeSettings();
-    if (!settings.enabled || runtime.driver !== "unsloth" || !fetchJson) return null;
-    const newer = await findNewerQwen({ current: { repo: runtime.repo }, fetchJson }).catch(() => null);
-    state.setSetting?.(runtimeCheckKey, { checkedAt: now().toISOString(), newer }, { updatedBy: null });
-    if (!newer) return null;
-    const title = `Switch agents to ${newer.repo.replace(/^unsloth\//, "")}`;
-    if (store.findOpenProposal("runtime", title)) return newer;
-    const parameters = { repo: newer.repo, file: newer.file, projector: newer.projector ?? null };
-    const checked = await validatePlan([
-      { operationId: "agents.model.download", parameters, why: "Download the newer model and check every byte." },
-      { operationId: "agents.model.switch", parameters, why: "Use it for the next run; the model in use now stays on disk to switch back to." },
-    ], { registry, role: "owner", secretEnvNamesFor });
-    if (checked.steps.length) {
-      store.createProposal({ source: "runtime", title, reason: `Unsloth published Qwen ${newer.version} at ${newer.parameters}B, newer than the model agents use now. Nothing changes until you approve both steps.`, steps: checked.steps, dropped: checked.dropped, forRole: "owner", expiresAt: new Date(now().getTime() + 30 * 86_400_000).toISOString() });
-    }
-    return newer;
   }
 
   // ---- background ----

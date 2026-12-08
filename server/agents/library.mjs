@@ -14,10 +14,10 @@ import { agentsKnowledgeKey, clip, describePrompt, finite, imageDescribeAgentId,
 
 /**
  * @param {{
- *   store: any, state: any, limits: Record<string, number>, now: () => Date,
- *   audit: (type: string, entry: object) => void, redact: (text: string) => string,
+ *   store: any, state: any, limits: Record<string, number>, now: BoxPilot.Agents.Now,
+ *   audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
  *   wake: () => void,
- *   personOf: (caller: any) => { id: string, role: string },
+ *   personOf: BoxPilot.Agents.PersonOf,
  *   agentFor: (caller: any, id: string, options?: { edit?: boolean }) => any,
  *   canEdit: (caller: any, agent: any) => boolean,
  *   ownActor: (caller: any, id: string | null) => string | null, knowledge: any,
