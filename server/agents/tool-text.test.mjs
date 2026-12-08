@@ -202,9 +202,11 @@ describe("the tool a request's words point at", () => {
   });
 
   it("is carried with the plan's tools, and named in the plan when the plan left it out", () => {
-    const offeredIds = ["memory.search", "plan.propose", "apps.list", "where.runs", "server.facts"];
-    expect(actToolIds(offeredIds, { planned: ["apps.list"], hinted: ["where.runs"] })).toEqual(["memory.search", "plan.propose", "apps.list", "where.runs"]);
-    expect(actToolIds(offeredIds, { planned: null, hinted: ["where.runs"] })).toContain("where.runs");
+    const offeredIds = ["memory.search", "plan.propose", "apps.list", "where.runs", "server.facts", "logs.query", "jobs.recent", "records.query", "backups.status", "docs.search", "pihole.stats", "storage.health"];
+    const carried = actToolIds(offeredIds, { planned: ["apps.list"], hinted: ["pihole.stats"] });
+    expect(carried).toHaveLength(10);
+    expect(carried).toEqual(expect.arrayContaining(["apps.list", "pihole.stats"]));
+    expect(actToolIds(offeredIds, { planned: null, hinted: ["pihole.stats"] })).toContain("pihole.stats");
     const told = planMessage({ plan: [{ step: "List the apps", tool: "apps.list" }, { step: "Answer", tool: null }] }, { hinted: ["where.runs"] });
     expect(told).toMatch(/1\. List the apps \(apps_list\)\n2\. Answer\n\nThe request's words fit where_runs \(Where does it run\?\) too: use it if the plan's tools do not answer it directly\./);
     expect(planMessage({ plan: [{ step: "Find it", tool: "where.runs" }] }, { hinted: ["where.runs"] })).not.toMatch(/words fit/);

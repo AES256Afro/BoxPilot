@@ -30,7 +30,7 @@
  * normalizeSpec() is the one gate: anything else is refused with a sentence, never repaired.
  */
 import { actLimits, grantLevels } from "./grants.mjs";
-import { toolById, toolCatalog, toolPermissions } from "./tool-catalog.mjs";
+import { namesTool, toolById, toolCatalog, toolPermissions, toolsNamedIn } from "./tool-catalog.mjs";
 import { normalizeChatOutputs } from "./zulip.mjs";
 
 export const agentEvents = Object.freeze({
@@ -286,8 +286,6 @@ export function normalizeSpec(input) {
 
 /** The calculators: a rule names them, a plan does not choose between them. */
 const calculators = new Set(["calc", "time.calc", "units.convert"]);
-/** Whether a step or rule names a tool by its id, as "apps.list" and not "apps.list's" part of another id. */
-const namesTool = (text, id) => new RegExp(`(?<![\\w.-])${id.replace(/\./g, "\\.")}(?![\\w-]|\\.[a-z0-9])`).test(String(text ?? ""));
 
 /**
  * What the Builder says about a spec's scope ("define the scope": one specific job does better on a
@@ -312,7 +310,7 @@ export function scopeWarnings(spec) {
   if (!(spec?.successCriteria ?? []).length) warnings.push("Say how you will know it did its job: its success criteria are what its evaluation checks.");
   if (spec?.prompt?.output?.format === "json" && spec?.outputs?.digest) warnings.push("A digest is read on Home and Ops; as JSON it will show as fields rather than sentences.");
   const words = [...(spec?.prompt?.steps ?? []), ...(spec?.prompt?.rules ?? [])];
-  const named = toolCatalog.filter((tool) => words.some((text) => namesTool(text, tool.id)));
+  const named = toolsNamedIn(words).map(toolById);
   const off = named.filter((tool) => permission(tool.id) === "off").map((tool) => tool.id);
   if (off.length) warnings.push(`Its steps or rules name ${listed(off)}, which ${off.length === 1 ? "is" : "are"} off: turn ${off.length === 1 ? "it" : "them"} on, or take ${off.length === 1 ? "it" : "them"} out of the steps.`);
   // "ask" is for a person's question: a run its schedule or an event started cannot use it.

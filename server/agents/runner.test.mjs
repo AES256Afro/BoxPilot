@@ -18,16 +18,17 @@ const names = (request) => (request.tools ?? []).map((tool) => tool.function.nam
 const withSpec = (agent, change) => bench.h.service.updateAgent(bench.h.caller("owner"), agent.id, { spec: change(bench.h.store.getAgent(agent.id).spec) });
 
 describe("the tools each call carries", () => {
-  it("carries the plan's tools and the always-on ones, the same bytes from call to call, so each prompt is the last one grown", async () => {
+  it("carries the agent's set of tools for a question, the same bytes from call to call, so each prompt is the last one grown", async () => {
     bench = await createBench({ promptPerSecond: 20, generatePerSecond: 4 });
     const result = await bench.ask(ownerQuestion);
     expect(result.run.state).toBe("completed");
     const [plan, ...act] = result.requests;
     expect(plan.tools ?? null).toBeNull();
-    // Always-on first, then the plan's, each in the catalog's order: 8 of the 28 Steve may use (M51.1:
-    // baselinewatch.digest; M110: calc without time.calc and units.convert).
+    // Always-on first, then the tools its steps name and the plan's, each in the catalog's order: 10 of
+    // the 28 Steve may use (M51.1: baselinewatch.digest; M110: calc without time.calc and units.convert;
+    // M66.2: the set is the agent's for a question, not the plan's).
     expect(result.claim.tools).toHaveLength(28);
-    for (const request of act) expect(names(request)).toEqual(["memory_search", "plan_propose", "notify_owner", "agents_handoff", "apps_list", "services_status", "storage_health", "alerts_active"]);
+    for (const request of act) expect(names(request)).toEqual(["memory_search", "plan_propose", "notify_owner", "agents_handoff", "server_facts", "apps_list", "services_status", "storage_health", "alerts_active", "baselinewatch_digest"]);
     for (let index = 1; index < act.length; index += 1) {
       expect(act[index].tools).toEqual(act[0].tools);
       expect(act[index].messages.slice(0, act[index - 1].messages.length)).toEqual(act[index - 1].messages);

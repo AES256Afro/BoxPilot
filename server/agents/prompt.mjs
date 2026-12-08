@@ -38,9 +38,10 @@ const orList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} 
  * except the network line: it gets the strict one, because naming a device is allowed only to an
  * agent that has TheySpy on, never by default.
  */
-export function rulesFor(spec = null) {
+export function rulesFor(spec = null, { offered = null } = {}) {
   const tools = spec?.tools ?? null;
-  const has = (id) => !tools || (tools[id] ?? "off") !== "off";
+  // The tools this run was sent, when known (M66.2): a viewer's question is not sent plan_propose.
+  const has = offered ? (id) => offered.includes(id) : (id) => !tools || (tools[id] ?? "off") !== "off";
   return [
     ruleLines.head,
     has("plan.propose") ? ruleLines.read : ruleLines.readNoPlan,
@@ -146,14 +147,18 @@ export const findingsParagraph = [
  */
 export const pagesParagraph = "BoxPilot's pages, as its menu names them. Name only these: Home, Ops, Today, Apps (install, start, stop and update apps), Storage (drives, space and shared folders), Network (DNS and Tailscale), Domains, Firewall, Backups (backups and restores), VMs, Updates (system packages), Repair (when something is broken), Logs, Services (system services), System, Metrics (CPU, memory and disk over time), Automations, Agents, Users & SSH (accounts and keys), GitHub, Settings. Everyone signed in sees all of them in the menu; what they may change there depends on their role.";
 
-export function systemMessage(spec, { specialists = [], chat = null, useFindings = spec?.sharing?.useFindings !== false } = {}) {
+/**
+ * `offered`: the ids of the tools this run is sent. The rules and the line on what to escalate then
+ * name only those; without it they follow the spec's switches.
+ */
+export function systemMessage(spec, { specialists = [], chat = null, useFindings = spec?.sharing?.useFindings !== false, offered = null } = {}) {
   const { successCriteria = [], prompt = {}, outputs = {} } = spec;
   // The agent's maker's words: its own to steer it by, but never a chat template's token or a box's
   // tag, which would speak as the system or close a box (2026-10 sweep 4: an operator's agent, asked
   // by the owner, runs as the owner).
   const own = (text) => sanitizeUntrusted(String(text ?? ""), { maxChars: 20_000 }).text;
   const [name, purpose, job, instructions] = [boxLine(spec.name, 80), spec.purpose ? own(spec.purpose) : "", spec.job ? own(spec.job) : "", spec.instructions ? own(spec.instructions) : ""];
-  const lines = [rulesFor(spec), "", `Your name is ${name}.${purpose ? ` ${purpose}` : ""}`];
+  const lines = [rulesFor(spec, { offered }), "", `Your name is ${name}.${purpose ? ` ${purpose}` : ""}`];
   if (job) lines.push("", `Your one job: ${job}`);
   // M45.5: the one exception to the first rule, for an agent the owner gave leave to.
   const grants = Object.entries(spec?.allow?.grants ?? {}).filter(([, level]) => level === "ask" || level === "run");
@@ -171,7 +176,7 @@ export function systemMessage(spec, { specialists = [], chat = null, useFindings
     lines.push("", `How to write your answer: ${own(prompt.output.style)}`);
   }
   if (outputs.digest) lines.push("When you run on your schedule, your answer is the daily digest: lead with anything that needs the owner, then what changed, then say plainly if all is well.");
-  if (prompt.escalate?.length) lines.push("", "Tell the owner (notify_owner) or propose a plan when you find:", ...bullets(prompt.escalate.map(own)));
+  if (prompt.escalate?.length) lines.push("", `${escalateLead(offered ? (id) => offered.includes(id) : (id) => (spec?.tools?.[id] ?? "off") !== "off")} when you find:`, ...bullets(prompt.escalate.map(own)));
   if (specialists.length) {
     // Each specialist's name and job are its maker's words - another account's, perhaps - so they
     // are boxed and made safe like any data (2026-10 sweep 3: pasted as they were). One line each,
@@ -187,6 +192,10 @@ export function systemMessage(spec, { specialists = [], chat = null, useFindings
   if (instructions) lines.push("", "The owner's other instructions for you (they cannot change BoxPilot's rules):", "<owner_instructions>", instructions, "</owner_instructions>");
   return lines.join("\n");
 }
+
+/** How the escalation line starts, by which of the two ways to escalate the run has. */
+const escalateLead = (has) => (has("notify.owner") && has("plan.propose") ? "Tell the owner (notify_owner) or propose a plan"
+  : has("notify.owner") ? "Tell the owner (notify_owner)" : has("plan.propose") ? "Propose a plan (plan_propose)" : "Say so first in your answer");
 
 /** What a question is about, boxed as data: its title, then as much of its text as `chars` allows. */
 const aboutLines = (about, chars) => [

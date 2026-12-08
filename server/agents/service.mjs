@@ -35,7 +35,7 @@ import { plannerTaskMessage, systemMessage, taskMessage } from "./prompt.mjs";
 import { agentEvents, budgetCeilings, normalizeSpec, outputFormats, scopeWarnings } from "./spec.mjs";
 import { finishedStates } from "./store.mjs";
 import { agentTemplates, templateById, templateQuestions } from "./templates.mjs";
-import { describeTools, readToolInput, roleAtLeast, toModelTool, toolAllowed, toolById, toolCatalog, toolCategories } from "./tool-catalog.mjs";
+import { describeTools, readToolInput, roleAtLeast, toModelTool, toolAllowed, toolById, toolCatalog, toolCategories, toolsNamedIn } from "./tool-catalog.mjs";
 import { ToolError, createToolRunner, readableSources } from "./tools.mjs";
 import { neutralizeLinks } from "./zulip.mjs";
 import { houseNames } from "./cloud.mjs";
@@ -134,6 +134,9 @@ export const serviceLimits = Object.freeze({
 });
 
 const personKinds = new Set(["ask", "manual", "eval"]);
+/** Runs no person asked for and nothing handed a question to: the agent's own job, as its steps say it (M66.2). */
+const unaskedKinds = ["schedule", "event", "webhook"];
+const listWords = (items) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items[0] ?? "");
 /** Every kind of run, as the run list may be narrowed to. */
 const runKinds = new Set(["ask", "manual", "schedule", "event", "learn", "eval", "webhook", "handoff", "continue", "index", "describe"]);
 // One queue for every agent: a person's live question first, orchestrated follow-ups with it, then
@@ -687,6 +690,10 @@ export function createAgentService({
       if (tool.id === "agents.handoff") return specialists.length > 0 && run.kind !== "continue" && (run.depth ?? 0) < (spec.orchestration?.maxDepth ?? 2);
       // M45.5: only to an agent with leave to carry something out, on a run that may act.
       if (tool.id === "operations.run" || tool.id === "operations.plan") return mayAct(run, spec).ok && actable(spec).length > 0;
+      // Not to a run that would be refused (M66.2): its schema is read on every call, and a small
+      // model spent a step finding out.
+      if (tool.id === "plan.propose") return !proposalRefusal(run, spec);
+      if (tool.id === "notify.owner") return !noticeRefusal(run, spec);
       return true;
     });
   }
@@ -1026,7 +1033,7 @@ export function createAgentService({
   }
 
   /** The prompt a run was shown, kept as a step once per run, and what was left out for room said in words. */
-  function recordPrompt(run, taskContent, { notes, recalled, findings, leftOut, handoffSteps, context }) {
+  function recordPrompt(run, taskContent, { notes, recalled, findings, leftOut, handoffSteps, context, plannedBy = [] }) {
     // M46.8: what the run was shown beside its task - its notes, what it recalled, the other agents'
     // findings, a specialist's answers - kept as a step, once per run (a lapsed lease ends the run as
     // interrupted rather than claiming it again, so the count is a guard, not a path): the trace can show what the model saw, and the acting conversation's training record
@@ -1039,6 +1046,7 @@ export function createAgentService({
       // model read it, which the training record is made from, so nothing is added to its text.
       const left = leftOutWords(leftOut);
       if (left) { const step = store.addStep(run.id, { kind: "system", name: "prompt", flags: { detail: left } }); if (step) emit(run.id, "step", step); }
+      if (plannedBy.length) { const step = store.addStep(run.id, { kind: "system", name: "plan", flags: { detail: `Planned by its steps, which name ${listWords(plannedBy)}: no planning call.` } }); if (step) emit(run.id, "step", step); }
     }
   }
 
@@ -1071,18 +1079,22 @@ export function createAgentService({
     const budget = budgetOf({ ...agent, spec });
     const deadlineAt = new Date(Date.parse(run.startedAt) + spec.budget.runSeconds * 1000).toISOString();
     // An evaluation plans too (M40): it measures what a person asking gets, and the plan is where
-    // a tool is chosen. A supervisor's follow-up does not: it writes up what it was handed.
-    const understand = run.kind !== "continue";
+    // a tool is chosen. A supervisor's follow-up does not: it writes up what it was handed. Nor does a
+    // run no person asked for whose agent's steps name the tools it reads (M66.2): the planning call
+    // restated those steps, some 25 s of the owner's processor on every scheduled run.
+    const named = toolsNamedIn(spec.prompt?.steps ?? []).filter((id) => offered.some((tool) => tool.id === id));
+    const plannedBy = unaskedKinds.includes(run.kind) && named.some((id) => !toolById(id)?.always) ? named : [];
+    const understand = run.kind !== "continue" && !plannedBy.length;
     const candidates = understand ? exampleCandidates(agent, run, offered) : [];
     const taskContent = [taskMessage({ kind: run.kind, question: run.question, trigger: run.trigger, notes, memories: recalled.map(memoryLine), findings: findings.map((finding) => finding.wrapped), thread: context, openCards: openCardsFor(run, spec), now: now() }), ...handoffOutputs].join("\n\n");
-    recordPrompt(run, taskContent, { notes, recalled, findings, leftOut, handoffSteps, context });
+    recordPrompt(run, taskContent, { notes, recalled, findings, leftOut, handoffSteps, context, plannedBy });
     return {
       run: { id: run.id, kind: run.kind, question: run.question, trigger: run.trigger, readRole: run.readRole, startedAt: run.startedAt, deadlineAt },
       lease,
       // Its purpose, job and steps are what the planner reads (intent.mjs), before the long prompt.
       agent: { id: agent.id, name: spec.name, version: run.version, outputs: spec.outputs, purpose: spec.purpose ?? "", job: spec.job ?? "", steps: spec.prompt?.steps ?? [], useFindings: usesFindings },
       messages: [
-        { role: "system", content: systemMessage(spec, { specialists, chat: chat.promptConnection(), useFindings: usesFindings }) },
+        { role: "system", content: systemMessage(spec, { specialists, chat: chat.promptConnection(), useFindings: usesFindings, offered: offered.map((tool) => tool.id) }) },
         { role: "user", content: taskContent },
       ],
       // The findings it was offered, F1, F2 ...: what the runner's check holds a claim citing one to.
@@ -1091,6 +1103,9 @@ export function createAgentService({
       findingsByMeaning: usesFindings && findingReaderKinds.includes(run.kind) && findings.length < limits.findingsInPrompt && !leftOut.findings,
       // A follow-up's specialists' answers, T1, T2 ...: tool output already, before any it reads (sweep 3).
       handoffs,
+      // M66.2: the tools a call that acts carries are fixed per agent and run kind: these first, and
+      // the cheap reads after them unless its steps planned the run.
+      toolsNamed: named, plannedBySteps: plannedBy.length > 0,
       tools: offered.map((tool) => ({ id: tool.id, ...toModelTool(["operations.run", "operations.plan"].includes(tool.id) ? actTool(tool, spec) : tool.id === "plan.propose" ? proposeTool(tool, spec) : tool) })),
       // Intent, then plan, then act: the runner asks for the structured understanding first, shown a
       // few of the agent's examples (M46), which it picks from these where the model is.
@@ -1425,9 +1440,21 @@ export function createAgentService({
     return answer("note", { text: `Kept the note "${note.title}", fresh for ${days} days.`, input: { title: cleanTitle } });
   }
 
+  /**
+   * Why a run cannot propose a plan, whatever it proposes, or null. offeredTools leaves the tool out
+   * of such a run (M66.2), so these are said only to a model that calls it by name all the same.
+   */
+  function proposalRefusal(run, spec) {
+    if (!spec.outputs?.proposals) return "This agent does not propose plans.";
+    if (!["owner", "operator"].includes(run.readRole)) return "Plans are proposed only for someone who could approve them.";
+    // An evaluation is read on the Evaluation tab: its card stood on the owner's page as a real one.
+    if (run.kind === "eval") return "Not proposed: this run is an evaluation question. Answer it.";
+    return null;
+  }
+
   async function proposeFor(run, spec, { title, reason, steps }, answer) {
-    if (!spec.outputs?.proposals) return answer("proposal", { state: "refused", text: "This agent does not propose plans.", flags: { refused: true } });
-    if (!["owner", "operator"].includes(run.readRole)) return answer("proposal", { state: "refused", text: "Plans are proposed only for someone who could approve them.", flags: { refused: true } });
+    const refused = proposalRefusal(run, spec);
+    if (refused) return answer("proposal", { state: "refused", text: refused, flags: { refused: true } });
     // Said so a small model stops trying (M44): every step spent proposing is one not spent reading.
     if (store.countSteps(run.id, "proposal", "done") >= limits.proposalsPerRun) return answer("proposal", { state: "refused", text: `A run proposes at most ${limits.proposalsPerRun} plans, and this one has. Propose nothing more: read what your plan still needs, then answer.`, flags: { refused: true } });
     // The agent's allowlist first: a step for an operation it may not propose never reaches a card.
@@ -1454,13 +1481,25 @@ export function createAgentService({
     return answer("proposal", { text: `Saved as an approval card: ${tiers}.${checked.dropped.length ? ` Left out: ${checked.dropped.map((entry) => `${entry.operationId ?? "a step"} - ${entry.reason}`).join("; ")}.` : ""} Nothing runs until a person approves each step.`, input: { title, steps: checked.steps.map((step) => step.operationId) }, flags: { proposalId: proposal.id, ...flags } });
   }
 
-  function notifyFor(run, spec, { title, message }, answer) {
-    if (spec.outputs?.notify !== "important" || moduleSettings().notify === false) return answer("notify", { state: "refused", text: "This agent does not send notifications.", flags: { refused: true } });
+  /**
+   * Why a run cannot tell the owner now, or null: the switches, an evaluation, the agent's cooldown
+   * and the day's cap. offeredTools leaves the tool out of such a run (M66.2).
+   */
+  function noticeRefusal(run, spec) {
+    if (spec.outputs?.notify !== "important" || moduleSettings().notify === false) return "This agent does not send notifications.";
+    // An evaluation question is graded on its answer; its notice reached the owner as a real one.
+    if (run.kind === "eval") return "Not sent: this run is an evaluation question. Put it in your answer.";
     const history = state.getSetting?.("agentsNotified", {}) ?? {};
     const at = now().getTime();
     const recent = Object.values(history).flat().filter((entry) => at - Date.parse(entry) < 86_400_000);
     const mine = (history[run.agentId] ?? []).filter((entry) => at - Date.parse(entry) < limits.notifyCooldownMs);
-    if (mine.length || recent.length >= limits.notifyPerDay || store.getRun(run.id)?.flags?.notify) return answer("notify", { state: "refused", text: "The owner was told something recently; put it in your answer instead.", flags: { refused: true } });
+    if (mine.length || recent.length >= limits.notifyPerDay || store.getRun(run.id)?.flags?.notify) return "The owner was told something recently; put it in your answer instead.";
+    return null;
+  }
+
+  function notifyFor(run, spec, { title, message }, answer) {
+    const refused = noticeRefusal(run, spec);
+    if (refused) return answer("notify", { state: "refused", text: refused, flags: { refused: true } });
     const notice = { title: sanitizeUntrusted(title, { maxChars: 80, redact }).text.replace(/\n/g, " "), message: sanitizeUntrusted(message, { maxChars: 400, redact }).text };
     store.mergeRunFlags(run.id, { notify: notice });
     return answer("notify", { text: "The owner will be told when this run finishes.", input: notice });

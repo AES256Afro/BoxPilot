@@ -133,8 +133,9 @@ describe("asking an agent", () => {
     // The harness's clock is 10:00 in the machine's own time zone, so the hour in UTC is the machine's to say.
     expect(first.messages.at(-1).content).toMatch(/<\/question>\n\nNow: 2026-09-29T\d\d:00Z\. Today here: \w+ 2026-09-(28|29|30)\.\n\nYour plan:\n1\. Read where\.runs \(where_runs\)/);
     expect(first.messages[0].content).toMatch(/^You are an agent on a home server managed by BoxPilot/);
-    // Only the tools the plan named, and the always-on ones this run was offered, in the catalog's order.
-    expect(first.tools.map((tool) => tool.function.name)).toEqual(["memory_search", "plan_propose", "notify_owner", "where_runs", "pihole_stats"]);
+    // The agent's set for a question (M66.2), in the catalog's order: the always-on tools this run was
+    // offered, the tools its steps name, and the plan's two, which took the place of the cheap reads.
+    expect(first.tools.map((tool) => tool.function.name)).toEqual(["memory_search", "plan_propose", "notify_owner", "server_facts", "apps_list", "storage_health", "alerts_active", "where_runs", "pihole_stats", "baselinewatch_digest"]);
     expect(first.stream).toBe(true);
     expect(first).toMatchObject({ cache_prompt: true, tool_choice: "auto" });
     expect(JSON.stringify(second.messages)).toContain('<tool_output id=\\"T1\\" tool=\\"where_runs\\" trust=\\"untrusted\\">');

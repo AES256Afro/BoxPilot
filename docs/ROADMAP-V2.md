@@ -4103,10 +4103,22 @@ no faster than four on it (137 against 136 tokens a second read, 21.5 against 21
   twice and one its tools contradict (saved agents reworded once), `apps.list` is a quarter
   shorter, and a test holds every template's fixed prompt under two fifths of the smallest context.
   The independent review of this found ten faults, all fixed before it shipped.
-- **M66.2, left** (3 days). No planner call where the steps already name the tools; the tools fixed
-  per agent and run kind rather than per plan, and `notify.owner` and `plan.propose` not sent to a
-  run that cannot use them; notes above the findings in the task. Each wants a measurement on a real
-  server first (`timings.cache_n` on two questions in a row).
+- ✅ **M66.2 A prompt the server can reuse** (done 2026-12-03). Measured first on the owner's
+  server (Qwen 3.5 4B, llama-server with four context checkpoints and 1 GiB of prompt cache): an
+  evaluation question whose tools and rules matched the one before reused 2,329 of its 5,370 tokens
+  and took 53 s instead of 90 s, also with a planning call between the two; with other tools it
+  reused none. So an agent's tools are now fixed for each kind of run: the ones its steps name, then
+  the cheap reads in a set order, with any tool the plan picks put in ahead of the cheap reads it
+  pushes out. A cold question carries two to six more tool schemas than before (10 to 15 s). A
+  scheduled, event or webhook run whose steps name the tools it reads makes no planning call (20 to
+  36 s each; 208 of the month's 1,347 runs were scheduled), and the trace says so; the router still
+  moves it to Claude when those steps name a change. An evaluation is not sent `plan.propose` or
+  `notify.owner`, a viewer's question is not sent `plan.propose`, a run inside the notice cooldown
+  is not sent `notify.owner`, and the rules no longer tell a run to call a tool it was not sent.
+  Notes above the findings were measured and dropped: a hybrid model resumes only from a
+  checkpoint, and those are made at a question's start and near a prompt's end, so moving the notes
+  reused nothing more. The stand-in model keeps its cache the way llama-server does for such a
+  model, and the bench asks the owner's next question with the head reused.
 - ✅ **M67.1 The Agents page in plain words** (1.243.0). The five limits are "Each day: runs,
   thinking time" and "Each run: tool rounds, reading room, time limit", typed in minutes and pages,
   and the cards use the same words; Guardrails is three sections (Limits, What it leaves, Model); a
