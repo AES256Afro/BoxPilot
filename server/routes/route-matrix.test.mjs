@@ -552,6 +552,8 @@ const dataRoutes = {
     },
   }],
   "GET /api/v1/agents/glance": [operatorUp],
+  // M115: the for-everyone agents' pages are every signed-in role's to read.
+  "GET /api/v1/agents/docs": [{ ...open, check: ({ role, body }) => { expect(Array.isArray(body.pages), role).toBe(true); expect(typeof body.held, role).toBe("number"); } }],
   "GET /api/v1/agents/proposals": [{ ...open, check: ({ role, body }) => expect(body.proposals.length, role).toBe(role === "owner" ? 1 : 0) }],
   // One card, read again as its step's dialog closes: the owner's card is the owner's to see.
   "GET /api/v1/agents/proposals/:proposalId": [{ viewer: 404, operator: 404, owner: 200, params: () => ({ proposalId: fixtures.ownerCard }), check: ({ body }) => expect(body.steps.map((step) => step.status)).toEqual(["ready"]) }],

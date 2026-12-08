@@ -9,6 +9,7 @@ import { Console } from "./Console";
 import { Evaluation } from "./Evaluation";
 import { capsWords, errorText, moduleVerdict, waitingWords } from "./format";
 import { Knowledge } from "./Knowledge";
+import { Docs } from "./Docs";
 import { Memory } from "./Memory";
 import { PasswordSheet } from "./PasswordSheet";
 import { SetupAction, chainSteps, runnerDetail, setupSteps, type RunnerWait } from "./setup";
@@ -30,8 +31,8 @@ import "./agents.css";
  * opens it, and each step's dialog offers the next once it completes.
  */
 
-type Tab = "agents" | "build" | "test" | "memory" | "knowledge" | "usage" | "evaluation";
-const allTabs: readonly Tab[] = ["agents", "build", "test", "memory", "knowledge", "usage", "evaluation"];
+type Tab = "agents" | "build" | "test" | "docs" | "memory" | "knowledge" | "usage" | "evaluation";
+const allTabs: readonly Tab[] = ["agents", "build", "test", "docs", "memory", "knowledge", "usage", "evaluation"];
 
 export interface AgentsPageProps {
   csrfToken: string;
@@ -69,6 +70,8 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   const [glance, setGlance] = useState<Glance | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // The Documentation Writer just made: its pages come once a week unless someone asks now (audit Q3.2).
+  const [writable, setWritable] = useState<string | null>(null);
   const [tab, setTab] = useUrlParam<Tab>("tab", allTabs, "agents");
   const [agentId, setAgentIdState] = useState<string | null>(readAgentParam);
   const [runId, setRunId] = useState<string | null>(readRunParam);
@@ -135,6 +138,14 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   };
 
   const open = (id: string, next: "build" | "test" | "evaluation", run?: string, question?: string) => { setAgentId(id); setRunId(run ?? null); setDraft(question || null); setTab(next); };
+  const writePages = async (id: string) => {
+    try {
+      const run = await agentsApi.test(csrfToken, id, "Write all your pages now, from what your tools show today.");
+      setWritable(null);
+      setNotice(null);
+      open(id, "test", run.id);
+    } catch (requestError) { setError(errorText(requestError, "The pages could not be started")); }
+  };
   const resumeAll = () => void moduleAction(() => agentsApi.resumeAll(csrfToken), "Agents are running again.");
   const resumeAgent = (agent: AgentSummary) => void agentAction(() => agentsApi.resume(csrfToken, agent.id), `${agent.name} is running again.`);
 
@@ -185,6 +196,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
     { id: "agents", label: "Agents", count: agents.length, ...(cards ? { status: "warning" as const, statusLabel: `${cards} cards waiting` } : {}) },
     ...(can.create ? [{ id: "build" as const, label: "Build" }] : []),
     { id: "test", label: staff ? "Test" : "Ask" },
+    { id: "docs", label: "Server docs" },
     ...(staff ? [{ id: "memory" as const, label: "Memory" }, { id: "knowledge" as const, label: "Knowledge" }] : []),
     { id: "usage", label: "Usage", ...(module.enabled && !runner.online ? { status: "warning" as const, statusLabel: detail.silent ? "the runner is not answering" : "the runner is stopped" } : {}) },
     ...(staff ? [{ id: "evaluation" as const, label: "Evaluation" }] : []),
@@ -229,7 +241,8 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
       />
 
       {error && <Notice tone="danger" live onDismiss={() => setError(null)}>{error}</Notice>}
-      {notice && <Notice tone="success" live onDismiss={() => setNotice(null)}>{notice}</Notice>}
+      {notice && <Notice tone="success" live onDismiss={() => { setNotice(null); setWritable(null); }}
+        action={writable ? <Button onClick={() => void writePages(writable)}>Write the pages now</Button> : undefined}>{notice}</Notice>}
 
       {leavingFor && ((buildDirty && shown === "build") || (usageDirty && shown === "usage")) && (
         <Notice tone="warning" live title="Your changes are not saved"
@@ -250,7 +263,14 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
         {(current) => {
           if (current === "build") {
             return <Builder agentId={selected} agents={agents} catalog={catalog} canCreate={can.create} canGrant={can.configure} csrfToken={csrfToken} now={now()}
-              onCreated={(id) => { setAgentId(id); setNotice("Made. Change anything below; each save is a version you can roll back."); void refresh(); }}
+              onCreated={(id, template) => {
+                setAgentId(id);
+                setWritable(template === "doc-writer" ? id : null);
+                setNotice(template === "doc-writer"
+                  ? "Made. It writes its pages once a week; write them now to have them today. Change anything below; each save is a version you can roll back."
+                  : "Made. Change anything below; each save is a version you can roll back.");
+                void refresh();
+              }}
               onChanged={() => void refresh()} onDeleted={() => { setAgentId(null); setTab("agents"); setNotice("Deleted."); void refresh(); }}
               onTest={(id) => open(id, "test")} onPick={setAgentId} onNew={() => setAgentId(null)} onDirty={(dirty) => { setBuildDirty(dirty); if (!dirty) setLeavingFor(null); }} />;
           }
@@ -259,7 +279,8 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
               canPause={can.pause} owner={owner} onResumeAll={resumeAll} onResumeAgent={resumeAgent}
               onSelectAgent={(id) => { setAgentId(id); setRunId(null); }} onStage={start} onRunFinished={() => void refresh()} />;
           }
-          if (current === "memory") return <Memory agents={agents} agentId={selected} csrfToken={csrfToken} role={role} now={now()} tools={catalog?.tools ?? null} onSelectAgent={setAgentId} onOpenBuild={can.create ? (id) => open(id, "build") : undefined} />;
+          if (current === "docs") return <Docs now={now()} tools={catalog?.tools ?? null} />;
+          if (current === "memory") return <Memory agents={agents} agentId={selected} csrfToken={csrfToken} role={role} now={now()} tools={catalog?.tools ?? null} onSelectAgent={setAgentId} onOpenBuild={can.create ? (id) => open(id, "build") : undefined} onWritePages={(id) => void writePages(id)} />;
           if (current === "knowledge") return <Knowledge csrfToken={csrfToken} role={role} now={now()} onStart={start} refreshKey={jobsFinished} />;
           if (current === "usage") return <Usage module={module} csrfToken={csrfToken} role={role} now={now()} onStart={start} onModuleChanged={() => void refresh()} refreshKey={jobsFinished} onDirty={(dirty) => { setUsageDirty(dirty); if (!dirty) setLeavingFor(null); }} />;
           if (current === "evaluation") {

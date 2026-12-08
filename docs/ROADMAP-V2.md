@@ -4220,15 +4220,28 @@ counts it. Numbered after the 2026-12-02 plan (M94 to M104). M66.2 to M70 stand 
   `enqueueFollowUp`; the remaining items in `s2-code.md`'s table. From Stage 3: the catalog fetched
   once, not by every role on every open, and the offline poll backing off (optimization B3.1, B3.2);
   `agentRules` and the Tech Support migration made readable (readability R3.1, R3.2).
-- **M115 Documentation people can read and trust** (1 to 2 weeks). A "Server docs" view of a
-  for-everyone agent's pages, open to every signed-in role, with the download beside it; today only
-  the owner can read them as pages (usability U1.1, features A2.3). A person's edit to a page is kept
-  when the weekly run rewrites it, and the Edit sheet says so (U1.3). "Write the pages now" after
-  making the Writer, and on the empty Memory state (QoL Q3.2). Tech Support's prompt lists the pages
-  the asker's role can open, built from `navItems` (U2.2). For-everyone pages indexed for docs.search,
-  so the House Guide finds them (A3.2). The Writer run when the runbook's fingerprint says a section
-  changed, one page a run, Saturday the fallback (A1.2); a `storage.forecast` tool reading BoxPilot's
-  own disk forecast and per-app growth (A1.1); an app's one-line description on apps.list (B2.3).
+- ✅ **M115 Documentation people can read and trust** (done 2026-12-03). A "Server docs" tab on the
+  Agents page, open to every signed-in role (`GET /api/v1/agents/docs`), shows each for-everyone
+  agent's pages, overview first, with where each came from and the download beside it; a page whose
+  run read something like an instruction waits for the owner's Trust and is counted, not shown (U1.1,
+  A2.3). A person's new words on a note are recorded as `editedBy`; the agent's later write to that
+  title is refused with the reason, the note reaches the model as `edited_by`, and the Edit sheet
+  says so; Forget lets the agent write it again (U1.3). "Write the pages now" after making the Writer
+  and on its empty Memory state starts a console run and opens it (Q3.2). Agents viewers may ask are
+  told BoxPilot's pages by the menu's own words, checked against `navItems` in a test (U2.2).
+  docs.search finds the pages of for-everyone agents other than the one asking, held pages left out,
+  so the House Guide answers from them (A3.2). A finished job whose operation the runbook lists in
+  `layoutOperations` raises the `server.changed` event with the part it changes, and the Writer
+  updates that one page; Saturday's run stays as the fallback. The trigger is the operation, not a
+  recomputed runbook fingerprint: that needs the helper's reads, and the operations are the
+  runbook's own list of what makes it wrong (A1.2). `storage.forecast` reads BoxPilot's own disk
+  forecast and, for an operator or the owner, each app's data growth over seven days; Storage Watch
+  uses it in place of its "Readings" note, calc and time.calc (A1.1). `apps.list` takes `about: true`
+  for each app's catalog line, which the Writer and the House Guide use in place of a docs.search
+  per app (B2.3). The Writer reads the runbook with `runbook.section` (A1.2's second part): a viewer's
+  copy built field by field in `server/runbook-viewer.mjs` (reach, ports, backup counts and drills,
+  restore steps with their approvals; no path, address, URL or destination), since its pages are
+  for every role. Its Network and Restore pages come from it.
 - ✅ **M116 Token accounting on a model server that reports no cache** (optimization B1.2). Measured
   2026-12-03: the owner's agents run on the Unsloth llama-server, which reports cached tokens, so their
   budgets were right; the Ollama on the box is a catalog app. Ollama 0.32's OpenAI-style endpoint was
