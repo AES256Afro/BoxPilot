@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.256.0 (2026-12-08)
+
 Changes:
 
 - A Changes page lists what changed on the server and who changed it, a day at a time: each job when it ended, and each schedule, automation, setting and person added or changed.
