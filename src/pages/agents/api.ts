@@ -99,7 +99,12 @@ export interface Overview {
 
 export interface ToolInfo { id: string; fn: string; title: string; description: string; category: string; categoryTitle: string; role: "viewer" | "operator" | "owner"; cost: "cheap" | "moderate" | "heavy"; writes: string | null; defaultOff: boolean; params: Array<{ name: string; type: string; required: boolean; description: string }> }
 export interface Question { id: string; question: string; expect: { fact?: string; includes?: string[] }; tool?: string; builtIn?: boolean }
-export interface Template { id: string; title: string; summary: string; spec: AgentSpec; questions: Question[] }
+/**
+ * The app a template's agent watches (M110): `present` false when it is not on this server, null when
+ * it could not be told. Its schedule waits while the app is absent. Older servers send none.
+ */
+export interface TemplateNeeds { app: string; title: string; present: boolean | null }
+export interface Template { id: string; title: string; summary: string; spec: AgentSpec; questions: Question[]; needs?: TemplateNeeds | null }
 /** What an agent may do with one operation itself (M45.5): ask a person first, or run it at once (low risk only). */
 export type GrantLevel = "ask" | "run";
 export interface Grantable { id: string; title: string; risk: "low" | "medium"; most: GrantLevel }

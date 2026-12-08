@@ -9,6 +9,7 @@
 import express from "express";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createAgentsHarness } from "../../test/agents-harness.mjs";
+import { paceDefaults } from "../../packages/harness/src/index.mjs";
 import { registry } from "../ops/index.mjs";
 import { createAgentsRouter } from "../routes/agents.mjs";
 import { defaultQuietHours, inQuietHours } from "./budget.mjs";
@@ -145,6 +146,17 @@ describe("every template's fixed prompt", () => {
     for (const entry of sized) expect(entry.carried.length, entry.id).toBeLessThanOrEqual(actToolLimit);
     const line = (entry) => `${entry.id}: ${entry.total} (system ${entry.system} + ${entry.carried.length} tools ${entry.tools})`;
     expect(sized.filter((entry) => entry.total >= budget).map(line), `every template:\n${sized.map(line).join("\n")}`).toEqual([]);
+  });
+
+  it("gives each run time for its heaviest call that acts, at the speed assumed before any is measured (M110)", () => {
+    // As the runner works it out before it starts a call: the prompt read at 8 tokens a second with
+    // its margin, a short answer, and the reserve kept back. The plan is read before it, so this is
+    // the least a run needs: the Pi-hole Watcher's 300 s fell a second short of it in a test.
+    for (const template of agentTemplates) {
+      const { total } = fixedPrompt(template);
+      const needs = (total / paceDefaults.promptPerSecond) * paceDefaults.fitMargin + paceDefaults.minAnswerTokens / paceDefaults.generatePerSecond + paceDefaults.reserveMs / 1_000;
+      expect(template.spec.budget.runSeconds, `${template.id} needs ${Math.ceil(needs)} s`).toBeGreaterThanOrEqual(Math.ceil(needs));
+    }
   });
 
   it("counts what would put a template over: longer rules, and a tool turned on", () => {

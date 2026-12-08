@@ -117,9 +117,16 @@ function NameSheet({ template, csrfToken, onCreated, onClose }: { template: Temp
         <TextInput value={name} maxLength={60} onValueChange={setName} />
       </Field>
       <p className="agents-template__job"><span className="agents-dim">Its job:</span> {template.spec.job}</p>
+      <MissingApp template={template} />
       {error && <Notice tone="danger" live>{error}</Notice>}
     </Sheet>
   );
+}
+
+/** What a template's agent watches, when it is not on this server (M110): made anyway, its schedule waits. */
+function MissingApp({ template }: { template: Template }) {
+  if (template.needs?.present !== false) return null;
+  return <p className="agents-template__needs">{template.needs.title} is not on this server. Its schedule waits until {template.needs.title} is installed; you can still ask it.</p>;
 }
 
 function TemplatePicker({ catalog, canCreate, csrfToken, onCreated }: Pick<BuilderProps, "catalog" | "canCreate" | "csrfToken" | "onCreated">) {
@@ -162,6 +169,7 @@ function TemplatePicker({ catalog, canCreate, csrfToken, onCreated }: Pick<Build
               <Facts>
                 <b>{tools}</b> {tools === 1 ? "tool" : "tools"} · {triggerWords({ triggers: template.spec.triggers })} · asked by {template.spec.audience.join(", ")}
               </Facts>
+              <MissingApp template={template} />
               {canCreate && <Button variant={template.id === "server-keeper" ? "primary" : "secondary"} onClick={() => setNaming(template)}>{template.id === "blank" ? "Start blank" : `Make ${article(template.title)} ${template.title}`}</Button>}
             </article>
           );

@@ -35,7 +35,9 @@ export function sharingOf(spec, template = null) {
 /**
  * How long a finding stays fresh: about until the agent looks again on its own. Weekly, a week;
  * daily, 26 hours; every six hours, 7; hourly, 2; an agent that only answers questions, a day. An
- * answer to a question is never fresh for more than a day, whatever the schedule.
+ * answer to a question is never fresh for more than a day, whatever the schedule. This says when
+ * the finder looks again; another agent reuses a finding for a day at most (findings-service.mjs,
+ * usableFindings; M110), so Monday's review no longer stands in for a read on Saturday.
  */
 export const findingFreshness = Object.freeze({ hourly: 2 * hour, "every-6-hours": 7 * hour, daily: 26 * hour, weekly: 7 * day, none: day });
 
@@ -95,8 +97,10 @@ export function compactFinding(text, max = 2_000) {
  * Whether the person asked for a fresh look rather than what is already known: "check now", "check
  * again", "re-check", "look again", "a fresh look", "right now", "live", "freshly". "Its lists are
  * fresh" is about the lists, not the asking, so a bare "fresh" counts only where it is the request.
+ * A question about the last hour or day, the moment, or today asks for now too (audit function 7.1:
+ * "Has fail2ban banned anyone in the last hour?" was answered from Monday's review on Saturday).
  */
-const freshWords = /\b(?:check(?:ing)?\s+(?:it\s+|this\s+|them\s+|that\s+)?(?:now|again)|re-?check|look\s+again|(?:a|do\s+a|get\s+a|take\s+a)\s+fresh\s+(?:check|look|read|reading|survey|run)|fresh\s+(?:data|numbers|reading|check|look)|freshly|right\s+now|this\s+(?:minute|instant)|live\s+(?:data|numbers|status|reading)|(?:don'?t|do\s+not)\s+use\s+(?:the\s+)?(?:old|earlier|cached|last)|not\s+(?:from\s+)?(?:the\s+)?(?:cache|old\s+(?:one|answer|finding)))\b|^\s*fresh\b|\bfresh(?:,)?\s+please\b|\(fresh\)/i;
+const freshWords = /\b(?:check(?:ing)?\s+(?:it\s+|this\s+|them\s+|that\s+)?(?:now|again)|re-?check|look\s+again|(?:a|do\s+a|get\s+a|take\s+a)\s+fresh\s+(?:check|look|read|reading|survey|run)|fresh\s+(?:data|numbers|reading|check|look)|freshly|right\s+now|this\s+(?:minute|instant)|live\s+(?:data|numbers|status|reading)|(?:don'?t|do\s+not)\s+use\s+(?:the\s+)?(?:old|earlier|cached|last)|not\s+(?:from\s+)?(?:the\s+)?(?:cache|old\s+(?:one|answer|finding)))\b|^\s*fresh\b|\bfresh(?:,)?\s+please\b|\(fresh\)|\b(?:in|over|during|within)\s+the\s+(?:last|past)\s+(?:few\s+)?(?:minutes?|hours?|day)\b|\bat\s+the\s+moment\b|\bcurrently\b|\btoday\b/i;
 export const wantsFresh = (...texts) => texts.some((text) => freshWords.test(String(text ?? "")));
 
 /**

@@ -42,14 +42,15 @@ export const agentTemplates = Object.freeze([
       prompt: {
         rules: [
           "Look before you answer: use the tools, never guess.",
-          "Use calc, time.calc and units.convert for any number you work out.",
           "Suggest a plan only when a registered operation clearly fixes something you found.",
         ],
         steps: [
           "Read the facts the question needs: server.facts, apps.list, storage.health, alerts.active.",
           "When BaselineWatch is installed, read baselinewatch.digest for the day's known exploited vulnerabilities, watched CVEs and standards changes, and cite it in your digest.",
           "Your notes and what you remember are under the question. Use memory.search only for what they do not cover; say when a note may be out of date.",
-          "Hand a question about Pi-hole or about backups to that specialist with agents.handoff, and answer the rest yourself.",
+          // M110 (audit function 10.3): it reads Pi-hole and the backups itself, so naming them sent
+          // questions it could answer on a round trip through a second model run.
+          "Hand a question to a specialist with agents.handoff only when none of your tools reads it; answer the rest yourself.",
           "Keep a note of anything new you learned about the server.",
         ],
         output: { format: "text", style: "A few short sentences, facts first, each with its [T] citation." },
@@ -57,7 +58,9 @@ export const agentTemplates = Object.freeze([
       },
       instructions: "",
       audience: ["owner", "operator"],
-      tools: { ...off, ...exact, "server.facts": "auto", "apps.list": "auto", "services.status": "auto", "logs.query": "ask", "storage.health": "auto", "docs.search": "auto", "document.read": "auto", "memory.search": "auto", "notes.read": "auto", "notes.write": "auto", "jobs.recent": "auto", "records.query": "auto", "alerts.active": "auto", "backups.status": "auto", "pihole.stats": "ask", "baselinewatch.digest": "auto", "where.runs": "auto", "firewall.status": "auto", "updates.status": "auto", "repair.findings": "auto", "protection.status": "auto", "apps.usage": "auto", "backups.coverage": "auto", "space.reclaimable": "auto", "plan.propose": "auto", "notify.owner": "auto", "agents.handoff": "auto" },
+      // calc alone: time.calc and units.convert carried two schemas into every call of the agent
+      // with the most tools, for a digest that subtracts dates rarely and converts nothing.
+      tools: { ...off, calc: "auto", "server.facts": "auto", "apps.list": "auto", "services.status": "auto", "logs.query": "ask", "storage.health": "auto", "docs.search": "auto", "document.read": "auto", "memory.search": "auto", "notes.read": "auto", "notes.write": "auto", "jobs.recent": "auto", "records.query": "auto", "alerts.active": "auto", "backups.status": "auto", "pihole.stats": "ask", "baselinewatch.digest": "auto", "where.runs": "auto", "firewall.status": "auto", "updates.status": "auto", "repair.findings": "auto", "protection.status": "auto", "apps.usage": "auto", "backups.coverage": "auto", "space.reclaimable": "auto", "plan.propose": "auto", "notify.owner": "auto", "agents.handoff": "auto" },
       triggers: { ask: true, schedule: { every: "daily", hour: 5, minute: 30, quietHours: true }, events: ["health.alert", "drive.dropped"] },
       // An hour of model time a day: its 24 runs (questions, the digest, alerts, learning) take a few
       // minutes each on a CPU, and half an hour ran out after three questions on a small machine.
@@ -92,9 +95,10 @@ export const agentTemplates = Object.freeze([
           "Rank by harm: data at risk first (no copy off this server, no tested backup, a drive failing or full), then what is down now (failed services or schedules, unhealthy apps, apps down with no stop recorded), then what will go wrong soon (a disk filling, a reboot or updates waiting), then tidying.",
           "An app apps.list says the owner stopped on purpose, or that was never started, is not a problem: list it under Fine as stopped on purpose, with its date, and propose nothing for it.",
           "Report only what a tool showed. When an area is fine, say so in a few words; never invent a problem to fill the list.",
-          "A drive storage.health says was spun down to save power is normal and not a problem: BoxPilot leaves an idle disk asleep rather than wake it to read its health. List it under Fine, with its last reading.",
-          "Use the numbers and dates the tools give, as they give them. Do not work out new ones.",
-          "backups.status lists BoxPilot's own database backups, the copies off this server and which apps' backups were test-restored, not every app's backups. Name the apps that hold data with no test restore; for which have a backup at all, point to the Backups page.",
+          // M110: what storage.health and backups.status return is in their descriptions, and "use the
+          // numbers as given" is BoxPilot's own rule for an agent without calc (prompt.mjs).
+          "A drive storage.health says was spun down is normal: list it under Fine, with its last reading.",
+          "Name the apps that hold data with no test restore; for which have a backup at all, point to the Backups page.",
           // One rule for a question about one area (M66: two said it). migrations.mjs finds it by its first words.
           "Asked about the firewall or Repair alone, read firewall.status or repair.findings for it; asked which services or jobs failed, read services.status or jobs.recent.",
           // True to the tools it has on: firewall.status lists the allowed ports, and updates.status is not one of them.
@@ -142,6 +146,8 @@ export const agentTemplates = Object.freeze([
   {
     id: "pihole-watcher",
     title: "Pi-hole Watcher",
+    // Its schedule waits while no Pi-hole is on this server (app-needs.mjs); a person may still ask.
+    needs: { app: "pihole", title: "Pi-hole", tool: "pihole.stats" },
     summary: "Watches Pi-hole: whether it is blocking, whether its lists are fresh, and whether its upstreams answer. Network-wide counts only.",
     spec: {
       name: "Pi-hole Watcher",
@@ -162,7 +168,10 @@ export const agentTemplates = Object.freeze([
       audience: ["owner", "operator"],
       tools: { ...off, ...exact, "pihole.stats": "auto", "where.runs": "auto", "alerts.active": "auto", "docs.search": "auto", "memory.search": "auto", "notes.read": "auto", "notes.write": "auto", "plan.propose": "auto", "notify.owner": "auto" },
       triggers: { ask: true, schedule: { every: "every-6-hours", minute: 17, quietHours: false }, events: [] },
-      budget: { runsPerDay: 8, modelSecondsPerDay: 900, stepsPerRun: 6, tokensPerRun: 12_000, runSeconds: 300 },
+      // 8 minutes a run (M110): at the speed BoxPilot assumes before it has measured one (8 tokens a
+      // second read), its plan and one call that acts take about 400 s, and 300 s stopped it before
+      // it answered. Its day's model time is unchanged.
+      budget: { runsPerDay: 8, modelSecondsPerDay: 900, stepsPerRun: 6, tokensPerRun: 12_000, runSeconds: 480 },
       outputs: { notes: true, digest: false, notify: "important", proposals: true },
       memory: { enabled: true, freshDays: 7, maxNotes: 20, share: true },
       allow: { apps: "*", operations: ["app.action", "app.update"] },
@@ -172,6 +181,7 @@ export const agentTemplates = Object.freeze([
     // TheySpy's findings, read through its own read-only summary (theyspy.mjs, app.theyspy.inspect).
     id: "spyware-watch",
     title: "Spyware watch",
+    needs: { app: "theyspy", title: "TheySpy", tool: "theyspy.status" },
     summary: "Reads what TheySpy found every morning: devices that looked up spyware or ad-intelligence addresses, traces found on a device, and exploited bugs in software a device runs. Says plainly when all is quiet and tells the owner at once when a lookup got through. Needs TheySpy from Apps.",
     spec: {
       name: "Spyware watch",
@@ -207,7 +217,8 @@ export const agentTemplates = Object.freeze([
       tools: { ...off, ...exact, "theyspy.status": "auto", "alerts.active": "auto", "memory.search": "auto", "notes.read": "auto", "notes.write": "auto", "notify.owner": "auto" },
       // Every morning, before the house is up, and whenever the owner asks.
       triggers: { ask: true, schedule: { every: "daily", hour: 7, minute: 10, quietHours: false }, events: [] },
-      budget: { runsPerDay: 4, modelSecondsPerDay: 1_350, stepsPerRun: 6, tokensPerRun: 20_000, runSeconds: 300 },
+      // 8 minutes a run, as the Pi-hole Watcher's: a plan and one call that acts at the assumed speed.
+      budget: { runsPerDay: 4, modelSecondsPerDay: 1_350, stepsPerRun: 6, tokensPerRun: 20_000, runSeconds: 480 },
       outputs: { notes: true, digest: false, notify: "important", proposals: false },
       memory: { enabled: true, freshDays: 14, maxNotes: 10, share: true },
       sharing: { shareFindings: true, useFindings: true },
@@ -418,7 +429,9 @@ export const agentTemplates = Object.freeze([
       audience: ["owner", "operator", "viewer"],
       // Only tools a viewer may use: anyone signed in may ask it.
       // No calc: its answers are steps, not sums, and calc on brings the "work out every number" rule.
-      tools: { ...off, "server.facts": "auto", "apps.list": "auto", "services.status": "auto", "storage.health": "auto", "docs.search": "auto", "document.read": "auto", "alerts.active": "auto", "where.runs": "auto", "firewall.status": "auto", "updates.status": "auto", "repair.findings": "auto", "apps.usage": "auto", "jobs.recent": "auto", "backups.status": "auto", "protection.status": "auto", "memory.search": "auto" },
+      // Ten a plan chooses between (M110): where Pi-hole runs, Repair, fail2ban and package updates
+      // are the owner's questions, not a person's with a problem, and the pages come with the question.
+      tools: { ...off, "server.facts": "auto", "apps.list": "auto", "services.status": "auto", "storage.health": "auto", "docs.search": "auto", "alerts.active": "auto", "firewall.status": "auto", "apps.usage": "auto", "jobs.recent": "auto", "backups.status": "auto", "memory.search": "auto" },
       triggers: { ask: true, schedule: null, events: [] },
       // Model time enough for its nightly evaluation with half the day left for people (templates.test.mjs
       // holds the sum): with less, the evaluation was always skipped (M43). Eight steps: a problem
@@ -454,7 +467,7 @@ export const agentTemplates = Object.freeze([
           "Write one note per page with notes.write, titled exactly \"Docs: Overview\", \"Docs: Apps\", \"Docs: Storage and backups\", \"Docs: Network\" or \"Docs: Restore\". Writing a title again replaces that page.",
           "Write for someone who did not set this server up: plain sentences and short lists, under 1,800 characters a page.",
           "State only what a tool showed. Never write a password, a key or a token.",
-          "Start each page with today's date from Now:. End it with a line \"Changed:\" saying what differs from that page in your notes, or \"Changed: nothing.\"",
+          "Start each page with today's date from Today here:. End it with a line \"Changed:\" saying what differs from that page in your notes, or \"Changed: nothing.\"",
           "Asked for one page or one topic, write or update only that page. Started by a change (\"it changes Apps\"), update only that page: Docs: Apps.",
           "Your notes come with the request: read the old page there.",
         ],
@@ -497,7 +510,8 @@ export const agentTemplates = Object.freeze([
     spec: {
       name: "Security Reviewer",
       purpose: "Reviews how this server is exposed and says, most important first, what to tighten and why.",
-      job: "Review how this server is exposed (the firewall, fail2ban, SSH and accounts, the tunnel, the apps that listen) and rank what to tighten, most important first, with evidence and a next step.",
+      // The areas are its steps' (M110): listed in the job, they tripped its own "several things" warning.
+      job: "Review how this server is exposed and rank what to tighten, most important first, each with its evidence and next step.",
       successCriteria: [
         "Ranks what to tighten first, and says in one line what is already sound.",
         "Each item says what it is, why it matters and the tool output it came from.",
@@ -510,7 +524,6 @@ export const agentTemplates = Object.freeze([
           "Report only what a tool showed. When an area is sound, say so in a few words; never invent a weakness to fill the list.",
           "A firewall that is off is not by itself an emergency on a home network behind a router: say what it would protect against here, from what apps.list shows listening.",
           "Docker publishes its ports whatever ufw says: an app with a web port is reachable on the home network, and on the internet only through the tunnel or the router.",
-          "Use the numbers and names the tools give, as they give them. Do not work out new ones.",
           "Read every tool in your plan before you propose anything. Then propose at most two cards, for the two most important items a registered operation fixes; for the rest, name the operation or the page.",
           "Asked about one area, read the tool for it: firewall.status for the firewall, protection.status for fail2ban, users.access for SSH and the accounts, tunnel.exposure for the internet, updates.status for package updates.",
         ],
@@ -560,13 +573,15 @@ export const agentTemplates = Object.freeze([
           "An app busy because it is working (a transcode, a backup, a scan, a model answering) is not a fault: say what it is doing when apps.list or its log says, and propose nothing.",
           "An app above a whole core that apps.list says is restarting or unhealthy is the finding that matters most: propose app.action restart for it, once.",
           "Memory nearly full with swap in use is the other finding that matters: name the two biggest apps and point to the Metrics page; propose a pause only for an app the owner's instructions say may pause.",
-          "Keep one note titled \"Readings\": the machine's load, memory and swap and each app's share, with today's date. Your notes come with the request; compare with them, then write it again.",
+          // M110: "Readings" was the Storage Watch's note title too, and a question at noon replaced
+          // the evening's reading the next evening compares with.
+          "Keep one note titled \"Resource readings\": the machine's load, memory and swap and each app's share, with today's date. Your notes come with the request; compare with them. Write it again only on a scheduled run.",
           "Report only what a tool showed. When all is quiet, say so in a few words.",
         ],
         steps: [
           "Read apps.usage for the machine's processor, memory and swap, and each running app's share.",
           "Read apps.list for which apps are restarting or unhealthy, since a hot app is often a looping one.",
-          "Compare with your Readings note, work out what changed with calc, and write today's readings with notes.write.",
+          "Compare with your Resource readings note and work out what changed with calc; on a scheduled run, write today's readings with notes.write.",
           "Propose at most one card with plan.propose when a rule says so; otherwise answer.",
         ],
         output: { format: "text", style: "First the two apps using the most processor and the two using the most memory, each with its number. Then one line on memory and swap, and one on what changed since the last reading. Then any card proposed, or \"Nothing to do.\"" },
@@ -621,7 +636,8 @@ export const agentTemplates = Object.freeze([
       // Only tools a viewer may use: anyone the owner adds may ask it.
       tools: { ...off, "server.facts": "auto", "apps.list": "auto", "where.runs": "auto", "docs.search": "auto", "document.read": "auto" },
       triggers: { ask: true, schedule: null, events: [] },
-      budget: { runsPerDay: 60, modelSecondsPerDay: 2_700, stepsPerRun: 6, tokensPerRun: 16_000, runSeconds: 300 },
+      // 8 minutes a run, as the watchers': a plan and one call that acts at the assumed speed.
+      budget: { runsPerDay: 60, modelSecondsPerDay: 2_700, stepsPerRun: 6, tokensPerRun: 16_000, runSeconds: 480 },
       outputs: { notes: false, digest: false, notify: "never", proposals: false },
       memory: { enabled: false, freshDays: 14, maxNotes: 1, threads: true },
       sharing: { shareFindings: false, useFindings: true },
@@ -754,11 +770,9 @@ export const templateExamples = Object.freeze({
     { id: "broke-overnight", request: "Nextcloud stopped working since yesterday.", tools: ["apps.list", "jobs.recent"] },
     { id: "disk-full", request: "It says the disk is full. What do I do?", tools: ["storage.health"] },
     { id: "hostname", request: "What is this server called?", tools: ["server.facts"] },
-    { id: "where-pihole", request: "Where does Pi-hole run on this server?", tools: ["where.runs"] },
     { id: "running", request: "Is Jellyfin running?", tools: ["apps.list"] },
     { id: "unreachable", request: "Why can't I reach the dashboard?", tools: ["apps.list", "alerts.active"] },
     { id: "firewall", request: "Is the firewall on?", tools: ["firewall.status"] },
-    { id: "reboot", request: "Does the server need a reboot?", tools: ["updates.status"] },
     { id: "slow", request: "Why is the server slow right now?", tools: ["apps.usage"] },
   ],
   "resource-watch": [

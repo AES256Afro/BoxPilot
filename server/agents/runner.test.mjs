@@ -24,8 +24,9 @@ describe("the tools each call carries", () => {
     expect(result.run.state).toBe("completed");
     const [plan, ...act] = result.requests;
     expect(plan.tools ?? null).toBeNull();
-    // Always-on first, then the plan's, each in the catalog's order: 8 of the 30 Steve may use (M51.1: baselinewatch.digest).
-    expect(result.claim.tools).toHaveLength(30);
+    // Always-on first, then the plan's, each in the catalog's order: 8 of the 28 Steve may use (M51.1:
+    // baselinewatch.digest; M110: calc without time.calc and units.convert).
+    expect(result.claim.tools).toHaveLength(28);
     for (const request of act) expect(names(request)).toEqual(["memory_search", "plan_propose", "notify_owner", "agents_handoff", "apps_list", "services_status", "storage_health", "alerts_active"]);
     for (let index = 1; index < act.length; index += 1) {
       expect(act[index].tools).toEqual(act[0].tools);

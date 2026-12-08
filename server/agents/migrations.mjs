@@ -26,6 +26,34 @@ const retiredItSupport = Object.freeze({
 });
 
 /**
+ * The templates' words and tools before M110 (audit function, section 10), kept as data: a line or
+ * a tool set still as BoxPilot shipped it is changed; one the maker changed is theirs.
+ */
+const beforeM110 = Object.freeze({
+  keeper: {
+    rule: "Use calc, time.calc and units.convert for any number you work out.",
+    step: "Hand a question about Pi-hole or about backups to that specialist with agents.handoff, and answer the rest yourself.",
+  },
+  scout: {
+    spunDown: "A drive storage.health says was spun down to save power is normal and not a problem: BoxPilot leaves an idle disk asleep rather than wake it to read its health. List it under Fine, with its last reading.",
+    numbers: "Use the numbers and dates the tools give, as they give them. Do not work out new ones.",
+    backups: "backups.status lists BoxPilot's own database backups, the copies off this server and which apps' backups were test-restored, not every app's backups. Name the apps that hold data with no test restore; for which have a backup at all, point to the Backups page.",
+  },
+  reviewer: {
+    job: "Review how this server is exposed (the firewall, fail2ban, SSH and accounts, the tunnel, the apps that listen) and rank what to tighten, most important first, with evidence and a next step.",
+    numbers: "Use the numbers and names the tools give, as they give them. Do not work out new ones.",
+  },
+  techSupportTools: ["server.facts", "apps.list", "services.status", "storage.health", "alerts.active", "backups.status", "where.runs", "firewall.status", "updates.status", "repair.findings", "protection.status", "apps.usage", "jobs.recent", "docs.search", "document.read", "memory.search"],
+  resourceWatch: {
+    rule: "Keep one note titled \"Readings\": the machine's load, memory and swap and each app's share, with today's date. Your notes come with the request; compare with them, then write it again.",
+    step: "Compare with your Readings note, work out what changed with calc, and write today's readings with notes.write.",
+  },
+  // Their run limit, too short for a plan and a call at the speed assumed before one is measured.
+  runSeconds: { "pihole-watcher": 300, "spyware-watch": 300, "house-guide": 300 },
+  docWriter: "Start each page with today's date from Now:. End it with a line \"Changed:\" saying what differs from that page in your notes, or \"Changed: nothing.\"",
+});
+
+/**
  * @param {{
  *   store: any, state: any, now: BoxPilot.Agents.Now, audit: BoxPilot.Agents.Audit,
  *   nextRunFor: (spec: any) => string | null,
@@ -311,6 +339,64 @@ export function createAgentMigrations({ store, state, now, audit, nextRunFor, sh
     return { counts: { rewritten, seeded }, changed: rewritten + seeded };
   }
 
+  /**
+   * M110: the templates now hold to their own warnings (audit function 2.1, 2.2, 10.x). An agent made
+   * from one gets each change whose old words or tools it still carries exactly as BoxPilot shipped
+   * them; what its maker changed stays. The Resource Watch's "Readings" note takes its new title,
+   * so the next evening compares with it rather than starting again.
+   */
+  function templatesHold() {
+    const old = beforeM110;
+    const swap = (list, from, to) => list.flatMap((line) => (line === from ? (to === null ? [] : [to]) : [line]));
+    const ruleOf = (template, start) => template.spec.prompt.rules.find((rule) => rule.startsWith(start)) ?? null;
+    const stepOf = (template, start) => template.spec.prompt.steps.find((step) => step.startsWith(start)) ?? null;
+    let changed = 0;
+    let renamed = 0;
+    for (const agent of store.listAgents()) {
+      const template = agent.template ? templateById(agent.template) : null;
+      if (!template) continue;
+      const prompt = agent.spec.prompt ?? {};
+      let rules = [...(prompt.rules ?? [])];
+      let steps = [...(prompt.steps ?? [])];
+      let job = agent.spec.job;
+      const tools = { ...agent.spec.tools };
+      const budget = { ...agent.spec.budget };
+      if (old.runSeconds[agent.template] && budget.runSeconds === old.runSeconds[agent.template]) budget.runSeconds = template.spec.budget.runSeconds;
+      if (agent.template === "server-keeper") {
+        if (rules.includes(old.keeper.rule)) {
+          rules = swap(rules, old.keeper.rule, null);
+          // The two went with the rule that named them; with the rule rewritten, they are the maker's.
+          for (const id of ["time.calc", "units.convert"]) if (tools[id] === "auto") tools[id] = "off";
+        }
+        steps = swap(steps, old.keeper.step, stepOf(template, "Hand a question to a specialist"));
+      } else if (agent.template === "environment-scout") {
+        rules = swap(swap(swap(rules, old.scout.spunDown, ruleOf(template, "A drive storage.health says")), old.scout.numbers, null), old.scout.backups, ruleOf(template, "Name the apps that hold data"));
+      } else if (agent.template === "security-reviewer") {
+        if (job === old.reviewer.job) job = template.spec.job;
+        rules = swap(rules, old.reviewer.numbers, null);
+      } else if (agent.template === "it-support") {
+        const on = Object.keys(tools).filter((id) => tools[id] !== "off").sort();
+        if (on.join(" ") === [...old.techSupportTools].sort().join(" ")) for (const id of old.techSupportTools) tools[id] = template.spec.tools[id] ?? "off";
+      } else if (agent.template === "resource-watch") {
+        rules = swap(rules, old.resourceWatch.rule, ruleOf(template, "Keep one note titled"));
+        steps = swap(steps, old.resourceWatch.step, stepOf(template, "Compare with your Resource readings"));
+        if (rules.some((rule) => rule.includes("\"Resource readings\""))) {
+          for (const note of store.listNotes(agent.id).filter((entry) => entry.title === "Readings")) if (store.updateNote(agent.id, note.id, { title: "Resource readings" })) renamed += 1;
+        }
+      } else if (agent.template === "doc-writer") {
+        rules = swap(rules, old.docWriter, ruleOf(template, "Start each page with today's date"));
+      }
+      const longer = budget.runSeconds !== agent.spec.budget?.runSeconds;
+      const same = lines(rules) === lines(prompt.rules) && lines(steps) === lines(prompt.steps) && job === agent.spec.job && JSON.stringify(tools) === JSON.stringify(agent.spec.tools) && !longer;
+      if (same) continue;
+      let spec;
+      try { spec = normalizeSpec({ ...agent.spec, job, tools, budget, prompt: { ...prompt, rules, steps }, sharing: sharingFor(agent) }); } catch (error) { logFailure("templatesHold", error); continue; }
+      const fields = [job !== agent.spec.job && "job", (lines(rules) !== lines(prompt.rules) || lines(steps) !== lines(prompt.steps)) && "prompt", JSON.stringify(tools) !== JSON.stringify(agent.spec.tools) && "tools", longer && "budget.runSeconds"].filter(Boolean);
+      if (save(agent, spec, "BoxPilot brought it in line with its template: steps, rules and tools that agree with each other", fields)) changed += 1;
+    }
+    return { counts: { changed, renamed }, changed: changed + renamed };
+  }
+
   // M46: agents made before the example book get their template's examples, once.
   function examples() {
     let seeded = 0;
@@ -332,6 +418,7 @@ export function createAgentMigrations({ store, state, now, audit, nextRunFor, sh
     { key: "wording", run: wording },
     { key: "techSupport", run: techSupport },
     { key: "examples", run: examples },
+    { key: "templatesHold", run: templatesHold },
   ];
 
   function migrateDefaults() {

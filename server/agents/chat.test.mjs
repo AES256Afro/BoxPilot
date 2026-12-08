@@ -144,7 +144,7 @@ describe("posting a run's outcome", () => {
 
   it("follows an agent's own channels and switches", async () => {
     connect();
-    const template = h.service.catalog().templates.find((entry) => entry.id === "server-keeper");
+    const template = (await h.service.catalog()).templates.find((entry) => entry.id === "server-keeper");
     const agent = h.service.createAgent(h.caller("owner"), { spec: { ...template.spec, name: "Quiet Keeper", outputs: { ...template.spec.outputs, chat: { findings: { channel: "house", topic: "Answers" }, logs: { enabled: false }, knowledge: { enabled: false } } } } });
     scriptNoteAndAnswer();
     await askAndRun(agent);
