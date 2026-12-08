@@ -368,10 +368,53 @@ describe("Agents page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Resume IT Support helper" }));
     await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.path === `/api/v1/agents/${helperId}/resume`)).toBe(true));
 
-    // Ask opens the agent where it is asked, as Test did; its name still opens Build.
+    // Ask opens a question box for that agent; "Open the Ask tab" goes where it is asked, as Test did.
     fireEvent.click(screen.getByRole("button", { name: "Ask Server Keeper" }));
+    const box = screen.getByRole("dialog", { name: "Server Keeper" });
+    expect((within(box).getByRole("button", { name: "Ask" }) as HTMLButtonElement).disabled).toBe(true);
+    // What was typed goes with it (Stage 3 U3.3: it was dropped).
+    fireEvent.change(within(box).getByLabelText("Question"), { target: { value: "Is the backup drive filling up?" } });
+    fireEvent.click(within(box).getByRole("button", { name: "Open the Test tab" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Test" }).getAttribute("aria-selected")).toBe("true"));
     expect(new URLSearchParams(window.location.search).get("agent")).toBe(keeperId);
+    expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toBe("Is the backup drive filling up?");
+  });
+
+  it("says on the row's Ask box that a paused agent is paused, and sends nothing", async () => {
+    const calls = serve(base({
+      "GET /api/v1/agents": overview({ agents: [summary(keeperId, "Server Keeper", { paused: true, status: "paused" })] as Overview["agents"] }),
+    }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ask Server Keeper" }));
+    const box = screen.getByRole("dialog", { name: "Server Keeper" });
+    expect(within(box).getByText(/paused/i)).toBeTruthy();
+    fireEvent.change(within(box).getByLabelText("Question"), { target: { value: "Anything wrong?" } });
+    expect((within(box).getByRole("button", { name: "Ask" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(within(box).getByLabelText("Question"), { key: "Enter", ctrlKey: true });
+    expect(calls.some((call) => call.path.endsWith("/ask"))).toBe(false);
+  });
+
+  it("asks an agent from its row: the question starts the run and the Ask tab follows it", async () => {
+    const runId = "77777777-7777-4777-8777-777777777778";
+    const calls = serve(base({
+      "GET /api/v1/agents": overview({ agents: [summary(keeperId, "Server Keeper")] as Overview["agents"] }),
+      [`POST /api/v1/agents/${keeperId}/ask`]: () => json({ ...finishedRun, id: runId, agentId: keeperId, state: "queued", steps: [], proposals: [], answer: null }, 202),
+      [`GET /api/v1/agents/runs/${runId}`]: { ...finishedRun, id: runId, agentId: keeperId, proposals: [] },
+    }));
+    vi.stubGlobal("EventSource", undefined);
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ask Server Keeper" }));
+    const box = screen.getByRole("dialog", { name: "Server Keeper" });
+    const field = within(box).getByLabelText("Question");
+    fireEvent.change(field, { target: { value: "Which drives are connected?" } });
+    // Enter alone is a new line; Ctrl+Enter sends.
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(calls.some((call) => call.path.endsWith("/ask"))).toBe(false);
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(calls.find((call) => call.path === `/api/v1/agents/${keeperId}/ask`)?.body).toEqual({ question: "Which drives are connected?" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Test" }).getAttribute("aria-selected")).toBe("true"));
+    expect(screen.queryByRole("dialog", { name: "Server Keeper" })).toBeNull();
+    await waitFor(() => expect(calls.some((call) => call.path === `/api/v1/agents/runs/${runId}`)).toBe(true));
   });
 
   it("says Agents are off, and turns them on only with the owner's password", async () => {
@@ -442,6 +485,22 @@ describe("the builder", () => {
     expect(within(sheet).getByText("+ Look first.", { exact: false })).toBeTruthy();
     fireEvent.click(within(sheet).getByRole("button", { name: "Roll back to version 1" }));
     await waitFor(() => expect(calls.find((call) => call.path.endsWith("/rollback"))?.body).toEqual({ version: 1 }));
+  });
+});
+
+describe("notes for everyone", () => {
+  // Stage 3 U3.1 and U3.2: the box said nothing until Save, then named tools by id, and left sharing off.
+  it("names the tools a viewer may not use as it is ticked, and turns sharing on with it", async () => {
+    window.history.replaceState(null, "", `/?view=agents&tab=build&agent=${keeperId}`);
+    serve(base({ [`GET /api/v1/agents/${keeperId}`]: { ...detail(2), spec: { ...spec, memory: { ...spec.memory, share: false } } } }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const forEveryone = await screen.findByRole("checkbox", { name: /Its notes are for everyone signed in/ });
+    const share = screen.getByRole("checkbox", { name: /Other agents may read its notes/ }) as HTMLInputElement;
+    expect(share.checked).toBe(false);
+    fireEvent.click(forEveryone);
+    expect(screen.getByText("Turn off first, as a viewer may not use them: Logs.")).toBeTruthy();
+    expect(share.checked).toBe(true);
+    expect(share.disabled).toBe(true);
   });
 });
 

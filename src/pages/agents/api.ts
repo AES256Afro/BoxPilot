@@ -45,7 +45,7 @@ export interface AgentSpec {
   budget: { runsPerDay: number; modelSecondsPerDay: number; stepsPerRun: number; tokensPerRun: number; runSeconds: number };
   /** chat (M38): each kind of output to its Zulip channel, on by default; saved before M38, absent. */
   outputs: { notes: boolean; digest: boolean; notify: "important" | "never"; proposals: boolean; chat?: ChatOutputs };
-  memory: { enabled: boolean; freshDays: number; maxNotes: number; share: boolean; threads: boolean; turns: number };
+  memory: { enabled: boolean; freshDays: number; maxNotes: number; share: boolean; threads: boolean; turns: number; forEveryone?: boolean };
   /** M44: whether it shares its findings with the other agents, and uses theirs. Saved before M44, absent. */
   sharing?: { shareFindings: boolean; useFindings: boolean };
   escalation: { lowConfidence: boolean; limits: boolean; actions: boolean; risk: boolean };
@@ -94,7 +94,7 @@ export interface Overview {
   can: { create: boolean; configure: boolean; pause: boolean };
 }
 
-export interface ToolInfo { id: string; fn: string; title: string; description: string; category: string; categoryTitle: string; role: "viewer" | "operator"; cost: "cheap" | "moderate" | "heavy"; writes: string | null; defaultOff: boolean; params: Array<{ name: string; type: string; required: boolean; description: string }> }
+export interface ToolInfo { id: string; fn: string; title: string; description: string; category: string; categoryTitle: string; role: "viewer" | "operator" | "owner"; cost: "cheap" | "moderate" | "heavy"; writes: string | null; defaultOff: boolean; params: Array<{ name: string; type: string; required: boolean; description: string }> }
 export interface Question { id: string; question: string; expect: { fact?: string; includes?: string[] }; tool?: string; builtIn?: boolean }
 export interface Template { id: string; title: string; summary: string; spec: AgentSpec; questions: Question[] }
 /** What an agent may do with one operation itself (M45.5): ask a person first, or run it at once (low risk only). */
