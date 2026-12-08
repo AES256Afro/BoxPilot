@@ -187,7 +187,13 @@
 
 /* ---- evaluation ---- */
 .agents-questions__list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.agents-question { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) auto; align-items: end; gap: 8px 12px; padding: 8px 0; border-top: 1px solid var(--border-subtle); }
+/* The expected words take a row of their own under the question (M109): in the third column, sized
+   for the Remove button, the field and its hint ran over the question. */
+.agents-question { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) auto; grid-template-areas: "question kind remove" "words words ."; align-items: end; gap: 8px 12px; padding: 8px 0; border-top: 1px solid var(--border-subtle); }
+.agents-question__question { grid-area: question; }
+.agents-question__kind { grid-area: kind; }
+.agents-question__words { grid-area: words; }
+.agents-question__remove { grid-area: remove; }
 .agents-question:first-child { border-top: 0; padding-top: 0; }
 .agents-question__remove.ui-button { min-height: 30px; }
 
@@ -286,7 +292,7 @@
   .agents-actions { flex-wrap: wrap; justify-content: flex-start; padding-top: 4px; white-space: normal; }
   .agents-actions-cell, .agents-tool__permission { width: auto; }
   .agents-budget { grid-template-columns: minmax(0, 1fr); }
-  .agents-question { grid-template-columns: minmax(0, 1fr); }
+  .agents-question { grid-template-columns: minmax(0, 1fr); grid-template-areas: "question" "kind" "words" "remove"; }
   .agents-form__field-row { grid-template-columns: minmax(0, 1fr); }
   .agents-answer--fields { grid-template-columns: minmax(0, 1fr); }
   .agents-zulip__channel, .agents-chat__row { grid-template-columns: minmax(0, 1fr); }

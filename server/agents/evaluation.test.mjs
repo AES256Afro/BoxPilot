@@ -221,8 +221,7 @@ describe("the evaluation, night after night", { timeout: 60_000 }, () => {
     // Saying so again changes the words, not the list.
     h.service.giveFeedback(h.caller("owner"), asked.id, { verdict: "down", expect: ["nvme0n1"] });
     expect(h.service.getEvaluation(h.caller("owner"), keeper.id).questions.filter((question) => question.question === "List the drives connected to BoxPilot")).toHaveLength(1);
-    // Only a "wrong" does it, and only for whoever may change the agent.
-    expect(() => h.service.giveFeedback(h.caller("owner"), asked.id, { verdict: "up", expect: ["x"] })).toThrow(/Only a wrong answer/);
+    // Only for whoever may change the agent.
     const theirs = h.service.startRun(h.caller("operator"), keeper.id, { kind: "ask", question: "Which drives are there?" });
     await h.runNext();
     expect(() => h.service.giveFeedback(h.caller("operator"), theirs.id, { verdict: "down", expect: ["nvme0n1"] })).toThrow(/Only whoever may change this agent/);

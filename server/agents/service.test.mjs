@@ -428,11 +428,11 @@ describe("evaluation", () => {
     h.snapshot.storage = ownerLikeStorage();
     const helper = make("it-support");
     const evaluation = h.service.getEvaluation(h.caller("owner"), helper.id);
-    // The built-in questions its own tools answer (M40), then its template's.
+    // The built-in questions its own tools answer (M40), and its template's, asked first (M109).
     expect(evaluation.builtIn.map((question) => question.id)).toEqual(["builtin-drives", "builtin-root", "builtin-pihole", "builtin-stopped", "builtin-os"]);
     expect(evaluation.questions.map((question) => question.id)).toEqual(["hostname", "restore-howto"]);
     const route = [
-      [/restore/, "docs_search", { query: "restore backup" }, "Open the app's card and pick a backup [T1]."],
+      [/restore/, "docs_search", { query: "restore backup" }, "Open the app's Backups tab in Apps and pick a backup [T1]."],
       [/drives/, "storage_health", {}, "Two drives: /dev/nvme0n1, an NVMe SSD and the system disk, and /dev/sda, a USB drive [T1]."],
       [/root filesystem/, "storage_health", {}, "The root filesystem is 31% full [T1]."],
       [/Pi-hole/, "where_runs", { name: "pihole" }, "Pi-hole runs as a BoxPilot app, in the container bp-pi-hole [T1]."],
@@ -447,13 +447,13 @@ describe("evaluation", () => {
     };
     const started = await h.service.runEvaluation(h.caller("owner"), helper.id);
     expect(started.results.map((result) => [result.questionId, result.expected])).toEqual([
+      ["hostname", { fact: "hostname", value: "testbox" }],
+      ["restore-howto", { includes: ["Backups tab"] }],
       ["builtin-drives", { fact: "drives", value: [{ device: "/dev/nvme0n1", transport: "nvme", system: true, sizeBytes: 1_024.2e9, mounts: ["/", "/boot", "/boot/efi"] }, { device: "/dev/sda", transport: "usb", system: false, sizeBytes: 16_000.9e9, mounts: ["/mnt/archive"] }] }],
       ["builtin-root", { fact: "rootDiskPercent", value: 31 }],
       ["builtin-pihole", { fact: "piholePlacement", value: "boxpilot-app" }],
       ["builtin-stopped", { fact: "stoppedApps", value: [] }],
       ["builtin-os", { fact: "operatingSystem", value: "Ubuntu 24.04.3 LTS" }],
-      ["hostname", { fact: "hostname", value: "testbox" }],
-      ["restore-howto", { includes: ["backup"] }],
     ]);
     for (let asked = 0; asked < 7; asked += 1) await h.runNext();
     const after = h.service.getEvaluation(h.caller("owner"), helper.id);

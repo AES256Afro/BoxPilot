@@ -71,30 +71,42 @@ export interface ConsoleProps {
 function Feedback({ run, csrfToken, canAddQuestion, onGiven }: { run: Run; csrfToken: string; canAddQuestion: boolean; onGiven: (feedback: NonNullable<Run["feedback"]>) => void }) {
   const [note, setNote] = useState("");
   const [words, setWords] = useState("");
-  const [wrong, setWrong] = useState(false);
+  // Which verdict's words are open: Wrong asks what a right answer holds; after Right (M109, audit
+  // QoL 8.2) the answer just called right can be asked every night too.
+  const [open, setOpen] = useState<"down" | "keep" | null>(null);
   const [added, setAdded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const give = async (verdict: "up" | "down") => {
+  const said = (run.feedback?.mine && run.feedback.verdict) || null;
+  const give = async (verdict: "up" | "down", withWords = false) => {
     try {
-      const expect = verdict === "down" && canAddQuestion ? words.split(",").map((word) => word.trim()).filter(Boolean) : [];
+      const expect = withWords && canAddQuestion ? words.split(",").map((word) => word.trim()).filter(Boolean) : [];
       const given = await agentsApi.feedback(csrfToken, run.id, verdict, verdict === "down" ? note : undefined, expect);
       onGiven(given);
       setAdded(Boolean(given.addedToEvaluation));
       setError(null);
-      setWrong(false);
+      setOpen(null);
+      setWords("");
     } catch (requestError) { setError(errorText(requestError, "That was not saved")); }
   };
   return (
     <div className="agents-feedback" role="group" aria-label="Was this right?">
       <span className="agents-feedback__ask">Was this right?</span>
-      {run.feedback?.mine && <StatusChip status={run.feedback.verdict === "up" ? "good" : "warning"}>{run.feedback.verdict === "up" ? "you said right" : "you said wrong"}</StatusChip>}
-      <Button variant={run.feedback?.mine && run.feedback.verdict === "up" ? "secondary" : "ghost"} onClick={() => void give("up")} aria-pressed={run.feedback?.mine && run.feedback.verdict === "up"}>Right</Button>
-      <Button variant={run.feedback?.mine && run.feedback.verdict === "down" ? "secondary" : "ghost"} onClick={() => setWrong(true)} aria-pressed={run.feedback?.mine && run.feedback.verdict === "down"}>Wrong</Button>
-      {wrong && (
+      {said && <StatusChip status={said === "up" ? "good" : "warning"}>{said === "up" ? "you said right" : "you said wrong"}</StatusChip>}
+      <Button variant={said === "up" ? "secondary" : "ghost"} onClick={() => void give("up")} aria-pressed={said === "up"}>Right</Button>
+      <Button variant={said === "down" ? "secondary" : "ghost"} onClick={() => { setOpen("down"); setWords(""); }} aria-pressed={said === "down"}>Wrong</Button>
+      {said === "up" && canAddQuestion && open !== "keep" && !added && <Button variant="ghost" onClick={() => { setOpen("keep"); setWords(""); }}>Ask this every night</Button>}
+      {open === "down" && (
         <span className="agents-feedback__note">
           <TextInput aria-label="What was wrong" value={note} maxLength={300} placeholder="What was wrong (optional)" onValueChange={setNote} />
           {canAddQuestion && <TextInput aria-label="Words the right answer holds" value={words} maxLength={200} placeholder="Words a right answer holds, by commas: adds it to the evaluation" onValueChange={setWords} />}
-          <Button onClick={() => void give("down")}>Send</Button>
+          <Button onClick={() => void give("down", true)}>Send</Button>
+        </span>
+      )}
+      {open === "keep" && (
+        <span className="agents-feedback__note">
+          <TextInput aria-label="Words this answer holds" value={words} maxLength={200} placeholder="Words from this answer a right one must hold, by commas" onValueChange={(next) => { setWords(next); setError(null); }} />
+          <Button disabled={!words.trim()} onClick={() => void give("up", true)}>Add it to the evaluation</Button>
+          <Button variant="ghost" onClick={() => setOpen(null)}>Cancel</Button>
         </span>
       )}
       {added && <Notice tone="success" live onDismiss={() => setAdded(false)}>The question is one of its golden questions now: every evaluation asks it again.</Notice>}

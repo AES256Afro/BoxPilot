@@ -40,12 +40,14 @@ describe("golden questions, when another agent is chosen while its read is on th
     mocked.pending.get(steve.id)!(state("What is this server called?"));
     await new Promise((resolve) => setTimeout(resolve, 0));
     mocked.pending.get(watcher.id)!(state("Is Pi-hole blocking ads?"));
-    await screen.findByDisplayValue("Is Pi-hole blocking ads?");
+    const field = await screen.findByDisplayValue("Is Pi-hole blocking ads?");
     expect(screen.queryByDisplayValue("What is this server called?")).toBeNull();
 
+    // Save waits for a change (M109): nothing to save is nothing to press.
+    fireEvent.change(field, { target: { value: "Is Pi-hole blocking ads now?" } });
     fireEvent.click(screen.getByRole("button", { name: "Save the questions" }));
     await waitFor(() => expect(mocked.saved).toHaveLength(1));
-    expect(mocked.saved[0]).toMatchObject({ id: watcher.id, questions: [{ question: "Is Pi-hole blocking ads?" }] });
+    expect(mocked.saved[0]).toMatchObject({ id: watcher.id, questions: [{ question: "Is Pi-hole blocking ads now?" }] });
   });
 });
 

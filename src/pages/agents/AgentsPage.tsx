@@ -101,7 +101,10 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
   const [buildDirty, setBuildDirty] = useState(false);
   // So does the owner's settings form on the Usage tab.
   const [usageDirty, setUsageDirty] = useState(false);
+  // And the questions on the Evaluation tab (M109).
+  const [evaluationDirty, setEvaluationDirty] = useState(false);
   const [leavingFor, setLeavingFor] = useState<Tab | null>(null);
+  const evaluationDirtyChanged = useCallback((dirty: boolean) => { setEvaluationDirty(dirty); if (!dirty) setLeavingFor(null); }, []);
   // A run the console was showing when another tab opened, followed here until it ends (M107).
   const [elsewhere, setElsewhere] = useState<{ run: Run; ended: boolean } | null>(null);
 
@@ -260,6 +263,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
     ...(staff ? [{ id: "evaluation" as const, label: "Evaluation" }] : []),
   ];
   const shown = tabs.some((entry) => entry.id === tab) ? tab : "agents";
+  const unsavedHere = (shown === "build" && buildDirty) || (shown === "usage" && usageDirty) || (shown === "evaluation" && evaluationDirty);
 
   const headerActions = (
     <>
@@ -309,20 +313,22 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
         </Notice>
       )}
 
-      {leavingFor && ((buildDirty && shown === "build") || (usageDirty && shown === "usage")) && (
+      {leavingFor && unsavedHere && (
         <Notice tone="warning" live title="Your changes are not saved"
           action={<>
             <Button variant="primary" onClick={() => setLeavingFor(null)}>Keep editing</Button>
-            <Button variant="ghost" onClick={() => { const next = leavingFor; setLeavingFor(null); setBuildDirty(false); setUsageDirty(false); leaveFor(next); }}>Drop the changes</Button>
+            <Button variant="ghost" onClick={() => { const next = leavingFor; setLeavingFor(null); setBuildDirty(false); setUsageDirty(false); setEvaluationDirty(false); leaveFor(next); }}>Drop the changes</Button>
           </>}>
           {shown === "usage"
             ? "Leaving the Usage tab drops them; the settings stay as they were. Save settings is at the foot of the Settings panel."
-            : "Leaving the Build tab drops them; the saved version stays as it is. Save is at the foot of the form."}
+            : shown === "evaluation"
+              ? "Leaving the Evaluation tab drops the questions you changed; the saved ones stay as they are. Save the questions is under them."
+              : "Leaving the Build tab drops them; the saved version stays as it is. Save is at the foot of the form."}
         </Notice>
       )}
 
       <Tabs<Tab> label="Agents" tabs={tabs} value={shown} onChange={(next) => {
-        if (((shown === "build" && buildDirty) || (shown === "usage" && usageDirty)) && next !== shown) { setLeavingFor(next); return; }
+        if (unsavedHere && next !== shown) { setLeavingFor(next); return; }
         setLeavingFor(null); leaveFor(next);
       }}>
         {(current) => {
@@ -359,7 +365,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
           if (current === "evaluation") {
             return <Evaluation agents={agents} agentId={selected} csrfToken={csrfToken} now={now()} module={module} tools={catalog?.tools ?? null}
               canPause={can.pause} owner={owner} onResumeAll={resumeAll} onResumeAgent={resumeAgent}
-              onSelectAgent={setAgentId} onOpenRun={(id, run) => open(id, "test", run)} />;
+              onSelectAgent={setAgentId} onOpenRun={(id, run) => open(id, "test", run)} onDirty={evaluationDirtyChanged} />;
           }
           return <>
             <AgentList overview={overview} proposals={proposals} glance={glance} csrfToken={csrfToken} role={role} now={now()} runnerWait={runnerWait} focusCard={focusCard} onFocusSeen={focusSeen}

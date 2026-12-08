@@ -1727,6 +1727,30 @@ describe("the evaluation", () => {
     await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.path.endsWith("/evaluation/run"))).toBe(true));
   });
 
+  // M109: a changed question was dropped by another tab unasked, as the Build tab's changes once were.
+  it("asks before another tab, or the browser, drops changed questions", async () => {
+    window.history.replaceState(null, "", `/?view=agents&tab=evaluation&agent=${keeperId}`);
+    serve(base({
+      [`GET /api/v1/agents/${keeperId}/evaluation`]: { questions: [{ id: "q1", question: "What is this server called?", expect: { fact: "hostname" } }], runs: [], canEdit: true },
+      "GET /api/v1/agents/usage": usage, "GET /api/v1/agents/runtime": runtime,
+    }));
+    render(<AgentsPage csrfToken="csrf" now={() => now} />);
+    const closing = () => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; };
+    const field = await screen.findByDisplayValue("What is this server called?");
+    expect(closing()).toBe(false);
+    fireEvent.change(field, { target: { value: "What is this box called?" } });
+    await waitFor(() => expect(closing()).toBe(true));
+    fireEvent.click(screen.getByRole("tab", { name: "Usage" }));
+    expect(screen.getByRole("tab", { name: "Evaluation" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText(/Leaving the Evaluation tab drops the questions you changed/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((screen.getByDisplayValue("What is this box called?") as HTMLInputElement)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Usage" }));
+    fireEvent.click(screen.getByRole("button", { name: "Drop the changes" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Usage" }).getAttribute("aria-selected")).toBe("true"));
+    expect(closing()).toBe(false);
+  });
+
   it("lists the built-in questions, follows accuracy over time and flags a drop (M40)", async () => {
     window.history.replaceState(null, "", `/?view=agents&tab=evaluation&agent=${keeperId}`);
     const point = (id: string, hoursAgo: number, score: number, version: number) => ({ id, at: ago(hoursAgo * 60), score, version, model: "unsloth/Qwen3.5-4B-GGUF", nightly: true, right: Math.round(score * 5), questions: 5 });

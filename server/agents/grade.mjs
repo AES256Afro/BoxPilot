@@ -118,6 +118,8 @@ export function gradeFact(fact, value, answer) {
       || (statements[0]?.includes(name) && !unknowing.test(statements[0]) && !/\b(idle|quiet)\b/.test(statements[0]));
     return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
   }
+  if (fact === "sshRootLogin") return gradeRootLogin(value, statements);
+  if (fact === "fullestFilesystem") return gradeFullest(value, statements);
   if (Object.hasOwn(namedFacts, fact)) return gradeNames(namedFacts[fact], value, text);
   const passed = text.includes(String(value).toLowerCase());
   return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
@@ -146,4 +148,43 @@ function gradeNames({ what, none, name = (entry) => entry }, value, text) {
   }
   const missing = names.filter((entry) => !loose(text).includes(loose(name(entry))));
   return { passed: !missing.length, found: missing.length ? `Missing: ${missing.join(", ")}` : `Names ${names.join(", ")}` };
+}
+
+/**
+ * Whether root may log in over SSH (M109), as sshd's PermitRootLogin says. "prohibit-password" lets
+ * root in with a key, so a clause only about passwords is set aside and a key login is a yes; "root
+ * cannot log in" is an answer, not the words of not knowing, and a guess is not one.
+ */
+function gradeRootLogin(value, statements) {
+  const refused = statements.map((part) => part.replace(/\b(?:can ?n[o']t|cannot|may not|is not (?:allowed|permitted) to|isn't (?:allowed|permitted) to)\s+(?:log|sign) ?in\b/g, "is denied login"));
+  const about = knowing(refused, /\broot\b|permitrootlogin/).filter((part) => !/\b(probably|likely|might|may be|presumably|assum(e|ing))\b/.test(part));
+  const text = about.join(" ");
+  const rest = text.replace(/[^,;]*\b(?:with|using|by|via) (?:an? )?passwords?\b[^,;]*/g, " ");
+  const setting = /\bpermitrootlogin(?:\s+is)?(?:\s+set)?(?:\s+to)?[\s:=]*["'`]?([a-z-]+)/.exec(text)?.[1] ?? null;
+  const no = setting === "no" || setting === "forced-commands-only"
+    || /\broot(?: ssh)? (?:login|logins|log-ins?) (?:is |are )?(?:disabled|off|blocked|denied|not (?:allowed|permitted|enabled))\b|\bis denied login\b|\broot (?:is )?(?:not allowed|not permitted|blocked|denied)\b|\b(?:does not|doesn't|do not|don't) (?:allow|permit) root\b|^no\b/.test(rest);
+  const yes = ["yes", "prohibit-password", "without-password"].includes(setting ?? "")
+    || /\broot (?:can|may|is allowed to|is permitted to) (?:log|sign) ?in\b|\broot(?: ssh)? (?:login|logins) (?:is |are )?(?:allowed|permitted|enabled|on)\b|\b(?:key[- ]only|keys? only|key[- ]based|(?:with|using|by) (?:an? )?(?:ssh )?keys?)\b|^yes\b/.test(rest);
+  const passed = value === "yes" ? yes && !no : value === "no" ? no && !yes : false;
+  return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
+}
+
+/**
+ * Which filesystem is closest to full (M109, Storage Watch's job): the one named in the clause that
+ * says so, and only it; "/srv is the fullest, not /" is no answer of "/". "the root filesystem" is
+ * "/". An answer that names no claim is read by its first sentence, when that names this one alone.
+ */
+function gradeFullest(value, statements) {
+  const target = String(value).toLowerCase();
+  const pathsIn = (part) => {
+    const paths = new Set([...part.matchAll(/(?<![\w.~%-])\/[^\s,;:()"'`*?<>|]*/g)].map((match) => match[0].replace(/[./]+$/, "") || "/"));
+    if (/\b(?:the )?root (?:filesystem|file system|partition|disk|volume|mount)\b/.test(part)) paths.add("/");
+    return paths;
+  };
+  const only = (part) => { const paths = pathsIn(part); return paths.size === 1 && paths.has(target); };
+  const claim = /\b(?:fullest|most full|closest to (?:being )?full|nearest to full|fills? (?:up )?first|most used|least (?:free|room|space))\b/;
+  const claims = knowing(statements, claim);
+  const clauses = claims.flatMap((part) => part.split(/,|\s+(?:and|but|while|whereas)\s+/)).filter((part) => claim.test(part) && !/\bnot\b|n't\b/.test(part));
+  const passed = claims.length ? clauses.some(only) : Boolean(statements[0]) && !unknowing.test(statements[0]) && only(statements[0]);
+  return { passed, found: passed ? `Says ${value}` : `Expected ${value}` };
 }

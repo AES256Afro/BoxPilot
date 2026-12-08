@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { startOfLocalDay } from "./budget.mjs";
 import { gradeFact } from "./grade.mjs";
 import { builtInQuestions, evaluationFacts, templateQuestions } from "./templates.mjs";
-import { appUpdatesOf, drivesOf, failedServicesOf, placementOf, stoppedAppsOf, unhealthyAppsOf } from "./tool-text.mjs";
+import { appUpdatesOf, drivesOf, failedServicesOf, placementOf, pseudoFilesystems, stoppedAppsOf, unhealthyAppsOf } from "./tool-text.mjs";
 import { finite, inTime, refuse } from "./common.mjs";
 
 /**
@@ -36,19 +36,42 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
   const nightlySkipped = new Map();
 
   /**
-   * The questions an agent is evaluated on (M40): the built-in ones its own tools can answer - which
-   * drives, how full the root filesystem is, where Pi-hole runs, which apps are stopped, the OS and
-   * its version - then the owner's own (or its template's, until the owner saves some). An owner's
-   * question about the same fact takes the built-in one's place.
+   * The questions an agent is evaluated on (M40): the owner's own (or its template's, until the
+   * owner saves some), then the built-in ones its own tools can answer - which drives, how full the
+   * root filesystem is, where Pi-hole runs, which apps are stopped, the OS and its version. An
+   * owner's question about the same fact takes the built-in one's place. Its own come first (M109,
+   * audit function 8.3): a night too short for all of them cut the agent's job, every night.
    */
   function evaluationSet(agent) {
     const custom = store.getQuestions(agent.id) ?? templateQuestions[agent.template] ?? [];
     const covered = new Set(custom.map((question) => question.expect?.fact).filter(Boolean));
     const builtIn = builtInQuestions(agent.spec).filter((question) => !covered.has(question.expect.fact));
-    return { builtIn, custom, all: [...builtIn, ...custom] };
+    return { builtIn, custom, all: [...custom, ...builtIn] };
   }
 
-  function normalizeQuestions(list) {
+  /**
+   * Tonight's order (M109): the questions last night's evaluation had no time for go first, so a
+   * night that holds only some of them asks each within a few nights, not the same ones every night.
+   */
+  function rotated(agent, questions) {
+    const lastNight = store.listEvalRuns(agent.id, 10).find((entry) => !entry.createdBy);
+    const skipped = new Set((lastNight?.results ?? []).filter((result) => result.skipped && String(result.found ?? "").startsWith("Not asked tonight")).map((result) => result.questionId));
+    if (!skipped.size) return questions;
+    return [...questions.filter((question) => skipped.has(question.id)), ...questions.filter((question) => !skipped.has(question.id))];
+  }
+
+  /**
+   * The words of an `includes` question that are already in the question (M109, audit function
+   * 8.2): an answer that only repeated "May root log in?" held "root", and passed.
+   */
+  const echoedWords = (question, includes) => includes.filter((text) => question.toLowerCase().includes(text.toLowerCase()));
+
+  /**
+   * @param {any} list parsed JSON from a request or a file
+   * @param {{ known?: any[] }} [options] questions already saved: one kept as it was is not refused
+   *   for a rule that came after it, so saving the rest, or a Wrong that adds one, still works.
+   */
+  function normalizeQuestions(list, { known = [] } = {}) {
     if (!Array.isArray(list) || list.length > limits.evalQuestions) refuse(400, `At most ${limits.evalQuestions} golden questions`, "invalid_questions");
     return list.map((entry, index) => {
       const question = typeof entry?.question === "string" ? entry.question.replace(/[\u0000-\u001f\u007f]/g, " ").trim() : "";
@@ -60,6 +83,9 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
       }
       const includes = Array.isArray(expect.includes) ? expect.includes.filter((text) => typeof text === "string" && text.trim()).map((text) => text.trim().slice(0, 80)).slice(0, 5) : [];
       if (!includes.length) refuse(400, `Question ${index + 1} needs an expected fact or words the answer must contain`, "invalid_questions");
+      const unchanged = known.some((saved) => saved?.question === question && JSON.stringify(saved?.expect?.includes ?? null) === JSON.stringify(includes));
+      const echoed = unchanged ? [] : echoedWords(question, includes);
+      if (echoed.length) refuse(400, `Question ${index + 1}: "${echoed[0]}" is in the question itself, so an answer that only repeats the question would pass. Give words only a right answer holds, or a fact BoxPilot reads.`, "invalid_questions");
       return { id: typeof entry.id === "string" && /^[a-z0-9-]{1,40}$/.test(entry.id) ? entry.id : `q${index + 1}`, question, expect: { includes } };
     });
   }
@@ -190,7 +216,7 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
   function setEvaluation(caller, agentId, { questions } = {}) {
     const person = personOf(caller);
     const agent = agentFor(person, agentId, { edit: true });
-    const normalized = normalizeQuestions(questions);
+    const normalized = normalizeQuestions(questions, { known: store.getQuestions(agent.id) ?? templateQuestions[agent.template] ?? [] });
     store.setQuestions(agent.id, normalized, { updatedBy: person.id });
     audit("agents.evaluation.changed", { actorId: person.id, subjectId: agent.id, details: { questions: normalized.length } });
     return getEvaluation(person, agent.id);
@@ -204,6 +230,26 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
     return [...running].sort((a, b) => ((b.cpuPercent ?? 0) - (a.cpuPercent ?? 0)) || ((b.memBytes ?? 0) - (a.memBytes ?? 0)))[0].id ?? null;
   }
 
+  /**
+   * The writable filesystem closest to full (M109, Storage Watch's job), from the root scan's mounts
+   * as storage.health lists them; unknown when two are within a point of each other, since either
+   * answer would then be right.
+   */
+  function fullestFilesystemOf(snapshot) {
+    const mounts = snapshot?.storage?.filesystems?.available ? snapshot.storage.filesystems.mounts ?? [] : [];
+    const measured = mounts.filter((mount) => !pseudoFilesystems.has(mount.filesystem) && String(mount.target ?? "").startsWith("/") && !mount.readOnly && Number.isFinite(mount.usedPercent))
+      .sort((a, b) => b.usedPercent - a.usedPercent);
+    if (!measured.length || (measured[1] && measured[0].usedPercent - measured[1].usedPercent < 1)) return null;
+    return measured[0].target;
+  }
+
+  /** sshd's PermitRootLogin as yes or no (M109): `prohibit-password` still lets root in with a key. */
+  function sshRootLoginOf(access) {
+    const setting = access?.sshd?.permitRootLogin;
+    if (typeof setting !== "string" || !setting) return null;
+    return ["yes", "prohibit-password", "without-password"].includes(setting.toLowerCase()) ? "yes" : "no";
+  }
+
   /** What a golden question's fact is on this server right now, read as `role` reads. */
   async function resolveFacts({ role }, { wanted = null } = {}) {
     // Each read within its time, or unknown: an inventory whose df or docker never answered held the
@@ -213,8 +259,8 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
     // ran for every evaluation whatever it asked.
     const want = (...facts) => !wanted || facts.some((fact) => wanted.has(fact));
     const when = (needed, fn) => (needed ? read(fn) : Promise.resolve(null));
-    const [snapshot, apps, pihole, placed, services, firewall, protection, updates, usage, theyspy] = await Promise.all([
-      when(want("hostname", "operatingSystem", "rootDiskPercent", "drives"), () => inventory?.inspect()),
+    const [snapshot, apps, pihole, placed, services, firewall, protection, updates, usage, theyspy, access] = await Promise.all([
+      when(want("hostname", "operatingSystem", "rootDiskPercent", "drives", "fullestFilesystem"), () => inventory?.inspect()),
       when(want("installedApps", "stoppedApps", "unhealthyApps", "appUpdates"), () => tools.readApps()),
       // An operator read (ADR-003); an evaluation is started by the owner or an operator anyway.
       when(want("piholePlacement", "piholeBlocking"), () => (helper && ["owner", "operator"].includes(role) ? helper.request("app.pihole.inspect", {}, { timeoutMs: 30_000 }) : null)),
@@ -230,6 +276,8 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
       when(want("busiestApp"), () => (helper ? helper.request("system.performance.inspect", {}, { timeoutMs: 30_000 }) : null)),
       // The read theyspy.status makes, an operator read as Pi-hole's.
       when(want("theyspyContacts", "theyspyUnblocked"), () => (helper && ["owner", "operator"].includes(role) ? helper.request("app.theyspy.inspect", {}, { timeoutMs: 45_000 }) : null)),
+      // M109: the read users.access makes, an operator read.
+      when(want("sshRootLogin"), () => (helper && ["owner", "operator"].includes(role) ? helper.request("users.inspect", {}, { timeoutMs: 30_000 }) : null)),
     ]);
     const applications = Array.isArray(apps?.applications) ? apps.applications : null;
     return {
@@ -256,6 +304,9 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
       rebootRequired: updates ? (updates.rebootRequired === true ? "yes" : updates.rebootRequired === false ? "no" : null) : null,
       // M47.9: the running app with the largest share of a core, as apps.usage lists it first; unknown when docker stats did not answer.
       busiestApp: busiestAppOf(usage),
+      // M109: the jobs of Storage Watch and the Security Reviewer, not lookups.
+      fullestFilesystem: fullestFilesystemOf(snapshot),
+      sshRootLogin: sshRootLoginOf(access),
     };
   }
 
@@ -368,7 +419,7 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
     for (const agent of store.listAgents()) {
       if (agentPaused(agent)) continue;
       if (!nightlyDue(agent, store.listEvalRuns(agent.id, 1)[0] ?? null)) continue;
-      const questions = evaluationSet(agent).all;
+      const questions = rotated(agent, evaluationSet(agent).all);
       if (!questions.length) continue;
       const creator = agent.createdBy ? state.findOwnerById?.(agent.createdBy) : null;
       if (!["owner", "operator"].includes(creator?.role)) continue;
