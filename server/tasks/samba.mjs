@@ -94,8 +94,28 @@ export function validateSambaConfig({ workgroup = "WORKGROUP", scope = "tailscal
   return null;
 }
 
+/**
+ * Samba 4.22 added SMB3 directory leases and turns them on by default. With them on (seen on
+ * 4.23.6), Windows gets "Insufficient system resources" (0x800705AA) when it makes a folder inside
+ * a folder it has just made over the share: smbd cannot record the new folder's lease
+ * ("leases_db_do_locked_fn: ndr_push_struct_blob_failed" in its log) and answers
+ * STATUS_INSUFFICIENT_RESOURCES, so Explorer stops copying any folder tree. Turning them off costs
+ * only how long Windows may cache a folder's listing. Older Samba does not know the option and logs
+ * a warning about it on every start, so it is written only where smbd is 4.22 or later.
+ */
+const directoryLeasesSince = { major: 4, minor: 22 };
+
+/** Whether this smbd has directory leases to turn off. An unreadable version counts as yes: older Samba only ignores the line. */
+async function smbdHasDirectoryLeases(run) {
+  const result = await run(binaries.smbd, ["--version"], { timeout: 10_000 }).catch(() => null);
+  const version = /Version\s+(\d+)\.(\d+)/.exec(result?.ok ? result.stdout : "");
+  if (!version) return true;
+  const [major, minor] = [Number(version[1]), Number(version[2])];
+  return major > directoryLeasesSince.major || (major === directoryLeasesSince.major && minor >= directoryLeasesSince.minor);
+}
+
 /** Render smb.conf. Pure, so the preview and the applied file are the same text. */
-export function renderSmbConf({ workgroup = "WORKGROUP", scope = "tailscale", lanInterface = null, shares = [], forceUsers = {} } = {}) {
+export function renderSmbConf({ workgroup = "WORKGROUP", scope = "tailscale", lanInterface = null, shares = [], forceUsers = {}, directoryLeasesOff = true } = {}) {
   const interfaces = ["lo", "tailscale0", ...(scope === "lan" && lanInterface ? [lanInterface] : [])];
   const lines = [
     managedMarker,
@@ -116,6 +136,7 @@ export function renderSmbConf({ workgroup = "WORKGROUP", scope = "tailscale", la
     "   guest account = nobody",
     "   server min protocol = SMB2_02",
     "   server smb encrypt = desired",
+    ...(directoryLeasesOff ? ["   smb3 directory leases = no"] : []),
     "   logging = file",
     "   log file = /var/log/samba/log.%m",
     "   max log size = 1000",
@@ -190,6 +211,7 @@ export function parseSmbConf(content) {
     workgroup: global.workgroup ?? "WORKGROUP",
     scope: interfaces.some((name) => name !== "lo" && name !== "tailscale0") || (interfaces.length === 0 && text.length > 0 && !text.startsWith(managedMarker)) ? "lan" : "tailscale",
     interfaces,
+    directoryLeases: global["smb3 directory leases"] ?? null,
     shares,
   };
 }
@@ -232,7 +254,8 @@ export async function sambaApply({ workgroup = "WORKGROUP", scope = "tailscale",
     await files.copyFile(smbConfPath, smbConfBackupPath);
     log?.(`Kept the original ${smbConfPath} as ${smbConfBackupPath}`, "stdout");
   }
-  const rendered = renderSmbConf({ workgroup, scope, lanInterface, shares, forceUsers });
+  const directoryLeasesOff = await smbdHasDirectoryLeases(run);
+  const rendered = renderSmbConf({ workgroup, scope, lanInterface, shares, forceUsers, directoryLeasesOff });
   await files.writeFile(`${smbConfPath}.tmp`, rendered, { mode: 0o644 });
   await files.rename(`${smbConfPath}.tmp`, smbConfPath);
   const check = await run(binaries.testparm, ["-s", "--suppress-prompt", smbConfPath], { timeout: 30_000 });
@@ -582,6 +605,13 @@ export async function sambaDiagnose(_parameters = {}, { run = fixedRun, files = 
   add("config", check?.ok ? "ok" : "problem", check?.ok ? "The configuration is valid" : "Samba rejects the configuration",
     check?.ok ? `${config.shares.length} share(s) defined.` : tail(check?.stderr) || "testparm failed.",
     check?.ok ? null : "Apply the shares again to rewrite smb.conf.");
+
+  // A file BoxPilot wrote before it turned directory leases off keeps them on until the next Apply.
+  if (config.managed && !/^(no|false|0)$/i.test(config.directoryLeases ?? "") && await smbdHasDirectoryLeases(run)) {
+    add("directory-leases", "warn", "Windows may stop copying folders here",
+      "Samba's folder caching for Windows (directory leases) is on. With it, copying a folder tree from Windows can stop with \"Insufficient system resources\".",
+      "Apply the shares again to turn it off.");
+  }
 
   // Bound addresses decide who can even reach port 445; a tailnet-only server answering on
   // 100.x explains a LAN machine timing out, which otherwise looks like a password problem.

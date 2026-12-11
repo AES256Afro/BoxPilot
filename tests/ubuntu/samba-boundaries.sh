@@ -68,6 +68,14 @@ process.exitCode = failures ? 1 : 0;
 
 if grep -q '^   invalid users = root$' /etc/samba/smb.conf; then pass "smb.conf names root an invalid user"; else failed "smb.conf does not name root an invalid user"; fi
 if testparm -s --suppress-prompt /etc/samba/smb.conf >/dev/null 2>&1; then pass "testparm accepts BoxPilot's smb.conf"; else failed "testparm rejects BoxPilot's smb.conf"; fi
+# Directory leases (Samba 4.22+) stop Windows making a folder inside one it has just made; older
+# Samba does not know the option, so smb.conf names it only where smbd has them.
+SAMBA_MINOR="$(smbd --version | sed -n 's/^Version 4\.\([0-9]*\).*/\1/p')"
+if [ -n "$SAMBA_MINOR" ] && [ "$SAMBA_MINOR" -ge 22 ]; then
+  if testparm -s --suppress-prompt /etc/samba/smb.conf 2>/dev/null | grep -qi '^[[:space:]]*smb3 directory leases = no$'; then pass "Samba 4.${SAMBA_MINOR} runs with directory leases off"; else failed "Samba 4.${SAMBA_MINOR} still has directory leases on"; fi
+else
+  if grep -q 'directory leases' /etc/samba/smb.conf; then failed "smb.conf names directory leases, which Samba 4.${SAMBA_MINOR:-?} does not know"; else pass "smb.conf leaves directory leases out for Samba 4.${SAMBA_MINOR:-?}"; fi
+fi
 if listing="$(smbclient "//127.0.0.1/Audit" -U "${USER_NAME}%${USER_PASSWORD}" -m SMB3 -c ls 2>&1)" && grep -q hello.txt <<<"$listing"; then
   pass "${USER_NAME} lists the share"
 else
