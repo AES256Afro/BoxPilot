@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.257.2 (2026-12-11)
+
 - Nothing changes on the server. A CI test of the order in which drives and Docker start now takes its times from systemd, since `date` on Ubuntu 26.04 misreports milliseconds.
 
 ## 1.257.1 (2026-12-11)
