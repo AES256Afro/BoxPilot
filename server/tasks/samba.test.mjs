@@ -132,6 +132,27 @@ describe("samba tasks", () => {
     expect(parseSmbConf("[global]\n   workgroup = HOME\n[printers]\n   path = /var/spool/samba\n   printable = yes\n")).toMatchObject({ managed: false, workgroup: "HOME", scope: "lan", shares: [] });
   });
 
+  it("turns directory leases off where smbd has them, and leaves the option out where it does not", async () => {
+    // Samba 4.22 and later: with directory leases on, Windows cannot make a folder inside one it has just made.
+    const rendered = renderSmbConf({ shares: [] });
+    expect(rendered).toContain("   server smb encrypt = desired\n   smb3 directory leases = no\n");
+    expect(parseSmbConf(rendered).directoryLeases).toBe("no");
+    expect(renderSmbConf({ shares: [], directoryLeasesOff: false })).not.toContain("directory leases");
+    const applyWith = async (version) => {
+      const files = fakeFiles();
+      const base = fakeRun();
+      const run = vi.fn(async (binary, args, options) => (binary.endsWith("/smbd") && args[0] === "--version" ? version : base(binary, args, options)));
+      await sambaApply({ shares: [] }, { run, files });
+      return files.state.conf;
+    };
+    expect(await applyWith({ ok: true, stdout: "Version 4.23.6-Ubuntu-4.23.6+dfsg-1ubuntu2.4", stderr: "" })).toContain("   smb3 directory leases = no\n");
+    expect(await applyWith({ ok: true, stdout: "Version 5.0.1", stderr: "" })).toContain("   smb3 directory leases = no\n");
+    // 4.19 (Ubuntu 24.04) does not know the option and would log a warning about it on every start.
+    expect(await applyWith({ ok: true, stdout: "Version 4.19.5-Ubuntu", stderr: "" })).not.toContain("directory leases");
+    // A version smbd will not tell: write it, since older Samba only ignores the line.
+    expect(await applyWith({ ok: false, stdout: "", stderr: "smbd: not found" })).toContain("   smb3 directory leases = no\n");
+  });
+
   it("renders a recycle bin for a share, and empties it by share name only", async () => {
     const conf = renderSmbConf({ scope: "lan", lanInterface: "eno1", shares: [{ name: "dump", path: "/mnt/the-dump", readOnly: false, guest: false, users: ["homebox"], recycle: true }], forceUsers: { dump: "homebox" } });
     expect(conf).toContain("vfs objects = fruit streams_xattr recycle");
@@ -265,12 +286,13 @@ describe("samba tasks", () => {
   });
   describe("sambaDiagnose", () => {
     const CONF = [
-      "# Managed by BoxPilot", "[global]", "   workgroup = WORKGROUP", "   interfaces = lo tailscale0 eno1",
+      "# Managed by BoxPilot", "[global]", "   workgroup = WORKGROUP", "   interfaces = lo tailscale0 eno1", "   smb3 directory leases = no",
       "[the-dump]", "   path = /mnt/the-dump", "   read only = no", "   guest ok = no", "   valid users = alex",
     ].join("\n");
     // A server where everything that can be right, is: running, valid, listening, discoverable.
-    function healthyRun({ discovery = true, ufw = "Status: active\n445/tcp ALLOW Anywhere\n", listen = "LISTEN 0 50 0.0.0.0:445 0.0.0.0:*" } = {}) {
+    function healthyRun({ discovery = true, ufw = "Status: active\n445/tcp ALLOW Anywhere\n", listen = "LISTEN 0 50 0.0.0.0:445 0.0.0.0:*", smbd = "Version 4.23.6-Ubuntu-4.23.6+dfsg-1ubuntu2.4" } = {}) {
       return vi.fn(async (binary, args) => {
+        if (binary.endsWith("/smbd") && args?.[0] === "--version") return { ok: true, stdout: smbd, stderr: "" };
         if (args?.[0] === "is-active" && args?.[1] === "smbd") return { ok: true, stdout: "active\n", stderr: "" };
         if (args?.[0] === "is-active" && args?.[1] === "wsdd") return { ok: true, stdout: discovery ? "active\n" : "inactive\n", stderr: "" };
         if (binary.endsWith("testparm")) return { ok: true, stdout: "", stderr: "" };
@@ -280,8 +302,8 @@ describe("samba tasks", () => {
         return { ok: true, stdout: "", stderr: "" };
       });
     }
-    const filesFor = ({ uid = 1000, exists = true, isDir = true, wsdd = true } = {}) => ({
-      readFile: async () => CONF,
+    const filesFor = ({ uid = 1000, exists = true, isDir = true, wsdd = true, conf = CONF } = {}) => ({
+      readFile: async () => conf,
       stat: async () => { if (!exists) throw new Error("ENOENT"); return { uid, isDirectory: () => isDir }; },
       access: async (target) => { if (target.includes("wsdd-server") || (target.includes("wsdd") && !wsdd)) throw new Error("ENOENT"); },
     });
@@ -296,6 +318,20 @@ describe("samba tasks", () => {
       expect(checks.listening.detail).toContain("0.0.0.0:445");
       expect(checks.discovery.state).toBe("ok");
       expect(checks["share.the-dump.write"].state).toBe("ok");
+      expect(checks["directory-leases"]).toBeUndefined();
+    });
+
+    it("warns that Windows may stop copying folders when a file written before the fix leaves directory leases on", async () => {
+      const before = CONF.replace("   smb3 directory leases = no\n", "");
+      const result = await sambaDiagnose({}, { run: healthyRun(), files: filesFor({ conf: before }) });
+      const leases = byId(result)["directory-leases"];
+      expect(leases.state).toBe("warn");
+      expect(leases.detail).toContain("Insufficient system resources");
+      expect(leases.hint).toContain("Apply the shares again");
+      expect(result.ok).toBe(true); // the shares still work; only deep folder copies fail
+      // Samba before 4.22 has no directory leases, and a file BoxPilot does not manage is not its to rewrite.
+      expect(byId(await sambaDiagnose({}, { run: healthyRun({ smbd: "Version 4.19.5-Ubuntu" }), files: filesFor({ conf: before }) }))["directory-leases"]).toBeUndefined();
+      expect(byId(await sambaDiagnose({}, { run: healthyRun(), files: filesFor({ conf: before.replace("# Managed by BoxPilot\n", "") }) }))["directory-leases"]).toBeUndefined();
     });
 
     it("names the silent failure: a root-owned folder nobody can write to", async () => {
