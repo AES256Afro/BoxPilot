@@ -11,10 +11,12 @@ repository has been bitten by exactly that more than once.
 it, including the 404 for anything outside it, so the hosted copy behaves like the one used for
 review.
 
-Two custom domains are attached to the one Worker, `antifascist.work` and `getnerp.com`, and it
-serves the same demo on both: nothing in `worker.js` reads the host, so a visitor keeps the address
-they typed through every redirect. Attaching a domain is Cloudflare's to do, and it takes over the
-apex's DNS, so whatever that name pointed at before stops being served.
+The Worker is served at `getnerp.com`, its one custom domain. Nothing in `worker.js` reads the
+host, so a visitor keeps the address they typed through every redirect. Attaching a domain is
+Cloudflare's to do, and it takes over the apex's DNS, so whatever that name pointed at before stops
+being served. A deploy attaches exactly the domains `wrangler.toml` lists and detaches any other,
+so a domain the demo stops using has to leave that list: the demo's first domain, retired by its
+owner, was attached again by a deploy on 2026-12-10 because it was still there.
 
 Nothing here belongs to anybody. Every value is invented, and no request reaches a real machine.
 
