@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Nothing changes on the server. A CI test of the order in which drives and Docker start now takes its times from systemd, since `date` on Ubuntu 26.04 misreports milliseconds.
+
 ## 1.257.1 (2026-12-11)
 
 - Copying a folder tree from Windows to a share no longer stops with "Insufficient system resources" (0x800705AA) on Samba 4.22 and later: BoxPilot turns off Samba's directory leases, which made Windows fail to create a folder inside one it had just made. Servers set up before this keep the old setting until the shares are applied again, and the file-sharing check on the Storage page says so.
