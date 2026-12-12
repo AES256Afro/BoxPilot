@@ -47,7 +47,18 @@ note() { printf '>> %s\n' "$*"; }
 pass() { printf 'PASS: %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*"; FAILURES=$((FAILURES + 1)); }
 check() { local what="$1"; shift; if "$@"; then pass "$what"; else fail "$what"; fi; }
-now_ms() { date +%s%3N; }
+# Milliseconds on the kernel's boot clock, for how long something took within this script. Not
+# `date +%s%3N`: Ubuntu 26.04's date (uutils 0.10.0) prints the first three digits of the
+# nanoseconds without their leading zero, so in the first tenth of every second it is up to 0.9 s
+# out (0.044 s reads as 447 ms). Docker then seemed active before the drive's wait had ended, and
+# systemd to take -149 ms to see a mount (2026-12-10).
+now_ms() { local up; read -r up _ < /proc/uptime; echo $(( 10#${up/./} * 10 )); }
+# CLOCK_MONOTONIC in microseconds: the clock systemd stamps a unit's state changes with
+# (InactiveExitTimestampMonotonic and the rest) and the journal its entries with. The boot clock
+# above also counts time the machine spent suspended, so it is never compared with those.
+mono_us() { node -e 'process.stdout.write(String(process.hrtime.bigint() / 1000n))'; }
+# Milliseconds from $1 to $2, both mono_us-style stamps; nothing when $2 is not later than $1.
+ms_since() { [ "${2:-0}" -gt "$1" ] && echo $(( ($2 - $1) / 1000 )); }
 # systemctl, bounded. A start first clears the unit's start limit: this test starts Docker and the
 # drive far more often than systemd lets a real unit start (docker.service allows 3 a minute).
 sc() {
@@ -392,37 +403,43 @@ boot_sim() {  # $1 = label, $2 = options, $3 = seconds until the drive appears, 
   sc stop docker.socket docker.service; sc stop "$UNIT"; rm -f "${PROOF}"/seen.*
   detach
   systemctl reset-failed "$UNIT" docker.service docker.socket 2>/dev/null
-  local T; T=$(now_ms)
+  local T0; T0=$(mono_us)
   # What boot does: local-fs.target wants the mount (nofail), multi-user.target wants Docker.
   systemctl start --no-block "$UNIT" docker.service
   if [ "$3" != never ]; then (sleep "$3"; losetup --find --show --partscan "$IMG" >/dev/null; udevadm settle) & fi
-  # When the mount's start job ended (the drive came, or its device timeout gave up) is noted as well:
-  # with no drive, Docker may start some time after that on a slow runner (once past 60 s on 22.04,
-  # 2026-10-18), and what the case proves is that the timeout applied and Docker came after it.
-  MOUNT_SETTLED=""
-  for _ in $(seq 1 240); do
-    [ -z "$MOUNT_SETTLED" ] && [ -z "$(systemctl list-jobs --no-legend "$UNIT" 2>/dev/null)" ] && MOUNT_SETTLED=$(( $(now_ms) - T ))
-    systemctl is-active --quiet docker.service && break; sleep 0.5
-  done
-  BOOT_DELAY=$(( $(now_ms) - T ))
+  # Only a wait, of up to 120 s: with no drive, Docker once took past 60 s from the start to come up
+  # on a slow runner (22.04, 2026-10-18), which is the runner and not the ordering.
+  for _ in $(seq 1 240); do systemctl is-active --quiet docker.service && break; sleep 0.5; done
   wait
   DISK="$(losetup -j "$IMG" | cut -d: -f1 | head -1)"; PART="${DISK:+${DISK}p1}"
   sleep 2
   BOOT_SEEN="$(cat "${PROOF}"/seen.* 2>/dev/null | tr '\n' ' ')"
-  note "Docker active after ${BOOT_DELAY} ms; the mount's start job ended after ${MOUNT_SETTLED:-?} ms; the drive: $(systemctl show "$UNIT" -p ActiveState --value); the app saw [${BOOT_SEEN}]"
+  # The times come from systemd, not from polling here: when it let Docker begin starting (with the
+  # new line Docker's start job is ordered after the drive's, so that is when the wait for the drive
+  # ended), when Docker was up, and from the journal when the drive's device job timed out. A polled
+  # list-jobs plus the shell's clock put Docker before the drive on 26.04 (see now_ms).
+  DOCKER_BEGAN="$(ms_since "$T0" "$(systemctl show docker.service -p InactiveExitTimestampMonotonic --value)")"
+  DOCKER_UP="$(ms_since "$T0" "$(systemctl show docker.service -p ActiveEnterTimestampMonotonic --value)")"
+  local timed_out; timed_out="$(journalctl -b --no-pager -q -o export _PID=1 UNIT="$(device_unit)" JOB_RESULT=timeout)"
+  DRIVE_GAVE_UP="$(ms_since "$T0" "$(awk -F= '$1 == "__MONOTONIC_TIMESTAMP" && !t { t = $2 } END { print t }' <<< "$timed_out")")"
+  note "systemd let Docker start after ${DOCKER_BEGAN:-?} ms and had it up after ${DOCKER_UP:-?} ms${DRIVE_GAVE_UP:+; the device job for the drive timed out after ${DRIVE_GAVE_UP} ms}; the drive: $(systemctl show "$UNIT" -p ActiveState --value); the app saw [${BOOT_SEEN}]"
+  [ -n "$timed_out" ] && journalctl -b --no-pager -q -o short-monotonic _PID=1 UNIT="$(device_unit)" JOB_RESULT=timeout | sed 's/^/   /'
   docker rm -f bp-bootwatch >/dev/null 2>&1
   sc stop "$UNIT" 2>/dev/null
 }
 boot_sim "today's line" "$TODAY" 6
-check "today's line, drive 6 s late: Docker starts at once and the app sees the empty folder" bash -c "[ $BOOT_DELAY -lt 5000 ] && ! grep -q drive-marker <<< '$BOOT_SEEN'"
+check "today's line, drive 6 s late: Docker starts at once and the app sees the empty folder" bash -c "[ ${DOCKER_BEGAN:-999999} -lt 5000 ] && ! grep -q drive-marker <<< '$BOOT_SEEN'"
 boot_sim "new line" "$NEW" 6
-check "new line, drive 6 s late: Docker waits for it and the app sees the drive" bash -c "[ $BOOT_DELAY -ge 5000 ] && grep -q drive-marker <<< '$BOOT_SEEN'"
+check "new line, drive 6 s late: Docker waits for it and the app sees the drive" bash -c "[ ${DOCKER_BEGAN:-0} -ge 5000 ] && grep -q drive-marker <<< '$BOOT_SEEN'"
 boot_sim "new line" "$NEW" never
-# The 30 s device timeout, not systemd's default 90 s, ended the wait for the drive; and Docker started
-# after that, however long the runner then took to start it.
-check "new line, no drive at all: the 30 s device timeout gave up on the drive (after ${MOUNT_SETTLED:-?} ms)" bash -c "[ -n '$MOUNT_SETTLED' ] && [ '${MOUNT_SETTLED:-0}' -ge 25000 ] && [ '${MOUNT_SETTLED:-0}' -lt 60000 ]"
-# BOOT_DELAY under the loop's 120 s means Docker became active within it.
-check "and Docker still started, after it (took ${BOOT_DELAY} ms)" bash -c "[ $BOOT_DELAY -lt 120000 ] && [ $BOOT_DELAY -ge ${MOUNT_SETTLED:-999999} ]"
+# The drive's own 30 s device timeout, not systemd's default 90 s, ended the wait for it; systemd held
+# Docker until then; and Docker still started. Both times count from just before the start, and the
+# timer starts after that, so neither can be under 30 s unless something else ended the wait. They are
+# not compared with each other: the journal stamps an entry when it receives it, which on 26.04 was
+# after systemd had already let the next unit start (9 ms, in a probe of 2026-12-10).
+check "new line, no drive at all: its 30 s device timeout gave up on the drive (after ${DRIVE_GAVE_UP:-?} ms)" bash -c "[ ${DRIVE_GAVE_UP:-0} -ge 30000 ] && [ ${DRIVE_GAVE_UP:-0} -lt 60000 ]"
+check "and systemd let Docker start only then (after ${DOCKER_BEGAN:-?} ms)" bash -c "[ ${DOCKER_BEGAN:-0} -ge 30000 ] && [ ${DOCKER_BEGAN:-0} -lt 60000 ]"
+check "and Docker still started (up after ${DOCKER_UP:-?} ms)" test -n "$DOCKER_UP"
 
 section "5b. required-by instead of before: no drive"
 fresh_drive; fstab_line "${TODAY},x-systemd.required-by=docker.service,x-systemd.before=docker.service,x-systemd.device-timeout=5s"

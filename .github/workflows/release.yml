@@ -177,7 +177,7 @@ jobs:
 
       # The Worker keeps the parsed answers in memory, so an instance from before the deploy can
       # answer with the old version for a moment: a few tries, each past the cache.
-      - name: Check the demo serves this release
+      - name: Check the demo's address serves this release
         if: steps.token.outputs.present == 'true'
         run: |
           want="${GITHUB_REF_NAME#v}"

@@ -4,10 +4,11 @@ compatibility_date = "2026-08-01"
 
 # Declared before [assets], because a key written after a table header belongs to that table and
 # these were silently swallowed into it once already.
-# One address since 2026-12-08: boxpilot.getnerp.com. antifascist.work was dropped at the owner's
-# word, and getnerp.com itself now lists all of the owner's demos (a separate Worker). The
-# Worker never reads the host: every redirect and asset fetch is resolved against the request's
-# own URL, so another address would work unchanged.
+# A deploy attaches exactly these domains and detaches any other, so a domain the demo no longer
+# uses must leave this list. One address since 2026-12-08: boxpilot.getnerp.com. antifascist.work
+# was retired by its owner, and getnerp.com lists all of the owner's demos (a separate Worker); a
+# deploy from a config that still named both took them back on 2026-12-10. The Worker never reads
+# the host; every redirect and asset fetch is resolved against the request's own URL.
 routes = [
   { pattern = "boxpilot.getnerp.com", custom_domain = true },
 ]

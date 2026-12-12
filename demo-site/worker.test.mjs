@@ -22,6 +22,7 @@ const ASSETS = {
 };
 const env = { ASSETS };
 const at = (path, init) => new Request(`https://boxpilot.getnerp.com${path}`, init);
+// Any other address the Worker can be reached at: a preview, or a domain added later.
 const atOther = (path, init) => new Request(`https://demo.example.test${path}`, init);
 
 describe("the hosted demo", () => {
@@ -70,7 +71,7 @@ describe("the hosted demo", () => {
     expect((await staged.json()).approval.reason).toBe("demo: jobs never run here");
   });
 
-  it("serves the same demo on either domain, sending nobody to the other one", async () => {
+  it("serves the same demo at any address it is reached at, sending nobody elsewhere", async () => {
     const page = await worker.fetch(atOther("/?scenario=broken"), env);
     expect(page.status).toBe(200);
     expect(await page.text()).toContain('data-world="broken"');
