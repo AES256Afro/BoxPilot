@@ -181,7 +181,7 @@ jobs:
         if: steps.token.outputs.present == 'true'
         run: |
           want="${GITHUB_REF_NAME#v}"
-          for host in getnerp.com; do
+          for host in boxpilot.getnerp.com; do
             got=""
             for attempt in 1 2 3 4 5 6; do
               got="$(curl -fsS --max-time 15 "https://${host}/api/v1/health?release=${want}&try=${attempt}" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{console.log(JSON.parse(s).version??"")}catch{console.log("")}})' || true)"

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import worker from "./worker.js";
 
 /*
- * The hosted demo (getnerp.com): open to anyone with
+ * The hosted demo (boxpilot.getnerp.com): open to anyone with
  * the link since 2026-10-12, when the password that had gated it since v1.155.0 came off at the
  * owner's word. Search engines and AI crawlers are still asked to keep out, by robots.txt and on
  * every answer; nothing here belongs to anybody.
@@ -21,9 +21,9 @@ const ASSETS = {
   },
 };
 const env = { ASSETS };
-const at = (path, init) => new Request(`https://getnerp.com${path}`, init);
+const at = (path, init) => new Request(`https://boxpilot.getnerp.com${path}`, init);
 // Any other address the Worker can be reached at: a preview, or a domain added later.
-const atOther = (path, init) => new Request(`https://demo.example.net${path}`, init);
+const atOther = (path, init) => new Request(`https://demo.example.test${path}`, init);
 
 describe("the hosted demo", () => {
   it("serves the page, its scripts, the frozen API and the mockups to anyone, with no password", async () => {
@@ -40,11 +40,11 @@ describe("the hosted demo", () => {
     expect(await mockups.text()).toContain("<title>Looks</title>");
     const bare = await worker.fetch(at("/mockups"), env);
     expect(bare.status).toBe(308);
-    expect(bare.headers.get("location")).toBe("https://getnerp.com/mockups/");
+    expect(bare.headers.get("location")).toBe("https://boxpilot.getnerp.com/mockups/");
     // The password's unlock form, bookmarked or still open in a tab, lands on the demo.
     const unlock = await worker.fetch(at("/__unlock", { method: "POST", body: new URLSearchParams({ password: "whatever", next: "/" }) }), env);
     expect(unlock.status).toBe(303);
-    expect(unlock.headers.get("location")).toBe("https://getnerp.com/");
+    expect(unlock.headers.get("location")).toBe("https://boxpilot.getnerp.com/");
   });
 
   it("asks every crawler to keep out, on robots.txt and on every answer", async () => {
@@ -58,9 +58,9 @@ describe("the hosted demo", () => {
   });
 
   it("answers each world from the page asking, and stages jobs that never run", async () => {
-    const broken = await worker.fetch(at("/api/v1/health", { headers: { referer: "https://getnerp.com/?scenario=broken" } }), env);
+    const broken = await worker.fetch(at("/api/v1/health", { headers: { referer: "https://boxpilot.getnerp.com/?scenario=broken" } }), env);
     expect(await broken.json()).toEqual({ status: "degraded" });
-    const unknown = await worker.fetch(at("/api/v1/health", { headers: { referer: "https://getnerp.com/?scenario=nope" } }), env);
+    const unknown = await worker.fetch(at("/api/v1/health", { headers: { referer: "https://boxpilot.getnerp.com/?scenario=nope" } }), env);
     expect(await unknown.json()).toEqual({ status: "ok" });
     const shell = await worker.fetch(at("/?scenario=broken"), env);
     expect(await shell.text()).toContain('data-world="broken"');
@@ -82,9 +82,9 @@ describe("the hosted demo", () => {
     // Both redirects are resolved against the request, so a visitor is never moved to the domain
     // the Worker happens to have been written for.
     const bare = await worker.fetch(atOther("/mockups"), env);
-    expect(bare.headers.get("location")).toBe("https://demo.example.net/mockups/");
+    expect(bare.headers.get("location")).toBe("https://demo.example.test/mockups/");
     const unlock = await worker.fetch(atOther("/__unlock", { method: "POST", body: new URLSearchParams({ password: "whatever", next: "/" }) }), env);
-    expect(unlock.headers.get("location")).toBe("https://demo.example.net/");
+    expect(unlock.headers.get("location")).toBe("https://demo.example.test/");
   });
 
   it("mirrors the demo's 404 for what is not part of it, prototype names included", async () => {
