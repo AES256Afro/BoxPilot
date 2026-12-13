@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.258.1 (2026-12-13)
+
 - F*ck The Data Brokers 0.2.2: Gmail and Proton Mail (through Proton Mail Bridge) are set up from a guide on Your details, up to three more mailboxes are read for replies, a test signs in to the mail servers without sending, and mailboxes with a kept password are read every day.
 
 ## 1.258.0 (2026-12-13)
