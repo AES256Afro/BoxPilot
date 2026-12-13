@@ -153,7 +153,7 @@ sidecars:
       MEMCACHED_SASL_PWDB: /home/memcache/memcached-sasl-db
       MEMCACHED_PASSWORD: ${SECRETS_memcached_password}
   - id: rabbitmq
-    image: rabbitmq:4.2.9@sha256:ab77faad3e4c11b3b2c9e4422e3f9117eab0a1b1db9916c2ff6875eb2eca9a52
+    image: rabbitmq:4.2.9@sha256:0b7d3c89232873db9efac8827086e3a886be3a44e5fd44ad6576988458e1925f
     command:
       - sh
       - -euc
