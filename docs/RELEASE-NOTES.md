@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- F*ck The Data Brokers 0.3.0: broker lists import from a CSV or Excel file (a state registry download, with links to each registry, or a list of your own from a template). Each row is checked (free mailboxes, domains that take no mail, duplicates) and imported companies wait for your approval before any letter to them is sent.
+
 ## 1.258.1 (2026-12-13)
 
 - F*ck The Data Brokers 0.2.2: Gmail and Proton Mail (through Proton Mail Bridge) are set up from a guide on Your details, up to three more mailboxes are read for replies, a test signs in to the mail servers without sending, and mailboxes with a kept password are read every day.
