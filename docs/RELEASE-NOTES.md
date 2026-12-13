@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.258.0 (2026-12-13)
+
 - F*ck The Data Brokers added to the catalog: deletion letters to data brokers from your own mailbox, with deadlines, reply reading, breach and listing checks, and an assistant on Ollama.
 
 ## 1.257.2 (2026-12-11)
