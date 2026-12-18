@@ -7,5 +7,5 @@ const stepNames: Record<string, string> = {
   run: "Ran", verify: "Checked the result", approval: "Approval", rollback: "Rolled back", undo: "Undone",
 };
 export const stepWords = (name: string): string => stepNames[name] ?? name.replace(/[_-]+/g, " ");
-const stateNames: Record<string, string> = { completed: "done", running: "running", failed: "failed", pending: "waiting", skipped: "skipped", cancelled: "cancelled", awaiting_approval: "waiting for approval" };
+const stateNames: Record<string, string> = { completed: "done", running: "running", failed: "failed", pending: "waiting", skipped: "skipped", cancelled: "canceled", awaiting_approval: "waiting for approval" };
 export const stateWords = (state: string): string => stateNames[state] ?? state.replace(/[_-]+/g, " ");

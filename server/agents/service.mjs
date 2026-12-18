@@ -559,7 +559,7 @@ export function createAgentService({
     const run = store.getRun(runId);
     if (!run || !canSeeRun(person, run)) refuse(404, "There is no run with that id", "run_not_found");
     if (person.role === "viewer" && run.requestedBy !== person.id) refuse(403, "Viewers cancel only their own questions", "forbidden");
-    const finished = store.finishRun(run.id, { state: "cancelled", reason: "Cancelled by a person" });
+    const finished = store.finishRun(run.id, { state: "cancelled", reason: "Canceled by a person" });
     if (!finished) refuse(409, "That run has already finished", "run_finished");
     runEnded(finished);
     return presentRun(person, finished);

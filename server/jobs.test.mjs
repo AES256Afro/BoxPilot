@@ -810,7 +810,7 @@ describe("staged jobs nobody will approve", () => {
 
     // The server has been updated to 1.138.0 since.
     const jobs = createJobService(store, helper, { version: "1.138.0" });
-    await expect(jobs.approveAndRun(older.id, owner.id, { password: "correct horse battery" })).rejects.toThrow("BoxPilot is already at 1.138.0, so the update to v1.116.0 has nothing to do, so BoxPilot cancelled it. Nothing ran.");
+    await expect(jobs.approveAndRun(older.id, owner.id, { password: "correct horse battery" })).rejects.toThrow("BoxPilot is already at 1.138.0, so the update to v1.116.0 has nothing to do, so BoxPilot canceled it. Nothing ran.");
     expect(helper.request).not.toHaveBeenCalled();
     expect(store.getJob(older.id)).toMatchObject({ state: "cancelled", error: "Superseded: BoxPilot is already at 1.138.0, so the update to v1.116.0 has nothing to do." });
 

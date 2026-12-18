@@ -53,7 +53,7 @@ describe("registering a passkey", () => {
     credentials({ create: async () => { throw new DOMException("x", "InvalidStateError"); } });
     await expect(registerPasskey("csrf", "Laptop")).rejects.toMatchObject({ message: "A passkey for this account is already on this device.", code: "passkey_cancelled" });
     credentials({ create: async () => { throw new DOMException("x", "NotAllowedError"); } });
-    await expect(registerPasskey("csrf", "Laptop")).rejects.toThrow("Passkey setup was cancelled or timed out.");
+    await expect(registerPasskey("csrf", "Laptop")).rejects.toThrow("Passkey setup was canceled or timed out.");
     credentials({ create: async () => null });
     await expect(registerPasskey("csrf", "Laptop")).rejects.toThrow("No passkey was created");
     credentials({ create: async () => ({ rawId: bytes(1), response: { getAuthenticatorData: () => bytes(1), clientDataJSON: bytes(1) } }) });
@@ -80,7 +80,7 @@ describe("signing in with a passkey", () => {
   it("says when the browser's chooser was cancelled, and passes on the server's refusal and its code", async () => {
     server({ "/api/v1/auth/passkey/options": () => json({ challenge: "AA", rpId: "box.example", allowCredentials: [], userVerification: "required", timeout: 1 }), "/api/v1/auth/passkey/verify": () => json({ error: "That passkey is not registered here", code: "passkey_unknown" }, 401) });
     credentials({ get: async () => { throw new DOMException("x", "NotAllowedError"); } });
-    await expect(signInWithPasskey()).rejects.toThrow("Passkey sign-in was cancelled or timed out.");
+    await expect(signInWithPasskey()).rejects.toThrow("Passkey sign-in was canceled or timed out.");
     credentials({ get: async () => ({ rawId: bytes(1), response: { authenticatorData: bytes(1), clientDataJSON: bytes(1), signature: bytes(1), userHandle: bytes(5) } }) });
     await expect(signInWithPasskey()).rejects.toMatchObject({ message: "That passkey is not registered here", code: "passkey_unknown" });
   });

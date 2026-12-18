@@ -3,7 +3,7 @@ id: project-zomboid
 name: Project Zomboid server
 category: Games
 icon: "🧟"
-description: "Dedicated Project Zomboid server with player limit, join password, and admin account. Survive the outbreak with friends on your own map."
+description: "Dedicated Project Zomboid server with player limit, join password, and admin account."
 website: https://projectzomboid.com
 risk: low
 image:

@@ -444,7 +444,7 @@ describe("logs and caches", () => {
         items: [{ what: "/var/log/journal/0123456789abcdef0123456789abcdef/system@aaaa-0001.journal", bytes: 128 * MiB, at: "2026-09-01T00:00:00.000Z" }, { what: "/var/log/journal/0123456789abcdef0123456789abcdef/system@aaaa-0002.journal", bytes: 128 * MiB, at: "2026-09-10T00:00:00.000Z" }],
         more: 0, keeping: ["2 active journal files (96.0 MiB), which journald is writing and never deletes"], humanBytes: "256.0 MiB" },
       { id: "job-logs", title: "BoxPilot job logs", available: true, unavailable: null, bound: "Logs of completed jobs last written more than 14 days ago.", bytes: 2000, inodes: 1,
-        items: [{ what: "job-0001.log", bytes: 2000, at: "2026-09-20T00:00:00.000Z", detail: "Activity keeps its output" }], more: 0, keeping: ["1 log of failed or cancelled jobs, the record of what went wrong (4.9 KiB)"], humanBytes: "2.0 KiB" },
+        items: [{ what: "job-0001.log", bytes: 2000, at: "2026-09-20T00:00:00.000Z", detail: "Activity keeps its output" }], more: 0, keeping: ["1 log of failed or canceled jobs, the record of what went wrong (4.9 KiB)"], humanBytes: "2.0 KiB" },
       ...(parameters.categories.includes("apt-cache") ? [{ id: "apt-cache", title: "APT download cache", available: true, unavailable: null, bound: "Downloaded package files and APT's rebuildable package cache (apt-get clean).", bytes: 300 * MiB, inodes: 84, items: [], more: 84, keeping: ["The package lists, so the next install only downloads its own packages"], humanBytes: "300.0 MiB" }] : []),
     ].filter((category) => parameters.categories.includes(category.id)),
     totalBytes: 556 * MiB + 2000, totalHumanBytes: "556.0 MiB", totalInodes: 87,

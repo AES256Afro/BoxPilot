@@ -26,7 +26,7 @@ volumes:
     hostPath: /srv/books
     configurable: true
     backup: false
-    description: Organise as Library/Series/files; Kavita reads EPUB, PDF, CBZ/CBR.
+    description: Organize as Library/Series/files; Kavita reads EPUB, PDF, CBZ/CBR.
 env:
   - name: TZ
     label: Time zone

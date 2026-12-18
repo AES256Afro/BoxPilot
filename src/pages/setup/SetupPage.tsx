@@ -171,7 +171,7 @@ export default function SetupPage({ csrfToken, role = "owner", onDone }: SetupPa
       const body = (await poll.json().catch(() => ({}))) as { job?: { state: string; error: string | null }; error?: string };
       if (body.job?.state === "completed") return "done";
       if (body.job?.state === "failed") { mark(step.id, { state: "failed", error: body.job.error ?? "The job failed", jobId: stagedBody.job.id }); return "failed"; }
-      if (body.job?.state === "cancelled") { mark(step.id, { state: "failed", error: "The job was cancelled", jobId: stagedBody.job.id }); return "failed"; }
+      if (body.job?.state === "cancelled") { mark(step.id, { state: "failed", error: "The job was canceled", jobId: stagedBody.job.id }); return "failed"; }
       // A job that has gone (or a session that has ended) will never report a state: stop asking.
       if (!poll.ok || !body.job) {
         unreadable += 1;

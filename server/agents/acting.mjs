@@ -163,7 +163,7 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     const how = act.flags.grant === "run" ? "It ran under the agent's leave." : job.approvals?.length ? "A person approved it." : "It waited for a person.";
     const head = job.state === "completed" ? `${title} finished. ${how}`
       : job.state === "failed" ? `${title} failed: ${clip(job.error ?? "no reason given", 400)}. ${how}`
-        : job.state === "cancelled" ? `${title} did not run: ${clip(job.error ?? "it was cancelled", 300)}.`
+        : job.state === "cancelled" ? `${title} did not run: ${clip(job.error ?? "it was canceled", 300)}.`
           : `${title} is still ${job.state}.`;
     const result = job.state === "completed" && job.result ? `\nWhat it reported: ${clip(JSON.stringify(job.result), 1_500)}` : "";
     return `${head} Job ${job.id}, ${job.risk} risk.${result}`;
@@ -280,7 +280,7 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
       if (!job) return fail("BoxPilot no longer has its job");
       if (job.state === "completed") return done(job.result ? `It finished: ${redact(JSON.stringify(job.result))}` : "It finished.");
       if (job.state === "failed") return fail(`${job.title} failed: ${job.error ?? "no reason given"}`);
-      if (job.state === "cancelled") return fail(`${job.title} did not run: ${job.error ?? "it was cancelled"}`);
+      if (job.state === "cancelled") return fail(`${job.title} did not run: ${job.error ?? "it was canceled"}`);
       return false;
     }
 

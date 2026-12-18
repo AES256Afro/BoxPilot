@@ -221,14 +221,14 @@ export function createJobService(store, helper, {
     // BoxPilot's own plumbing is refused at staging (sweep 3); one staged before then is withdrawn here.
     if (registeredOperation.internal) {
       withdraw(job, `${internalRefusal(registeredOperation)}, never as a job.`, "job.internal.withdrawn");
-      throw Object.assign(new Error(`${internalRefusal(registeredOperation)}, so this job was cancelled. Nothing ran.`), { code: "operation_internal" });
+      throw Object.assign(new Error(`${internalRefusal(registeredOperation)}, so this job was canceled. Nothing ran.`), { code: "operation_internal" });
     }
     // Staged for a server that has moved on (an update to a version already running): approving it
     // would do nothing or harm, so it is cancelled with the reason instead of run (M36).
     const superseded = supersededReason(job, registeredOperation);
     if (superseded) {
       withdraw(job, `Superseded: ${superseded}.`, "job.superseded");
-      throw Object.assign(new Error(`${superseded}, so BoxPilot cancelled it. Nothing ran.`), { code: "job_superseded" });
+      throw Object.assign(new Error(`${superseded}, so BoxPilot canceled it. Nothing ran.`), { code: "job_superseded" });
     }
     let parameters = restoreSecrets(job.parameters ?? {}, stagedSecrets.get(jobId)?.values);
     // A placeholder still present, anywhere, means the staged copy is gone (the service restarted):
@@ -580,10 +580,10 @@ export function createJobService(store, helper, {
   }
 
   /** Withdraw a job that is still awaiting approval (its creator, or the owner); staged secrets are dropped. */
-  function cancelJob(jobId, ownerId, { role = "owner", reason = "Cancelled before approval" } = {}) {
+  function cancelJob(jobId, ownerId, { role = "owner", reason = "Canceled before approval" } = {}) {
     const job = store.getJob(jobId);
     if (!job || (job.createdBy !== ownerId && role !== "owner")) throw new Error("Job not found");
-    if (job.state !== "awaiting_approval") throw new Error("Only jobs that are awaiting approval can be cancelled");
+    if (job.state !== "awaiting_approval") throw new Error("Only jobs that are awaiting approval can be canceled");
     store.transitionJob(jobId, "awaiting_approval", "cancelled", { error: reason });
     stagedSecrets.delete(jobId);
     store.recordAudit("job.cancelled", { actorId: ownerId, subjectId: jobId, details: { type: job.type, reason } });
@@ -630,9 +630,9 @@ export function createJobService(store, helper, {
       const waited = now() - Date.parse(job.updatedAt ?? job.createdAt ?? "");
       if (!Number.isFinite(waited) || waited <= approvalMaxAge) continue;
       const days = Math.round(approvalMaxAge / 86_400_000);
-      if (!withdraw(job, `Nobody approved it in ${days} days, so BoxPilot cancelled it. Nothing ran; stage it again if it is still wanted.`, "job.approval.lapsed")) continue;
+      if (!withdraw(job, `Nobody approved it in ${days} days, so BoxPilot canceled it. Nothing ran; stage it again if it is still wanted.`, "job.approval.lapsed")) continue;
       swept.push({ id: job.id, why: "lapsed" });
-      if (alerts) tell(() => alerts.tell({ key: `approval.lapsed:${job.id}`, title: `Not approved in ${days} days: ${job.title}`, message: `${job.title} waited ${days} days for an approval, so BoxPilot cancelled it. Nothing ran. Stage it again from its page if it is still wanted.`, priority: "default" }));
+      if (alerts) tell(() => alerts.tell({ key: `approval.lapsed:${job.id}`, title: `Not approved in ${days} days: ${job.title}`, message: `${job.title} waited ${days} days for an approval, so BoxPilot canceled it. Nothing ran. Stage it again from its page if it is still wanted.`, priority: "default" }));
     }
     return swept;
   }

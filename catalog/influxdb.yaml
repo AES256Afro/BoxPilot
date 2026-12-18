@@ -37,7 +37,7 @@ env:
     secret: true
     generate: true
   - name: DOCKER_INFLUXDB_INIT_ORG
-    label: Organisation
+    label: Organization
     default: home
   - name: DOCKER_INFLUXDB_INIT_BUCKET
     label: First bucket

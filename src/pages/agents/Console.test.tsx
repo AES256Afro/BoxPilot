@@ -190,12 +190,12 @@ describe("the run on show", () => {
       ] } as unknown as Run;
     mocked.runs = [live];
     const { steps: _steps, tree: _tree, ...bare } = live;
-    mocked.cancelled = { ...bare, state: "cancelled", reason: "Cancelled by a person", finishedAt: ago(0) };
+    mocked.cancelled = { ...bare, state: "cancelled", reason: "Canceled by a person", finishedAt: ago(0) };
     render(<Console {...props} runId={live.id} />);
     const trace = await screen.findByRole("list", { name: "What the agent did" });
     expect(within(trace).getAllByRole("listitem")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-    await screen.findByText("Cancelled by a person");
+    await screen.findByText("Canceled by a person");
     expect(within(screen.getByRole("list", { name: "What the agent did" })).getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByRole("navigation", { name: "This request's runs" })).toBeTruthy();
   });

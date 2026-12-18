@@ -3,7 +3,7 @@ id: wikijs
 name: Wiki.js
 category: Knowledge
 icon: "📘"
-description: "Modern wiki with Markdown and visual editors, search, and many authentication options."
+description: "Wiki with Markdown and visual editors, search, and many authentication options."
 website: https://js.wiki
 risk: low
 image:

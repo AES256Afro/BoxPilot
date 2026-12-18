@@ -3,7 +3,7 @@ id: bookstack
 name: BookStack
 category: Knowledge
 icon: "📗"
-description: "Simple, organised wiki: shelves, books, chapters, and pages with a WYSIWYG editor. Good for household documentation and manuals."
+description: "Wiki organized as shelves, books, chapters, and pages with a WYSIWYG editor. Good for household documentation and manuals."
 website: https://www.bookstackapp.com
 risk: low
 image:

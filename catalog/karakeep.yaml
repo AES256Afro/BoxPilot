@@ -3,7 +3,7 @@ id: karakeep
 name: Karakeep
 category: Knowledge
 icon: "🧲"
-description: "Bookmark everything (links, notes, images) and let a local or cloud AI tag it; full-text search with archived page copies. Formerly Hoarder."
+description: "Bookmark manager for links, notes and images, tagged by a local or cloud AI; full-text search with archived page copies. Formerly Hoarder."
 website: https://karakeep.app
 risk: low
 image:

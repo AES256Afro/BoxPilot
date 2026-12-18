@@ -3,7 +3,7 @@ id: lidarr
 name: Lidarr
 category: Media automation
 icon: "🎵"
-description: "Music library manager: follows artists, grabs new albums, tags and organises them for Navidrome or Jellyfin."
+description: "Music library manager: follows artists, grabs new albums, tags and organizes them for Navidrome or Jellyfin."
 website: https://lidarr.audio
 risk: low
 image:

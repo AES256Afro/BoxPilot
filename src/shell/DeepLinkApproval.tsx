@@ -55,7 +55,7 @@ export function DeepLinkApproval({ jobId, csrfToken, onClose }: { jobId: string;
       .catch((error: unknown) => {
         if (!live) return;
         const message = error instanceof Error && /not found/i.test(error.message)
-          ? "There is no such job waiting for this account. It may have been approved or cancelled, or be someone else's to approve."
+          ? "There is no such job waiting for this account. It may have been approved or canceled, or be someone else's to approve."
           : error instanceof Error ? error.message : "The job could not be read";
         setState({ phase: "gone", message });
       });

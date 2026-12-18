@@ -192,12 +192,12 @@ export function recoverPassword(csrfToken: string, recoveryCode: string, newPass
 function registrationErrorMessage(error: unknown): string {
   const name = error instanceof DOMException ? error.name : "";
   if (name === "InvalidStateError") return "A passkey for this account is already on this device.";
-  if (name === "NotAllowedError") return "Passkey setup was cancelled or timed out.";
+  if (name === "NotAllowedError") return "Passkey setup was canceled or timed out.";
   return error instanceof Error ? error.message : "Passkey setup failed.";
 }
 
 function assertionErrorMessage(error: unknown): string {
   const name = error instanceof DOMException ? error.name : "";
-  if (name === "NotAllowedError") return "Passkey sign-in was cancelled or timed out.";
+  if (name === "NotAllowedError") return "Passkey sign-in was canceled or timed out.";
   return error instanceof Error ? error.message : "Passkey sign-in failed.";
 }
