@@ -3,7 +3,7 @@ id: pinchflat
 name: Pinchflat
 category: Media
 icon: "📹"
-description: "Follow YouTube channels and playlists and keep the videos on this server automatically, named and organised for Jellyfin and Plex."
+description: "Follow YouTube channels and playlists and keep the videos on this server automatically, named and organized for Jellyfin and Plex."
 website: https://github.com/kieraneglin/pinchflat
 risk: low
 image:

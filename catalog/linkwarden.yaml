@@ -3,7 +3,7 @@ id: linkwarden
 name: Linkwarden
 category: Knowledge
 icon: "🔗"
-description: "Bookmarks that never rot: every saved link is archived as a screenshot and PDF, organised in collections, shareable, with browser extensions."
+description: "Bookmark manager that archives every saved link as a screenshot and PDF, so the page survives if the site changes or goes away. Collections, shareable, with browser extensions."
 website: https://linkwarden.app
 risk: low
 image:

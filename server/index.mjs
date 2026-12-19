@@ -704,7 +704,7 @@ setInterval(pruneHistory, 24 * 3600_000).unref?.();
 const sweepApprovals = () => {
   try {
     const swept = jobs.sweepStaleApprovals();
-    if (swept.length) console.log(`Cancelled ${swept.length} staged job(s) nobody will approve: ${swept.map((entry) => `${entry.id} (${entry.why})`).join(", ")}`);
+    if (swept.length) console.log(`Canceled ${swept.length} staged job(s) nobody will approve: ${swept.map((entry) => `${entry.id} (${entry.why})`).join(", ")}`);
   } catch (error) { console.warn(`Stale approval sweep failed: ${error.message}`); }
 };
 sweepApprovals();

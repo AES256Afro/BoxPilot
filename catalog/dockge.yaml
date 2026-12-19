@@ -3,7 +3,7 @@ id: dockge
 name: Dockge
 category: Developer
 icon: "🧩"
-description: Friendly web UI for writing and running your own docker-compose stacks, from the maker of Uptime Kuma.
+description: Web UI for writing and running your own docker-compose stacks, from the maker of Uptime Kuma.
 website: https://dockge.kuma.pet
 # High (ADR-015): it is handed the Docker socket to write to and serves a page that starts compose stacks,
 # which is root on this server for whoever reaches that page.

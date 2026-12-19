@@ -107,7 +107,7 @@ export function createCardSteps({ store, state, audit, personOf, canSeeProposal,
     if (step.jobId === job.id) return presentProposal(person, proposal);
     if (proposal.state !== "open") refuse(409, "That card was already decided", "proposal_decided");
     if (["waiting", "approved"].includes(stepStatus(stepJob(step)))) refuse(409, "This step is already staged: review the job waiting for it instead", "step_staged");
-    if (job.state === "cancelled") refuse(409, "That job was cancelled. Stage the step again", "job_cancelled");
+    if (job.state === "cancelled") refuse(409, "That job was canceled. Stage the step again", "job_cancelled");
     if (store.listOpenProposalsForJob(job.id).length) refuse(409, "That job was staged for another step", "job_taken");
     const recorded = store.setProposalStepJob(proposal.id, at, job.id);
     if (!recorded) refuse(409, "That card was already decided", "proposal_decided");

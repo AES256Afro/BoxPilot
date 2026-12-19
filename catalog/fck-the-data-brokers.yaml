@@ -7,7 +7,7 @@ id: fck-the-data-brokers
 name: F*ck The Data Brokers
 category: Security
 icon: "🧹"
-description: "Makes data brokers delete you. Writes legal deletion letters to the companies on the US broker registries and lists you import, sends them from your own mailbox (Gmail, Proton Mail through Bridge, or another provider), reads the replies, tracks deadlines and chases the late ones. Adds breach and listing checks, website watch, a scam check, and an Ollama assistant whose changes wait for approval."
+description: "Sends privacy-law deletion requests to data brokers: over 900 from the state registries, kept current, plus any list you import. Sends from your own mailbox (Gmail, Proton Mail through Bridge, or another provider), reads the replies, tracks deadlines and sends reminders. Also includes breach and listing checks, website watch, a scam check, and an Ollama assistant whose changes wait for approval."
 website: https://github.com/AES256Afro/F_ckTheDataBrokers
 risk: low
 image:

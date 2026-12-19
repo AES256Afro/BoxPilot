@@ -370,7 +370,7 @@ describe("the cleanup preview", () => {
     expect(categories.journal.keeping[0]).toContain("1 active journal file");
     expect(categories["job-logs"].items.map((item) => item.what)).toEqual([`${jobs.oldCompleted[0]}.log`]);
     expect(categories["job-logs"].items[0].detail).toBe("Activity keeps its output");
-    expect(categories["job-logs"].keeping.join(" ")).toMatch(/failed or cancelled/);
+    expect(categories["job-logs"].keeping.join(" ")).toMatch(/failed or canceled/);
     expect(categories["apt-cache"].items.map((item) => path.basename(item.what)).sort()).toEqual(["curl_8.5.0-2ubuntu10_amd64.deb", "openssl_3.0.13-0ubuntu3_amd64.deb", "pkgcache.bin", "srcpkgcache.bin", "vim_9.1_amd64.deb.FAILED"]);
     expect(categories["apt-cache"].bytes).toBe(2450);
     expect(categories["docker-dangling"]).toMatchObject({ bytes: 200_000_000, inodes: null, items: [{ what: "aaaaaaaaaaaa", bytes: 120_000_000 }, { what: "bbbbbbbbbbbb", bytes: 80_000_000 }] });

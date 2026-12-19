@@ -3,7 +3,7 @@ id: anythingllm
 name: AnythingLLM
 category: AI
 icon: "🧠"
-description: Give a local model a memory of your own material. Drop in documents, paste a website address, or point it at a folder, and it answers from what you fed it, with citations back to the source. Organised as workspaces, so work, house, and research stay separate.
+description: Chat with a local model about your own documents. Drop in documents, paste a website address, or point it at a folder, and it answers from what you fed it, with citations back to the source. Organized as workspaces, so work, house, and research stay separate.
 website: https://anythingllm.com
 risk: medium
 image:

@@ -3,7 +3,7 @@ id: nextcloud
 name: Nextcloud
 category: Files
 icon: "☁️"
-description: Your own cloud. Files with phone and desktop sync, calendar, contacts, notes, photos, and optional office editing. Point the mobile app at this server and stop paying for cloud storage.
+description: File sync and sharing with phone and desktop apps, plus calendar, contacts, notes, photos, and optional office editing. Point the mobile app at this server and stop paying for cloud storage.
 website: https://nextcloud.com
 risk: medium
 image:

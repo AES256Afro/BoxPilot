@@ -93,7 +93,7 @@ export default function SignInMethodsPanel({ csrfToken }: { csrfToken: string })
     flowGeneration.current += 1;
     if (pollTimer.current) window.clearTimeout(pollTimer.current);
     pollTimer.current = null;
-    setFlow(null); setBusy(false); setError(null); setMessage("GitHub linking cancelled.");
+    setFlow(null); setBusy(false); setError(null); setMessage("GitHub linking canceled.");
   };
 
   const passwordOk = !tooShort(password);

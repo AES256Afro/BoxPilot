@@ -86,7 +86,7 @@ env:
     default: register
     options: ["register", "console"]
   - name: BW_SCHEME
-    label: Colours
+    label: Colors
     description: Light, dark, or whatever each device says. Each browser can pick its own on the Appearance page.
     default: system
     options: ["system", "light", "dark"]

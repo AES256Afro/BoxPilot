@@ -51,7 +51,7 @@ function serveCard(first: Proposal) {
       return json(served.card);
     }
     if (method === "GET" && path === `/api/v1/agents/proposals/${first.id}`) return json(served.card);
-    if (method === "DELETE" && path.startsWith("/api/v1/jobs/")) return json({ error: "Only jobs that are awaiting approval can be cancelled" }, 409);
+    if (method === "DELETE" && path.startsWith("/api/v1/jobs/")) return json({ error: "Only jobs that are awaiting approval can be canceled" }, 409);
     return json({ error: `unexpected ${method} ${path}` }, 500);
   }));
   return { served, calls };

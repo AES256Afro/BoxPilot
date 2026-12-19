@@ -29,7 +29,7 @@ export function changeWords(event, { titleOf, jobTitle = null }) {
   if (event.type === "job.completed" || event.type === "job.failed" || event.type === "job.cancelled") {
     const operation = typeof details.type === "string" ? details.type.replace(/^op:/, "") : "";
     const what = text(jobTitle, 100) || text(titleOf(operation) ?? operation, 80) || "a job";
-    return `${event.type === "job.failed" ? "Failed" : event.type === "job.cancelled" ? "Cancelled" : "Done"}: ${what}`;
+    return `${event.type === "job.failed" ? "Failed" : event.type === "job.cancelled" ? "Canceled" : "Done"}: ${what}`;
   }
   const what = text(event.type, 80).replace(/[._-]+/g, " ");
   const name = namedIn(details);

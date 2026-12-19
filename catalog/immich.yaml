@@ -3,7 +3,7 @@ id: immich
 name: Immich
 category: Photos
 icon: "📷"
-description: Your own Google Photos. The phone app backs up every picture and video automatically; search by people, places, and what is in the photo; share albums with family. Everything stays on this server.
+description: Photo and video library, a self-hosted replacement for Google Photos. The phone app backs up every picture and video automatically; search by people, places, and what is in the photo; share albums with family. Everything stays on this server.
 website: https://immich.app
 risk: medium
 image:

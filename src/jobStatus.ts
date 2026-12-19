@@ -7,7 +7,7 @@ export const activeJobStates = new Set(["applying", "verifying"]);
 
 const stateLabel: Record<string, string> = {
   awaiting_approval: "Awaiting approval",
-  cancelled: "Cancelled",
+  cancelled: "Canceled",
   applying: "Running",
   verifying: "Verifying",
   completed: "Completed",

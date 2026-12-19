@@ -3,7 +3,7 @@ id: alloy
 name: Grafana Alloy
 category: Monitoring
 icon: "🚚"
-description: "Ships your containers' logs to Loki so you can search them in Grafana. Reads the Docker log stream and forwards every container's output, labelled by container name."
+description: "Ships your containers' logs to Loki so you can search them in Grafana. Reads the Docker log stream and forwards every container's output, labeled by container name."
 website: https://grafana.com/docs/alloy/
 risk: medium
 image:
@@ -82,4 +82,4 @@ connections:
   - app: grafana
     role: viewer
     where: with Loki added as a data source in Grafana, search these logs under Explore
-notes: "Reads the Docker log stream through a read-only socket mount and forwards every container's logs to Loki, labelled by container name. Install Loki first, then add Loki as a Grafana data source (Grafana wires it automatically if both are installed). On first start Alloy may log a few 'timestamp too old' errors as it skips log history older than Loki keeps; new logs are unaffected and the errors stop once it catches up. The systemd journal is not shipped by default; BoxPilot's Logs page already shows it. The Docker socket is mounted read-only, but note that read access to it still exposes everything Docker knows."
+notes: "Reads the Docker log stream through a read-only socket mount and forwards every container's logs to Loki, labeled by container name. Install Loki first, then add Loki as a Grafana data source (Grafana wires it automatically if both are installed). On first start Alloy may log a few 'timestamp too old' errors as it skips log history older than Loki keeps; new logs are unaffected and the errors stop once it catches up. The systemd journal is not shipped by default; BoxPilot's Logs page already shows it. The Docker socket is mounted read-only, but note that read access to it still exposes everything Docker knows."

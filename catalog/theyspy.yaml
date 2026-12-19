@@ -12,7 +12,7 @@ id: theyspy
 name: TheySpy
 category: Security
 icon: "🕵️"
-description: "Watches for ad-delivered spyware. Hunts your Pi-hole's DNS history for zero-breach's AdFection / Candiru indicators and blocks what your lists miss. Keeps a categorised library of DNS blocklists, updated automatically behind safety checks, and suggests a blocking level per device (Essential to Lockdown) with a preview of what it would block on your own traffic."
+description: "Watches for ad-delivered spyware. Hunts your Pi-hole's DNS history for zero-breach's AdFection / Candiru indicators and blocks what your lists miss. Keeps a categorized library of DNS blocklists, updated automatically behind safety checks, and suggests a blocking level per device (Essential to Lockdown) with a preview of what it would block on your own traffic."
 website: https://github.com/AES256Afro/TheySpy
 risk: low
 image:
@@ -65,8 +65,8 @@ env:
     label: Tagline (optional)
     default: ""
   - name: TS_ACCENT
-    label: Accent colour (optional)
-    description: "A colour such as #39c6ff. Empty uses the look's own accent."
+    label: Accent color (optional)
+    description: "A color such as #39c6ff. Empty uses the look's own accent."
     default: ""
   - name: TS_PIHOLE_URL
     label: Pi-hole address (optional)

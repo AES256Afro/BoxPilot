@@ -596,7 +596,7 @@ export function createSpaceRecovery({
         ...listItems(remove, (log) => ({ what: `${log.jobId}.log`, bytes: log.bytes, at: new Date(log.modifiedAt).toISOString(), detail: saved(log) })),
         keeping: [
           ...(classes.active.length ? [`${plural(classes.active.length, "log")} of jobs still running or written in the last hour (${size(classes.active)})`] : []),
-          ...(classes.failed.length ? [`${plural(classes.failed.length, "log")} of failed or cancelled jobs, the record of what went wrong (${size(classes.failed)})`] : []),
+          ...(classes.failed.length ? [`${plural(classes.failed.length, "log")} of failed or canceled jobs, the record of what went wrong (${size(classes.failed)})`] : []),
           ...(classes.completed.length ? [`${plural(classes.completed.length, "completed job's log", "completed jobs' logs")} newer than ${days(bounds.jobLogRetentionDays)} (${size(classes.completed)})`] : []),
           ...(classes.unlisted.length ? [`${plural(classes.unlisted.length, "log")} of jobs Activity no longer lists (${size(classes.unlisted)}); Reclaim disk space removes those after 90 days`] : []),
         ],

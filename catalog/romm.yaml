@@ -22,7 +22,7 @@ volumes:
     hostPath: /srv/roms
     configurable: true
     backup: false
-    description: Organise as library/roms/<platform>/ and library/bios/<platform>/.
+    description: Organize as library/roms/<platform>/ and library/bios/<platform>/.
   - id: resources
     label: Covers and metadata
     container: /romm/resources

@@ -77,7 +77,7 @@ describe("the change log", () => {
     expect(words).not.toMatch(/[\u0000-\u001f]/);
     expect(words.length).toBeLessThan(120);
     expect(changeWords({ type: "job.completed", details: { type: "op:system.timezone.set" } }, { titleOf })).toBe("Done: Change the time zone");
-    expect(changeWords({ type: "job.cancelled", details: {} }, { titleOf })).toBe("Cancelled: a job");
+    expect(changeWords({ type: "job.cancelled", details: {} }, { titleOf })).toBe("Canceled: a job");
     expect(changeEntry({ id: "1", type: "job.completed", subjectId: "j", details: { type: "op:mystery.op" }, createdAt: "x" }, { titleOf, people: new Map() })).toMatchObject({ words: "Done: mystery.op", jobId: null, view: null });
   });
 

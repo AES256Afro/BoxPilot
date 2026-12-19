@@ -439,7 +439,7 @@ export default function AgentsPage({ csrfToken, role = "owner", now = Date.now }
           </>,
           confirmLabel: "Stop every agent",
           cancelLabel: "Keep running",
-          onConfirm: async () => { await agentsApi.kill(csrfToken); setNotice("Stopped: runs cancelled, the model told to stop. Only the owner starts agents again."); await refresh(); },
+          onConfirm: async () => { await agentsApi.kill(csrfToken); setNotice("Stopped: runs canceled, the model told to stop. Only the owner starts agents again."); await refresh(); },
         }} />
       )}
       {turningOn && (

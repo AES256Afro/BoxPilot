@@ -61,7 +61,7 @@ When a new release is out, BoxPilot says so. Installing it takes one click and y
 | **Agents** | Helpers that run on this server and answer questions about it, write a morning digest, and suggest fixes. Nothing they suggest runs until you approve it. Off until you turn it on. |
 | **Users & SSH** | Accounts, admin rights, SSH keys (import from GitHub), whether passwords may log in over SSH. |
 | **GitHub** | Where this copy of BoxPilot came from: each release and the checksums of its files. Read-only. |
-| **Settings** | How much approval each kind of change needs, alerts, the heartbeat, sign-in, the phone app, and Appearance: thirteen looks, light or dark, accent colour, wallpaper and row size, kept per browser so a phone and a wall screen can differ. |
+| **Settings** | How much approval each kind of change needs, alerts, the heartbeat, sign-in, the phone app, and Appearance: thirteen looks, light or dark, accent color, wallpaper and row size, kept per browser so a phone and a wall screen can differ. |
 
 Sign in with a password, a passkey, your Tailscale account, or GitHub.
 

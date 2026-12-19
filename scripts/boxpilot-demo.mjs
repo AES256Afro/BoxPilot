@@ -318,7 +318,7 @@ function demoSpacePlan(parameters = {}) {
       const newer = demoJobLogs.filter((log) => log.state === "completed" && log.days <= bounds.jobLogRetentionDays);
       return { bound: `Logs of completed jobs last written more than ${bounds.jobLogRetentionDays} days ago.`, bytes: sum(remove), inodes: remove.length,
         items: remove.map((log) => ({ what: `${log.id}.log`, bytes: log.bytes, at: ago(log.days * 24), detail: "Activity keeps the end of its output" })), more: 0,
-        keeping: ["1 log of failed or cancelled jobs, the record of what went wrong (640.0 KiB)", ...(newer.length ? [`${newer.length} completed jobs' logs newer than ${bounds.jobLogRetentionDays} days (${humanBytes(sum(newer))})`] : [])] };
+        keeping: ["1 log of failed or canceled jobs, the record of what went wrong (640.0 KiB)", ...(newer.length ? [`${newer.length} completed jobs' logs newer than ${bounds.jobLogRetentionDays} days (${humanBytes(sum(newer))})`] : [])] };
     },
     "apt-cache": () => ({ bound: "Downloaded package files and APT's rebuildable package cache (apt-get clean).", bytes: sum(demoAptFiles), inodes: demoAptFiles.length, items: demoAptFiles, more: 0, keeping: ["The package lists, so the next install only downloads its own packages"] }),
     "docker-dangling": () => ({ bound: "Dangling images no container uses (docker image prune, without --all).", bytes: sum(demoDangling), inodes: null, items: demoDangling, more: 0, keeping: ["Every tagged image, every container, every volume, and the build cache", "Sizes are Docker's; layers an image shares with a kept one are not freed"] }),
