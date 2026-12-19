@@ -88,6 +88,12 @@ export interface WatchdogReading {
 export interface WakePort { name: string; mac: string | null; driver: string | null; up: boolean; supports: string | null; current: string | null; supportsMagic: boolean; magicOn: boolean; linkFile: string | null; keptByBoxPilot: boolean }
 /** power.hardware.inspect: the watchdog, Wake-on-LAN and the board's maker. */
 export interface PowerHardware { watchdog: WatchdogReading; wakeOnLan: { ethtool: boolean; ports: WakePort[]; error?: string }; boardVendor: string | null }
+/** One disk under a drive, in system.poweroff.inspect: its last health reading and what the power-off does about it. */
+export interface PowerOffDisk { disk: string; health: "healthy" | "warning" | "critical" | "unknown"; readAt: string | null; atPowerOff: "sleep" | "kernel" | "solid-state" | "spinning" | "unknown" }
+/** One drive BoxPilot manages, as a power-off would meet it (server/tasks/drive-shutdown.mjs powerOffCheck). */
+export interface PowerOffDrive { name: string; mountpoint: string; mounted: boolean; connected: boolean; apps: string[]; shares: string[]; clients: string[]; others: Array<{ pid: number; command: string }>; disks: PowerOffDisk[] }
+/** system.poweroff.inspect. */
+export interface PowerOffCheck { readAt: string; drives: PowerOffDrive[] }
 
 export type StartOperation = (operation: PendingOperation) => void;
 

@@ -337,6 +337,12 @@ export const inspections = {
     wakeOnLan: { ethtool: true, ports: [{ name: "eno1", mac: "00:00:5e:00:53:01", driver: "r8169", up: true, supports: "pumbg", current: "d", supportsMagic: true, magicOn: false, linkFile: "/usr/lib/systemd/network/99-default.link", keptByBoxPilot: false }] },
     boardVendor: "ASUSTeK COMPUTER INC.",
   },
+  // What Power off meets (system.poweroff.inspect): the media drive with Jellyfin on it and a
+  // laptop on its share. Its USB disk is put to sleep before the power goes.
+  "system.poweroff.inspect": {
+    readAt: "2026-09-07T12:00:00Z",
+    drives: [{ name: "media", mountpoint: "/mnt/media", mounted: true, connected: true, apps: ["bp-jellyfin"], shares: ["Media"], clients: ["192.168.1.40"], others: [], disks: [{ disk: "/dev/sda", health: "healthy", readAt: "2026-09-07T11:40:00Z", atPowerOff: "sleep" }] }],
+  },
   "system.settings.inspect": {
     hostname: { static: host.hostname, live: host.hostname }, timezone: "UTC",
     timezones: ["UTC", "Europe/London", "Europe/Berlin", "America/New_York", "America/Chicago", "America/Los_Angeles", "Asia/Tokyo", "Australia/Sydney"],

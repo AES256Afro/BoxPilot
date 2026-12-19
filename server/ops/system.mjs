@@ -98,9 +98,19 @@ export function systemOperations() {
       // same budgets; the difference is that nothing brings the server back without a person.
       id: "system.poweroff", title: "Power off the server", risk: "high", timeoutMs: 5 * 60_000, restartsService: true,
       confirm: () => "power off",
-      description: "Stops Docker if its apps use a drive BoxPilot mounted, unmounts those drives and says in the log which let go cleanly, then powers the server off a few seconds later. Every app, VM and share stops, and BoxPilot with them. Nothing starts the server again until someone presses its power button, or Wake-on-LAN or the board's power-on setting does.",
-      parameters: { fields: { delaySeconds: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 2 && value <= 300 ? null : "must be a whole number of seconds between 2 and 300") } } },
-      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("system.poweroff", { delaySeconds: parameters.delaySeconds ?? 5 }, { timeoutMs: 4 * 60_000, logPath: jobLog?.path ?? null }),
+      description: "Stops Docker if its apps use a drive BoxPilot mounted, unmounts those drives and says in the log which let go cleanly, puts each spinning disk under them to sleep so the power does not go while it spins, then powers the server off a few seconds later. If a drive will not unmount, the server stays on and the job names what holds it, unless evenIfInUse is set. Every app, VM and share stops, and BoxPilot with them. Nothing starts the server again until someone presses its power button, or Wake-on-LAN or the board's power-on setting does.",
+      parameters: { fields: {
+        delaySeconds: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 2 && value <= 300 ? null : "must be a whole number of seconds between 2 and 300") },
+        evenIfInUse: { type: "boolean", optional: true },
+      } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("system.poweroff", { delaySeconds: parameters.delaySeconds ?? 5, evenIfInUse: parameters.evenIfInUse === true }, { timeoutMs: 4 * 60_000, logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
+      // Operator (ADR-003): it reads as root which programs have files open on each drive, and
+      // which machines are connected to its shares, which nobody else can see.
+      id: "system.poweroff.inspect", title: "Check the server before powering it off", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: 2 * 60_000,
+      description: "For each drive BoxPilot manages: the apps a power-off stops first because they use it, the machines connected to its shares, any other program with a file open on it (which would keep it from unmounting), its disk's last health reading, and whether the power-off puts that disk to sleep or the kernel stops it. Read-only; nothing is stopped or unmounted.",
+      run: (_parameters, { runUnit, jobLog }) => runUnit.runTask("system.poweroff-check", {}, { timeoutMs: 90_000, logPath: jobLog?.path ?? null }),
     }),
     defineOperation({
       // M59, the reboot night: set once as a schedule at a quiet hour. It never runs beside another

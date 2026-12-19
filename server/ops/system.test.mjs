@@ -22,6 +22,20 @@ describe("system operations", () => {
     expect((await operations["system.runtime.inspect"].run({}, {})).selfRestart).toBeNull();
   });
 
+  it("checks the drives before a power-off as an operator's root read, and powers off even with a drive in use only when told to", async () => {
+    expect(operations["system.poweroff.inspect"]).toMatchObject({ risk: "low", readOnly: true, minimumRole: "operator" });
+    const runUnit = { runTask: vi.fn(async () => ({})) };
+    await operations["system.poweroff.inspect"].run({}, { runUnit, jobLog: null });
+    expect(runUnit.runTask).toHaveBeenLastCalledWith("system.poweroff-check", {}, expect.objectContaining({ logPath: null }));
+    const poweroff = operations["system.poweroff"];
+    expect(validateParameters(poweroff.parameters, { evenIfInUse: true }, "t")).toBeNull();
+    expect(validateParameters(poweroff.parameters, { evenIfInUse: "yes" }, "t")).toContain("evenIfInUse");
+    await poweroff.run({}, { runUnit, jobLog: null });
+    expect(runUnit.runTask).toHaveBeenLastCalledWith("system.poweroff", { delaySeconds: 5, evenIfInUse: false }, expect.anything());
+    await poweroff.run({ evenIfInUse: true }, { runUnit, jobLog: null });
+    expect(runUnit.runTask).toHaveBeenLastCalledWith("system.poweroff", { delaySeconds: 5, evenIfInUse: true }, expect.anything());
+  });
+
   it("stages hostname, timezone, and swappiness changes as root tasks with exact payloads", async () => {
     const runUnit = { runTask: vi.fn(async () => ({ ok: true })) };
     await operations["system.hostname.set"].run({ hostname: "shiny-box" }, { runUnit, jobLog: null });

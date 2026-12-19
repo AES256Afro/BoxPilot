@@ -10,7 +10,7 @@ import { SystemHousekeeping } from "./SystemHousekeeping";
 import { SystemPower, thresholdWords, watchdogWords } from "./SystemPower";
 import { SystemTime } from "./SystemTime";
 import { releaseState, SystemUpdates, updateLogFacts } from "./SystemUpdates";
-import { gibFromKib, nextRunWords, upsLabel, type DockerDisk, type Housekeeping, type PowerHardware, type PowerOverview, type ReleaseUpdate, type SpaceReport, type StartOperation, type SystemSettings, type UpdateStatus, type UpsDetection } from "./systemTypes";
+import { gibFromKib, nextRunWords, upsLabel, type DockerDisk, type Housekeeping, type PowerHardware, type PowerOffCheck, type PowerOverview, type ReleaseUpdate, type SpaceReport, type StartOperation, type SystemSettings, type UpdateStatus, type UpsDetection } from "./systemTypes";
 import { upsStateWords } from "../../powerEvents";
 import "./system.css";
 
@@ -173,6 +173,12 @@ export default function SystemPage({ csrfToken, role = "owner", onOpenAppearance
       setReadingHardware(false);
     }
   }, [operator]);
+  /** What a power-off would meet (system.poweroff.inspect): read when Power off is pressed, shown in its approval. */
+  const checkPowerOff = useCallback(async () => {
+    const { result } = await inspectOperation<PowerOffCheck>("system.poweroff.inspect");
+    if (!Array.isArray(result?.drives)) throw new Error("The check arrived in a shape this page cannot read");
+    return result;
+  }, []);
   const hardwareAsked = useRef(false);
   useEffect(() => {
     if (tab !== "power" || hardwareAsked.current) return;
@@ -338,7 +344,7 @@ export default function SystemPage({ csrfToken, role = "owner", onOpenAppearance
           <SystemHardware settings={settings} loading={loading} role={role} start={begin} />
         ) : current === "power" ? (
           <SystemPower role={role} start={begin} ups={ups} upsError={upsError} onLookAgain={() => { void lookForUps(); void loadPower(); }}
-            overview={power} overviewError={powerError} hardware={powerHardware} hardwareError={powerHardwareError} hardwareLoading={readingHardware} onReadHardware={() => void readHardware()} />
+            overview={power} overviewError={powerError} hardware={powerHardware} hardwareError={powerHardwareError} hardwareLoading={readingHardware} onReadHardware={() => void readHardware()} checkPowerOff={checkPowerOff} />
         ) : (
           <SchedulesPanel csrfToken={csrfToken} role={role} serverTimezone={settings?.timezone ?? null} />
         )}

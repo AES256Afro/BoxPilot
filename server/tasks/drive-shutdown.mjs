@@ -2,7 +2,9 @@ import { readdir, readFile, readlink, rename, unlink } from "node:fs/promises";
 import { writeFileDurably as writeFile } from "../durable-file.mjs";
 import { mountpointFor } from "../backup-mount.mjs";
 import { fixedRun } from "../exec.mjs";
-import { bindHolds, deviceFor, exfatVolumeFlags, parseManagedFstab, processesUsing, readBootSector, unmountFromHost, withDockerOrder } from "./storage.mjs";
+import { bindHolds, deviceFor, exfatVolumeFlags, parseManagedFstab, processesUsing, readBootSector, sharesOnMount, smbConnections, unmountFromHost, withDockerOrder } from "./storage.mjs";
+import { smbConfPath } from "./samba.mjs";
+import { writeKernelSetting } from "./sysfs.mjs";
 import { startMountUnit } from "./mount-agreement.mjs";
 
 /**
@@ -25,7 +27,12 @@ const binaries = {
   dumpe2fs: "/usr/sbin/dumpe2fs",
   blkid: "/usr/sbin/blkid",
   sync: "/usr/bin/sync",
+  lsblk: "/usr/bin/lsblk",
+  smartctl: "/usr/sbin/smartctl",
+  sgStart: "/usr/bin/sg_start",
+  sgSync: "/usr/bin/sg_sync",
 };
+const storageHealthPath = process.env.BOXPILOT_STORAGE_HEALTH_PATH ?? "/var/lib/boxpilot/storage-health.json";
 const tail = (text) => String(text ?? "").split("\n").filter(Boolean).slice(-3).join(" ");
 /** Filesystems reached over a network. Their entries are shares, with their own ordering (_netdev), and are left alone. */
 const networkFilesystems = new Set(["cifs", "smb3", "smbfs", "nfs", "nfs4", "sshfs", "fuse.sshfs", "glusterfs", "ceph", "9p", "davfs"]);
@@ -222,6 +229,12 @@ export const hostView = {
   },
   /** Processes with something open on the filesystem, from /proc: fuser is not on every server. */
   processesUsing: (majMin) => processesUsing(majMin),
+  /** A kernel file (sysfs, /proc), trimmed, or null when it cannot be read. */
+  read: (file) => readFile(file, "utf8").then((text) => text.trim(), () => null),
+  /** The entries of a sysfs folder; none when it cannot be read. */
+  list: (folder) => readdir(folder).catch(() => []),
+  /** Writes a sysfs setting; false when the kernel refuses it. */
+  write: writeKernelSetting,
   bootSector: readBootSector,
 };
 
@@ -247,7 +260,10 @@ const drivesReserveMs = 20_000;
  * The UPS's shutdown on a low battery (M39.1) runs the same steps with `allContainers` and
  * `occasion: "shutdown"`: every app is stopped the way a shutdown stops it, not only those on a
  * drive, because the power is about to go and a database on the system disk is as much at risk
- * as one on a drive; and the log says "the shutdown" rather than "the reboot".
+ * as one on a drive; and the log says "the shutdown" rather than "the reboot". The power-off from
+ * System → Power (M63) runs them with `occasion: "shutdown"` too. Before either, the disks under
+ * the drives are put to sleep once they are free (putDisksToSleep), and `summary.disks` says how
+ * each went.
  */
 export async function prepareDrivesForReboot(_parameters = {}, {
   run = fixedRun, log = null, files = { readFile }, host = hostView,
@@ -259,6 +275,10 @@ export async function prepareDrivesForReboot(_parameters = {}, {
   const left = (cap) => Math.max(1_000, Math.min(cap, deadline - clock()));
   const outOfTime = () => clock() >= deadline;
   const the = occasion === "shutdown" ? "the shutdown" : "the reboot";
+  const finish = async () => {
+    if (occasion === "shutdown") summary.disks = await putDisksToSleep(summary.drives, { run, log, host, outOfTime, left });
+    return summary;
+  };
   const content = await files.readFile(fstabPath, "utf8").catch(() => "");
   const drives = [];
   for (const entry of managedDriveEntries(content).filter((candidate) => candidate.drive)) {
@@ -267,10 +287,11 @@ export async function prepareDrivesForReboot(_parameters = {}, {
     drives.push({ name: entry.name, mountpoint: entry.mountpoint, unit: mountUnitName(entry.mountpoint), entrySource: entry.source ?? null, source: source ?? null, fstype: fstype ?? entry.fstype, majMin: majMin ?? null, mounted: Boolean(source), state: source ? "mounted" : "not-mounted", holders: [], volumeDirty: null });
   }
   const mounted = drives.filter((drive) => drive.mounted);
+  /** @type {{ drives: any[], containers: { stopped: string[], signalled: string[], killed: string[], stillRunning: string[] }, dockerStopped: boolean, disks?: any[] }} */
   const summary = { drives, containers: { stopped: [], signalled: [], killed: [], stillRunning: [] }, dockerStopped: false };
   if (mounted.length === 0) {
     log?.(drives.length ? `No BoxPilot drive is mounted; nothing to unmount before ${the}` : `BoxPilot manages no drives here; nothing to unmount before ${the}`, "stdout");
-    if (!allContainers) return summary;
+    if (!allContainers) return finish();
   }
 
   // 1. The containers using the drives, and Docker.
@@ -353,9 +374,174 @@ export async function prepareDrivesForReboot(_parameters = {}, {
     const flags = drive.fstype === "exfat" && drive.source ? exfatVolumeFlags(await host.bootSector(drive.source)) : null;
     drive.volumeDirty = flags ? flags.dirty : null;
     log?.(`${drive.mountpoint} unmounted cleanly`, "stdout");
-    if (flags?.dirty) log?.(`${drive.mountpoint} is still marked as not properly unmounted: it was marked before this reboot, by an earlier unplug or drop mid-write, and Linux keeps that mark until a repairing check clears it, so the kernel will warn about it at every boot until then. Repair offers the check, and then clearing the mark`, "stderr");
+    if (flags?.dirty) log?.(`${drive.mountpoint} is still marked as not properly unmounted: it was marked before this ${occasion === "shutdown" ? "shutdown" : "reboot"}, by an earlier unplug or drop mid-write, and Linux keeps that mark until a repairing check clears it, so the kernel will warn about it at every boot until then. Repair offers the check, and then clearing the mark`, "stderr");
   }
-  return summary;
+  return finish();
+}
+
+/** The kernel's settings that make it stop a disk itself as the power goes; all 0 for a disk behind a USB bridge. */
+const kernelStopSettings = ["manage_shutdown", "manage_system_start_stop", "manage_start_stop"];
+
+/** The whole disks under a block device (a partition, or a mapping on one), by `lsblk --inverse`. */
+async function disksUnder(run, device) {
+  const tree = await run(binaries.lsblk, ["-nrpso", "NAME,TYPE", device], { timeout: 15_000 });
+  if (!tree.ok) return [];
+  return [...new Set(tree.stdout.split("\n").map((line) => line.trim().split(/\s+/)).filter(([name, type]) => type === "disk" && name?.startsWith("/dev/")).map(([name]) => name))];
+}
+
+/** Every device in PID 1's mount table and in use as swap: a disk with any of these on it is not free to sleep. */
+async function devicesInUse(run, host) {
+  const mounts = await run(binaries.findmnt, ["--task", "1", "-rn", "-o", "SOURCE"], { timeout: 15_000 });
+  const sources = mounts.ok ? mounts.stdout.split("\n").map((line) => line.trim().replace(/\[.*\]$/, "")).filter((line) => line.startsWith("/dev/")) : [];
+  const swaps = String((await host.read("/proc/swaps")) ?? "").split("\n").slice(1).map((line) => line.split(/\s+/)[0]).filter((line) => line?.startsWith("/dev/"));
+  return new Set([...sources, ...swaps]);
+}
+
+/**
+ * What the power-off does about a disk, read from sysfs: "solid-state" (nothing to park), "kernel"
+ * (the kernel stops it itself: a SATA disk on the board), "sleep" (BoxPilot puts it to sleep first:
+ * a spinning disk the kernel never stops, which is every one behind a USB bridge), or "unknown" (not
+ * a SCSI disk, or sysfs could not be read).
+ */
+async function powerOffPlan(disk, host) {
+  const name = disk.replace(/^\/dev\//, "");
+  const rotational = await host.read(`/sys/block/${name}/queue/rotational`);
+  if (rotational === "0") return { plan: "solid-state", settings: null };
+  const scsi = (await host.list(`/sys/block/${name}/device/scsi_disk`))[0];
+  if (!scsi || rotational !== "1") return { plan: "unknown", settings: null };
+  const settings = `/sys/block/${name}/device/scsi_disk/${scsi}`;
+  const stops = await Promise.all(kernelStopSettings.map((setting) => host.read(`${settings}/${setting}`)));
+  return { plan: stops.includes("1") ? "kernel" : "sleep", settings };
+}
+
+/** Whether the disk says it is in standby or asleep, asked so that a sleeping disk is not woken to answer. */
+async function diskAsleep(run, disk, timeout) {
+  const read = await run(binaries.smartctl, ["-n", "standby", "-i", disk], { timeout });
+  return /Device is in [A-Z_ ]*(?:STANDBY|SLEEP)[A-Z_ ]* mode/i.test(read.stdout);
+}
+
+/**
+ * Put each spinning disk under BoxPilot's drives to sleep before the power goes, once nothing on it
+ * is mounted, when the kernel will not stop it itself.
+ *
+ * The kernel stops a SATA disk on the board as it powers off. A disk behind a USB bridge it never
+ * stops (its scsi_disk manage_* settings are all 0), so the power drops while it spins and it
+ * retracts its heads in an emergency, which it counts in SMART attribute 192, Power-off retract
+ * count. Its cache is written out (sg_sync, when sg3-utils is installed), then ATA STANDBY
+ * IMMEDIATE, which smartctl passes through the bridge to the disk, parks the heads and spins it
+ * down. A SCSI stop (sg_start) is only the fallback, for a disk smartctl cannot reach: some bridges
+ * accept it and leave the disk spinning. Before it powers off, the kernel sends every disk whose
+ * cache it takes for write-back a SYNCHRONIZE CACHE, and on a USB disk that command (sg_sync sends
+ * the same) spins a sleeping disk up again. "temporary write through" changes only the kernel's
+ * view of the cache, until the next start, so that last flush is not sent; nothing about the disk
+ * itself changes.
+ *
+ * Every step is bounded, and a disk that will not sleep is said in the log and left as it is: the
+ * power-off goes ahead regardless.
+ * @param {any[]} drives the drives as prepareDrivesForReboot found and left them
+ * @param {{ run: typeof fixedRun, log: ((line: string, stream: string) => void) | null, host: typeof hostView, outOfTime: () => boolean, left: (cap: number) => number }} options
+ */
+async function putDisksToSleep(drives, { run, log, host, outOfTime, left }) {
+  const held = new Set();
+  const wanted = new Map();
+  for (const drive of drives) {
+    const device = drive.source ?? (drive.entrySource ? (await deviceFor(run, drive.entrySource)).device : null);
+    if (!device) continue;
+    for (const disk of await disksUnder(run, device)) {
+      if (drive.state === "busy" || drive.state === "out-of-time") held.add(disk);
+      wanted.set(disk, [...(wanted.get(disk) ?? []), drive.mountpoint]);
+    }
+  }
+  const disks = [];
+  if (!wanted.size) return disks;
+  const inUse = await devicesInUse(run, host);
+  for (const [disk, mountpoints] of wanted) {
+    const entry = { disk, mountpoints, state: "awake", cache: null, cachePath: null };
+    disks.push(entry);
+    const which = `${disk} (${mountpoints.join(", ")})`;
+    const { plan, settings } = await powerOffPlan(disk, host);
+    if (plan === "solid-state" || plan === "unknown") { entry.state = plan; continue; }
+    if (plan === "kernel") { entry.state = "kernel-stops"; log?.(`The kernel stops ${which} itself as the power goes`, "stdout"); continue; }
+    const members = await run(binaries.lsblk, ["-nrpo", "NAME", disk], { timeout: 15_000 });
+    const busy = held.has(disk) || (members.ok && members.stdout.split("\n").map((line) => line.trim()).some((member) => inUse.has(member)));
+    if (busy) { entry.state = "in-use"; log?.(`${which} still has something on it in use, so it was left spinning: the power goes while it spins`, "stderr"); continue; }
+    if (outOfTime()) { entry.state = "out-of-time"; log?.(`Out of time before ${which} could be put to sleep; the power goes while it spins`, "stderr"); continue; }
+    await run(binaries.sgSync, [disk], { timeout: left(30_000) });
+    const standby = await run(binaries.smartctl, ["-s", "standby,now", disk], { timeout: left(30_000) });
+    let asleep = await diskAsleep(run, disk, left(15_000));
+    if (!asleep) {
+      await run(binaries.sgStart, ["--stop", disk], { timeout: left(30_000) });
+      asleep = await diskAsleep(run, disk, left(15_000));
+    }
+    if (!asleep) {
+      const reason = standby.ok ? "it does not say it is in standby" : tail(standby.stderr || standby.stdout).replace(/\.+$/, "") || "smartctl failed";
+      log?.(`Could not put ${which} to sleep (${reason}); the power goes while it spins`, "stderr");
+      continue;
+    }
+    entry.state = "asleep";
+    const cachePath = `${settings}/cache_type`;
+    const cache = await host.read(cachePath);
+    if (cache?.startsWith("write back") && (await host.write(cachePath, "temporary write through"))) {
+      entry.cache = cache;
+      entry.cachePath = cachePath;
+    }
+    log?.(`Put ${which} to sleep with its heads parked${entry.cache ? "; until the next start the kernel treats its cache as write-through, so its last cache flush does not spin it up again" : ""}`, "stdout");
+  }
+  return disks;
+}
+
+/**
+ * What a power-off would meet, read without changing anything (system.poweroff.inspect): each drive
+ * BoxPilot manages, the apps the power-off stops first because they use it, the file-sharing
+ * clients it disconnects, any other program with a file open on it, its disk's last health reading,
+ * and what the power-off does about that disk (putDisksToSleep).
+ *
+ * The apps and the share clients the power-off deals with itself. Another program with a file open
+ * on the drive is what keeps it from unmounting, and then the power-off stops and says so.
+ * @param {Record<string, unknown>} [_parameters]
+ * @param {{ run?: typeof fixedRun, files?: { readFile: (file: string, encoding: "utf8") => Promise<string> }, host?: typeof hostView, readHealth?: () => Promise<string>, now?: () => Date }} [options]
+ */
+export async function powerOffCheck(_parameters = {}, { run = fixedRun, files = { readFile }, host = hostView, readHealth = () => readFile(storageHealthPath, "utf8"), now = () => new Date() } = {}) {
+  const content = await files.readFile(fstabPath, "utf8").catch(() => "");
+  const evidence = await readHealth().then((text) => JSON.parse(text), () => null);
+  const readings = Array.isArray(evidence?.disks) ? evidence.disks : [];
+  const ids = await run(binaries.docker, ["ps", "-q", "--no-trunc"], { timeout: 15_000 });
+  const inspected = ids.ok && ids.stdout.trim() ? await run(binaries.docker, ["inspect", ...ids.stdout.trim().split(/\s+/)], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }) : null;
+  const containers = inspected?.ok ? parseContainers(inspected.stdout) : [];
+  const smbConf = await files.readFile(smbConfPath, "utf8").catch(() => "");
+  const connections = smbConf.trim() ? await smbConnections(run) : [];
+  let smartctl = null;
+  const drives = [];
+  for (const entry of managedDriveEntries(content).filter((candidate) => candidate.drive)) {
+    const where = await run(binaries.findmnt, ["--task", "1", "-n", "-o", "SOURCE,FSTYPE,MAJ:MIN", "--mountpoint", entry.mountpoint], { timeout: 15_000 });
+    const [source, , majMin] = where.ok ? where.stdout.trim().split(/\s+/) : [];
+    const device = source ?? (entry.source ? (await deviceFor(run, entry.source)).device : null);
+    const apps = containers.filter((container) => container.sources.some((bind) => bindHolds(bind, entry.mountpoint)));
+    const shares = sharesOnMount(smbConf, entry.mountpoint);
+    const clients = [...new Set(connections.filter((row) => shares.includes(row.service)).map((row) => row.machine))];
+    const others = [];
+    for (const holder of source && majMin ? await host.processesUsing(majMin) : []) {
+      if (holder.command === "smbd") continue;
+      const cgroup = (await host.read(`/proc/${holder.pid}/cgroup`)) ?? "";
+      if (!containers.some((container) => cgroup.includes(container.id))) others.push(holder);
+    }
+    const disks = [];
+    for (const disk of device ? await disksUnder(run, device) : []) {
+      const reading = readings.find((candidate) => candidate?.device === disk);
+      const asleep = reading?.reason === "asleep";
+      const health = asleep ? reading?.lastHealth : reading?.health;
+      const { plan } = await powerOffPlan(disk, host);
+      if (plan === "sleep" && smartctl === null) smartctl = (await run(binaries.smartctl, ["--version"], { timeout: 10_000 })).ok;
+      disks.push({
+        disk,
+        health: ["healthy", "warning", "critical"].includes(health) ? health : "unknown",
+        readAt: (asleep ? reading?.lastReadAt : reading?.readAt) ?? null,
+        atPowerOff: plan === "sleep" && !smartctl ? "spinning" : plan,
+      });
+    }
+    drives.push({ name: entry.name, mountpoint: entry.mountpoint, mounted: Boolean(source), connected: Boolean(device), apps: apps.map((container) => container.name), shares, clients, others, disks });
+  }
+  return { readAt: now().toISOString(), drives };
 }
 
 /** "Filesystem state:" from `dumpe2fs -h`: clean, not clean, clean with errors, not clean with errors. */
@@ -438,11 +624,16 @@ export async function storageVolumeState(_parameters = {}, { run = fixedRun, fil
  *
  * Returns `{ drives, docker, dockerError, missing }`: each drive's outcome, what happened to Docker
  * ("started", "failed", "left-stopped", or "untouched" when the preparation did not stop it), and
- * the mount points that did not come back.
- * @param {{ drives?: any[], dockerStopped?: boolean }} summary what prepareDrivesForReboot returned
- * @param {{ run?: typeof fixedRun, log?: ((line: string, stream?: string) => void) | null, sleep?: (ms: number) => Promise<unknown>, clock?: () => number, settleMs?: number }} [options]
+ * the mount points that did not come back. A disk put to sleep for a power-off has the kernel's
+ * view of its cache put back first, so the drive mounted on it again gets its cache flushes.
+ * @param {{ drives?: any[], dockerStopped?: boolean, disks?: any[] }} summary what prepareDrivesForReboot returned
+ * @param {{ run?: typeof fixedRun, log?: ((line: string, stream?: string) => void) | null, sleep?: (ms: number) => Promise<unknown>, clock?: () => number, settleMs?: number, host?: typeof hostView }} [options]
  */
-export async function resumeAfterCancelledReboot(summary, { run = fixedRun, log = null, sleep, clock, settleMs } = {}) {
+export async function resumeAfterCancelledReboot(summary, { run = fixedRun, log = null, sleep, clock, settleMs, host = hostView } = {}) {
+  for (const disk of summary?.disks ?? []) {
+    if (!disk.cache || !disk.cachePath) continue;
+    if (!(await host.write(disk.cachePath, `temporary ${disk.cache}`))) log?.(`Could not set ${disk.disk}'s cache back to ${disk.cache} in the kernel's view; it is right again after the next start`, "stderr");
+  }
   const drives = [];
   for (const drive of summary?.drives ?? []) {
     if (!drive.mounted) continue;

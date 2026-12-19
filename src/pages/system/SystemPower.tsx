@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, Checkbox, CopyButton, EmptyState, Field, KeyValue, Notice, Panel, Select, Switch, Table, Tag, TextInput, mayStart, riskOf, type Status } from "../../ui";
 import { batteryWords, durationWords, powerEventWords, upsStateWords, type PowerEvent, type PowerEventWords } from "../../powerEvents";
-import { upsLabel, type PowerHardware, type PowerOverview, type StartOperation, type UpsDetection, type WakePort, type WatchdogReading } from "./systemTypes";
+import { upsLabel, type PowerHardware, type PowerOffCheck, type PowerOffDrive, type PowerOverview, type StartOperation, type UpsDetection, type WakePort, type WatchdogReading } from "./systemTypes";
 
 /*
  * Power (M39): keeping the house running when the server does not. The UPS, from "I bought one"
@@ -23,6 +23,8 @@ export interface SystemPowerProps {
   hardwareError: string | null;
   hardwareLoading: boolean;
   onReadHardware: () => void;
+  /** Reads what a power-off would meet (system.poweroff.inspect), for the approval to show. */
+  checkPowerOff: () => Promise<PowerOffCheck>;
 }
 
 const minutes = (seconds: number | null | undefined) => (typeof seconds === "number" ? durationWords(seconds * 1000) : null);
@@ -59,7 +61,7 @@ function when(at: string): string {
 
 type EventRow = PowerEvent & PowerEventWords & { key: string };
 
-export function SystemPower({ role, start, ups, upsError, onLookAgain, overview, overviewError, hardware, hardwareError, hardwareLoading, onReadHardware }: SystemPowerProps) {
+export function SystemPower({ role, start, ups, upsError, onLookAgain, overview, overviewError, hardware, hardwareError, hardwareLoading, onReadHardware, checkPowerOff }: SystemPowerProps) {
   const operator = role === "owner" || role === "operator";
   return (
     <>
@@ -68,7 +70,7 @@ export function SystemPower({ role, start, ups, upsError, onLookAgain, overview,
       <EventsPanel overview={overview} />
       <WatchdogPanel role={role} operator={operator} start={start} hardware={hardware} error={hardwareError} loading={hardwareLoading} onRead={onReadHardware} />
       <PowerOnPanel role={role} operator={operator} start={start} overview={overview} hardware={hardware} loading={hardwareLoading} />
-      <RestartPanel role={role} start={start} />
+      <RestartPanel role={role} start={start} checkPowerOff={checkPowerOff} />
     </>
   );
 }
@@ -76,8 +78,15 @@ export function SystemPower({ role, start, ups, upsError, onLookAgain, overview,
 /**
  * Restarting the server on purpose, and powering it off (M63). Updates offers a restart only when an
  * update needs one; this is where a person looks for either. Both get the drives ready first.
+ *
+ * Power off is for work inside the case, so it reads what the power-off would meet before it asks
+ * (system.poweroff.inspect) and the approval shows it: a failing disk, a program holding a drive,
+ * and which disks are put to sleep. A drive that will not let go stops the power-off unless the
+ * box below is ticked.
  */
-function RestartPanel({ role, start }: Pick<SystemPowerProps, "role" | "start">) {
+function RestartPanel({ role, start, checkPowerOff }: Pick<SystemPowerProps, "role" | "start" | "checkPowerOff">) {
+  const [checking, setChecking] = useState(false);
+  const [evenIfInUse, setEvenIfInUse] = useState(false);
   const mayRestart = mayStart(role, "system.reboot");
   const mayPowerOff = mayStart(role, "system.poweroff");
   if (!mayRestart && !mayPowerOff) return null;
@@ -87,20 +96,70 @@ function RestartPanel({ role, start }: Pick<SystemPowerProps, "role" | "start">)
     parameters: {},
     preview: <span>First stops the apps using BoxPilot's drives and unmounts the drives, saying in the log which let go cleanly, then restarts 5 seconds later. Running VMs and containers stop and the apps start again by themselves; reconnect when this server is back.</span>,
   });
-  const powerOff = () => start({
-    operationId: "system.poweroff",
-    title: "Power off the server",
-    parameters: {},
-    preview: <span>First stops the apps using BoxPilot's drives and unmounts the drives, saying in the log which let go cleanly, then powers off 5 seconds later. Every app, VM and share stops, and so does BoxPilot: this page cannot start the server again. Someone has to press its power button, unless Wake-on-LAN or the board's power-on setting does it.</span>,
-  });
+  const powerOff = async () => {
+    setChecking(true);
+    const check = await checkPowerOff().then((result) => ({ result, error: null }), (error: unknown) => ({ result: null, error: error instanceof Error ? error.message : "The check could not be read" }));
+    setChecking(false);
+    start({
+      operationId: "system.poweroff",
+      title: "Power off the server",
+      parameters: evenIfInUse ? { evenIfInUse: true } : {},
+      preview: <PowerOffPreview check={check.result} error={check.error} evenIfInUse={evenIfInUse} />,
+    });
+  };
   return (
     <Panel padded title="Restart or power off" label="Restart or power off the server"
       actions={<>
         {mayRestart && <Button risk={riskOf("system.reboot")} onClick={restart}>Restart the server</Button>}
-        {mayPowerOff && <Button risk={riskOf("system.poweroff")} onClick={powerOff}>Power off</Button>}
+        {mayPowerOff && <Button risk={riskOf("system.poweroff")} disabled={checking} onClick={() => void powerOff()}>{checking ? "Checking the drives…" : "Power off"}</Button>}
       </>}>
-      <p className="system-note">Every app, VM and share stops while the server restarts, and BoxPilot stops answering for a minute or two. The apps come back by themselves; a VM comes back if it is set to start with the server. After a power off nothing comes back until the server is switched on again.</p>
+      <p className="system-note">Every app, VM and share stops while the server restarts, and BoxPilot stops answering for a minute or two. The apps come back by themselves; a VM comes back if it is set to start with the server. After a power off nothing comes back until the server is switched on again. Power off checks the drives first and puts each spinning disk to sleep before the power goes.</p>
+      {mayPowerOff && <Checkbox label="Power off even if a drive is still in use" description="Otherwise the server stays on when a drive will not unmount, and the job says what holds it." checked={evenIfInUse} onChange={setEvenIfInUse} />}
     </Panel>
+  );
+}
+
+/** What the power-off does to the disk under a drive, in words; null when there is nothing to say. */
+function diskWords(disk: PowerOffDrive["disks"][number]): string | null {
+  if (disk.atPowerOff === "sleep") return `${disk.disk} is put to sleep before the power goes`;
+  if (disk.atPowerOff === "kernel") return `the kernel stops ${disk.disk} as the power goes`;
+  if (disk.atPowerOff === "spinning") return `${disk.disk} cannot be put to sleep (smartctl is not installed), so the power goes while it spins`;
+  return null;
+}
+
+/** One drive in the power-off's approval: what is stopped first, what would hold it, and its disk. */
+function PowerOffDriveLine({ drive, evenIfInUse }: { drive: PowerOffDrive; evenIfInUse: boolean }) {
+  const facts: string[] = [];
+  if (!drive.connected) facts.push("not connected");
+  else if (!drive.mounted) facts.push("not mounted");
+  if (drive.apps.length) facts.push(`stops ${drive.apps.join(", ")} first`);
+  if (drive.clients.length) facts.push(`disconnects ${drive.clients.join(", ")} from ${drive.shares.join(", ")}`);
+  for (const disk of drive.disks) {
+    const words = diskWords(disk);
+    if (words) facts.push(words);
+  }
+  const failing = drive.disks.filter((disk) => disk.health === "critical");
+  const look = drive.disks.filter((disk) => disk.health === "warning");
+  return (
+    <li>
+      <strong>{drive.name}</strong> <code>{drive.mountpoint}</code>{facts.length ? `: ${facts.join("; ")}.` : "."}
+      {drive.others.length > 0 && <> <Tag tone="danger">in use</Tag> Open in {drive.others.map((holder) => `${holder.command} (${holder.pid})`).join(", ")}: close {drive.others.length === 1 ? "it" : "them"} first, or {evenIfInUse ? "the power goes with the drive in use" : "the power-off stops here"}.</>}
+      {failing.length > 0 && <> <Tag tone="danger">failing</Tag> {failing.map((disk) => disk.disk).join(", ")} was failing at its last health reading: copy what matters off it before you power off.</>}
+      {look.length > 0 && <> <Tag tone="warning">needs a look</Tag> {look.map((disk) => disk.disk).join(", ")} needed a look at its last health reading.</>}
+    </li>
+  );
+}
+
+/** The power-off's approval: what it does, and what the check just found on each drive. */
+function PowerOffPreview({ check, error, evenIfInUse }: { check: PowerOffCheck | null; error: string | null; evenIfInUse: boolean }) {
+  return (
+    <>
+      <span>First stops the apps using BoxPilot's drives and unmounts the drives, saying in the log which let go cleanly, then puts each spinning disk under them to sleep and powers off 5 seconds later. Every app, VM and share stops, and so does BoxPilot: this page cannot start the server again. Someone has to press its power button, unless Wake-on-LAN or the board's power-on setting does it.</span>
+      {check && check.drives.length > 0 && <ul aria-label="The drives now">{check.drives.map((drive) => <PowerOffDriveLine key={drive.mountpoint} drive={drive} evenIfInUse={evenIfInUse} />)}</ul>}
+      {check && check.drives.length === 0 && <p>BoxPilot manages no drives here.</p>}
+      {error && <p>The drives could not be checked ({error}); the power-off still gets them ready.</p>}
+      <p>{evenIfInUse ? "Powers off even if a drive is still in use." : "If a drive is still in use when the time comes, the server stays on and the job says what holds it."}</p>
+    </>
   );
 }
 
