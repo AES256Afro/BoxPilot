@@ -4,6 +4,7 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Power off (System → Power) puts each spinning disk under BoxPilot's drives to sleep before the power goes, so a USB disk is no longer cut while it spins (which the disk counts as an emergency head retract). The UPS's low-battery shutdown does the same. Power off now checks the drives first and shows, in its approval, the apps it stops, the machines it disconnects from shares, any program that would hold a drive, and a disk that was failing at its last reading. If a drive will not unmount, the server stays on and the job names what holds it, unless "Power off even if a drive is still in use" is ticked. Its log says "shutdown" instead of "reboot".
 - Catalog descriptions say what each app is and does instead of a slogan (F*ck The Data Brokers, Linkwarden, Immich, Nextcloud, AnythingLLM, Karakeep, PostgreSQL and others), and the catalog and interface use US spelling ("canceled", "organized", "license", "color").
 
 ## 1.258.2 (2026-12-13)

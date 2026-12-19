@@ -47,20 +47,26 @@ export function systemReboot(parameters = {}, dependencies = {}) {
 }
 
 /**
- * Power the server off (M63), getting the drives ready exactly as a restart does. Nothing brings it
- * back but a person at the power button, Wake-on-LAN or the board's own power-on setting.
- * @param {{ delaySeconds?: number }} [parameters]
+ * Power the server off (M63), getting the drives ready as a restart does, and then putting their
+ * disks to sleep (prepareDrivesForReboot with occasion "shutdown"). Nothing brings it back but a
+ * person at the power button, Wake-on-LAN or the board's own power-on setting.
+ *
+ * A drive that will not let go stops it: everything is put back and the job fails naming what
+ * holds the drive, because a disk still mounted cannot be put to sleep, and a power-off is planned,
+ * not urgent. `evenIfInUse` powers off regardless, which the shutdown then deals with as it always
+ * has. The UPS's low-battery shutdown never stops (scripts/boxpilot-ups-shutdown.mjs).
+ * @param {{ delaySeconds?: number, evenIfInUse?: boolean }} [parameters]
  */
-export function systemPowerOff({ delaySeconds = 5 } = {}, dependencies = {}) {
-  return stopTheServer("poweroff", { delaySeconds }, dependencies);
+export function systemPowerOff({ delaySeconds = 5, evenIfInUse = false } = {}, dependencies = {}) {
+  return stopTheServer("poweroff", { delaySeconds, evenIfInUse }, dependencies);
 }
 
 /**
  * @param {"reboot" | "poweroff"} verb
- * @param {{ delaySeconds?: number, onlyIfRequired?: boolean }} parameters
+ * @param {{ delaySeconds?: number, onlyIfRequired?: boolean, evenIfInUse?: boolean }} parameters
  * @param {{ run?: typeof fixedRun, log?: ((line: string, stream: string) => void) | null, prepare?: typeof prepareDrivesForReboot, resume?: typeof resumeAfterCancelledReboot, required?: typeof rebootRequired }} dependencies
  */
-async function stopTheServer(verb, { delaySeconds = 5, onlyIfRequired = false }, { run = fixedRun, log = null, prepare = prepareDrivesForReboot, resume = resumeAfterCancelledReboot, required = rebootRequired }) {
+async function stopTheServer(verb, { delaySeconds = 5, onlyIfRequired = false, evenIfInUse = false }, { run = fixedRun, log = null, prepare = prepareDrivesForReboot, resume = resumeAfterCancelledReboot, required = rebootRequired }) {
   const noun = verb === "poweroff" ? "power-off" : "reboot";
   const delay = Number.isInteger(delaySeconds) && delaySeconds >= 2 && delaySeconds <= 300 ? delaySeconds : 5;
   let asked = null;
@@ -75,9 +81,19 @@ async function stopTheServer(verb, { delaySeconds = 5, onlyIfRequired = false },
   }
   let prepared = null;
   try {
-    prepared = await prepare({}, { run, log });
+    prepared = await prepare({}, { run, log, occasion: verb === "poweroff" ? "shutdown" : "reboot" });
   } catch (error) {
     log?.(`Could not get the drives ready (${error.message}); ${verb === "poweroff" ? "powering off" : "rebooting"} anyway, which unmounts them as it always has`, "stderr");
+  }
+  const held = (prepared?.drives ?? []).filter((drive) => drive.state === "busy" || drive.state === "out-of-time");
+  if (verb === "poweroff" && held.length && evenIfInUse !== true) {
+    const resumed = await resume(prepared, { run, log }).catch((error) => ({ error }));
+    const why = (drive) => {
+      if (drive.state === "out-of-time") return "was not reached before the time for getting the drives ready ran out";
+      return drive.holders?.length ? `is in use by ${drive.holders.map((holder) => `${holder.command} (${holder.pid})`).join(", ")}` : "did not unmount";
+    };
+    const holding = held.map((drive) => `${drive.mountpoint} ${why(drive)}`).join("; ");
+    throw new Error(`Did not power off: ${holding}. Close what holds it and power off again, or choose to power off even if a drive is in use${afterResume(resumed)}`);
   }
   log?.(`Scheduling ${noun} in ${delay}s`, "stdout");
   const result = await run("/usr/bin/systemd-run", ["--quiet", "--on-active", String(delay), "--unit", `boxpilot-${verb}`, "/usr/bin/systemctl", verb], { timeout: 30_000 });
@@ -90,6 +106,7 @@ async function stopTheServer(verb, { delaySeconds = 5, onlyIfRequired = false },
     inSeconds: delay,
     ...(asked ? { required: true, packages: asked.packages ?? [] } : {}),
     drives: (prepared?.drives ?? []).map(({ mountpoint, state, holders, volumeDirty }) => ({ mountpoint, state, holders, volumeDirty })),
+    ...(prepared?.disks ? { disks: prepared.disks.map(({ disk, mountpoints, state }) => ({ disk, mountpoints, state })) } : {}),
     containers: prepared?.containers ?? null,
   };
 }

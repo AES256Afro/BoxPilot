@@ -112,6 +112,7 @@ describe("writing a boot-critical file", () => {
     const exceptions = new Map([
       ["agents.mjs", "writes one script into a folder it has just made with mkdtemp"],
       ["ups.mjs", "NUT's files; left to the power work in flight (M39) rather than changed under it"],
+      ["sysfs.mjs", "kernel settings under /sys, which take a write in place and keep nothing on disk; it refuses any other path"],
     ]);
     const folder = fileURLToPath(new URL("./tasks/", import.meta.url));
     const offenders = [];

@@ -4,7 +4,7 @@ import type { PendingOperation } from "../../shell/ApproveDialog";
 import { DatabaseCopies, type DatabaseCopiesReport } from "./DatabaseCopies";
 import SystemPage from "./SystemPage";
 import { SystemPower, thresholdWords, watchdogWords, type SystemPowerProps } from "./SystemPower";
-import type { PowerHardware, PowerOverview } from "./systemTypes";
+import type { PowerHardware, PowerOffCheck, PowerOverview } from "./systemTypes";
 import { updateLogFacts } from "./SystemUpdates";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
@@ -699,7 +699,8 @@ describe("power", () => {
   const notSetUp: PowerOverview = { ...overview, ups: { installed: false, configured: false, available: false, state: "unavailable", reason: "nut-client-not-installed", batteryChargePercent: null, estimatedRuntimeSeconds: null, loadPercent: null }, events: [], policy: null };
   const props = (overrides: Partial<SystemPowerProps> = {}): SystemPowerProps => ({
     role: "owner", start: vi.fn(), ups: { devices: [], nutInstalled: false }, upsError: null, onLookAgain: vi.fn(),
-    overview: notSetUp, overviewError: null, hardware, hardwareError: null, hardwareLoading: false, onReadHardware: vi.fn(), ...overrides,
+    overview: notSetUp, overviewError: null, hardware, hardwareError: null, hardwareLoading: false, onReadHardware: vi.fn(),
+    checkPowerOff: vi.fn(async (): Promise<PowerOffCheck> => ({ readAt: "2026-12-19T22:00:00Z", drives: [] })), ...overrides,
   });
 
   it("explains when nothing is found, and what is still to do", () => {
@@ -800,18 +801,60 @@ describe("power", () => {
     expect(screen.queryByRole("region", { name: "Restart or power off the server" })).toBeNull();
   });
 
-  it("powers the server off beside Restart, saying nothing starts it again without a person (M63)", () => {
+  it("powers the server off beside Restart, saying nothing starts it again without a person (M63)", async () => {
     const start = vi.fn<(operation: PendingOperation) => void>();
     render(<SystemPower {...props({ start, overview })} />);
     const panel = screen.getByRole("region", { name: "Restart or power off the server" });
     fireEvent.click(within(panel).getByRole("button", { name: /Power off/ }));
+    await waitFor(() => expect(start).toHaveBeenCalledOnce());
     const staged = start.mock.calls[0][0];
     expect(staged).toMatchObject({ operationId: "system.poweroff", title: "Power off the server", parameters: {} });
     render(<>{staged.preview}</>);
     expect(screen.getByText(/this page cannot start the server again/)).toBeTruthy();
+    expect(screen.getByText("BoxPilot manages no drives here.")).toBeTruthy();
     cleanup();
     render(<SystemPower {...props({ role: "operator", hardware: null, overview })} />);
     expect(screen.queryByRole("button", { name: /Power off/ })).toBeNull();
+  });
+
+  it("checks the drives before it asks to power off, and shows what it found in the approval", async () => {
+    const start = vi.fn<(operation: PendingOperation) => void>();
+    const check: PowerOffCheck = { readAt: "2026-12-19T22:00:00Z", drives: [{
+      name: "the-dump", mountpoint: "/mnt/the-dump", mounted: true, connected: true, apps: ["bp-plex"], shares: ["Media"], clients: ["192.168.1.23"],
+      others: [{ pid: 777, command: "bash" }], disks: [{ disk: "/dev/sda", health: "critical", readAt: "2026-12-17T20:12:41Z", atPowerOff: "sleep" }],
+    }] };
+    let answer: (value: PowerOffCheck) => void = () => {};
+    const checkPowerOff = vi.fn(() => new Promise<PowerOffCheck>((resolve) => { answer = resolve; }));
+    render(<SystemPower {...props({ start, overview, checkPowerOff })} />);
+    const panel = screen.getByRole("region", { name: "Restart or power off the server" });
+    fireEvent.click(within(panel).getByRole("checkbox", { name: /Power off even if a drive is still in use/ }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Power off" }));
+    // Nothing is asked until the check answers, and the button says what it is doing meanwhile.
+    expect((within(panel).getByRole("button", { name: "Checking the drives…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(start).not.toHaveBeenCalled();
+    await act(async () => { answer(check); });
+    const staged = start.mock.calls[0][0];
+    expect(staged.parameters).toEqual({ evenIfInUse: true });
+    cleanup();
+    render(<>{staged.preview}</>);
+    const drive = screen.getByRole("list", { name: "The drives now" }).textContent ?? "";
+    expect(drive).toContain("stops bp-plex first; disconnects 192.168.1.23 from Media; /dev/sda is put to sleep before the power goes.");
+    expect(drive).toContain("Open in bash (777): close it first, or the power goes with the drive in use.");
+    expect(drive).toContain("/dev/sda was failing at its last health reading: copy what matters off it before you power off.");
+    expect(screen.getByText("Powers off even if a drive is still in use.")).toBeTruthy();
+  });
+
+  it("still offers the power-off when the check cannot be read, saying so", async () => {
+    const start = vi.fn<(operation: PendingOperation) => void>();
+    render(<SystemPower {...props({ start, overview, checkPowerOff: vi.fn(async () => { throw new Error("The helper did not answer"); }) })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Power off" }));
+    await waitFor(() => expect(start).toHaveBeenCalledOnce());
+    const staged = start.mock.calls[0][0];
+    expect(staged.parameters).toEqual({});
+    cleanup();
+    render(<>{staged.preview}</>);
+    expect(screen.getByText("The drives could not be checked (The helper did not answer); the power-off still gets them ready.")).toBeTruthy();
+    expect(screen.getByText("If a drive is still in use when the time comes, the server stays on and the job says what holds it.")).toBeTruthy();
   });
 
   it("keeps the root reads from a viewer and offers them nothing to start", () => {

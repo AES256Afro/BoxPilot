@@ -8,7 +8,7 @@ import { dockerLoggingDefaults, setHostname, setLocale, setSwappiness, setTimezo
 import { sshPasswordAuthSet, userAdd, userKeysImport, userKeysList, userKeysRemove, userLock, userRemove, userSudoSet, userUnlock } from "./users.mjs";
 import { firewallProfileApply, firewallRuleAdd, firewallRuleDelete, firewallRuleNarrow, firewallSet } from "./firewall.mjs";
 import { storageCheck, storageClearMark, storageFormat, storageLvmExtend, storageLvmSnapshotCreate, storageLvmSnapshotDelete, storageLvmSnapshotRollback, storageMount, storageRemount, storageUnmount, swapFileSet } from "./storage.mjs";
-import { storageDockerOrder, storageVolumeState } from "./drive-shutdown.mjs";
+import { powerOffCheck, storageDockerOrder, storageVolumeState } from "./drive-shutdown.mjs";
 import { clearBootPartitionMark } from "./boot-partition.mjs";
 import { storageWritable } from "./drive-writable.mjs";
 import { shareMount, shareReconnect, shareUnmount } from "./shares.mjs";
@@ -58,6 +58,7 @@ export const tasks = Object.freeze({
   "apt.unattended": aptUnattendedSet,
   "system.reboot": systemReboot,
   "system.poweroff": systemPowerOff,
+  "system.poweroff-check": powerOffCheck,
   "system.hostname": setHostname,
   "system.timezone": setTimezone,
   "system.swappiness": setSwappiness,

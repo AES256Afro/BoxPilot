@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { hostView, managedDriveEntries, mountUnitName, parseContainers, parseExtState, parseSystemdUtcTimestamp, parseVerifySummary, planDockerOrder, prepareDrivesForReboot, resumeAfterCancelledReboot, stopSignalOf, storageDockerOrder, storageVolumeState, verificationAllows } from "./drive-shutdown.mjs";
+import { hostView, managedDriveEntries, mountUnitName, parseContainers, parseExtState, parseSystemdUtcTimestamp, parseVerifySummary, planDockerOrder, powerOffCheck, prepareDrivesForReboot, resumeAfterCancelledReboot, stopSignalOf, storageDockerOrder, storageVolumeState, verificationAllows } from "./drive-shutdown.mjs";
 import { afterResume, systemPowerOff, systemReboot } from "./system.mjs";
 import { exfatVolumeFlags, withDockerOrder } from "./storage.mjs";
 import { buildShareEntry } from "./shares.mjs";
@@ -257,18 +257,39 @@ describe("reading the host", () => {
 });
 
 /**
- * A server in memory for the reboot steps: fstab, what PID 1 has mounted, Docker and its
- * containers' processes, and a clock that moves only when something waits.
+ * The disk under the drive, as sysfs and smartctl see it: by default a spinning disk behind a USB
+ * bridge, which the kernel never stops, that goes to sleep when smartctl asks.
  */
-function rebootHost({ fstab = OWNER_FSTAB, mounted = { "/mnt/the-dump": "/dev/sda2 exfat 8:2" }, containers = [], liveRestore = false, busy = {}, elsewhere = {}, dirty = false, dockerStops = true, ignoresSignal = [], stopsAfterMs = {}, smbConf = "", sharedUntilClosed = false } = {}) {
+const usbDisk = (overrides = {}) => ({ path: "/dev/sda", rotational: "1", kernelStops: false, cache: "write back", ataStandby: true, scsiStop: false, otherMounted: false, asleep: false, ...overrides });
+
+/**
+ * A server in memory for the reboot steps: fstab, what PID 1 has mounted, Docker and its
+ * containers' processes, the disk under the drive (`disk`, see usbDisk), and a clock that moves
+ * only when something waits.
+ */
+function rebootHost({ fstab = OWNER_FSTAB, mounted = { "/mnt/the-dump": "/dev/sda2 exfat 8:2" }, containers = [], liveRestore = false, busy = {}, elsewhere = {}, dirty = false, dockerStops = true, ignoresSignal = [], stopsAfterMs = {}, smbConf = "", sharedUntilClosed = false, disk = null } = {}) {
   let now = 0;
   const calls = [];
+  const written = [];
   const running = new Set(containers.map((container) => container.id));
   const signals = [];
   let closed = false;
   const run = vi.fn(async (binary, args) => {
     const name = binary.split("/").pop();
     calls.push(`${name} ${args.join(" ")}`);
+    if (name === "findmnt" && args.includes("-rn")) {
+      const sources = ["/dev/nvme0n1p2", ...Object.values(mounted).map((line) => line.split(" ")[0]), ...(disk?.otherMounted ? [`${disk.path}1`] : [])];
+      return { ok: true, stdout: sources.join("\n"), stderr: "" };
+    }
+    if (disk && name === "blkid") return { ok: true, stdout: `${disk.path}2`, stderr: "" };
+    if (disk && name === "lsblk" && args[0] === "-nrpso") return { ok: true, stdout: `${args.at(-1)} part\n${disk.path} disk`, stderr: "" };
+    if (disk && name === "lsblk" && args[0] === "-nrpo") return { ok: true, stdout: [disk.path, `${disk.path}1`, `${disk.path}2`].join("\n"), stderr: "" };
+    if (disk && name === "smartctl" && args[0] === "-s") {
+      if (disk.ataStandby) disk.asleep = true;
+      return disk.ataStandby ? { ok: true, stdout: "Device placed in STANDBY mode", stderr: "" } : { ok: false, stdout: "", stderr: "Read Device Identity failed: Unsupported field in scsi command" };
+    }
+    if (disk && name === "smartctl" && args[0] === "-n") return disk.asleep ? { ok: false, code: 2, stdout: "Device is in STANDBY mode, exit(2)", stderr: "" } : { ok: true, stdout: "Power mode is:    ACTIVE or IDLE", stderr: "" };
+    if (disk && name === "sg_start") { if (disk.scsiStop) disk.asleep = true; return { ok: true, stdout: "", stderr: "" }; }
     if (name === "findmnt") {
       const target = args.at(-1);
       return mounted[target] ? { ok: true, stdout: args.includes("SOURCE,FSTYPE,MAJ:MIN") ? mounted[target] : target, stderr: "" } : { ok: false, stdout: "", stderr: "" };
@@ -308,10 +329,25 @@ function rebootHost({ fstab = OWNER_FSTAB, mounted = { "/mnt/the-dump": "/dev/sd
     namespaceHolders: vi.fn(async (majMin) => elsewhere[majMin] ?? []),
     processesUsing: vi.fn(async () => Object.values(busy).flat()),
     bootSector: vi.fn(async () => { const sector = Buffer.alloc(512); sector.write("EXFAT   ", 3, "latin1"); sector[106] = dirty ? 2 : 0; return sector; }),
+    read: vi.fn(async (file) => {
+      if (!disk) return null;
+      const settings = "/sys/block/sda/device/scsi_disk/0:0:0:0";
+      const sysfs = {
+        "/sys/block/sda/queue/rotational": disk.rotational,
+        [`${settings}/manage_shutdown`]: "0",
+        [`${settings}/manage_system_start_stop`]: disk.kernelStops ? "1" : "0",
+        [`${settings}/manage_start_stop`]: disk.kernelStops ? "1" : "0",
+        [`${settings}/cache_type`]: disk.cache,
+        "/proc/swaps": "Filename\tType\tSize\tUsed\tPriority\n/swap.img file 8388604 0 -1",
+      };
+      return sysfs[file] ?? null;
+    }),
+    list: vi.fn(async (folder) => (disk && folder === "/sys/block/sda/device/scsi_disk" ? ["0:0:0:0"] : [])),
+    write: vi.fn(async (file, value) => { written.push([file, value]); return true; }),
   };
   const log = vi.fn();
   return {
-    calls, signals, running, host, log,
+    calls, signals, running, host, log, written,
     options: { run, log, host, files: { readFile: async (file) => (file === "/etc/samba/smb.conf" ? smbConf : fstab) }, clock: () => now, sleep: async (ms) => { now += ms; } },
   };
 }
@@ -393,6 +429,8 @@ describe("getting the drives ready before a reboot", () => {
       expect.stringMatching(/^docker inspect c{64}$/),
       "systemctl stop docker.socket docker.service",
       "sync ",
+      // Looking for the disk under the drive, to put it to sleep; this server has none to find.
+      "blkid -U 0023-7927",
     ]);
     expect(summary.containers.stopped).toEqual(["bp-pihole"]);
     expect(server.log).toHaveBeenCalledWith("No BoxPilot drive is mounted; nothing to unmount before the shutdown", "stdout");
@@ -481,6 +519,78 @@ describe("getting the drives ready before a reboot", () => {
   });
 });
 
+const sleepLog = "Put /dev/sda (/mnt/the-dump) to sleep with its heads parked; until the next start the kernel treats its cache as write-through, so its last cache flush does not spin it up again";
+const cachePath = "/sys/block/sda/device/scsi_disk/0:0:0:0/cache_type";
+
+describe("putting the disks to sleep before a power-off", () => {
+  it("parks a disk behind a USB bridge once its drive is unmounted, and keeps the kernel's last flush from waking it", async () => {
+    const server = rebootHost({ disk: usbDisk() });
+    const summary = await prepareDrivesForReboot({}, { ...server.options, occasion: "shutdown" });
+    const at = (call) => server.calls.indexOf(call);
+    expect(at("sg_sync /dev/sda")).toBeGreaterThan(at("findmnt --task 1 -n --mountpoint /mnt/the-dump"));
+    expect(at("smartctl -s standby,now /dev/sda")).toBeGreaterThan(at("sg_sync /dev/sda"));
+    expect(at("smartctl -n standby -i /dev/sda")).toBeGreaterThan(at("smartctl -s standby,now /dev/sda"));
+    expect(server.calls).not.toContain("sg_start --stop /dev/sda");
+    expect(server.written).toEqual([[cachePath, "temporary write through"]]);
+    expect(summary.disks).toEqual([{ disk: "/dev/sda", mountpoints: ["/mnt/the-dump"], state: "asleep", cache: "write back", cachePath }]);
+    expect(server.log).toHaveBeenCalledWith(sleepLog, "stdout");
+  });
+
+  it("leaves the disks alone before a reboot, which keeps them powered", async () => {
+    const server = rebootHost({ disk: usbDisk() });
+    const summary = await prepareDrivesForReboot({}, server.options);
+    expect(server.calls.filter((call) => /^(smartctl|sg_sync|sg_start|lsblk)/.test(call))).toEqual([]);
+    expect(summary.disks).toBeUndefined();
+  });
+
+  it("parks the disk of a drive that was already unmounted by hand, found by its UUID", async () => {
+    const server = rebootHost({ mounted: {}, disk: usbDisk() });
+    const summary = await prepareDrivesForReboot({}, { ...server.options, occasion: "shutdown" });
+    expect(server.calls).toContain("blkid -U 0023-7927");
+    expect(server.calls).toContain("lsblk -nrpso NAME,TYPE /dev/sda2");
+    expect(summary.disks).toMatchObject([{ disk: "/dev/sda", state: "asleep" }]);
+  });
+
+  it("tries a SCSI stop when the bridge refuses ATA standby, and says when neither puts the disk to sleep", async () => {
+    const stops = rebootHost({ disk: usbDisk({ ataStandby: false, scsiStop: true }) });
+    expect((await prepareDrivesForReboot({}, { ...stops.options, occasion: "shutdown" })).disks).toMatchObject([{ state: "asleep" }]);
+    expect(stops.calls).toContain("sg_start --stop /dev/sda");
+    const neither = rebootHost({ disk: usbDisk({ ataStandby: false }) });
+    const summary = await prepareDrivesForReboot({}, { ...neither.options, occasion: "shutdown" });
+    expect(summary.disks).toMatchObject([{ state: "awake", cache: null }]);
+    // Its cache stays as it was: the kernel's last flush does no harm to a disk that is spinning anyway.
+    expect(neither.written).toEqual([]);
+    expect(neither.log).toHaveBeenCalledWith("Could not put /dev/sda (/mnt/the-dump) to sleep (Read Device Identity failed: Unsupported field in scsi command); the power goes while it spins", "stderr");
+  });
+
+  it("leaves a disk the kernel stops itself, and a solid-state one, to the kernel", async () => {
+    const sata = rebootHost({ disk: usbDisk({ kernelStops: true }) });
+    expect((await prepareDrivesForReboot({}, { ...sata.options, occasion: "shutdown" })).disks).toMatchObject([{ state: "kernel-stops" }]);
+    expect(sata.log).toHaveBeenCalledWith("The kernel stops /dev/sda (/mnt/the-dump) itself as the power goes", "stdout");
+    const ssd = rebootHost({ disk: usbDisk({ rotational: "0" }) });
+    expect((await prepareDrivesForReboot({}, { ...ssd.options, occasion: "shutdown" })).disks).toMatchObject([{ state: "solid-state" }]);
+    for (const server of [sata, ssd]) expect(server.calls.filter((call) => call.startsWith("smartctl"))).toEqual([]);
+  });
+
+  it("does not park a disk with something on it still mounted or still held", async () => {
+    const other = rebootHost({ disk: usbDisk({ otherMounted: true }) });
+    expect((await prepareDrivesForReboot({}, { ...other.options, occasion: "shutdown" })).disks).toMatchObject([{ state: "in-use" }]);
+    const held = rebootHost({ disk: usbDisk(), busy: { "/mnt/the-dump": [{ pid: 4242, command: "rsync" }] } });
+    expect((await prepareDrivesForReboot({}, { ...held.options, occasion: "shutdown" })).disks).toMatchObject([{ state: "in-use" }]);
+    for (const server of [other, held]) {
+      expect(server.calls.filter((call) => call.startsWith("smartctl"))).toEqual([]);
+      expect(server.log).toHaveBeenCalledWith("/dev/sda (/mnt/the-dump) still has something on it in use, so it was left spinning: the power goes while it spins", "stderr");
+    }
+  });
+
+  it("puts the kernel's view of the cache back when the power-off is called off", async () => {
+    const host = { ...hostView, write: vi.fn(async () => true) };
+    const summary = { drives: [], dockerStopped: false, disks: [{ disk: "/dev/sda", mountpoints: ["/mnt/the-dump"], state: "asleep", cache: "write back", cachePath }, { disk: "/dev/sdb", mountpoints: ["/mnt/b"], state: "kernel-stops", cache: null, cachePath: null }] };
+    await resumeAfterCancelledReboot(summary, { run: vi.fn(), host });
+    expect(host.write.mock.calls).toEqual([[cachePath, "temporary write back"]]);
+  });
+});
+
 describe("the reboot itself", () => {
   it("gets the drives ready before it schedules the reboot", async () => {
     const order = [];
@@ -506,6 +616,35 @@ describe("the reboot itself", () => {
     expect(calls[0]).toContain("5");
     const failing = vi.fn(async () => ({ ok: false, stdout: "", stderr: "Failed to connect to bus" }));
     await expect(systemPowerOff({}, { run: failing, prepare: async () => null })).rejects.toThrow("Could not schedule the power-off: Failed to connect to bus");
+  });
+
+  it("asks for the shutdown's steps before a power-off and the reboot's before a reboot", async () => {
+    const run = vi.fn(async () => ({ ok: true, stdout: "", stderr: "" }));
+    const disks = [{ disk: "/dev/sda", mountpoints: ["/mnt/the-dump"], state: "asleep", cache: "write back", cachePath: "/sys/x" }];
+    const prepare = vi.fn(async () => ({ drives: [], containers: null, dockerStopped: false, disks }));
+    const result = await systemPowerOff({}, { run, prepare });
+    expect(prepare).toHaveBeenLastCalledWith({}, expect.objectContaining({ occasion: "shutdown" }));
+    expect(result.disks).toEqual([{ disk: "/dev/sda", mountpoints: ["/mnt/the-dump"], state: "asleep" }]);
+    await systemReboot({}, { run, prepare: vi.fn(async () => ({ drives: [], containers: null, dockerStopped: false })) });
+    await systemReboot({}, { run, prepare });
+    expect(prepare).toHaveBeenLastCalledWith({}, expect.objectContaining({ occasion: "reboot" }));
+  });
+
+  it("stays on and puts everything back when a drive will not let go before a power-off, unless told to go ahead", async () => {
+    const calls = [];
+    const run = vi.fn(async (binary) => { calls.push(binary.split("/").pop()); return { ok: true, stdout: "", stderr: "" }; });
+    const prepare = async () => ({ drives: [{ mountpoint: "/mnt/the-dump", mounted: true, state: "busy", holders: [{ pid: 4242, command: "rsync" }] }], containers: null, dockerStopped: true });
+    const resume = vi.fn(async () => ({ drives: [], docker: "started", dockerError: null, missing: [] }));
+    await expect(systemPowerOff({}, { run, prepare, resume })).rejects.toThrow("Did not power off: /mnt/the-dump is in use by rsync (4242). Close what holds it and power off again, or choose to power off even if a drive is in use. Docker was started again.");
+    expect(calls).not.toContain("systemd-run");
+    expect(resume).toHaveBeenCalledOnce();
+    await expect(systemPowerOff({ evenIfInUse: true }, { run, prepare, resume })).resolves.toMatchObject({ scheduled: true });
+    expect(calls).toContain("systemd-run");
+    // A reboot is not stopped by it: the shutdown that follows deals with what holds the drive.
+    calls.length = 0;
+    await expect(systemReboot({}, { run, prepare, resume })).resolves.toMatchObject({ scheduled: true });
+    expect(calls).toEqual(["systemd-run"]);
+    expect(resume).toHaveBeenCalledOnce();
   });
 
   it("reboots anyway when getting the drives ready fails", async () => {
@@ -661,3 +800,55 @@ describe("what each drive's filesystem says about its last unmount", () => {
   });
 });
 
+describe("checking the drives before a power-off", () => {
+  const smbConf = "[global]\n   workgroup = WORKGROUP\n[Media]\n   path = /mnt/the-dump/media\n   read only = no\n";
+  const health = JSON.stringify({ disks: [{ device: "/dev/sda", health: "unavailable", reason: "asleep", lastHealth: "critical", lastReadAt: "2026-12-17T20:12:41Z" }] });
+
+  function checkHost({ mounted = true, connected = true, smartctl = true } = {}) {
+    const run = vi.fn(async (binary, args) => {
+      const name = binary.split("/").pop();
+      if (name === "findmnt") return mounted ? { ok: true, stdout: "/dev/sda2 exfat 8:2", stderr: "" } : { ok: false, stdout: "", stderr: "" };
+      if (name === "blkid") return { ok: connected, stdout: connected ? "/dev/sda2" : "", stderr: "" };
+      if (name === "docker" && args[0] === "ps") return { ok: true, stdout: [plex.id, pihole.id].join("\n"), stderr: "" };
+      if (name === "docker" && args[0] === "inspect") return { ok: true, stdout: JSON.stringify([plex, pihole].map((container) => ({ Id: container.id, Name: `/${container.name}`, State: { Pid: container.pid }, Config: {}, Mounts: container.binds.map((source) => ({ Type: "bind", Source: source })) }))), stderr: "" };
+      if (name === "smbstatus") return { ok: true, stdout: JSON.stringify({ tcons: { 1: { service: "Media", machine: "192.168.1.23" } } }), stderr: "" };
+      if (name === "lsblk") return { ok: true, stdout: "/dev/sda2 part\n/dev/sda disk", stderr: "" };
+      if (name === "smartctl") return { ok: smartctl, stdout: "", stderr: smartctl ? "" : "spawn /usr/sbin/smartctl ENOENT" };
+      return { ok: true, stdout: "", stderr: "" };
+    });
+    const settings = "/sys/block/sda/device/scsi_disk/0:0:0:0";
+    const kernel = { "/sys/block/sda/queue/rotational": "1", [`${settings}/manage_shutdown`]: "0", [`${settings}/manage_system_start_stop`]: "0", [`${settings}/manage_start_stop`]: "0", [`/proc/${plex.pid}/cgroup`]: `0::/system.slice/docker-${plex.id}.scope`, "/proc/777/cgroup": "0::/user.slice/user-1000.slice/session-3.scope" };
+    const host = {
+      ...hostView,
+      processesUsing: vi.fn(async () => [{ pid: plex.pid, command: "Plex Media Serv" }, { pid: 900, command: "smbd" }, { pid: 777, command: "bash" }]),
+      read: vi.fn(async (file) => kernel[file] ?? null),
+      list: vi.fn(async (folder) => (folder === "/sys/block/sda/device/scsi_disk" ? ["0:0:0:0"] : [])),
+      write: vi.fn(async () => { throw new Error("the check writes nothing"); }),
+    };
+    const files = { readFile: async (file) => (file === "/etc/samba/smb.conf" ? smbConf : OWNER_FSTAB) };
+    return { run, host, files, readHealth: async () => health, now: () => new Date("2026-12-19T22:00:00Z") };
+  }
+
+  it("names the apps it stops, the machines it disconnects, the program that would hold the drive, and the failing disk it puts to sleep", async () => {
+    const options = checkHost();
+    await expect(powerOffCheck({}, options)).resolves.toEqual({
+      readAt: "2026-12-19T22:00:00.000Z",
+      drives: [{
+        name: "the-dump", mountpoint: "/mnt/the-dump", mounted: true, connected: true,
+        apps: ["bp-plex"], shares: ["Media"], clients: ["192.168.1.23"],
+        // Plex's own process is the app's, and smbd is the share's: the power-off deals with both.
+        others: [{ pid: 777, command: "bash" }],
+        disks: [{ disk: "/dev/sda", health: "critical", readAt: "2026-12-17T20:12:41Z", atPowerOff: "sleep" }],
+      }],
+    });
+    expect(options.host.write).not.toHaveBeenCalled();
+    expect(options.run.mock.calls.map(([binary, args]) => `${binary.split("/").pop()} ${args.join(" ")}`).filter((call) => /^(umount|systemctl|smartctl -s|sg_)/.test(call))).toEqual([]);
+  });
+
+  it("finds an unmounted drive's disk by its UUID, says when the drive is not connected, and when nothing can put its disk to sleep", async () => {
+    const unmounted = await powerOffCheck({}, checkHost({ mounted: false, smartctl: false }));
+    expect(unmounted.drives[0]).toMatchObject({ mounted: false, connected: true, others: [], disks: [{ disk: "/dev/sda", atPowerOff: "spinning" }] });
+    const gone = await powerOffCheck({}, checkHost({ mounted: false, connected: false }));
+    expect(gone.drives[0]).toMatchObject({ mounted: false, connected: false, disks: [] });
+  });
+});
