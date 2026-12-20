@@ -13,8 +13,9 @@ import { managedCredentialNames } from "../credentials.mjs";
 import { cloudflareApiCredential, cloudflarePreviousTunnelCredential, cloudflareTunnelCredential } from "../cloudflare-tunnel.mjs";
 import { heartbeatCredential } from "../heartbeat.mjs";
 import { zulipCredentialName } from "../agents/zulip.mjs";
+import { auditCredentials } from "../audit.mjs";
 
-const reserved = ["cloudflare-api-token", "cloudflare-tunnel-token", "cloudflare-tunnel-token-previous", "heartbeat-url", "zulip-agents-bot"];
+const reserved = ["audit-cloudflare-token", "audit-github-token", "cloudflare-api-token", "cloudflare-tunnel-token", "cloudflare-tunnel-token-previous", "heartbeat-url", "zulip-agents-bot"];
 
 describe("the credentials BoxPilot manages itself", () => {
   it("are every name BoxPilot writes to the store on its own", () => {
@@ -24,6 +25,7 @@ describe("the credentials BoxPilot manages itself", () => {
     expect(managedCredentialNames.has(cloudflarePreviousTunnelCredential)).toBe(true);
     expect(managedCredentialNames.has(heartbeatCredential)).toBe(true);
     expect(managedCredentialNames.has(zulipCredentialName)).toBe(true);
+    for (const name of Object.values(auditCredentials)) expect(managedCredentialNames.has(name)).toBe(true);
   });
 
   it("cannot ride along on an HTTP request", () => {

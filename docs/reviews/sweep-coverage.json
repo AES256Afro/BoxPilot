@@ -416,6 +416,23 @@
         "sweep": 3,
         "found": 3
       }
+    },
+    "audit": {
+      "usability": {
+        "lastReviewed": null,
+        "sweep": null,
+        "found": null
+      },
+      "visual": {
+        "lastReviewed": null,
+        "sweep": null,
+        "found": null
+      },
+      "qol": {
+        "lastReviewed": null,
+        "sweep": null,
+        "found": null
+      }
     }
   },
   "shell": {

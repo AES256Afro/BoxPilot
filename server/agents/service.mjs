@@ -194,7 +194,7 @@ function leftOutWords({ notes = 0, memories = 0, findings = 0 }) {
  *   physicalCoreCount?: number | null, folderScan?: typeof scanFolder, cloud?: any, houseNamesFor?: typeof houseNames,
  *   jobs?: any, repairScan?: any, appGlances?: any, runbookSection?: ((sectionId: string) => Promise<string | null>) | null,
  *   setupChecklist?: (() => Promise<any>) | null, dnsResilience?: { check: (options?: { fresh?: boolean, counts?: boolean }) => Promise<any> } | null,
- *   loopLog?: typeof logged,
+ *   loopLog?: typeof logged, audit?: any,
  * }} [options]
  */
 export function createAgentService({
@@ -242,9 +242,11 @@ export function createAgentService({
   // M69: the Overview's setup list and the network page's DNS check, for setup.status and dns.status.
   setupChecklist = null,
   dnsResilience = null,
+  // M117: the read-only audit, for audit.findings; null where there is none.
+  audit: auditService = null,
 } = {}) {
   const limits = { ...serviceLimits, ...overrides };
-  const tools = createToolRunner({ state, store, registry, helper, inventory, knowledge, catalog: appCatalog, secretEnvNamesFor, now, webSearch: () => moduleSettings().webSearch, ...(fetcher ? { fetcher } : {}), repairScan, appGlances, runbookSection, setupChecklist, dnsResilience });
+  const tools = createToolRunner({ state, store, registry, helper, inventory, knowledge, catalog: appCatalog, secretEnvNamesFor, now, webSearch: () => moduleSettings().webSearch, ...(fetcher ? { fetcher } : {}), repairScan, appGlances, runbookSection, setupChecklist, dnsResilience, audit: auditService });
   const audit = (type, entry) => { try { state.recordAudit?.(type, entry); } catch { /* the audit never stops a run */ } };
   const askLimit = createRateLimit({ capacity: limits.asksPerHour, refillPerSecond: limits.asksPerHour / 3600, now: () => now().getTime() });
   let redactorReady = redactor ? Promise.resolve(redactor) : null;

@@ -71,6 +71,10 @@ export const viewCopy: Record<ViewName, { title: string; description: string }> 
     title: "Hosted domains",
     description: "Every public name this server answers for: DNS, the tunnel, the certificate, whether it answers from the internet and from inside, and the app's backups.",
   },
+  audit: {
+    title: "Audit",
+    description: "A read-only check of your Cloudflare account and GitHub repositories on a schedule, with the fix for each problem.",
+  },
   repairs: {
     title: "Repair",
     description: "What is wrong on this server, and the fix for each one.",
@@ -118,6 +122,7 @@ export const viewFeatures: Record<ViewName, string[]> = {
   storage: ["Disks and LVM", "Grow the root volume", "Snapshots with rollback", "Mount by UUID", "SMB/NFS shares with LAN discovery", "Samba and NFS servers on your tailnet", "Swap files", "Format empty disks"],
   network: ["Gateway and resolvers", "DNS listeners", "Devices on your LAN", "Wake-on-LAN", "Tailscale exit node", "Subnet router"],
   hosted: ["Names from the tunnel, configs and apps", "DNS, certificate and tunnel checks", "Answers from the internet and from inside", "Uptime over a day and a week", "The app's backups", "Alerts when down or a certificate is near its end"],
+  audit: ["Cloudflare domains, rules, Workers, tunnels and tokens", "GitHub CVEs, leaked keys and code alerts", "Read-only tokens, refused if they can write", "On a schedule, with what changed", "The fix and its page for each finding", "A Markdown report"],
   repairs: ["Find what is broken", "Reconnect a drive that dropped out", "Fix a folder nothing can write to", "See what a job did, step by step", "Rebuild-from-scratch checklist"],
   virtualization: ["QEMU/KVM setup", "VMs from cloud images or ISOs", "Start, stop, snapshots", "Encrypted exports", "Restore drills", "Recover as a clone"],
   backups: ["Database backups with restore drills", "Encrypted second copies", "Retention", "Machine snapshots", "Mirrors to a drive, SSH host, or cloud", "Restore from a snapshot"],

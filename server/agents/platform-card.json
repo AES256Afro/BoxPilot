@@ -491,6 +491,34 @@
       ]
     },
     {
+      "id": "audit",
+      "name": "Audit",
+      "menu": "Audit",
+      "inMenu": true,
+      "title": "Audit",
+      "description": "A read-only check of your Cloudflare account and GitHub repositories on a schedule, with the fix for each problem.",
+      "features": [
+        {
+          "label": "Cloudflare domains, rules, Workers, tunnels and tokens"
+        },
+        {
+          "label": "GitHub CVEs, leaked keys and code alerts"
+        },
+        {
+          "label": "Read-only tokens, refused if they can write"
+        },
+        {
+          "label": "On a schedule, with what changed"
+        },
+        {
+          "label": "The fix and its page for each finding"
+        },
+        {
+          "label": "A Markdown report"
+        }
+      ]
+    },
+    {
       "id": "repairs",
       "name": "Repair",
       "menu": "Repair",

@@ -86,6 +86,8 @@ export const noticeKinds = Object.freeze({
   // report of which apps came back (reboot-night.mjs).
   "app.update.reverted": "An app was put back after its update",
   "reboot.night": "The server restarted for its updates",
+  // M117: the audit found something new and high or critical in the owner's Cloudflare or GitHub.
+  "audit.findings": "The audit found new problems",
 });
 export const isNotice = (key) => Object.hasOwn(noticeKinds, String(key).split(":")[0]);
 export const noticeLimit = 20;
