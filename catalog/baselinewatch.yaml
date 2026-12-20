@@ -10,8 +10,8 @@ description: "Security news, CVEs and advisories in one timeline; a change regis
 website: https://github.com/AES256Afro/BaselineWatch
 risk: low
 image:
-  reference: ghcr.io/aes256afro/baselinewatch:0.57.2@sha256:f07b44d2be744febf378e1a3b41e8dd8946aa33002446f43a332b781ad79f9b2
-  version: "0.57.2"
+  reference: ghcr.io/aes256afro/baselinewatch:0.58.0@sha256:af41f704a1d2a1d8a496752991cc4ccef1d1e308e210e17c7b2724fd4a15dd77
+  version: "0.58.0"
 ports:
   - id: web
     label: Web UI
