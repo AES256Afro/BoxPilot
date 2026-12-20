@@ -194,7 +194,7 @@ function leftOutWords({ notes = 0, memories = 0, findings = 0 }) {
  *   physicalCoreCount?: number | null, folderScan?: typeof scanFolder, cloud?: any, houseNamesFor?: typeof houseNames,
  *   jobs?: any, repairScan?: any, appGlances?: any, runbookSection?: ((sectionId: string) => Promise<string | null>) | null,
  *   setupChecklist?: (() => Promise<any>) | null, dnsResilience?: { check: (options?: { fresh?: boolean, counts?: boolean }) => Promise<any> } | null,
- *   loopLog?: typeof logged,
+ *   loopLog?: typeof logged, audit?: any,
  * }} [options]
  */
 export function createAgentService({

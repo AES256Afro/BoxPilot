@@ -14,6 +14,7 @@ const writePermission = (name) => /\b(edit|write)\b/i.test(name ?? "");
 /**
  * One audit run over every source with a saved token.
  * @param {{ githubRepos?: string[] }} [parameters]
+ * @param {{ credentials?: any, fetcher?: typeof fetch, now?: () => Date, log?: (line: string, stream?: string) => void }} [context]
  */
 export async function auditCollect({ githubRepos = [] } = {}, { credentials = createCredentialStore(), fetcher = fetch, now = () => new Date(), log = () => {} } = {}) {
   const repos = (Array.isArray(githubRepos) ? githubRepos : []).filter((name) => typeof name === "string" && repoPattern.test(name) && !name.includes("..")).slice(0, 100);
@@ -30,7 +31,8 @@ export async function auditCollect({ githubRepos = [] } = {}, { credentials = cr
 /**
  * A token just saved, checked before it is kept: that it works, when it expires, and that it cannot
  * change anything where that can be told. A token that can write is refused.
- * @param {{ source: "cloudflare" | "github" }} parameters
+ * @param {{ source?: "cloudflare" | "github" }} [parameters]
+ * @param {{ credentials?: any, fetcher?: typeof fetch }} [context]
  */
 export async function auditTokenCheck({ source } = {}, { credentials = createCredentialStore(), fetcher = fetch } = {}) {
   const name = auditCredentials[source];

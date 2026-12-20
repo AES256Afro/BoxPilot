@@ -18,6 +18,7 @@
 export const noIndex = { "x-robots-tag": "noindex, nofollow, noarchive, nosnippet, noai, noimageai" };
 
 const API = "/api/v1";
+const auditRefusal = "The demo does not run the audit: these results come from a made-up Cloudflare account and made-up repositories.";
 let cached = null;
 
 async function bundle(env) {
@@ -65,6 +66,9 @@ async function api(request, env, url) {
     }, 201);
   }
   if (route === "/auth/logout" && request.method === "POST") return json({ ok: true });
+  // The audit's results are made up (scripts/demo-audit.mjs): running it or changing it is refused, as the demo server does.
+  if (route === "/account-audit/run" && request.method === "POST") return json({ started: false, running: false, reason: auditRefusal }, 409);
+  if (route === "/account-audit/settings" && request.method === "PUT") return json({ error: auditRefusal, code: "demo_audit" }, 409);
   if (route === "/catalog" || route.startsWith("/catalog/")) {
     if (route.endsWith("/precheck") && request.method === "POST") return json({ ok: true, errors: [], conflicts: [] });
   }

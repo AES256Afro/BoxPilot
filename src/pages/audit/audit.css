@@ -1,0 +1,27 @@
+/* Audit (M117): the page's own layout, on the kit's components. Tokens only, and every selector
+   starts with .audit-, so no other page is touched (docs/UI-PAGES.md). */
+
+.audit-page { display: grid; gap: 10px; min-width: 0; }
+
+.audit-finding { display: grid; gap: 2px; min-width: 0; padding-block: 4px; white-space: normal; }
+.audit-finding__title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-strong); }
+.audit-finding__about { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; color: var(--text-muted); font-family: var(--font-condensed); font-size: 12.5px; }
+.audit-finding__about code, .audit-finding code { font-size: 12px; overflow-wrap: anywhere; }
+.audit-finding__fix { max-width: 46rem; color: var(--text); font-family: var(--font-condensed); font-size: 12.5px; line-height: 1.35; }
+.audit-dim { color: var(--text-muted); font-family: var(--font-condensed); font-size: 12px; }
+
+.audit-actions-cell { width: 1%; white-space: nowrap; }
+.audit-strip .ui-button { min-height: 24px; padding-right: 8px; padding-left: 8px; font-size: 12.5px; }
+
+.audit-list { display: grid; gap: 4px; margin: 0; padding: 8px 12px; list-style: none; font-size: 13px; }
+.audit-list code { font-size: 12px; }
+
+.audit-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-width: 40rem; }
+.audit-inline { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-family: var(--font-condensed); font-size: 12.5px; }
+.audit-note { margin: 0 0 8px; color: var(--text); font-size: 13px; line-height: 1.45; }
+.audit-note code { font-size: 12px; }
+.audit-permissions { display: grid; gap: 2px; margin: 0 0 10px; padding-left: 18px; font-family: var(--font-mono); font-size: 12px; }
+
+.audit-sheet { display: grid; gap: 10px; }
+.audit-sheet__heading { margin: 4px 0 0; font-size: 14px; }
+.audit-steps { display: grid; gap: 4px; margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.45; }

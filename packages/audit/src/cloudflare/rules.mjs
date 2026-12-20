@@ -277,7 +277,7 @@ function tunnelChecks(account) {
   });
 }
 
-function tokenListChecks(list, { kind, accountId, self, now }) {
+function tokenListChecks(list, { kind, accountId = null, self, now }) {
   const out = [];
   const link = kind === "user" ? cloudflareTokenPage : accountLink(accountId, "api-tokens");
   for (const token of list) {

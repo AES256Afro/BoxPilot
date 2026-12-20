@@ -34,6 +34,7 @@ import { validateParameters } from "../server/ops/registry.mjs";
 import { keepsBackupData } from "../server/catalog/schema.mjs";
 import { registry as operationRegistry } from "../server/ops/index.mjs";
 import { createAgentsDemo } from "./demo-agents.mjs";
+import { demoAuditRefusal, demoAuditStatus } from "./demo-audit.mjs";
 import { powerOnGuidance } from "../server/power-on-guidance.mjs";
 import { alertTriggers } from "../server/alert-triggers.mjs";
 
@@ -1722,6 +1723,20 @@ api.post("/assistant/ask", (_request, response) => json(response, {
     why: "Vaultwarden has never been backed up.", request: { method: "POST", path: "/api/v1/operations/app.backup/jobs", body: { parameters: { id: "vaultwarden" } } } }], dropped: [] },
   model: "hermes3:8b", degraded: null, citations: { unknown: [], uncited: [] }, notes: [],
 }));
+
+/**
+ * Audit (M117): the real audit service and checks over packages/audit's made-up Cloudflare account
+ * and repositories (scripts/demo-audit.mjs), built once per world the first time it is asked for.
+ * Running it again or changing it is refused: the demo has nothing real to read.
+ */
+const auditWorlds = new Map();
+api.get("/account-audit", async (request, response, next) => {
+  const scenario = scenarioOf(request.get("referer"));
+  if (!auditWorlds.has(scenario)) auditWorlds.set(scenario, demoAuditStatus({ world: scenario }));
+  try { response.json(await auditWorlds.get(scenario)); } catch (error) { next(error); }
+});
+api.post("/account-audit/run", (_request, response) => response.status(409).json({ started: false, running: false, reason: demoAuditRefusal }));
+api.put("/account-audit/settings", (_request, response) => response.status(409).json({ error: demoAuditRefusal, code: "demo_audit" }));
 
 /**
  * Agents (M37): the real agent service and runner on a temporary database per world, with a

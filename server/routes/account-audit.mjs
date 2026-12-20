@@ -11,7 +11,7 @@ export function createAuditRouter({ audit, auth }) {
   const router = Router();
   const ownerOnly = auth.requireRole("owner");
 
-  router.get("/audit", ownerOnly, async (_request, response) => {
+  router.get("/account-audit", ownerOnly, async (_request, response) => {
     try {
       response.json(await audit.status());
     } catch (error) {
@@ -19,16 +19,16 @@ export function createAuditRouter({ audit, auth }) {
     }
   });
 
-  router.get("/audit/report", ownerOnly, (_request, response) => {
+  router.get("/account-audit/report", ownerOnly, (_request, response) => {
     response.json({ markdown: audit.report() });
   });
 
-  router.post("/audit/run", auth.requireCsrf, ownerOnly, (request, response) => {
+  router.post("/account-audit/run", auth.requireCsrf, ownerOnly, (request, response) => {
     const answer = audit.runNow(request.boxpilotSession.owner.id);
     response.status(answer.started ? 202 : 409).json(answer);
   });
 
-  router.put("/audit/settings", auth.requireCsrf, ownerOnly, (request, response) => {
+  router.put("/account-audit/settings", auth.requireCsrf, ownerOnly, (request, response) => {
     const body = request.body ?? {};
     const patch = {};
     if (Object.hasOwn(body, "enabled")) {

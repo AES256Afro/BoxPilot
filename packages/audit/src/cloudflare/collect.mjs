@@ -142,7 +142,7 @@ async function readAccount(reader, account) {
     compatibilityDate: str(script.compatibility_date, 20),
     workersDev: null,
   })));
-  if (workers.ok) {
+  if (workers.ok && "value" in workers) {
     workers.value = await mapLimited(workers.value, 4, async (script) => {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(script.name ?? "")) return script;
       const answer = await reader.get(`/accounts/${account.id}/workers/scripts/${script.name}/subdomain`);

@@ -46,7 +46,7 @@ const retryAfterMs = (value, attempt) => {
  * @param {{
  *   origin: string,
  *   basePath?: string,
- *   allow: RegExp[],
+ *   allow: readonly RegExp[],
  *   token: string,
  *   authorization?: (token: string) => string,
  *   headers?: Record<string, string>,
@@ -102,6 +102,10 @@ export function createReadOnlyClient({ origin, basePath = "", allow, token, auth
   /**
    * One read. 429 and 503 are waited out a few times within a cap; anything else is returned as it
    * came. `interpret` turns the parsed body into `{ ok, result, message }` for one API's envelope.
+   */
+  /**
+   * @param {string} path
+   * @param {{ query?: Record<string, any>, interpret?: (response: Response, body: any) => any }} [options]
    */
   async function get(path, { query = {}, interpret } = {}) {
     const url = urlFor(path, query);

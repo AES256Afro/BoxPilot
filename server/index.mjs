@@ -38,7 +38,7 @@ import { createPushApprovals, defaultMayApprove } from "./push-approvals.mjs";
 import { loadVapidKey } from "./web-push.mjs";
 import { createHostRouter } from "./routes/host.mjs";
 import { createHostedDomainsRouter } from "./routes/hosted-domains.mjs";
-import { createAuditRouter } from "./routes/audit.mjs";
+import { createAuditRouter } from "./routes/account-audit.mjs";
 import { createAuditService } from "./audit.mjs";
 import { createHostedDomainsService } from "./hosted-domains.mjs";
 import { createFirewallRouter } from "./routes/firewall.mjs";
