@@ -1583,3 +1583,50 @@ Separately, M19.2 asked for a second step on the password path. Passkeys already
   make codes, and still needs the password.
 - Losing the phone with the authenticator on it is a recovery-code or passkey sign-in, then
   "Remove the authenticator app" in Settings, or the console command.
+
+## ADR-021: the audit of the owner's Cloudflare account and GitHub repositories reads only, and only the owner sees it
+
+**Date:** 2026-12-20 · **Status:** Accepted · **Settles:** how BoxPilot watches what could affect it from outside the box (M117)
+
+### Context
+
+The owner wanted BoxPilot to audit their Cloudflare account and their repositories on a schedule,
+keep track of the Workers, tunnels and tokens, and hand the results to the agents to suggest fixes,
+without anyone who gets into BoxPilot gaining control of either account through it. BoxPilot already
+holds a Cloudflare token that can change the tunnel and DNS (ADR-011), and `http.request` can send
+any credential that is not managed to any address (ADR-019). Porchlight, the owner's separate
+auditing tool, has the checks but writes to Cloudflare as well as reading.
+
+### Decision
+
+- **A package, not a page.** The checks live in `packages/audit`, which imports nothing from
+  BoxPilot and runs as a command line on Linux, macOS and Windows. BoxPilot is its first host.
+- **Two new tokens, read-only, kept apart.** `audit-cloudflare-token` and `audit-github-token` are
+  root-only credentials, and managed: `http.request`, `credentials.set` and `credentials.remove`
+  refuse them, so no app, agent or flow can send them anywhere. The existing Cloudflare token is not
+  used for the audit.
+- **Reading is enforced in code, not only by the token.** The client sends GET and nothing else,
+  only to paths on a fixed list per API, never follows a redirect, and scrubs its token from every
+  message. Saving a token (`audit.connect`, high, owner) checks it first and refuses one that can
+  write: a Cloudflare token with any Edit or Write permission, or a classic GitHub token with a scope
+  that can write. The token saved before stays when the check fails.
+- **Runs belong to the root helper.** The web service keeps the cadence (6 hours to a week) and
+  starts a run through an internal read-only operation; the root task reads the tokens, calls the
+  APIs and returns results it has checked hold neither token. The web service never holds a token.
+- **The results are the owner's.** The routes (`/api/v1/account-audit`) and the agents' tool
+  (`audit.findings`) are owner only. New high or critical findings are one notice.
+- **The agents read; they do not act.** `audit.findings` is data, boxed as untrusted like every
+  tool's output. The Audit Advisor template ranks the fixes and can neither act nor propose: every
+  fix is a change the owner makes on Cloudflare's or GitHub's own page.
+
+### Consequences
+
+- Someone signed in to BoxPilot as the owner reads the whole map: domains, DNS records and their
+  addresses, Workers, tunnels, token names and expiry dates, repositories, and each alert's type and
+  place (never a secret's value). They cannot use the tokens, which no route returns and no
+  operation can send.
+- Someone with root on the server can read the two tokens and, with them, read the account and the
+  repositories until the tokens expire. Narrow permissions, an end date, an address filter on the
+  Cloudflare token and a fine-grained GitHub token limited to chosen repositories bound that.
+- A fine-grained GitHub token's permissions cannot be read back by the token itself, so for those
+  the audit takes the owner's word and says so.

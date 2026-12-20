@@ -4579,6 +4579,26 @@ the helper held no registry credentials. Decided in ADR-019.
   private apps' docker and compose calls (`DOCKER_CONFIG`), never to a catalog app's. Neither the
   manifests nor the sign-in is in a machine snapshot yet.
 
+## M117: The account audit
+
+Asked for 2026-12-20: a read-only audit of the owner's Cloudflare account and GitHub repositories on
+a schedule, with the fixes passed to the agents, installable on its own on Linux, macOS and Windows.
+Decided in ADR-021.
+
+- ✅ **M117.1 The audit core** (`packages/audit`). A GET-only client on fixed paths, the Cloudflare
+  and GitHub collectors and checks, run comparison (new, fixed, no longer checked), a Markdown report
+  and the `boxpilot-audit` command line. Tested against a made-up account (`src/sample.mjs`) and run
+  once against a real one, which found that the Dependabot alerts list pages by cursor only and that
+  GitHub answers 403 or 404 for a feature that is off.
+- ✅ **M117.2 In BoxPilot.** Two managed, root-only read-only tokens (`audit.connect`, high, refuses a
+  token that can write; `audit.disconnect`, medium); the run as a root task through an internal
+  read-only operation, on the owner's cadence; the **Audit** page (to fix, Cloudflare, GitHub, setup
+  with each token page linked and every permission listed); a notice for new high or critical
+  findings; `audit.findings` for the agents and the Audit Advisor template; the demo's three worlds.
+- **M117.3 Left.** The checks Porchlight has that the audit does not (the zone's full ruleset beyond
+  custom and redirect rules, Access applications, R2 buckets), a per-repository branch protection
+  read, and the Usage of an audit run in the agents' accounting.
+
 ## App catalogue candidates
 
 Checked against the 164 manifests already in `catalog/`, so nothing here duplicates an existing
