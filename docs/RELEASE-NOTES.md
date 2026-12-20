@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- The hosted demo opens in the Command Center look, light, on a browser's first visit; Settings → Appearance still switches to Home + Ops, dark or any other look, and the choice is kept. Its bottom bar links the presentation demo on getnerp.com.
+
 ## 1.263.0 (2026-12-20)
 
 - The catalog follows five images their publishers rebuilt without changing the version: Deluge 2.2.0 (LinuxServer build ls390), Guacamole 1.6.0, InfluxDB 2.9.1, Monica 4.1.2 and phpMyAdmin 5.2.3. An installed one offers the update on its card; nothing about how it runs changes.

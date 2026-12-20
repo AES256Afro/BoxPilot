@@ -1759,7 +1759,23 @@ app.use(express.static(dist, { index: false }));
  * something you can click to rather than a query parameter you have to know about. It is appended
  * to the demo's own copy of the page and never reaches a real build.
  */
-export const switcher = (current) => `<style>
+export const switcher = (current) => `<script>
+  // The hosted demo opens in the Command Center look, light, the first time a browser visits
+  // (owner, 2026-12-20). It runs before the app's module script, so the app reads these as if the
+  // visitor had chosen them. The marker makes it a one-time default: a visitor who then picks
+  // System, dark or another look in Settings → Appearance keeps that choice, since picking System
+  // or the default look removes the key this would otherwise put back.
+  (() => {
+    try {
+      if (localStorage.getItem("boxpilot-demo-defaults") === "1") return;
+      localStorage.setItem("boxpilot-demo-defaults", "1");
+      const root = document.documentElement;
+      if (!localStorage.getItem("boxpilot-look")) { localStorage.setItem("boxpilot-look", "console"); root.setAttribute("data-look", "console"); }
+      if (!localStorage.getItem("boxpilot-theme")) { localStorage.setItem("boxpilot-theme", "light"); root.setAttribute("data-theme", "light"); }
+    } catch { /* no storage: the app's own defaults */ }
+  })();
+</script>
+<style>
   :root { --shell-bottom-inset: 40px; }
   #demo-worlds { position: fixed; bottom: 0; left: 0; right: 0; z-index: 2147483647; display: flex; gap: .5rem; align-items: center;
     padding: .4rem .75rem; font: 500 12px/1.5 ui-sans-serif, system-ui, sans-serif; color: #cbd5e1;
@@ -1769,12 +1785,12 @@ export const switcher = (current) => `<style>
   #demo-worlds a[data-current="true"] { background: #34d399; border-color: #34d399; color: #04231a; }
   #demo-worlds span { color: #64748b; margin-left: auto; }
   #demo-worlds a.all-demos { border-color: transparent; text-decoration: underline; }
-  @media (max-width: 620px) { #demo-worlds span { display: none; } #demo-worlds a.all-demos { margin-left: auto; } }
+  @media (max-width: 620px) { #demo-worlds span { display: none; } #demo-worlds a.guide-link { margin-left: auto; } }
 </style>
 <div id="demo-worlds"><b>Demo world</b>${scenarioNames.map((name) => {
   const description = { default: "a lived-in server", fresh: "nothing set up yet", trouble: "installed but unwell" }[name];
   return `<a href="#" data-world="${name}" data-current="${name === current}" title="${description}">${name}</a>`;
-}).join("")}<span>Fictional data. Nothing here touches a real machine.</span><a class="all-demos" href="https://getnerp.com/" title="The index this demo is listed on">All demos</a></div>
+}).join("")}<span>Fictional data. Nothing here touches a real machine.</span><a class="all-demos guide-link" href="https://getnerp.com/guides/boxpilot/" title="What BoxPilot is and how it works, step by step">Presentation demo</a><a class="all-demos" href="https://getnerp.com/" title="The index this demo is listed on">All demos</a></div>
 <script>
   document.getElementById("demo-worlds").addEventListener("click", (event) => {
     const chosen = event.target.closest("[data-world]");
