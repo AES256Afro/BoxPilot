@@ -5,6 +5,7 @@ One section per release, newest first. Changes merged since the last release go 
 ## Unreleased
 
 - New **Audit** page (owner only): BoxPilot reads your Cloudflare account and your GitHub repositories with two tokens that can only read, on a schedule you set, and lists what to fix, worst first, each with the steps and a link to the page where you make the change. It covers each domain's SSL, TLS, HSTS, DNSSEC, AI-crawler and mail settings, DNS records that give away an origin address, WAF skip rules, Workers and how each is reached, tunnels, API tokens, and each repository's Dependabot, secret-scanning and code-scanning alerts. A token that can change anything is refused when it is saved, and nothing on the page can change Cloudflare or GitHub. New high or critical findings send a notice, and the Audit Advisor agent reads the findings and writes the fixes in order. The same checks run without BoxPilot on Linux, macOS and Windows: `node packages/audit/src/cli.mjs` (packages/audit/README.md).
+- The hosted demo opens in the Command Center look, light, on a browser's first visit; Settings → Appearance still switches to Home + Ops, dark or any other look, and the choice is kept. Its bottom bar links the presentation demo on getnerp.com.
 
 ## 1.263.0 (2026-12-20)
 
