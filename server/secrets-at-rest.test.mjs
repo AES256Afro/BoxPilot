@@ -55,6 +55,8 @@ const fixtures = {
   "heartbeat.set": (s) => ({ enabled: true, url: `https://hc-ping.example/${s("url")}`, intervalMinutes: 5 }),
   // M42: the owner's Cloudflare API token.
   "cloudflare.connect": (s) => ({ token: s("token") }),
+  // M117: a read-only audit token, kept as a root-only credential.
+  "audit.connect": (s) => ({ source: "github", token: s("token") }),
   // M71: a container registry's token, for private apps' images.
   "registry.signin": (s) => ({ registry: "ghcr.io", username: "someone", token: s("token") }),
   // M45.3: the owner's Anthropic key, shaped as one (a key has no dots).
