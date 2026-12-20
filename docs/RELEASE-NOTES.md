@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- BaselineWatch 0.58.0: it keeps idle connections open longer than the Cloudflare tunnel does, which stops the "Unable to reach the origin service" errors the tunnel logged when it reused a connection the app had just closed, and it stops its fourteen Reddit sources, which Reddit has refused since 2026-11-17.
+
 ## 1.261.0 (2026-12-20)
 
 - A failing drive's notice under Storage → Drives now offers Copy to another drive: it copies everything onto an empty drive BoxPilot mounted (or a new folder on one) with rsync, lists each file that cannot be read instead of stopping, continues where it stopped when run again, and compares the copy by size and time or by contents. Put a copy in its place then stops the apps that use the drive, brings over the last changes, and mounts the copy at the old drive's path, so apps, shares and schedules carry on with it; the old drive is kept under a new name, mounted or asleep and safe to unplug. The copy needs rsync, which Updates → Install adds if it is missing.
