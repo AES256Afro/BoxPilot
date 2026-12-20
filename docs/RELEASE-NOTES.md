@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.265.0 (2026-12-20)
+
 - New **Site traffic** page (owner only): how much each of your websites is used, as Cloudflare saw it in front of the site, for every domain on your Cloudflare account wherever the site runs (this server, a Worker, Pages). Visitors a day, page views, data sent and how much of it came from Cloudflare's cache, the last 24 hours by the hour, a year of history by week, the countries and browsers people come from, the busiest pages, and each site's usual day: a day with twice its usual visitors is marked busier. It reads every 6 hours (3 to 24, or only when asked) with the Cloudflare API token saved for the tunnel, which needs `Zone · Analytics · Read` added; the page says how when it is missing.
 
 ## 1.264.0 (2026-12-20)
