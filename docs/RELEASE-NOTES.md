@@ -4,6 +4,10 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.263.0 (2026-12-20)
+
+- The catalog follows five images their publishers rebuilt without changing the version: Deluge 2.2.0 (LinuxServer build ls390), Guacamole 1.6.0, InfluxDB 2.9.1, Monica 4.1.2 and phpMyAdmin 5.2.3. An installed one offers the update on its card; nothing about how it runs changes.
+
 ## 1.262.0 (2026-12-20)
 
 - BaselineWatch 0.58.0: it keeps idle connections open longer than the Cloudflare tunnel does, which stops the "Unable to reach the origin service" errors the tunnel logged when it reused a connection the app had just closed, and it stops its fourteen Reddit sources, which Reddit has refused since 2026-11-17.
