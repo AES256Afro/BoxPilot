@@ -238,6 +238,7 @@ export function TunnelTab({ entry, ctx }: { entry: Entry; ctx: CatalogContext })
           <p className="catalog-tunnel__lead">Publish an app on this server to the internet at a name on your own domain, such as <code>share.yourdomain.com</code>, without opening a port on your router. Cloudflare serves it over HTTPS and the tunnel connects out from this server. Your domain has to be on Cloudflare.</p>
           <p className="catalog-tunnel__lead">Make an API token at <a href={tokenPage} target="_blank" rel="noreferrer">Cloudflare&apos;s API tokens page</a> (Create Token, then Create Custom Token) with these three permissions, for your account and the domain you want to use:</p>
           <ul className="catalog-tunnel__permissions">{tokenPermissions.map((permission) => <li key={permission}>{permission}</li>)}</ul>
+          <p className="catalog-tunnel__lead">Add <code>Zone · Analytics · Read</code> as well, for all your domains, and Site traffic shows how much each of your websites is used.</p>
           {may("cloudflare.connect") && (
             <form className="catalog-tunnel__form" aria-label="Connect Cloudflare" onSubmit={(event) => { event.preventDefault(); if (token && !problem) connect(); }}>
               <Field label="API token" hint="Saved on this server, readable by root only; never shown again." error={problem}>

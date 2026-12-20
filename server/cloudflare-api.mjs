@@ -15,6 +15,8 @@ export const cloudflareApiBase = "https://api.cloudflare.com/client/v4";
 export const catchAllService = "http_status:404";
 /** What a token needs, said the way Cloudflare's token page lists them. */
 export const tokenPermissions = Object.freeze(["Account · Cloudflare Tunnel · Edit", "Zone · DNS · Edit", "Zone · Zone · Read"]);
+/** What Site traffic needs on top of those: publishing works without it. */
+export const analyticsPermission = "Zone · Analytics · Read";
 
 const rejected = "Cloudflare did not accept this token";
 
@@ -69,7 +71,7 @@ export function createCloudflareApi({ token, fetcher = fetch, timeoutMs = 20_000
     try { payload = JSON.parse(raw); } catch { payload = null; }
     const first = Array.isArray(payload?.errors) ? payload.errors.find(isObject) ?? null : null;
     // Which of the three this step uses, so the owner fixes one line of the token and not all of it.
-    const needs = route.includes("/dns_records") ? tokenPermissions[1] : route.startsWith("/zones") ? tokenPermissions[2] : tokenPermissions[0];
+    const needs = route === "/graphql" ? analyticsPermission : route.includes("/dns_records") ? tokenPermissions[1] : route.startsWith("/zones") ? tokenPermissions[2] : tokenPermissions[0];
     // 401: the token itself is refused, revoked or mistyped. The step's permission is still said, in
     // case Cloudflare answers a missing one this way.
     if (response.status === 401) {
@@ -172,7 +174,23 @@ export function createCloudflareApi({ token, fetcher = fetch, timeoutMs = 20_000
     await call("DELETE", `/zones/${segment(zoneId)}/dns_records/${segment(recordId)}`, { what: "removing the name from your domain" });
   }
 
-  return { listZones, findTunnel, createTunnel, tunnelRunKey, tunnel, configuration, setConfiguration, dnsRecords, createCname, deleteDnsRecord };
+  /**
+   * One query to Cloudflare's GraphQL Analytics API (Site traffic). It answers 200 with `errors` for
+   * a field the plan or the token may not read, so those are said here, with the permission named
+   * when the words are about access.
+   */
+  async function graphql(query, variables, { what = "reading your traffic" } = {}) {
+    const payload = await call("POST", "/graphql", { body: { query, variables }, what });
+    const errors = Array.isArray(payload.errors) ? payload.errors.filter(isObject) : [];
+    if (errors.length && !isObject(payload.data)) {
+      const said = scrub(errors[0].message ?? "an error");
+      const access = /not (?:authorized|allowed)|does not have access|permission|forbidden/i.test(said);
+      throw new CloudflareError(access ? `${rejected} while ${what}: ${said}. This step needs ${analyticsPermission}.` : `Cloudflare refused ${what}: ${said}`, { status: 200, code: errors[0].extensions?.code ?? null });
+    }
+    return isObject(payload.data) ? payload.data : {};
+  }
+
+  return { listZones, findTunnel, createTunnel, tunnelRunKey, tunnel, configuration, setConfiguration, dnsRecords, createCname, deleteDnsRecord, graphql };
 }
 
 /** The last rule, which every tunnel's routes end with: no path, and no name or the name "*". */

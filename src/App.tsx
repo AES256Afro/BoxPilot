@@ -52,6 +52,7 @@ const SetupPage = lazy(() => import("./pages/setup/SetupPage"));
 const NetworkPage = lazy(() => import("./pages/network/NetworkPage"));
 const HostedPage = lazy(() => import("./pages/hosted/HostedPage"));
 const AuditPage = lazy(() => import("./pages/audit/AuditPage"));
+const TrafficPage = lazy(() => import("./pages/traffic/TrafficPage"));
 const RepairCenter = lazy(() => import("./RepairCenter"));
 const LogsPage = lazy(() => import("./pages/logs/LogsPage"));
 const ChangesPage = lazy(() => import("./pages/changes/ChangesPage"));
@@ -80,7 +81,7 @@ const topBarFitLevels = ["compact", "narrow"] as const;
  * page its verdict and facts; since M33.14 that is all of them. A page not listed would get a
  * plain one from the shell, its name in the bar and what it is for behind the info toggle.
  */
-const ownHeader = new Set<ViewName>(["home", "ops", "today", "services", "logs", "changes", "repairs", "network", "hosted", "audit", "firewall", "users", "github", "settings", "virtualization", "system", "setup", "storage", "backups", "updates", "catalog", "automations", "performance", "agents"]);
+const ownHeader = new Set<ViewName>(["home", "ops", "today", "services", "logs", "changes", "repairs", "network", "hosted", "audit", "traffic", "firewall", "users", "github", "settings", "virtualization", "system", "setup", "storage", "backups", "updates", "catalog", "automations", "performance", "agents"]);
 
 /**
  * Deep link: /?view=firewall opens that page, and a reload keeps the page you were on (Setup
@@ -296,6 +297,7 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
     if (view === "network") return <NetworkPage csrfToken={csrfToken} role={role} />;
     if (view === "hosted") return <HostedPage csrfToken={csrfToken} role={role} />;
     if (view === "audit") return <AuditPage csrfToken={csrfToken} role={role} />;
+    if (view === "traffic") return <TrafficPage csrfToken={csrfToken} role={role} />;
     if (view === "repairs") return <RepairCenter csrfToken={csrfToken} role={role} onNavigate={setView} />;
     if (view === "virtualization") return <VmsPage csrfToken={csrfToken} role={role} onOpenRepair={() => setView("repairs")} />;
     if (view === "backups") return <BackupsPage csrfToken={csrfToken} role={role} onNavigate={setView} />;

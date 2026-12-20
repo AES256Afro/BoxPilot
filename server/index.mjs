@@ -40,6 +40,8 @@ import { createHostRouter } from "./routes/host.mjs";
 import { createHostedDomainsRouter } from "./routes/hosted-domains.mjs";
 import { createAuditRouter } from "./routes/account-audit.mjs";
 import { createAuditService } from "./audit.mjs";
+import { createSiteTrafficRouter } from "./routes/site-traffic.mjs";
+import { createSiteTrafficService } from "./site-traffic.mjs";
 import { createHostedDomainsService } from "./hosted-domains.mjs";
 import { createFirewallRouter } from "./routes/firewall.mjs";
 import { createStorageRouter } from "./routes/storage.mjs";
@@ -425,6 +427,10 @@ hostedDomains.start();
 // cadence. It never holds a token: each run is a root task that reads them from the credential store.
 const audit = createAuditService({ store: state, helper, alerts: healthAlerts });
 audit.start();
+// Each website's traffic as Cloudflare saw it, read on its own cadence by a root task with the tunnel's
+// API token; this process keeps the daily rows and works out each site's normal day.
+const siteTraffic = createSiteTrafficService({ store: state, helper });
+siteTraffic.start();
 // The weekly self-report (M30.4). "Not covered yet" asks what the Overview's checklist asks, plus
 // which apps with data worth keeping have no backup schedule; either may fail, and is then left out.
 const weeklyReport = createWeeklyReport({
@@ -646,6 +652,7 @@ app.use("/api/v1", createPowerRouter({ state, alerts: healthAlerts, auth }));
 app.use("/api/v1", createChecklistRouter({ state, helper, notifications, inventory, network, storage: storageRead }));
 app.use("/api/v1", createHostedDomainsRouter({ hostedDomains, auth }));
 app.use("/api/v1", createAuditRouter({ audit, auth }));
+app.use("/api/v1", createSiteTrafficRouter({ siteTraffic, auth }));
 app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, raisedAgents: () => agents.agentsRaisedByOperators(), controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, auth, identity, webHost: host, webPort: port }));
 app.use("/api/v1", createOidcAdminRouter({ oidc, auth }));
 // The runbook for this server (M34.4), from the same services the pages read.

@@ -35,6 +35,7 @@ import { keepsBackupData } from "../server/catalog/schema.mjs";
 import { registry as operationRegistry } from "../server/ops/index.mjs";
 import { createAgentsDemo } from "./demo-agents.mjs";
 import { demoAuditRefusal, demoAuditStatus } from "./demo-audit.mjs";
+import { demoTrafficRefusal, demoTrafficStatus } from "./demo-traffic.mjs";
 import { powerOnGuidance } from "../server/power-on-guidance.mjs";
 import { alertTriggers } from "../server/alert-triggers.mjs";
 
@@ -1737,6 +1738,18 @@ api.get("/account-audit", async (request, response, next) => {
 });
 api.post("/account-audit/run", (_request, response) => response.status(409).json({ started: false, running: false, reason: demoAuditRefusal }));
 api.put("/account-audit/settings", (_request, response) => response.status(409).json({ error: demoAuditRefusal, code: "demo_audit" }));
+
+/**
+ * Site traffic: the real service and root task over a made-up Cloudflare with a year of traffic for
+ * four placeholder domains (scripts/demo-traffic.mjs), read once the first time it is asked for.
+ */
+let demoTraffic = null;
+api.get("/site-traffic", async (_request, response, next) => {
+  demoTraffic ??= demoTrafficStatus();
+  try { response.json(await demoTraffic); } catch (error) { next(error); }
+});
+api.post("/site-traffic/run", (_request, response) => response.status(409).json({ started: false, running: false, reason: demoTrafficRefusal }));
+api.put("/site-traffic/settings", (_request, response) => response.status(409).json({ error: demoTrafficRefusal, code: "demo_traffic" }));
 
 /**
  * Agents (M37): the real agent service and runner on a temporary database per world, with a

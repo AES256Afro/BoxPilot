@@ -274,7 +274,6 @@
     "src/pages/agents/Trace.tsx: TraceView": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "src/pages/agents/format.ts: joinWords": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "src/pages/backups/ComposeReview.tsx: ComposeFindings": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
-    "src/pages/catalog/TunnelTab.tsx: tokenPage": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "src/pages/network/RouterSteps.tsx: fallbackResolver": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "src/pages/settings/sections.ts: SECTIONS": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "src/pages/signin/signinStyle.ts: DEFAULT_SIGNIN_STYLE": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",

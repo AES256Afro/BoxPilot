@@ -433,6 +433,23 @@
         "sweep": null,
         "found": null
       }
+    },
+    "traffic": {
+      "usability": {
+        "lastReviewed": null,
+        "sweep": null,
+        "found": null
+      },
+      "visual": {
+        "lastReviewed": null,
+        "sweep": null,
+        "found": null
+      },
+      "qol": {
+        "lastReviewed": null,
+        "sweep": null,
+        "found": null
+      }
     }
   },
   "shell": {

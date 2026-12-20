@@ -66,6 +66,8 @@ import { createHostRouter } from "./host.mjs";
 import { createHostedDomainsRouter } from "./hosted-domains.mjs";
 import { createAuditRouter } from "./account-audit.mjs";
 import { createAuditService } from "../audit.mjs";
+import { createSiteTrafficRouter } from "./site-traffic.mjs";
+import { createSiteTrafficService } from "../site-traffic.mjs";
 import { createHostedDomainsService } from "../hosted-domains.mjs";
 import { createOidcAdminRouter, createOidcRouter } from "./oidc.mjs";
 import { createRunbookRouter } from "./runbook.mjs";
@@ -253,6 +255,8 @@ const changeRoutes = [
   "PUT /api/v1/hosted-domains/settings", "POST /api/v1/hosted-domains/manual", "DELETE /api/v1/hosted-domains/manual/:hostname",
   // M117: start an audit run now, and the audit's cadence. The owner's, like everything the audit shows.
   "POST /api/v1/account-audit/run", "PUT /api/v1/account-audit/settings",
+  // Site traffic: read every site's traffic now, and the cadence. The owner's, like the figures.
+  "POST /api/v1/site-traffic/run", "PUT /api/v1/site-traffic/settings",
   "POST /api/v1/storage/shares/list", "POST /api/v1/virtualization/media/uploads", "POST /api/v1/virtualization/plans",
   // Agents (M37): making, changing, running, pausing and stopping them, their cards, notes, library
   // and evaluations, and the owner's switch. None stages or runs an operation.
@@ -302,7 +306,7 @@ const agentAskRoutes = ["POST /api/v1/agents/:id/ask"];
  * by the role policy; the service allows each only on the caller's own.
  */
 const agentOwnRoutes = ["POST /api/v1/agents/runs/:runId/feedback", "POST /api/v1/agents/runs/:runId/cancel", "POST /api/v1/agents/runs/:runId/send", "DELETE /api/v1/agents/:id/memory/thread"];
-const ownerOnlyChange = /^\/api\/v1\/(settings|people|oidc\/clients|account-audit)(\/|$)/;
+const ownerOnlyChange = /^\/api\/v1\/(settings|people|oidc\/clients|account-audit|site-traffic)(\/|$)/;
 
 /**
  * Questions: a POST that only reads, open to every role (M34). What each role's answer is built
@@ -537,6 +541,8 @@ const dataRoutes = {
   // M117: the audit maps the owner's Cloudflare account and repositories; nobody else reads it.
   "GET /api/v1/account-audit": [ownerOnly],
   "GET /api/v1/account-audit/report": [ownerOnly],
+  // Site traffic maps every domain on the owner's Cloudflare account.
+  "GET /api/v1/site-traffic": [ownerOnly],
   "GET /api/v1/backups": [{
     ...open,
     check: ({ role, body }) => {
@@ -724,6 +730,7 @@ beforeAll(async () => {
   // M42.2: the hosted-domains checks, with no helper and probes that never touch the network.
   routers.createHostedDomainsRouter = createHostedDomainsRouter({ hostedDomains: createHostedDomainsService({ store: state, probes: { resolve: async () => ({ resolved: false, addresses: [], viaCloudflare: false, private: false, error: "ENOTFOUND" }), probe: async () => ({ outcome: "error", status: null, ms: 0, server: null, tls: null, error: "not probed in a test" }) } }), auth });
   routers.createAuditRouter = createAuditRouter({ audit: createAuditService({ store: state, helper }), auth });
+  routers.createSiteTrafficRouter = createSiteTrafficRouter({ siteTraffic: createSiteTrafficService({ store: state, helper }), auth });
   const runbook = createRunbookService({
     store: state, helper, catalogService, inventory, network, notifications, identity, tlsDir,
     collect: async () => ({ availability: { devices: true, mounts: true, fstab: true }, devices: [], mounts: [], fstab: [], shares: [] }),
@@ -765,7 +772,7 @@ beforeAll(async () => {
   app.use("/api/v1", (request, response, next) => (["GET", "HEAD", "OPTIONS"].includes(request.method) ? next() : auth.requireCsrf(request, response, next)));
   app.use("/api/v1", apiRolePolicy());
   app.use("/api/v1/people", auth.requireRole("owner"));
-  for (const name of ["createPeopleRouter", "createOperationsRouter", "createJobsRouter", "createVirtualizationRouter", "createSettingsRouter", "createFirewallRouter", "createStorageRouter", "createPowerRouter", "createChecklistRouter", "createHostRouter", "createHostedDomainsRouter", "createAuditRouter", "createOidcAdminRouter", "createRunbookRouter", "createAssistantRouter", "createAgentsRouter", "createPushRouter"]) {
+  for (const name of ["createPeopleRouter", "createOperationsRouter", "createJobsRouter", "createVirtualizationRouter", "createSettingsRouter", "createFirewallRouter", "createStorageRouter", "createPowerRouter", "createChecklistRouter", "createHostRouter", "createHostedDomainsRouter", "createAuditRouter", "createSiteTrafficRouter", "createOidcAdminRouter", "createRunbookRouter", "createAssistantRouter", "createAgentsRouter", "createPushRouter"]) {
     app.use("/api/v1", routers[name]);
   }
   app.use((_request, response) => { response.status(404).json({ error: "Not found" }); });
