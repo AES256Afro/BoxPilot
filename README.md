@@ -421,4 +421,4 @@ Read [`CLAUDE.md`](CLAUDE.md) first. New actions are declared operations, new ap
 
 ## License
 
-No license has been selected yet. All rights are reserved until the repository owner chooses one.
+AGPL-3.0-only, see [`LICENSE`](LICENSE). [`NOTICE`](NOTICE) adds terms under section 7: a copy or fork, including one run as a network service, keeps the attribution line "Based on BoxPilot by AES256Afro", says it has been changed, and does not use the BoxPilot name. Apps that BoxPilot installs are separate programs under their own licenses.
