@@ -7,7 +7,7 @@ description: "Time-series database for sensor and metrics data; what Home Assist
 website: https://www.influxdata.com
 risk: low
 image:
-  reference: influxdb:2.9.1@sha256:6682b6e798b7a5ca8688af3bba576f136f21d022a0796c59a723fc98879f14fd
+  reference: influxdb:2.9.1@sha256:9409bf2e53996db28d5ef10273ff781aa29ce2feb5f72db43cf199a3a93ba5b7
   version: "2.9.1"
 ports:
   - id: web
