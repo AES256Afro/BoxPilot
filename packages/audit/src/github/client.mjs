@@ -40,12 +40,31 @@ export function expiryOf(header) {
   return Number.isFinite(at) ? new Date(at).toISOString() : null;
 }
 
+const pagingKeys = new Set(["page", "per_page", "after", "before", "state", "hide_secret", "sort", "direction", "visibility", "affiliation"]);
+
+/** The query of a `Link` header's rel="next" URL, when it is GitHub's own and for the same path. */
+export function nextQuery(link, path) {
+  if (typeof link !== "string") return null;
+  const match = /<([^>]+)>;\s*rel="next"/.exec(link);
+  if (!match) return null;
+  let url;
+  try { url = new URL(match[1]); } catch { return null; }
+  if (url.origin !== githubOrigin || url.pathname !== path) return null;
+  const query = {};
+  for (const [key, value] of url.searchParams) if (pagingKeys.has(key)) query[key] = value.slice(0, 200);
+  return query;
+}
+
 function interpret(response, data) {
   // 204 is GitHub's "yes" for vulnerability-alerts: enabled, no body.
   if (response.status === 204) return { ok: true, result: true };
   if (response.ok) return { ok: true, result: data };
   const said = typeof data?.message === "string" ? data.message.slice(0, 300) : "";
-  return { ok: false, message: `GitHub answered HTTP ${response.status}${said ? `: ${said}` : ""}` };
+  // "Dependabot alerts are disabled for this repository", "Secret scanning is disabled on this
+  // repository", "Code scanning is not enabled": GitHub answers 403 or 404 for a feature that is off,
+  // which is not the token lacking a permission.
+  const off = (response.status === 403 || response.status === 404) && /\b(is disabled|are disabled|not enabled|must be enabled)\b/i.test(said);
+  return { ok: false, off, message: `GitHub answered HTTP ${response.status}${said ? `: ${said}` : ""}` };
 }
 
 /**
@@ -58,14 +77,23 @@ export function createGithubReader({ token, fetcher, sleep, maxPages = 10 }) {
   });
   const get = (path, query = {}) => client.get(path, { query, interpret });
 
+  /**
+   * Every page of a list, following GitHub's `Link: rel="next"`: some lists page by number and some
+   * (Dependabot alerts) only by cursor, and refuse `page`. The next page's query is taken from the
+   * link only for the same path, and only its known keys, so a link cannot send the reader elsewhere.
+   */
   async function list(path, query = {}, perPage = 100) {
     const all = [];
+    /** @type {Record<string, any>} */
+    let ask = { ...query, per_page: perPage };
     for (let page = 1; page <= maxPages; page += 1) {
-      const answer = await get(path, { ...query, page, per_page: perPage });
+      const answer = await get(path, ask);
       if (!answer.ok) return answer;
       if (!Array.isArray(answer.result)) return { ok: false, status: answer.status, message: "GitHub's answer was not a list" };
       all.push(...answer.result);
-      if (answer.result.length < perPage) return { ok: true, result: all };
+      const next = nextQuery(answer.headers?.get?.("link"), path);
+      if (!next || !answer.result.length) return { ok: true, result: all };
+      ask = next;
     }
     return { ok: true, result: all, truncated: true };
   }

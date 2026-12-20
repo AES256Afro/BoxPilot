@@ -84,10 +84,12 @@ async function readRepo(reader, entry) {
     } } : part(details),
     // 404 here means "turned off", not "could not read".
     dependabotOn: vulnerabilityAlerts.ok ? { ok: true, value: true } : vulnerabilityAlerts.missing ? { ok: true, value: false } : part(vulnerabilityAlerts),
-    dependabot: part(dependabot, (alerts) => alerts.map(dependabotAlert)),
-    secrets: part(secrets, (alerts) => alerts.map(secretAlert)),
-    // Code scanning answers 404 when no analysis was ever uploaded: nothing to report, not unread.
-    code: code.missing ? { ok: true, value: [], none: true } : part(code, (alerts) => alerts.map(codeAlert)),
+    // A feature that is off has no alerts to read; whether it should be on is its own check.
+    dependabot: dependabot.off ? { ok: true, value: [], off: true } : part(dependabot, (alerts) => alerts.map(dependabotAlert)),
+    secrets: secrets.off ? { ok: true, value: [], off: true } : part(secrets, (alerts) => alerts.map(secretAlert)),
+    // Code scanning answers 404 when no analysis was ever uploaded, and 403 when it is not set up:
+    // nothing to report either way, not unread.
+    code: code.missing || code.off ? { ok: true, value: [], none: true } : part(code, (alerts) => alerts.map(codeAlert)),
   };
 }
 

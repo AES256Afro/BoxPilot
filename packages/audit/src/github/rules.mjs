@@ -51,7 +51,8 @@ function repoChecks(repo) {
       out.push(result({
         source, check: "dependency-alert", subject: { kind: "dependency-alert", name: `${alert.package} ${id}`, id: String(alert.number), parent: repo.name },
         status: "fail", severity: severityOf(alert.severity),
-        title: `${alert.package}: ${alert.summary ?? id}`,
+        // Advisories often start with the package's own name already ("Pillow: Heap overflow...").
+        title: (alert.summary ?? "").toLowerCase().startsWith(`${String(alert.package).toLowerCase()}:`) ? alert.summary : `${alert.package}: ${alert.summary ?? id}`,
         detail: `${id} in ${alert.ecosystem ?? "a"} package ${alert.package} (${alert.vulnerableRange ?? "affected versions"}), ${alert.manifest ?? "manifest unknown"}${alert.scope === "development" ? ", development only" : ""}.`,
         fix: alert.patched
           ? { summary: `Update ${alert.package} to ${alert.patched} or later in ${alert.manifest ?? "the manifest"}.`, steps: [`Raise ${alert.package} to ${alert.patched}, regenerate the lock file, run the tests.`, "Or merge Dependabot's pull request if it opened one."], link: alert.url ?? undefined }
@@ -94,7 +95,7 @@ export function githubChecks(snapshot, { now = new Date() } = {}) {
 
 export function githubInventory(snapshot) {
   if (!snapshot?.ok) return null;
-  const count = (part) => (part?.ok ? part.value.length : null);
+  const count = (part) => (part?.ok && !part.off && !part.none ? part.value.length : null);
   return {
     token: snapshot.token,
     truncated: snapshot.truncated,

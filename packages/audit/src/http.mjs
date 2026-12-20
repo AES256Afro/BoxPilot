@@ -125,6 +125,8 @@ export function createReadOnlyClient({ origin, basePath = "", allow, token, auth
         status: response.status,
         denied: response.status === 401 || response.status === 403,
         missing: response.status === 404,
+        // The API said the feature is turned off for this subject: an answer, not a refusal.
+        off: read.off === true,
         message: scrub(read.message ?? `${name} answered HTTP ${response.status}`),
         headers: response.headers,
       };

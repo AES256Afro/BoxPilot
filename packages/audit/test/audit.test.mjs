@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { compareRuns, createCloudflareReader, createReadOnlyClient, renderMarkdown, runAudit } from "../src/index.mjs";
 import { sampleCloudflare, sampleFetch, sampleGithub } from "../src/sample.mjs";
-import { expiryOf } from "../src/github/client.mjs";
+import { createGithubReader, expiryOf, nextQuery } from "../src/github/client.mjs";
+import { collectGithub } from "../src/github/collect.mjs";
+import { githubChecks } from "../src/github/rules.mjs";
 import { main } from "../src/cli.mjs";
 
 const now = new Date("2026-12-20T12:00:00Z");
@@ -166,6 +168,64 @@ describe("an audit of the sample account", () => {
     expect(find(run, "audit-token-read-only")).toBeDefined();
     const ghSelf = run.results.find((entry) => entry.source === "github" && entry.check === "audit-token-read-only");
     expect(ghSelf).toMatchObject({ status: "fail", severity: "critical" });
+  });
+});
+
+describe("GitHub's answers as they come (found on a real account)", () => {
+  const github = (routes) => async (input) => {
+    const url = new URL(String(input));
+    const answer = routes(url);
+    return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200, headers: { "Content-Type": "application/json", ...(answer.headers ?? {}) } });
+  };
+
+  it("pages by the Link header, since Dependabot alerts refuse page numbers", async () => {
+    const asked = [];
+    const reader = createGithubReader({ token: ghToken, fetcher: github((url) => {
+      asked.push(url.search);
+      if (url.searchParams.has("page")) return { status: 400, body: { message: "Pagination using the `page` parameter is not supported." } };
+      if (!url.searchParams.has("after")) return { body: [{ number: 1 }], headers: { link: '<https://api.github.com/repos/o/r/dependabot/alerts?per_page=100&after=Y3Vyc29y&state=open>; rel="next"' } };
+      return { body: [{ number: 2 }] };
+    }) });
+    const answer = await reader.list("/repos/o/r/dependabot/alerts", { state: "open" });
+    expect(answer).toMatchObject({ ok: true, result: [{ number: 1 }, { number: 2 }] });
+    expect(asked).toEqual(["?state=open&per_page=100", "?per_page=100&after=Y3Vyc29y&state=open"]);
+  });
+
+  it("follows a next link only on GitHub, on the same path, with known keys", () => {
+    expect(nextQuery('<https://api.github.com/user/repos?page=2&per_page=100>; rel="next", <https://api.github.com/user/repos?page=9>; rel="last"', "/user/repos")).toEqual({ page: "2", per_page: "100" });
+    expect(nextQuery('<https://evil.example/user/repos?page=2>; rel="next"', "/user/repos")).toBeNull();
+    expect(nextQuery('<https://api.github.com/repos/o/other/dependabot/alerts?after=x>; rel="next"', "/repos/o/r/dependabot/alerts")).toBeNull();
+    expect(nextQuery('<https://api.github.com/user/repos?page=2&access_token=x>; rel="next"', "/user/repos")).toEqual({ page: "2" });
+    expect(nextQuery(null, "/user/repos")).toBeNull();
+  });
+
+  it("reads a feature that is off as off, not as a permission the token lacks", async () => {
+    const fetcher = github((url) => {
+      if (url.pathname === "/user") return { body: { login: "o" }, headers: { "github-authentication-token-expiration": "2027-06-01 00:00:00 UTC" } };
+      if (url.pathname === "/user/repos") return { body: [{ full_name: "o/r", private: true, archived: false, fork: false, html_url: "https://github.com/o/r" }] };
+      if (url.pathname === "/repos/o/r") return { body: { full_name: "o/r", security_and_analysis: null } };
+      if (url.pathname.endsWith("/vulnerability-alerts")) return { status: 404, body: { message: "Vulnerability alerts are disabled." } };
+      if (url.pathname.endsWith("/dependabot/alerts")) return { status: 403, body: { message: "Dependabot alerts are disabled for this repository." } };
+      if (url.pathname.endsWith("/secret-scanning/alerts")) return { status: 404, body: { message: "Secret scanning is disabled on this repository." } };
+      if (url.pathname.endsWith("/code-scanning/alerts")) return { status: 403, body: { message: "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings." } };
+      return { status: 404, body: {} };
+    });
+    const snapshot = await collectGithub(createGithubReader({ token: ghToken, fetcher, sleep: async () => {} }), { now: fixedNow });
+    const results = githubChecks(snapshot, { now });
+    expect(results.filter((entry) => entry.subject.kind !== "audit-token" && (entry.status === "unknown" || entry.status === "unavailable"))).toEqual([]);
+    expect(results.find((entry) => entry.check === "dependabot-on")).toMatchObject({ status: "fail" });
+  });
+
+  it("still calls a real refusal a missing permission", async () => {
+    const fetcher = github((url) => {
+      if (url.pathname === "/user") return { body: { login: "o" } };
+      if (url.pathname === "/user/repos") return { body: [{ full_name: "o/r", private: true, archived: false, fork: false, html_url: "https://github.com/o/r" }] };
+      if (url.pathname === "/repos/o/r") return { body: { full_name: "o/r" } };
+      if (url.pathname.endsWith("/vulnerability-alerts")) return { status: 204, body: null };
+      return { status: 403, body: { message: "Resource not accessible by personal access token" } };
+    });
+    const snapshot = await collectGithub(createGithubReader({ token: ghToken, fetcher, sleep: async () => {} }), { now: fixedNow });
+    expect(githubChecks(snapshot, { now }).find((entry) => entry.check === "dependency-alert")).toMatchObject({ status: "unavailable", detail: expect.stringMatching(/Dependabot alerts · Read/) });
   });
 });
 
