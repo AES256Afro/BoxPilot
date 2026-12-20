@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.262.0 (2026-12-20)
+
 - BaselineWatch 0.58.0: it keeps idle connections open longer than the Cloudflare tunnel does, which stops the "Unable to reach the origin service" errors the tunnel logged when it reused a connection the app had just closed, and it stops its fourteen Reddit sources, which Reddit has refused since 2026-11-17.
 
 ## 1.261.0 (2026-12-20)
