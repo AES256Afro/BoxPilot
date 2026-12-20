@@ -387,7 +387,7 @@ function GithubSection({ status, clock }: { status: AuditStatus; clock: number }
   const own = inventory.token ? expiryWords(inventory.token.expiresOn, clock) : null;
   const repos = inventory.repos.filter((repo) => !repo.archived);
   const columns: Array<TableColumn<GithubRepo>> = [
-    { id: "name", header: "Repository", sortValue: (repo) => repo.name, cell: (repo) => <span className="audit-finding"><a href={repo.url} target="_blank" rel="noreferrer"><code>{repo.name}</code></a><span className="audit-dim">{repo.private ? "private" : "public"}{repo.fork ? " · fork" : ""}</span></span> },
+    { id: "name", header: "Repository", sortValue: (repo) => repo.name, cell: (repo) => <span className="audit-finding">{repo.url?.startsWith("https://github.com/") ? <a href={repo.url} target="_blank" rel="noreferrer"><code>{repo.name}</code></a> : <code>{repo.name}</code>}<span className="audit-dim">{repo.private ? "private" : "public"}{repo.fork ? " · fork" : ""}</span></span> },
     { id: "dependabot", header: "Dependabot", cell: (repo) => { const words = onOff(repo.dependabotOn); return <StatusChip status={words.status}>{words.label}</StatusChip>; } },
     { id: "secrets", header: "Secret scanning", hideOnPhone: true, cell: (repo) => { const words = onOff(repo.secretScanning); return <StatusChip status={words.status}>{words.label}</StatusChip>; } },
     { id: "deps", header: "CVEs", numeric: true, sortValue: (repo) => repo.dependencyAlerts ?? -1, cell: (repo) => count(repo.dependencyAlerts) },
