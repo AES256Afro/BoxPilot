@@ -383,7 +383,7 @@ export async function prepareDrivesForReboot(_parameters = {}, {
 const kernelStopSettings = ["manage_shutdown", "manage_system_start_stop", "manage_start_stop"];
 
 /** The whole disks under a block device (a partition, or a mapping on one), by `lsblk --inverse`. */
-async function disksUnder(run, device) {
+export async function disksUnder(run, device) {
   const tree = await run(binaries.lsblk, ["-nrpso", "NAME,TYPE", device], { timeout: 15_000 });
   if (!tree.ok) return [];
   return [...new Set(tree.stdout.split("\n").map((line) => line.trim().split(/\s+/)).filter(([name, type]) => type === "disk" && name?.startsWith("/dev/")).map(([name]) => name))];

@@ -149,6 +149,8 @@ export const operationRisk = {
   "storage.mount": "medium",
   "storage.remount": "medium",
   "storage.safely-remove": "medium",
+  "storage.copy-drive": "medium",
+  "storage.swap-drive": "medium",
   "storage.swapfile.set": "medium",
   "storage.unmount": "medium",
   "storage.writable": "medium",

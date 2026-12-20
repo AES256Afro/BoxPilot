@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StoragePage from "./StoragePage";
+import { gib } from "./types";
 
 beforeEach(() => { window.history.replaceState(null, "", "/?view=storage"); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
@@ -352,6 +353,90 @@ describe("Storage page", () => {
       expect(screen.getByText(/28 unreadable · 62 remapped, as read the last time it was awake\. Copy what you want to keep to another drive now/)).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Run a short self-test" }));
       await waitFor(() => expect(JSON.parse(staged["storage.smart.selftest"] ?? "{}")).toEqual({ parameters: { device: "/dev/sdb", kind: "short" } }));
+    });
+
+    describe("copying a failing drive onto another", () => {
+      // The failing USB disk holds /mnt/media (exFAT, 2800 GiB used); /mnt/spare is a new 16 TB drive.
+      const failingReport = {
+        ...report,
+        devices: [
+          ...report.devices.map((device) => (device.path === "/dev/sdb1" ? { ...device, fstype: "exfat", mountpoints: ["/mnt/media"] } : device)),
+          { ...base, path: "/dev/sdd", type: "disk", sizeBytes: 16000 * GiB, fstype: null, uuid: null, label: null, model: "Example 16 TB", transport: "usb", mountpoints: [], readOnly: false, removable: true, depth: 0 },
+          { ...base, path: "/dev/sdd1", type: "part", sizeBytes: 16000 * GiB, fstype: "ext4", uuid: "spare-uuid", label: null, model: null, transport: null, mountpoints: ["/mnt/spare"], readOnly: false, removable: true, depth: 1 },
+        ],
+        mounts: [...report.mounts,
+          { target: "/mnt/media", source: "/dev/sdb1", fstype: "exfat", sizeBytes: 4000 * GiB, usedBytes: 2800 * GiB, availableBytes: 1200 * GiB },
+          { target: "/mnt/spare", source: "/dev/sdd1", fstype: "ext4", sizeBytes: 16000 * GiB, usedBytes: GiB, availableBytes: 15000 * GiB }],
+        fstab: [...report.fstab,
+          { device: "UUID=data-uuid", mountpoint: "/mnt/media", fstype: "exfat", options: "defaults,nofail", managedName: "media" },
+          { device: "UUID=spare-uuid", mountpoint: "/mnt/spare", fstype: "ext4", options: "defaults,nofail", managedName: "spare" }],
+      };
+      const inventory = { storage: { smart: { disks: [
+        { device: "/dev/sdb", health: "critical", reason: "ok", passed: false, mediaErrors: null, ataErrors: { reallocated: 62, pending: 13, offlineUncorrectable: 13, reportedUncorrectable: 2, notSectorCounts: [] } },
+      ] } } };
+      const setup = () => mockFetch({ overview: failingReport, extra: (url) => (url === "/api/v1/inventory" ? json(inventory) : url === "/api/v1/storage/smart-history" ? json({ disks: [] }) : url === "/api/v1/settings/storage-wake" ? json({ enabled: false }) : null) });
+
+      it("offers the copy on the failing drive's notice, shows the room it needs, and stages it onto the drive with room", async () => {
+        const { staged } = setup();
+        render(<StoragePage csrfToken="csrf-token" />);
+        openTab(/^Drives/);
+        expect(await screen.findByText("sdb (/mnt/media) is failing")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Copy /mnt/media to another drive" }));
+        const sheet = await screen.findByRole("dialog", { name: /\/mnt\/media/ });
+        expect(within(sheet).getByText("Space needed").nextSibling?.textContent).toBe(gib(2800 * GiB));
+        expect(within(sheet).getByText("Free on /mnt/spare").nextSibling?.textContent).toBe(gib(15000 * GiB));
+        // Not the failing disk itself, nor BoxPilot's backup drive: the full olddata drive is offered, but not chosen.
+        const choice = within(sheet).getByRole("combobox", { name: "Copy onto" }) as HTMLSelectElement;
+        expect([...choice.options].map((option) => option.value)).toEqual(["", "olddata", "spare"]);
+        expect(choice.value).toBe("spare");
+        fireEvent.change(choice, { target: { value: "olddata" } });
+        expect(within(sheet).getByText(/less than the copy needs, so a new copy onto it is refused/)).toBeTruthy();
+        fireEvent.change(choice, { target: { value: "spare" } });
+        fireEvent.click(within(sheet).getByRole("checkbox", { name: /Compare contents too/ }));
+        fireEvent.click(within(sheet).getByRole("button", { name: "Copy" }));
+        await waitFor(() => expect(JSON.parse(staged["storage.copy-drive"] ?? "{}")).toEqual({ parameters: { from: "media", to: "spare", verify: "contents" } }));
+        expect(await screen.findByText(/Copies everything on/)).toBeTruthy();
+      });
+
+      it("refuses a folder name the server would refuse before anything is staged", async () => {
+        const { staged } = setup();
+        render(<StoragePage csrfToken="csrf-token" />);
+        openTab(/^Drives/);
+        fireEvent.click(await screen.findByRole("button", { name: "Copy /mnt/media to another drive" }));
+        const sheet = await screen.findByRole("dialog", { name: /\/mnt\/media/ });
+        fireEvent.change(within(sheet).getByRole("textbox", { name: /Into a folder/ }), { target: { value: "../etc" } });
+        expect(within(sheet).getByText(/up to four folders deep/)).toBeTruthy();
+        expect(within(sheet).getByRole("button", { name: "Copy" }).matches(":disabled")).toBe(true);
+        fireEvent.change(within(sheet).getByRole("textbox", { name: /Into a folder/ }), { target: { value: "from-media" } });
+        fireEvent.click(within(sheet).getByRole("button", { name: "Copy" }));
+        await waitFor(() => expect(JSON.parse(staged["storage.copy-drive"] ?? "{}")).toEqual({ parameters: { from: "media", to: "spare", folder: "from-media" } }));
+      });
+
+      it("puts the copy in the drive's place under the same path, keeping the old drive under a new name", async () => {
+        const { staged } = setup();
+        render(<StoragePage csrfToken="csrf-token" />);
+        openTab(/^Drives/);
+        fireEvent.click(await screen.findByRole("button", { name: "Put a copy in place of /mnt/media" }));
+        const sheet = await screen.findByRole("dialog", { name: /\/mnt\/media/ });
+        expect((within(sheet).getByRole("combobox", { name: "The copy is on" }) as HTMLSelectElement).value).toBe("spare");
+        const keepAs = within(sheet).getByRole("textbox", { name: "New name for the old drive" }) as HTMLInputElement;
+        expect(keepAs.value).toBe("media-old");
+        fireEvent.change(keepAs, { target: { value: "spare" } });
+        expect(within(sheet).getByText("BoxPilot already has a drive named spare.")).toBeTruthy();
+        fireEvent.change(keepAs, { target: { value: "media-old" } });
+        fireEvent.click(within(sheet).getByRole("checkbox", { name: /Keep the old drive mounted/ }));
+        fireEvent.click(within(sheet).getByRole("button", { name: "Put it in place" }));
+        await waitFor(() => expect(JSON.parse(staged["storage.swap-drive"] ?? "{}")).toEqual({ parameters: { from: "media", to: "spare", keepAs: "media-old", old: "mounted" } }));
+        expect(await screen.findByText(/mounts at/)).toBeTruthy();
+      });
+
+      it("offers neither to a viewer", async () => {
+        setup();
+        render(<StoragePage csrfToken="csrf-token" role="viewer" />);
+        openTab(/^Drives/);
+        expect(await screen.findByText("sdb (/mnt/media) is failing")).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /to another drive|in place of/ })).toBeNull();
+      });
     });
 
     it("arms a drive to reconnect by itself with its switch, and states the limits once", async () => {

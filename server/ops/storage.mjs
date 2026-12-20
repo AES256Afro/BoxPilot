@@ -3,6 +3,7 @@ import { defineOperation } from "./registry.mjs";
 import { devicePattern, driveDeviceTimeout, labelPattern, logicalVolumePattern, mountNamePattern, parseManagedFstab, uuidPattern } from "../tasks/storage.mjs";
 import { fsSnapshotsInspect, snapshotKinds, snapshotNamePattern as fsSnapshotNamePattern } from "../tasks/fs-snapshots.mjs";
 import { selfTestDevicePattern } from "../tasks/smart-selftest.mjs";
+import { copyFolderPattern, oldDriveStates, verifyModes } from "../tasks/drive-copy.mjs";
 
 /** The LV name the Storage page shows for a snapshot path (device-mapper escapes "-" as "--"). */
 function snapshotNameFromPath(devicePath) {
@@ -348,6 +349,38 @@ export function storageOperations() {
       description: "Unmounts /mnt/<name> and puts its disk to sleep, so it can be switched off or unplugged. Its fstab entry is kept, so it mounts again at the next start, or with storage.remount. Refused while an app uses it.",
       parameters: { fields: { name: { type: "string", maxLength: 32, pattern: mountNamePattern } } },
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("storage.safely-remove", { name: parameters.name }, { timeoutMs: minutes(3), logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
+      // Six hours, and no "more time": the task stops itself inside them, so the job never runs out,
+      // and the next run continues the copy. A running job cannot be stopped, so it is not given twelve.
+      id: "storage.copy-drive", title: "Copy a drive to another drive", risk: "medium", timeoutMs: minutes(6 * 60),
+      description: "Copies everything on /mnt/<from> onto /mnt/<to>, or into a new folder on it, with rsync, then compares the two by size and time, or by contents. Files that cannot be read are listed by name rather than stopping the copy. Run again, it continues where it stopped. Writes only onto an empty drive or folder, or one holding this drive's own copy, and deletes nothing.",
+      parameters: { fields: {
+        from: { type: "string", maxLength: 32, pattern: mountNamePattern },
+        to: { type: "string", maxLength: 32, pattern: mountNamePattern },
+        folder: { type: "string", optional: true, nullable: true, maxLength: 259, pattern: copyFolderPattern },
+        verify: { type: "string", optional: true, enum: [...verifyModes] },
+        retryUnreadable: { type: "boolean", optional: true },
+      } },
+      run: (parameters, { runUnit, jobLog }) => {
+        // The task stops rsync inside this and keeps two minutes to write down where it got to.
+        const budgetMs = minutes(6 * 60 - 2);
+        return runUnit.runTask("storage.copy-drive", {
+          from: parameters.from, to: parameters.to, folder: parameters.folder ?? null,
+          verify: parameters.verify ?? "sizes", retryUnreadable: parameters.retryUnreadable ?? false, budgetMs,
+        }, { timeoutMs: budgetMs, logPath: jobLog?.path ?? null });
+      },
+    }),
+    defineOperation({
+      id: "storage.swap-drive", title: "Put a drive's copy in its place", risk: "medium", timeoutMs: minutes(120),
+      description: "After storage.copy-drive: stops the apps using either drive, brings over what changed with the old drive read-only, and swaps the two fstab entries, so the copy mounts at /mnt/<from> and apps, shares and schedules keep their paths. The old drive's entry is kept as <keepAs>, mounted there or safely removed. fstab is saved first and put back if the copy does not mount.",
+      parameters: { fields: {
+        from: { type: "string", maxLength: 32, pattern: mountNamePattern },
+        to: { type: "string", maxLength: 32, pattern: mountNamePattern },
+        keepAs: { type: "string", maxLength: 32, pattern: mountNamePattern },
+        old: { type: "string", optional: true, enum: [...oldDriveStates] },
+      } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("storage.swap-drive", { from: parameters.from, to: parameters.to, keepAs: parameters.keepAs, old: parameters.old ?? "removed" }, { timeoutMs: minutes(118), logPath: jobLog?.path ?? null }),
     }),
     defineOperation({
       id: "storage.format", title: "Erase and format a disk", risk: "high", confirm: (parameters) => parameters.device, timeoutMs: minutes(35),

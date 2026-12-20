@@ -65,6 +65,13 @@ const dockerUnit = /^(docker|containerd)\.(service|socket)$/;
  */
 const driveUnderAppsOperations = new Set(["storage.check", "storage.dirty-mark.clear", "storage.remount", "storage.writable", "storage.unmount", "storage.safely-remove", "share.reconnect", "share.unmount"]);
 const isAppLane = (lane) => lane.startsWith("app:");
+/**
+ * Copying a drive onto another reads one and writes the other for hours, and touches nothing else:
+ * on the host lane it would hold every install, mount and app change behind it. It holds a lane per
+ * drive instead, so a second copy from or onto the same drive waits, and putting the copy in place
+ * waits for it; putting it in place stops the apps and unmounts both, so it holds host and Docker too.
+ */
+const driveCopyOperations = new Set(["storage.copy-drive", "storage.swap-drive"]);
 
 /** The lanes an operation must hold, as an array. Read-only operations never queue, so never get here. */
 export function laneFor(operation, parameters = {}) {
@@ -87,6 +94,11 @@ export function laneFor(operation, parameters = {}) {
   if (dockerRestartOperations.has(id) || (id === "service.action" && dockerUnit.test(String(parameters?.unit ?? "")))) return [hostLane, dockerLane];
   if (driveUnderAppsOperations.has(id)) return [hostLane, dockerLane];
   const subject = (value) => (typeof value === "string" && value.length && value.length <= 64 ? value : null);
+  if (driveCopyOperations.has(id)) {
+    const drives = [subject(parameters?.from), subject(parameters?.to)].filter(Boolean).map((name) => `drive:${name}`);
+    if (id === "storage.copy-drive") return drives.length === 2 ? [...new Set(drives)] : [hostLane];
+    return [hostLane, dockerLane, ...new Set(drives)];
+  }
   // A DNS rehearsal stops and starts that DNS app's container, so an update of it waits.
   if (id === "dns.fallback.rehearse") { const app = subject(parameters?.app); return app ? [hostLane, `app:${app}`] : [hostLane, dockerLane]; }
   const lanes = [];

@@ -227,7 +227,6 @@
     "server/tasks/served-folder.mjs: reachesHome": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/tasks/shares.mjs: smbSharePattern": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/tasks/shares.mjs: smbShareSegmentPattern": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
-    "server/tasks/storage.mjs: assertNotReservedMountName": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/tasks/storage.mjs: fstabNames": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/tasks/storage.mjs: fstabSources": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/tasks/storage.mjs: snapshotPrefix": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",

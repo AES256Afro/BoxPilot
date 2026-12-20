@@ -53,6 +53,8 @@ const reviewed = {
   "storage.remount": "a managed drive by name",
   "storage.writable": "a managed drive by name; ownership to the apps user",
   "storage.safely-remove": "a managed drive by name; refused while an app uses it, and its fstab entry is kept",
+  "storage.copy-drive": "managed drives by name, never the backup drive; writes only onto an empty drive or folder, or one holding this drive's own copy, refuses one an app uses, and deletes nothing; the folder is plain names inside the destination",
+  "storage.swap-drive": "managed drives by name, never the backup drive; needs a finished, compared copy made by storage.copy-drive, saves fstab first and puts it and both mounts back if the copy does not mount",
   "storage.unmount": "a managed drive by name; a disk that is in use is refused",
   "storage.lvm.extend": "grows a volume into free space; no data loss",
   "storage.lvm.snapshot.create": "creates a snapshot; name patterns",

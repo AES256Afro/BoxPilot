@@ -1073,11 +1073,14 @@ export function bindHolds(source, mountpoint) {
   return bind.startsWith(`${target}/`) || target.startsWith(`${bind}/`);
 }
 
-/** Running containers with a bind that holds the mountpoint (bindHolds): at, under, or above it. */
-export async function containersBoundTo(run, mountpoint) {
+/**
+ * Running containers with a bind that holds the mountpoint (bindHolds): at, under, or above it.
+ * `holds` narrows that, for a caller that cares only about binds inside the drive.
+ */
+export async function containersBoundTo(run, mountpoint, holds = bindHolds) {
   const ids = await run(binaries.docker, ["ps", "-q"], { timeout: 15_000 });
   if (!ids.ok || !ids.stdout.trim()) return [];
   const listed = await run(binaries.docker, ["inspect", "--format", "{{.Name}}\t{{range .Mounts}}{{.Source}}\t{{end}}", ...ids.stdout.trim().split(/\s+/)], { timeout: 30_000 });
   if (!listed.ok) return [];
-  return listed.stdout.split("\n").filter(Boolean).map((line) => line.split("\t")).filter(([, ...sources]) => sources.some((source) => bindHolds(source, mountpoint))).map(([name]) => name.replace(/^\//, ""));
+  return listed.stdout.split("\n").filter(Boolean).map((line) => line.split("\t")).filter(([, ...sources]) => sources.some((source) => holds(source, mountpoint))).map(([name]) => name.replace(/^\//, ""));
 }
