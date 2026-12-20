@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.260.0 (2026-12-20)
+
 - Power off now really puts a USB disk to sleep: on a real dock, the cache flush 1.259.0 sent just before the sleep command undid it, so the disk lost power while spinning. A disk that is already asleep is left alone, an awake one gets a pause between the flush and the sleep command, and the command is sent again if it does not hold. Storage → Drives gains Safely remove (unmounts a drive, keeps its entry and puts its disk to sleep, so it can be switched off or unplugged), Mount again for a drive of BoxPilot's that is not mounted, and, for a failing disk, what to do next with a short self-test one press away.
 
 ## 1.259.0 (2026-12-19)
