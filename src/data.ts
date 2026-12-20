@@ -15,6 +15,7 @@ export type ViewName =
   | "network"
   | "hosted"
   | "audit"
+  | "traffic"
   | "repairs"
   | "virtualization"
   | "backups"
@@ -47,6 +48,7 @@ export const navItems: Array<{ id: ViewName; label: string; short: string }> = [
   { id: "network", label: "Network", short: "NW" },
   { id: "hosted", label: "Hosted domains", short: "HD" },
   { id: "audit", label: "Audit", short: "AD" },
+  { id: "traffic", label: "Site traffic", short: "TR" },
   { id: "repairs", label: "Repair", short: "RX" },
   { id: "virtualization", label: "Virtual Machines", short: "VM" },
   { id: "backups", label: "Backups", short: "BK" },

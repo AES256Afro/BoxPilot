@@ -519,6 +519,34 @@
       ]
     },
     {
+      "id": "traffic",
+      "name": "Site traffic",
+      "menu": "Site traffic",
+      "inMenu": true,
+      "title": "Site traffic",
+      "description": "How much each of your websites is used, as Cloudflare saw it: visitors, page views, data sent, where people come from, and days busier than usual.",
+      "features": [
+        {
+          "label": "Every domain on your Cloudflare account"
+        },
+        {
+          "label": "Visitors, page views and data sent"
+        },
+        {
+          "label": "Each site's usual day, and days busier than it"
+        },
+        {
+          "label": "Countries, browsers and busiest pages"
+        },
+        {
+          "label": "Where each site is served from"
+        },
+        {
+          "label": "A year of daily history"
+        }
+      ]
+    },
+    {
       "id": "repairs",
       "name": "Repair",
       "menu": "Repair",

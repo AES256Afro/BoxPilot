@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- New **Site traffic** page (owner only): how much each of your websites is used, as Cloudflare saw it in front of the site, for every domain on your Cloudflare account wherever the site runs (this server, a Worker, Pages). Visitors a day, page views, data sent and how much of it came from Cloudflare's cache, the last 24 hours by the hour, a year of history by week, the countries and browsers people come from, the busiest pages, and each site's usual day: a day with twice its usual visitors is marked busier. It reads every 6 hours (3 to 24, or only when asked) with the Cloudflare API token saved for the tunnel, which needs `Zone · Analytics · Read` added; the page says how when it is missing.
+
 ## 1.264.0 (2026-12-20)
 
 - New **Audit** page (owner only): BoxPilot reads your Cloudflare account and your GitHub repositories with two tokens that can only read, on a schedule you set, and lists what to fix, worst first, each with the steps and a link to the page where you make the change. It covers each domain's SSL, TLS, HSTS, DNSSEC, AI-crawler and mail settings, DNS records that give away an origin address, WAF skip rules, Workers and how each is reached, tunnels, API tokens, and each repository's Dependabot, secret-scanning and code-scanning alerts. A token that can change anything is refused when it is saved, and nothing on the page can change Cloudflare or GitHub. New high or critical findings send a notice, and the Audit Advisor agent reads the findings and writes the fixes in order. The same checks run without BoxPilot on Linux, macOS and Windows: `node packages/audit/src/cli.mjs` (packages/audit/README.md).

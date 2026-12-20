@@ -4599,6 +4599,23 @@ Decided in ADR-021.
   custom and redirect rules, Access applications, R2 buckets), a per-repository branch protection
   read, and the Usage of an audit run in the agents' accounting.
 
+## M118: Site traffic
+
+Asked for 2026-12-20: a baseline of the traffic to each of the owner's websites (load, data sent,
+where visitors come from, how interested they are), to choose future work and prepare for a site
+getting popular.
+
+- ✅ **M118.1 The page.** A root task (`traffic.collect`, internal, read-only, owner) reads Cloudflare's
+  GraphQL Analytics for every active zone with the tunnel's API token plus `Zone · Analytics · Read`:
+  daily figures (a year on the first read, five weeks after), the last 30 days' countries, answers and
+  browsers, 48 hours by the hour, the last day's busiest paths (sampled), and where each site is
+  served from by its apex and www records. The web process keeps 400 days of daily rows per zone and
+  works out each site's usual day (the median of the 28 before yesterday). The **Site traffic** page
+  lists the sites busiest first, marks a day with twice the usual visitors, and opens each site's
+  countries, pages, browsers and answers. Works on the Free plan.
+- **M118.2 Left.** A notice when a site turns busier than usual; the figures in the weekly report and
+  as a tool for the agents; BaselineWatch's own visit counts beside Cloudflare's; the demo.
+
 ## App catalogue candidates
 
 Checked against the 164 manifests already in `catalog/`, so nothing here duplicates an existing
