@@ -4,7 +4,7 @@
  */
 import { createReadOnlyClient } from "../http.mjs";
 
-export const githubOrigin = "https://api.github.com";
+const githubOrigin = "https://api.github.com";
 export const githubTokenPage = "https://github.com/settings/personal-access-tokens/new";
 
 /** A fine-grained token's repository permissions, all Read; "All repositories" or the ones to watch. */

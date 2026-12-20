@@ -4,8 +4,8 @@
  */
 import { createReadOnlyClient } from "../http.mjs";
 
-export const cloudflareOrigin = "https://api.cloudflare.com";
-export const cloudflareBasePath = "/client/v4";
+const cloudflareOrigin = "https://api.cloudflare.com";
+const cloudflareBasePath = "/client/v4";
 export const cloudflareTokenPage = "https://dash.cloudflare.com/profile/api-tokens";
 
 /**

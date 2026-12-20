@@ -15,12 +15,12 @@ import "./audit.css";
  */
 
 /** The permissions each read-only token needs, as the token pages name them (packages/audit says the same). */
-export const cloudflarePermissions = [
+const cloudflarePermissions = [
   "Account · Account Settings · Read", "Account · Workers Scripts · Read", "Account · Cloudflare Tunnel · Read", "Account · Account API Tokens · Read",
   "Zone · Zone · Read", "Zone · Zone Settings · Read", "Zone · DNS · Read", "Zone · Zone WAF · Read", "Zone · Single Redirect · Read", "Zone · Bot Management · Read", "Zone · Workers Routes · Read",
   "User · API Tokens · Read",
 ];
-export const githubPermissions = ["Repository access · All repositories, or the ones to audit", "Metadata · Read (always on)", "Administration · Read", "Dependabot alerts · Read", "Secret scanning alerts · Read", "Code scanning alerts · Read"];
+const githubPermissions = ["Repository access · All repositories, or the ones to audit", "Metadata · Read (always on)", "Administration · Read", "Dependabot alerts · Read", "Secret scanning alerts · Read", "Code scanning alerts · Read"];
 export const cloudflareTokenPage = "https://dash.cloudflare.com/profile/api-tokens";
 export const githubTokenPage = "https://github.com/settings/personal-access-tokens/new";
 
@@ -70,7 +70,7 @@ function expiryWords(iso: string | null | undefined, clock: number): { value: st
  * active"), so their detail ("DNSSEC is disabled.") is the problem; a repository's alert is named
  * for the problem itself.
  */
-export const headlineOf = (finding: Pick<Finding, "check" | "title" | "detail" | "status">) => (finding.status === "fail" && finding.detail && !/-alert$/.test(finding.check) ? finding.detail : finding.title);
+const headlineOf = (finding: Pick<Finding, "check" | "title" | "detail" | "status">) => (finding.status === "fail" && finding.detail && !/-alert$/.test(finding.check) ? finding.detail : finding.title);
 
 const subjectWords = (finding: Pick<Finding, "subject">) => (finding.subject.parent ? `${finding.subject.name} · ${finding.subject.parent}` : finding.subject.name);
 const count = (value: number | null | undefined) => (value === null || value === undefined ? "—" : String(value));

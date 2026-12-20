@@ -20,13 +20,13 @@ export const auditLatestKey = "auditLatest";
 export const auditPreviousKey = "auditPrevious";
 export const auditHistoryKey = "auditHistory";
 
-export const auditIntervalChoices = Object.freeze([6, 12, 24, 48, 168]);
-export const defaultAuditHours = 24;
+const auditIntervalChoices = Object.freeze([6, 12, 24, 48, 168]);
+const defaultAuditHours = 24;
 export const historyLimit = 90;
 export const repoLimit = 100;
 /** A run asked for from the page waits at least this long after the last one, so a held button does not spend the API limits. */
-export const runNowMinMs = 60_000;
-export const auditNoticeFamily = "audit.findings";
+const runNowMinMs = 60_000;
+const auditNoticeFamily = "audit.findings";
 
 const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -42,7 +42,7 @@ export function normalizeAuditSettings(value) {
 }
 
 /** What the page and the notice say about a run, without its results. */
-export function summarizeRun(run) {
+function summarizeRun(run) {
   if (!isObject(run)) return null;
   return {
     startedAt: run.startedAt ?? null,
