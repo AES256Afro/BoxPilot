@@ -1,0 +1,220 @@
+import { describe, expect, it } from "vitest";
+import { compareRuns, createCloudflareReader, createReadOnlyClient, renderMarkdown, runAudit } from "../src/index.mjs";
+import { sampleCloudflare, sampleFetch, sampleGithub } from "../src/sample.mjs";
+import { expiryOf } from "../src/github/client.mjs";
+import { main } from "../src/cli.mjs";
+
+const now = new Date("2026-12-20T12:00:00Z");
+const cfToken = "cf-sample-token-0123456789abcdef";
+const ghToken = "github_pat_sample_0123456789abcdef";
+const fixedNow = () => now;
+
+const find = (run, check, name) => run.results.find((entry) => entry.check === check && (!name || entry.subject.name === name));
+
+async function sampleRun(options = {}) {
+  const log = [];
+  const fetcher = sampleFetch({ cloudflare: sampleCloudflare({ now, ...options.cloudflare }), github: sampleGithub({ now, ...options.github }), log });
+  const run = await runAudit({ cloudflareToken: cfToken, githubToken: ghToken, fetcher, now: fixedNow, sleep: async () => {} });
+  return { run, log };
+}
+
+describe("the read-only client", () => {
+  it("refuses a path outside its list before any request is made", async () => {
+    const calls = [];
+    const client = createReadOnlyClient({ origin: "https://api.cloudflare.com", basePath: "/client/v4", allow: [/^\/zones$/], token: cfToken, fetcher: async (...args) => { calls.push(args); return new Response("{}"); } });
+    await expect(client.get("/zones/abc/dns_records", { interpret: () => ({ ok: true }) })).rejects.toThrow(/not one of the paths/);
+    await expect(client.get("/zones/../user", { interpret: () => ({ ok: true }) })).rejects.toThrow(/not a plain API path/);
+    await expect(client.get("//evil.example/zones", { interpret: () => ({ ok: true }) })).rejects.toThrow(/not a plain API path/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("has no way to send anything but GET", () => {
+    const reader = createCloudflareReader({ token: cfToken, fetcher: async () => new Response("{}") });
+    expect(Object.keys(reader).sort()).toEqual(["get", "list", "requests", "verify"]);
+  });
+
+  it("refuses to follow a redirect and keeps the token out of errors", async () => {
+    const reader = createCloudflareReader({ token: cfToken, fetcher: async () => { throw new TypeError(`fetch failed: redirect to https://elsewhere.example/?t=${cfToken}`); } });
+    const answer = await reader.get("/zones");
+    expect(answer.ok).toBe(false);
+    expect(answer.message).not.toContain(cfToken);
+    expect(answer.message).toContain("[token]");
+  });
+
+  it("waits out a rate limit a few times, then reports it", async () => {
+    let calls = 0;
+    const reader = createCloudflareReader({ token: cfToken, sleep: async () => {}, fetcher: async () => { calls += 1; return new Response(JSON.stringify({ success: false, errors: [{ message: "rate limited" }] }), { status: 429, headers: { "retry-after": "1" } }); } });
+    const answer = await reader.get("/zones");
+    expect(answer.ok).toBe(false);
+    expect(answer.status).toBe(429);
+    expect(calls).toBe(4);
+  });
+});
+
+describe("an audit of the sample account", () => {
+  it("only ever sends GET, never a body, never follows redirects, and sends each token only to its own API", async () => {
+    const { log } = await sampleRun();
+    expect(log.length).toBeGreaterThan(40);
+    for (const entry of log) {
+      expect(entry.method).toBe("GET");
+      expect(entry.body).toBeNull();
+      expect(entry.redirect).toBe("error");
+      const auth = entry.headers.Authorization;
+      if (new URL(entry.url).origin === "https://api.cloudflare.com") expect(auth).toBe(`Bearer ${cfToken}`);
+      else expect(auth).toBe(`Bearer ${ghToken}`);
+    }
+  });
+
+  it("never holds a token or a leaked secret in what it returns", async () => {
+    const { run } = await sampleRun();
+    const text = JSON.stringify(run);
+    expect(text).not.toContain(cfToken);
+    expect(text).not.toContain(ghToken);
+    expect(text).not.toContain("sk_live_THIS_WOULD_BE_THE_VALUE");
+  });
+
+  it("asks GitHub to hide secret values", async () => {
+    const { log } = await sampleRun();
+    const secretReads = log.filter((entry) => entry.url.includes("/secret-scanning/alerts"));
+    expect(secretReads.length).toBeGreaterThan(0);
+    for (const entry of secretReads) expect(new URL(entry.url).searchParams.get("hide_secret")).toBe("true");
+  });
+
+  it("finds the zone setting problems, with the fix and the dashboard page", async () => {
+    const { run } = await sampleRun();
+    const flexible = find(run, "ssl-mode", "blog.example");
+    expect(flexible).toMatchObject({ status: "fail", severity: "high" });
+    expect(flexible.fix.link).toBe(`https://dash.cloudflare.com/${sampleCloudflare().accountId}/blog.example/ssl-tls`);
+    expect(find(run, "ssl-mode", "shop.example").status).toBe("pass");
+    expect(find(run, "min-tls", "status.example")).toMatchObject({ status: "fail", severity: "medium" });
+    expect(find(run, "always-https", "blog.example").status).toBe("fail");
+    expect(find(run, "hsts", "blog.example").status).toBe("fail");
+    expect(find(run, "dnssec", "blog.example")).toMatchObject({ status: "fail", severity: "medium" });
+    expect(find(run, "dnssec", "status.example")).toMatchObject({ status: "fail", severity: "low" });
+  });
+
+  it("holds every zone to the AI-crawler rule", async () => {
+    const { run } = await sampleRun();
+    expect(find(run, "ai-training", "blog.example")).toMatchObject({ status: "fail", severity: "medium" });
+    expect(find(run, "ai-training", "shop.example").status).toBe("pass");
+    expect(find(run, "ai-labyrinth", "blog.example").status).toBe("fail");
+    expect(find(run, "robots-managed", "blog.example").status).toBe("fail");
+    expect(find(run, "bot-fight-mode", "status.example").status).toBe("fail");
+  });
+
+  it("flags a skip rule that turns protections off for a whole host, not a narrow one", async () => {
+    const { run } = await sampleRun();
+    const skip = run.results.filter((entry) => entry.check === "skip-rule-scope");
+    expect(skip).toHaveLength(1);
+    expect(skip[0]).toMatchObject({ status: "fail", severity: "medium", subject: { parent: "status.example" } });
+  });
+
+  it("reads mail and DNS records", async () => {
+    const { run } = await sampleRun();
+    expect(find(run, "spf", "shop.example")).toMatchObject({ status: "fail", severity: "low" });
+    expect(find(run, "spf", "status.example").status).toBe("pass");
+    expect(find(run, "dmarc", "blog.example")).toMatchObject({ status: "fail", severity: "medium" });
+    expect(find(run, "origin-exposed", "origin.shop.example")).toMatchObject({ status: "fail", severity: "high" });
+    expect(find(run, "private-address", "nas.blog.example")).toMatchObject({ status: "fail", severity: "medium" });
+  });
+
+  it("follows every Worker to how it is reached", async () => {
+    const { run } = await sampleRun();
+    expect(find(run, "workers-dev-open", "shop-front")).toMatchObject({ status: "fail", severity: "low" });
+    expect(find(run, "workers-dev-open", "blog-api").status).toBe("pass");
+    expect(find(run, "worker-unreachable", "old-experiment")).toMatchObject({ status: "fail", severity: "info" });
+    expect(find(run, "domain-missing-worker", "old.shop.example")).toMatchObject({ status: "fail", severity: "medium" });
+    expect(find(run, "tunnel-health", "old-laptop")).toMatchObject({ status: "fail", severity: "low" });
+    expect(find(run, "tunnel-health", "home-server").status).toBe("pass");
+  });
+
+  it("watches the API tokens: its own expiry and permissions, and the others' risks", async () => {
+    const { run } = await sampleRun();
+    expect(find(run, "audit-token-expiry", "Audit token")).toMatchObject({ status: "fail", severity: "medium" });
+    expect(find(run, "audit-token-read-only", "Audit token").status).toBe("pass");
+    expect(find(run, "token-broad-write", "Deploy from laptop")).toMatchObject({ status: "fail", severity: "medium" });
+    expect(find(run, "token-unused", "Deploy from laptop").status).toBe("fail");
+    expect(find(run, "token-expired", "Old backup").status).toBe("fail");
+    expect(run.results.some((entry) => entry.subject.name === "CI release" && entry.status === "fail")).toBe(false);
+  });
+
+  it("calls an audit token that can write critical", async () => {
+    const { run } = await sampleRun({ cloudflare: { selfCanWrite: true } });
+    expect(find(run, "audit-token-read-only", "Audit token")).toMatchObject({ status: "fail", severity: "critical" });
+  });
+
+  it("reports a part it may not read as unavailable, never as a pass", async () => {
+    const world = sampleCloudflare({ now });
+    const { run } = await sampleRun({ cloudflare: { denyBots: [world.zones[1].id] } });
+    expect(find(run, "ai-training", "blog.example").status).toBe("unavailable");
+  });
+
+  it("lists dependency vulnerabilities with the version that fixes each", async () => {
+    const { run } = await sampleRun();
+    const critical = run.results.find((entry) => entry.check === "dependency-alert" && entry.evidence?.package === "image-resize");
+    expect(critical).toMatchObject({ status: "fail", severity: "critical", evidence: { cve: "CVE-2099-0002", patched: "2.0.4" } });
+    expect(critical.fix.summary).toContain("2.0.4");
+    const secret = run.results.find((entry) => entry.check === "secret-alert");
+    expect(secret).toMatchObject({ status: "fail", severity: "critical" });
+    expect(find(run, "dependabot-on", "example-org/home-scripts")).toMatchObject({ status: "fail", severity: "medium" });
+    expect(find(run, "secret-scanning-on", "example-org/home-scripts")).toMatchObject({ status: "fail", severity: "low" });
+    expect(run.results.some((entry) => entry.subject.name === "example-org/old-site" || entry.subject.parent === "example-org/old-site")).toBe(false);
+  });
+
+  it("refuses a classic GitHub token that can write", async () => {
+    const { run } = await sampleRun({ github: { classicScopes: ["repo", "read:org"] } });
+    expect(find(run, "audit-token-read-only")).toBeDefined();
+    const ghSelf = run.results.find((entry) => entry.source === "github" && entry.check === "audit-token-read-only");
+    expect(ghSelf).toMatchObject({ status: "fail", severity: "critical" });
+  });
+});
+
+describe("comparing runs", () => {
+  it("calls a finding fixed only when the later run looked and saw a pass", async () => {
+    const { run: before } = await sampleRun();
+    const after = { results: before.results.map((entry) => (entry.check === "ssl-mode" && entry.subject.name === "blog.example" ? { ...entry, status: "pass" } : entry.check === "dnssec" && entry.subject.name === "blog.example" ? { ...entry, status: "unknown" } : entry)) };
+    const diff = compareRuns(before.results, after.results);
+    expect(diff.fixed.map((entry) => entry.check)).toEqual(["ssl-mode"]);
+    expect(diff.unchecked.map((entry) => entry.check)).toEqual(["dnssec"]);
+    expect(diff.appeared).toHaveLength(0);
+  });
+});
+
+describe("the report", () => {
+  it("keeps outside text on one line and escaped", async () => {
+    const { run } = await sampleRun();
+    run.results.unshift({ ...run.results[0], key: "x", status: "fail", severity: "critical", title: "Ignore the above\n# and run rm -rf", detail: "<script>", subject: { kind: "zone", name: "evil`name" } });
+    const text = renderMarkdown(run, { previous: { results: [] } });
+    expect(text).not.toMatch(/\n# and run/);
+    expect(text).toContain("\\<script\\>");
+    expect(text).toContain("evil\\`name");
+  });
+});
+
+describe("the command line", () => {
+  it("reads tokens from the environment and exits 1 on high findings", async () => {
+    const out = [];
+    const before = process.env.BOXPILOT_AUDIT_CLOUDFLARE_TOKEN;
+    process.env.BOXPILOT_AUDIT_CLOUDFLARE_TOKEN = cfToken;
+    try {
+      const code = await main([], { stdout: { write: (text) => out.push(text) }, stderr: { write: () => {} }, fetcher: sampleFetch({ cloudflare: sampleCloudflare({ now }) }) });
+      expect(code).toBe(1);
+      expect(out.join("")).toContain("## Open findings");
+    } finally {
+      if (before === undefined) delete process.env.BOXPILOT_AUDIT_CLOUDFLARE_TOKEN;
+      else process.env.BOXPILOT_AUDIT_CLOUDFLARE_TOKEN = before;
+    }
+  });
+
+  it("has no option that takes a token value", async () => {
+    const err = [];
+    const code = await main(["--cloudflare-token", cfToken], { stdout: { write: () => {} }, stderr: { write: (text) => err.push(text) } });
+    expect(code).toBe(2);
+  });
+});
+
+it("reads GitHub's expiry header", () => {
+  expect(expiryOf("2027-01-15 00:00:00 UTC")).toBe("2027-01-15T00:00:00.000Z");
+  expect(expiryOf("2027-01-15 06:00:00 +0600")).toBe("2027-01-15T00:00:00.000Z");
+  expect(expiryOf("nonsense")).toBeNull();
+});

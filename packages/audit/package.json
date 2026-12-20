@@ -1,0 +1,16 @@
+{
+  "name": "@boxpilot/audit",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Read-only audit of a Cloudflare account and GitHub repositories: GET-only clients on fixed paths, plain-code checks, run comparison and a Markdown report. BoxPilot's Audit page is its first host; the command line runs it on Linux, macOS and Windows.",
+  "type": "module",
+  "bin": {
+    "boxpilot-audit": "./src/cli.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
