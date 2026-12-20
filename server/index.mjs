@@ -38,6 +38,8 @@ import { createPushApprovals, defaultMayApprove } from "./push-approvals.mjs";
 import { loadVapidKey } from "./web-push.mjs";
 import { createHostRouter } from "./routes/host.mjs";
 import { createHostedDomainsRouter } from "./routes/hosted-domains.mjs";
+import { createAuditRouter } from "./routes/audit.mjs";
+import { createAuditService } from "./audit.mjs";
 import { createHostedDomainsService } from "./hosted-domains.mjs";
 import { createFirewallRouter } from "./routes/firewall.mjs";
 import { createStorageRouter } from "./routes/storage.mjs";
@@ -419,6 +421,10 @@ createUpdateNotifier({ releaseUpdates, notifications, alerts: healthAlerts, stor
 // name is down and once when a certificate is in its last fortnight, through the same ledger.
 const hostedDomains = createHostedDomainsService({ store: state, helper, catalog: catalogService, alerts: healthAlerts, notifications });
 hostedDomains.start();
+// M117: the read-only audit of the owner's Cloudflare account and GitHub repositories, on its own
+// cadence. It never holds a token: each run is a root task that reads them from the credential store.
+const audit = createAuditService({ store: state, helper, alerts: healthAlerts });
+audit.start();
 // The weekly self-report (M30.4). "Not covered yet" asks what the Overview's checklist asks, plus
 // which apps with data worth keeping have no backup schedule; either may fail, and is then left out.
 const weeklyReport = createWeeklyReport({
@@ -486,7 +492,7 @@ const agentsCloud = createAgentsCloud({ state });
 // this process (the helper has no network), and the same reader behind the agents' tool.
 const appGlances = createAppGlances({ helper });
 const agents = createAgentService({
-  state, store: agentStore, registry, helper, inventory, knowledge: assistant.index, appCatalog: catalogService, secretEnvNamesFor, healthAlerts, productVersion, cloud: agentsCloud, appGlances,
+  state, store: agentStore, registry, helper, inventory, knowledge: assistant.index, appCatalog: catalogService, secretEnvNamesFor, healthAlerts, productVersion, cloud: agentsCloud, appGlances, audit,
   // The runbook service is made further down, with the routes; this is only read once a run starts.
   runbookSection: (sectionId) => runbook.viewerSection(sectionId),
   // M45.5: an agent with leave to act stages its jobs here, in its maker's name.
@@ -639,6 +645,7 @@ app.use("/api/v1", createStorageRouter({ auth, helper, inventory, state }));
 app.use("/api/v1", createPowerRouter({ state, alerts: healthAlerts, auth }));
 app.use("/api/v1", createChecklistRouter({ state, helper, notifications, inventory, network, storage: storageRead }));
 app.use("/api/v1", createHostedDomainsRouter({ hostedDomains, auth }));
+app.use("/api/v1", createAuditRouter({ audit, auth }));
 app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, raisedAgents: () => agents.agentsRaisedByOperators(), controllerProtection, controllerRetention, githubProvenance, releaseUpdates, setup, supportBundle, auth, identity, webHost: host, webPort: port }));
 app.use("/api/v1", createOidcAdminRouter({ oidc, auth }));
 // The runbook for this server (M34.4), from the same services the pages read.

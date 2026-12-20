@@ -1,0 +1,101 @@
+import { describe, expect, it, vi } from "vitest";
+import { auditHistoryKey, auditLatestKey, auditPreviousKey, auditSettingKey, createAuditService, findingsForAgents, normalizeAuditSettings } from "./audit.mjs";
+import { runAudit } from "../packages/audit/src/index.mjs";
+import { sampleCloudflare, sampleFetch } from "../packages/audit/src/sample.mjs";
+
+const now = new Date("2026-12-20T12:00:00Z");
+
+function settingsStore() {
+  const values = new Map();
+  return { values, getSetting: (key, fallback = null) => (values.has(key) ? structuredClone(values.get(key)) : fallback), setSetting: (key, value) => { values.set(key, structuredClone(value)); } };
+}
+
+async function sampleRun(options = {}) {
+  return runAudit({ cloudflareToken: "cf-sample-token-0123456789abcdef", fetcher: sampleFetch({ cloudflare: sampleCloudflare({ now, ...options }) }), now: () => now });
+}
+
+function helperWith(runs, tokens = { cloudflare: { saved: true }, github: { saved: false } }) {
+  const queue = [...runs];
+  return { request: vi.fn(async (operation) => (operation === "audit.tokens.inspect" ? { tokens } : queue.shift())) };
+}
+
+describe("audit settings", () => {
+  it("keep only known cadences and real repository names", () => {
+    expect(normalizeAuditSettings({ everyHours: 3, githubRepos: ["a/b", "../x", "a/b", 5] })).toEqual({ enabled: true, everyHours: 24, githubRepos: ["a/b"] });
+    expect(normalizeAuditSettings({ enabled: false, everyHours: 6 })).toMatchObject({ enabled: false, everyHours: 6 });
+  });
+});
+
+describe("the audit service", () => {
+  it("runs when due, keeps the run, and says what is new and what was fixed", async () => {
+    const store = settingsStore();
+    const first = await sampleRun();
+    const second = await sampleRun({ selfCanWrite: true });
+    const helper = helperWith([first, second]);
+    const alerts = { tell: vi.fn(async () => ({ notified: true })) };
+    let clock = now.getTime();
+    const service = createAuditService({ store, helper, alerts, now: () => new Date(clock) });
+    await service.tick();
+    expect(store.values.get(auditLatestKey).startedAt).toBe(first.startedAt);
+    expect(alerts.tell).not.toHaveBeenCalled();
+    await service.tick();
+    expect(helper.request.mock.calls.filter(([operation]) => operation === "audit.collect")).toHaveLength(1);
+    clock += 25 * 3600_000;
+    await service.tick();
+    expect(store.values.get(auditPreviousKey)).toBeDefined();
+    expect(alerts.tell).toHaveBeenCalledTimes(1);
+    expect(alerts.tell.mock.calls[0][0]).toMatchObject({ key: "audit.findings", priority: "high" });
+    expect(alerts.tell.mock.calls[0][0].message).toMatch(/The audit token can only read/);
+    const status = await service.status();
+    expect(status.changes.appeared.length).toBe(1);
+    expect(status.latest.inventory.cloudflare.zones).toHaveLength(4);
+    expect(status.history).toHaveLength(2);
+    expect(service.report()).toContain("## Since the last run");
+  });
+
+  it("does not run without a saved token, or when turned off", async () => {
+    const store = settingsStore();
+    const helper = helperWith([], { cloudflare: { saved: false }, github: { saved: false } });
+    const service = createAuditService({ store, helper, now: () => now });
+    await service.tick();
+    expect(helper.request.mock.calls.some(([operation]) => operation === "audit.collect")).toBe(false);
+    store.values.set(auditSettingKey, { enabled: false });
+    const off = helperWith([]);
+    await createAuditService({ store, helper: off, now: () => now }).tick();
+    expect(off.request).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last good run when a run reads nothing, and records the attempt", async () => {
+    const store = settingsStore();
+    const good = await sampleRun();
+    let clock = now.getTime();
+    const helper = { request: vi.fn(async (operation) => { if (operation === "audit.tokens.inspect") return { tokens: { cloudflare: { saved: true } } }; if (helper.request.mock.calls.filter(([id]) => id === "audit.collect").length === 1) return good; throw new Error("helper went away"); }) };
+    const service = createAuditService({ store, helper, now: () => new Date(clock) });
+    await service.tick();
+    clock += 25 * 3600_000;
+    await service.tick();
+    const latest = store.values.get(auditLatestKey);
+    expect(latest.startedAt).toBe(good.startedAt);
+    expect(latest.lastAttempt.error).toMatch(/helper went away/);
+    expect(store.values.get(auditHistoryKey)).toHaveLength(2);
+  });
+
+  it("refuses a second run from the page while one runs or just ended", async () => {
+    const store = settingsStore();
+    const service = createAuditService({ store, helper: helperWith([await sampleRun()]), now: () => now });
+    expect(service.runNow("owner")).toMatchObject({ started: true });
+    expect(service.runNow("owner")).toMatchObject({ started: false, running: true });
+    await service.run();
+    expect(service.runNow("owner")).toMatchObject({ started: false, running: false });
+  });
+});
+
+describe("what the agents read", () => {
+  it("is the open findings, worst first, with their fixes", async () => {
+    const view = findingsForAgents(await sampleRun(), { limit: 3 });
+    expect(view.findings).toHaveLength(3);
+    expect(view.findings[0].severity).toBe("high");
+    expect(view.findings[0].fix?.summary).toBeTruthy();
+    expect(view.more).toBeGreaterThan(0);
+  });
+});

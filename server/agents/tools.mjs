@@ -77,7 +77,7 @@ const sinceWords = (since) => {
 const lanAddressOf = (snapshot) => (Array.isArray(snapshot?.network?.addresses) ? snapshot.network.addresses : [])
   .map((entry) => String(entry?.address ?? "")).find((address) => /^(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}$/.test(address)) ?? null;
 
-export function createToolRunner({ state, store, registry, helper = null, inventory = null, knowledge = null, catalog = null, secretEnvNamesFor = null, now = () => new Date(), helperTimeoutMs = 30_000, webSearch = () => ({ enabled: false, endpoint: null }), fetcher = fetch, repairScan = null, appGlances = null, runbookSection = null, setupChecklist = null, dnsResilience = null }) {
+export function createToolRunner({ state, store, registry, helper = null, inventory = null, knowledge = null, catalog = null, secretEnvNamesFor = null, now = () => new Date(), helperTimeoutMs = 30_000, webSearch = () => ({ enabled: false, endpoint: null }), fetcher = fetch, repairScan = null, appGlances = null, runbookSection = null, setupChecklist = null, dnsResilience = null, audit = null }) {
   let appsRead = null;
   /** app.inspect, shared for fifteen seconds: a run asks several tools that all start from it. */
   function readApps() {
@@ -374,6 +374,15 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       if (!appAllowed(context.spec, "baselinewatch")) throw new ToolError("This agent may not look at BaselineWatch");
       if (!appGlances) throw new ToolError("BaselineWatch cannot be read here");
       return appGlances.digest("baselinewatch");
+    },
+
+    // M117: the audit's last run as data. The catalog makes it the owner's; the findings' words come
+    // from Cloudflare and GitHub, so the harness boxes them as untrusted like every tool's output.
+    async "audit.findings"() {
+      if (!audit) throw new ToolError("The audit is not running here");
+      const view = audit.findingsForAgents({ limit: 30 });
+      if (!view.ran) return { ran: false, note: "No audit has run yet. The owner saves a read-only Cloudflare or GitHub token on the Audit page." };
+      return view;
     },
 
     async "theyspy.status"(_input, context) {

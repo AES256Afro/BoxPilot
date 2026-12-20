@@ -32,6 +32,7 @@ import { wakeOnLanSet } from "./wake-on-lan.mjs";
 import { fail2banApply } from "./fail2ban.mjs";
 import { backupCloudFetch, backupCloudSetup, backupCloudSnapshots, backupCloudSync, backupCloudTest } from "./backup-cloud.mjs";
 import { tailscaleSet } from "./tailscale.mjs";
+import { auditCollect, auditTokenCheck } from "./audit.mjs";
 import { ensureCloudImage } from "./cloud-images.mjs";
 import { systemUpdate } from "./update.mjs";
 import { backupRemoteKeygen, backupRemoteSync, backupRemoteTest } from "./backup-remote.mjs";
@@ -173,6 +174,9 @@ export const tasks = Object.freeze({
   "cloudflare.publish": (parameters, context) => cloudflarePublish(parameters, { log: context?.log }),
   "cloudflare.unpublish": (parameters, context) => cloudflareUnpublish(parameters, { log: context?.log }),
   "cloudflare.check": (parameters, context) => cloudflareCheck(parameters, { log: context?.log }),
+  // M117: the audit's reads, with the read-only tokens only these tasks hold.
+  "audit.collect": (parameters, context) => auditCollect(parameters, { log: context?.log }),
+  "audit.token.check": (parameters) => auditTokenCheck(parameters),
 });
 
 export function taskIds() {

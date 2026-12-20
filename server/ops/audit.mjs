@@ -1,0 +1,82 @@
+/**
+ * The Audit's operations (M117, ADR-021). Saving a token is high and the owner's: it lets this
+ * server read the whole Cloudflare account or every repository. A token that can change anything is
+ * refused where Cloudflare or GitHub says so. Forgetting one is medium. The run and the list of saved
+ * tokens are internal reads the Audit service makes; nothing here can be scheduled, put in a flow or
+ * proposed by an agent, and none of it writes outside this server's credential store.
+ */
+import { defineOperation } from "./registry.mjs";
+import { auditCredentials, auditSources } from "../audit.mjs";
+
+const minutes = (count) => count * 60_000;
+const sourceField = { type: "string", enum: auditSources };
+const sourceName = { cloudflare: "Cloudflare", github: "GitHub" };
+const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+
+async function savedTokens(credentials) {
+  const names = await credentials.listNames().catch(() => []);
+  return Object.fromEntries(auditSources.map((source) => {
+    const entry = names.find((item) => item.name === auditCredentials[source]);
+    return [source, { saved: Boolean(entry), savedAt: entry?.updatedAt ?? entry?.createdAt ?? null }];
+  }));
+}
+
+export function auditOperations() {
+  return [
+    defineOperation({
+      id: "audit.tokens.inspect", title: "List the audit's saved tokens", risk: "low", readOnly: true, internal: true, minimumRole: "owner", timeoutMs: 30_000,
+      parameters: { fields: {} },
+      run: async (_parameters, { credentials }) => ({ tokens: await savedTokens(credentials) }),
+    }),
+    defineOperation({
+      id: "audit.collect", title: "Run the audit", risk: "low", readOnly: true, internal: true, minimumRole: "owner", timeoutMs: minutes(7),
+      parameters: { fields: { githubRepos: { type: "array", optional: true, validate: (value) => (value.length <= 100 && value.every((name) => typeof name === "string" && repoPattern.test(name) && !name.includes("..")) ? null : "must be up to 100 names like owner/repository") } } },
+      run: (parameters, { runUnit }) => runUnit.runTask("audit.collect", { githubRepos: Array.isArray(parameters.githubRepos) ? parameters.githubRepos : [] }, { timeoutMs: minutes(6) }),
+    }),
+    defineOperation({
+      // high: whoever holds this token can read the whole account or every repository.
+      id: "audit.connect", title: "Save a read-only audit token", risk: "high", minimumRole: "owner", timeoutMs: minutes(3),
+      description: "Saves a read-only Cloudflare or GitHub token as a root-only credential for the Audit, and checks it first: it must work, and a token that can change your account or repositories is refused. The token is never shown again, never sent anywhere but its own API, and no other part of BoxPilot can use it. If the check fails, the token saved before stays.",
+      parameters: { fields: {
+        source: sourceField,
+        token: { type: "string", secret: true, maxLength: 4096, validate: (value) => (/^\S{20,4096}$/.test(value) ? null : "must be the token exactly as it was shown: 20 to 4096 characters, no spaces") },
+      } },
+      run: async (parameters, { credentials, runUnit, progress }) => {
+        const name = auditCredentials[parameters.source];
+        const before = await credentials.read(name).catch(() => null);
+        await credentials.set({ name, value: parameters.token });
+        let checked;
+        try {
+          checked = await runUnit.runTask("audit.token.check", { source: parameters.source }, { timeoutMs: minutes(1) });
+          if (!checked?.ok) throw new Error(checked?.reason ?? `${sourceName[parameters.source]} did not accept the token`);
+        } catch (error) {
+          if (before) await credentials.set({ name, value: before }).catch(() => {});
+          else await credentials.remove({ name }).catch(() => {});
+          progress?.(before ? "Put back the token saved before." : "Did not keep the token.", "stderr");
+          throw error;
+        }
+        progress?.(`Saved the ${sourceName[parameters.source]} audit token as the root-only credential ${name}; it is not written to this log.`, "stdout");
+        return {
+          source: parameters.source,
+          saved: true,
+          kind: checked.kind ?? null,
+          login: checked.login ?? null,
+          expiresOn: checked.expiresOn ?? null,
+          readOnly: checked.readOnly,
+          ...(checked.readOnly === null ? { warnings: [parameters.source === "cloudflare"
+            ? "Cloudflare would not show this token its own permissions, so BoxPilot could not confirm it only reads. Add User · API Tokens · Read (or Account · Account API Tokens · Read) so it can."
+            : "GitHub does not show a fine-grained token's permissions to the token itself. Check that every permission you gave it is Read."] } : {}),
+        };
+      },
+    }),
+    defineOperation({
+      id: "audit.disconnect", title: "Forget an audit token", risk: "medium", minimumRole: "owner", timeoutMs: 30_000,
+      description: "Removes the saved Cloudflare or GitHub audit token from this server. The audit stops reading that source; earlier results stay until the next run. Delete the token in Cloudflare or GitHub too.",
+      parameters: { fields: { source: sourceField } },
+      run: async (parameters, { credentials }) => {
+        const forgotten = await credentials.remove({ name: auditCredentials[parameters.source] }).then(() => true, () => false);
+        return { source: parameters.source, forgotten };
+      },
+    }),
+  ];
+}

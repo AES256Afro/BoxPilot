@@ -1,0 +1,218 @@
+/**
+ * The Audit (M117, ADR-021): BoxPilot watches the owner's Cloudflare account and GitHub repositories
+ * on its own cadence and keeps what it saw, what changed, and how to fix each finding. It only
+ * reads. The tokens are read-only by design and live in the root-only credential store; a root task
+ * (server/tasks/audit.mjs) holds them for the length of one run and hands back results with no token
+ * in them. This service, in the web process, never sees a token: it asks the helper for a run, keeps
+ * the answer, compares it with the run before, and tells the owner when something new and serious
+ * appears.
+ *
+ * Every read here is the owner's: the page, the report and the agents' tool are owner-only, since the
+ * results map the owner's whole account (zones, addresses, Workers, tokens by name).
+ */
+import { compareRuns, countBySeverity, findingsOf, renderMarkdown, severities } from "../packages/audit/src/index.mjs";
+
+export const auditCredentials = Object.freeze({ cloudflare: "audit-cloudflare-token", github: "audit-github-token" });
+export const auditSources = Object.freeze(Object.keys(auditCredentials));
+
+export const auditSettingKey = "audit";
+export const auditLatestKey = "auditLatest";
+export const auditPreviousKey = "auditPrevious";
+export const auditHistoryKey = "auditHistory";
+
+export const auditIntervalChoices = Object.freeze([6, 12, 24, 48, 168]);
+export const defaultAuditHours = 24;
+export const historyLimit = 90;
+export const repoLimit = 100;
+/** A run asked for from the page waits at least this long after the last one, so a held button does not spend the API limits. */
+export const runNowMinMs = 60_000;
+export const auditNoticeFamily = "audit.findings";
+
+const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const warningLimit = 20;
+
+export function normalizeAuditSettings(value) {
+  const raw = isObject(value) ? value : {};
+  return {
+    enabled: raw.enabled !== false,
+    everyHours: auditIntervalChoices.includes(raw.everyHours) ? raw.everyHours : defaultAuditHours,
+    githubRepos: Array.isArray(raw.githubRepos) ? [...new Set(raw.githubRepos.filter((name) => typeof name === "string" && repoPattern.test(name) && !name.includes("..")))].slice(0, repoLimit) : [],
+  };
+}
+
+/** What the page and the notice say about a run, without its results. */
+export function summarizeRun(run) {
+  if (!isObject(run)) return null;
+  return {
+    startedAt: run.startedAt ?? null,
+    finishedAt: run.finishedAt ?? null,
+    by: run.by ?? null,
+    counts: countBySeverity(Array.isArray(run.results) ? run.results : []),
+    sources: Object.fromEntries(Object.entries(run.sources ?? {}).map(([name, source]) => [name, { ok: Boolean(source?.ok), message: source?.message ?? null, requests: source?.requests ?? 0 }])),
+    error: run.error ?? null,
+  };
+}
+
+/**
+ * The open findings as an agent reads them: the worst first, at most `limit`, each with its fix.
+ * Plain data; the agent's harness boxes it as untrusted before the model sees it.
+ */
+export function findingsForAgents(run, { limit = 40 } = {}) {
+  if (!isObject(run) || !Array.isArray(run.results)) return { ran: false, findings: [] };
+  const open = findingsOf(run.results);
+  return {
+    ran: true,
+    at: run.finishedAt ?? null,
+    counts: countBySeverity(run.results),
+    findings: open.slice(0, limit).map((entry) => ({ severity: entry.severity, source: entry.source, check: entry.check, subject: entry.subject, title: entry.title, detail: entry.detail, fix: entry.fix ?? null })),
+    more: Math.max(0, open.length - limit),
+  };
+}
+
+/**
+ * @param {{ store: any, helper?: any, alerts?: any, now?: () => Date, initialDelayMs?: number, tickMs?: number, runTimeoutMs?: number, warn?: (message: string) => void,
+ *   setTimeout?: typeof globalThis.setTimeout, setInterval?: typeof globalThis.setInterval, clearTimeout?: typeof globalThis.clearTimeout, clearInterval?: typeof globalThis.clearInterval }} options
+ */
+export function createAuditService({ store, helper = null, alerts = null, now = () => new Date(), initialDelayMs = 5 * 60_000, tickMs = 10 * 60_000, runTimeoutMs = 7 * 60_000, warn = (message) => console.warn(message), setTimeout: delay = globalThis.setTimeout, setInterval: schedule = globalThis.setInterval, clearTimeout: cancel = globalThis.clearTimeout, clearInterval: unschedule = globalThis.clearInterval }) {
+  /** @type {Promise<any> | null} */
+  let inflight = null;
+  let runningSince = null;
+  const warned = new Set();
+
+  const settings = () => normalizeAuditSettings(store.getSetting(auditSettingKey, null));
+  const latest = () => { const raw = store.getSetting(auditLatestKey, null); return isObject(raw) ? raw : null; };
+  const previous = () => { const raw = store.getSetting(auditPreviousKey, null); return isObject(raw) ? raw : null; };
+  const history = () => { const raw = store.getSetting(auditHistoryKey, []); return Array.isArray(raw) ? raw : []; };
+
+  function setSettings(patch, updatedBy = null) {
+    const next = normalizeAuditSettings({ ...settings(), ...(isObject(patch) ? patch : {}) });
+    store.setSetting(auditSettingKey, next, { updatedBy });
+    return next;
+  }
+
+  /** Which tokens are saved: names and dates from the helper, never a value. Null when the helper did not answer. */
+  async function tokens() {
+    if (!helper) return null;
+    try {
+      const answer = await helper.request("audit.tokens.inspect", {}, { timeoutMs: 30_000 });
+      return isObject(answer?.tokens) ? answer.tokens : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function dueAt() {
+    const last = latest();
+    const at = Date.parse(last?.startedAt ?? "");
+    return Number.isFinite(at) ? at + settings().everyHours * 3600_000 : now().getTime();
+  }
+
+  async function tell(run, before) {
+    if (!alerts?.tell || !before) return;
+    const diff = compareRuns(before.results, run.results);
+    const serious = diff.appeared.filter((entry) => entry.severity === "critical" || entry.severity === "high");
+    if (!serious.length) return;
+    const lines = serious.slice(0, 5).map((entry) => `${entry.severity}: ${entry.subject.parent ? `${entry.subject.name} (${entry.subject.parent})` : entry.subject.name}, ${entry.title}`);
+    await alerts.tell({
+      key: auditNoticeFamily,
+      title: `The audit found ${serious.length} new ${serious.length === 1 ? "problem" : "problems"} to fix`,
+      message: `${lines.join("; ")}${serious.length > 5 ? `; and ${serious.length - 5} more` : ""}. Open Audit for the fixes.`,
+      priority: serious.some((entry) => entry.severity === "critical") ? "high" : "default",
+    }).catch(() => {});
+  }
+
+  /** One run, start to finish. A run that could not be made at all is kept as a run with an error, so the page says why. */
+  async function runOnce(by) {
+    const startedAt = now().toISOString();
+    let run;
+    try {
+      if (!helper) throw new Error("BoxPilot's helper is not running");
+      const answer = await helper.request("audit.collect", { githubRepos: settings().githubRepos }, { timeoutMs: runTimeoutMs });
+      if (!isObject(answer) || !Array.isArray(answer.results)) throw new Error("the audit gave no results");
+      run = { ...answer, by };
+    } catch (error) {
+      run = { startedAt, finishedAt: now().toISOString(), by, sources: {}, results: [], counts: countBySeverity([]), error: String(error?.message ?? error).slice(0, 300) };
+    }
+    const before = latest();
+    // A run that read nothing (no tokens, the helper away) does not push the last good one out.
+    const readSomething = Object.values(run.sources ?? {}).some((source) => source?.ok);
+    if (readSomething) {
+      if (before) store.setSetting(auditPreviousKey, before, { updatedBy: by });
+      store.setSetting(auditLatestKey, run, { updatedBy: by });
+      await tell(run, before);
+    } else if (!before) {
+      store.setSetting(auditLatestKey, run, { updatedBy: by });
+    }
+    const entry = summarizeRun(run);
+    store.setSetting(auditHistoryKey, [entry, ...history()].slice(0, historyLimit), { updatedBy: by });
+    if (!readSomething && before) store.setSetting(auditLatestKey, { ...before, lastAttempt: entry }, { updatedBy: by });
+    return entry;
+  }
+
+  function run(by = "schedule") {
+    if (inflight) return inflight;
+    runningSince = now().toISOString();
+    inflight = runOnce(by).finally(() => { inflight = null; runningSince = null; });
+    return inflight;
+  }
+
+  /** Asked for from the page: started in the background, refused while one runs or one just ended. */
+  function runNow(by) {
+    if (inflight) return { started: false, running: true, reason: "An audit is already running." };
+    const last = Date.parse(latest()?.finishedAt ?? "");
+    if (Number.isFinite(last) && now().getTime() - last < runNowMinMs) return { started: false, running: false, reason: "The last audit ended less than a minute ago." };
+    run(by).catch(warnOnce);
+    return { started: true, running: true };
+  }
+
+  async function status() {
+    const last = latest();
+    const before = previous();
+    const diff = last && before ? compareRuns(before.results, last.results) : null;
+    return {
+      settings: settings(),
+      intervalChoices: auditIntervalChoices,
+      tokens: await tokens(),
+      running: Boolean(inflight),
+      runningSince,
+      nextAt: settings().enabled ? new Date(dueAt()).toISOString() : null,
+      latest: last ? { ...summarizeRun(last), lastAttempt: last.lastAttempt ?? null, inventory: Object.fromEntries(Object.entries(last.sources ?? {}).map(([name, source]) => [name, source?.inventory ?? null])), results: last.results } : null,
+      changes: diff ? { appeared: diff.appeared.map((entry) => entry.key), fixed: diff.fixed.map((entry) => ({ key: entry.key, severity: entry.severity, title: entry.title, subject: entry.subject, source: entry.source })), unchecked: diff.unchecked.map((entry) => entry.key), since: before.startedAt ?? null } : null,
+      history: history().slice(0, 30),
+      severities,
+    };
+  }
+
+  function report() {
+    const last = latest();
+    if (!last) return null;
+    return renderMarkdown(last, { previous: previous(), title: "BoxPilot audit" });
+  }
+
+  function warnOnce(error) {
+    const message = String(error?.message ?? error).slice(0, 300);
+    if (warned.has(message) || warned.size >= warningLimit) return;
+    warned.add(message);
+    try { warn(`Audit: the run did not finish: ${message}`); } catch { /* nothing to do */ }
+  }
+
+  async function tick() {
+    if (inflight || !settings().enabled) return null;
+    if (now().getTime() < dueAt()) return null;
+    // No token saved means nothing to read: wait without filling the history with empty runs.
+    const saved = await tokens();
+    if (saved && !Object.values(saved).some((entry) => entry?.saved)) return null;
+    return run("schedule").catch((error) => { warnOnce(error); return null; });
+  }
+
+  function start() {
+    const first = delay(() => { tick().catch(warnOnce); }, initialDelayMs);
+    first?.unref?.();
+    const timer = schedule(() => { tick().catch(warnOnce); }, tickMs);
+    timer?.unref?.();
+    return () => { cancel(first); unschedule(timer); };
+  }
+
+  return { settings, setSettings, status, run, runNow, report, latest, tick, start, findingsForAgents: (options) => findingsForAgents(latest(), options) };
+}
