@@ -344,6 +344,12 @@ export function storageOperations() {
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("storage.unmount", { name: parameters.name }, { timeoutMs: minutes(2), logPath: jobLog?.path ?? null }),
     }),
     defineOperation({
+      id: "storage.safely-remove", title: "Safely remove a drive", risk: "medium", timeoutMs: minutes(4),
+      description: "Unmounts /mnt/<name> and puts its disk to sleep, so it can be switched off or unplugged. Its fstab entry is kept, so it mounts again at the next start, or with storage.remount. Refused while an app uses it.",
+      parameters: { fields: { name: { type: "string", maxLength: 32, pattern: mountNamePattern } } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("storage.safely-remove", { name: parameters.name }, { timeoutMs: minutes(3), logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
       id: "storage.format", title: "Erase and format a disk", risk: "high", confirm: (parameters) => parameters.device, timeoutMs: minutes(35),
       description: "Wipes every filesystem signature on the device and creates a fresh ext4. Everything on it is destroyed. Refused while anything on the device is mounted.",
       parameters: { fields: {

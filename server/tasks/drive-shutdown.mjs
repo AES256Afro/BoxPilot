@@ -2,7 +2,7 @@ import { readdir, readFile, readlink, rename, unlink } from "node:fs/promises";
 import { writeFileDurably as writeFile } from "../durable-file.mjs";
 import { mountpointFor } from "../backup-mount.mjs";
 import { fixedRun } from "../exec.mjs";
-import { bindHolds, deviceFor, exfatVolumeFlags, parseManagedFstab, processesUsing, readBootSector, sharesOnMount, smbConnections, unmountFromHost, withDockerOrder } from "./storage.mjs";
+import { bindHolds, containersBoundTo, deviceFor, exfatVolumeFlags, hostMountAt, managedDrive, parseManagedFstab, processesUsing, readBootSector, sharesOnMount, smbConnections, unmountFromHost, withDockerOrder } from "./storage.mjs";
 import { smbConfPath } from "./samba.mjs";
 import { writeKernelSetting } from "./sysfs.mjs";
 import { startMountUnit } from "./mount-agreement.mjs";
@@ -276,7 +276,7 @@ export async function prepareDrivesForReboot(_parameters = {}, {
   const outOfTime = () => clock() >= deadline;
   const the = occasion === "shutdown" ? "the shutdown" : "the reboot";
   const finish = async () => {
-    if (occasion === "shutdown") summary.disks = await putDisksToSleep(summary.drives, { run, log, host, outOfTime, left });
+    if (occasion === "shutdown") summary.disks = await putDisksToSleep(summary.drives, { run, log, host, outOfTime, left, sleep });
     return summary;
   };
   const content = await files.readFile(fstabPath, "utf8").catch(() => "");
@@ -420,6 +420,46 @@ async function diskAsleep(run, disk, timeout) {
   return /Device is in [A-Z_ ]*(?:STANDBY|SLEEP)[A-Z_ ]* mode/i.test(read.stdout);
 }
 
+/** How long a disk is left after its cache is written out before it is told to sleep (see sleepDisk). */
+const flushSettleMs = 6_000;
+
+/**
+ * Put one spinning disk to sleep, and confirm it from the disk itself.
+ *
+ * A disk that is already asleep is left alone: it wrote its cache out as it went to sleep, and a
+ * flush now would only spin it up. Otherwise its cache is written out (sg_sync, when sg3-utils is
+ * installed), then ATA STANDBY IMMEDIATE, which smartctl passes through a USB bridge to the disk,
+ * parks the heads and spins it down. The pause between the two is measured, not cautious: on
+ * 2026-12-19, through an ASMedia 174c:55aa dock to a Seagate Exos, a standby sent straight after a
+ * flush (SCSI SYNCHRONIZE CACHE or ATA FLUSH CACHE EXT alike) was undone within a second and the
+ * disk stayed awake, while one sent 6 s later, or with no flush at all, held. A standby that does
+ * not hold is sent once more after another pause. A SCSI stop (sg_start) is the last resort, for a
+ * disk smartctl cannot reach: some bridges accept it and leave the disk spinning.
+ * @param {typeof fixedRun} run
+ * @param {string} disk the whole disk, such as /dev/sda
+ * @param {{ wait?: (ms: number) => Promise<void>, left?: (cap: number) => number, outOfTime?: () => boolean, settleMs?: number }} [options]
+ * @returns {Promise<{ asleep: boolean, already: boolean, reason: string | null }>}
+ */
+async function sleepDisk(run, disk, { wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), left = (cap) => cap, outOfTime = () => false, settleMs = flushSettleMs } = {}) {
+  if (await diskAsleep(run, disk, left(15_000))) return { asleep: true, already: true, reason: null };
+  const flush = await run(binaries.sgSync, [disk], { timeout: left(30_000) });
+  let standby = null;
+  for (let attempt = 0; attempt < 2 && !outOfTime(); attempt += 1) {
+    if (attempt > 0 || flush.ok) await wait(left(settleMs));
+    standby = await run(binaries.smartctl, ["-s", "standby,now", disk], { timeout: left(30_000) });
+    if (!standby.ok) break;
+    if (await diskAsleep(run, disk, left(15_000))) return { asleep: true, already: false, reason: null };
+  }
+  if (!outOfTime()) {
+    await run(binaries.sgStart, ["--stop", disk], { timeout: left(30_000) });
+    if (await diskAsleep(run, disk, left(15_000))) return { asleep: true, already: false, reason: null };
+  }
+  const reason = standby && !standby.ok ? tail(standby.stderr || standby.stdout).replace(/\.+$/, "") || "smartctl failed"
+    : standby ? "it does not say it is in standby"
+    : "out of time";
+  return { asleep: false, already: false, reason };
+}
+
 /**
  * Put each spinning disk under BoxPilot's drives to sleep before the power goes, once nothing on it
  * is mounted, when the kernel will not stop it itself.
@@ -427,21 +467,17 @@ async function diskAsleep(run, disk, timeout) {
  * The kernel stops a SATA disk on the board as it powers off. A disk behind a USB bridge it never
  * stops (its scsi_disk manage_* settings are all 0), so the power drops while it spins and it
  * retracts its heads in an emergency, which it counts in SMART attribute 192, Power-off retract
- * count. Its cache is written out (sg_sync, when sg3-utils is installed), then ATA STANDBY
- * IMMEDIATE, which smartctl passes through the bridge to the disk, parks the heads and spins it
- * down. A SCSI stop (sg_start) is only the fallback, for a disk smartctl cannot reach: some bridges
- * accept it and leave the disk spinning. Before it powers off, the kernel sends every disk whose
- * cache it takes for write-back a SYNCHRONIZE CACHE, and on a USB disk that command (sg_sync sends
- * the same) spins a sleeping disk up again. "temporary write through" changes only the kernel's
- * view of the cache, until the next start, so that last flush is not sent; nothing about the disk
- * itself changes.
+ * count. sleepDisk parks it first. Before it powers off, the kernel sends every disk whose cache it
+ * takes for write-back a SYNCHRONIZE CACHE, and on a USB disk that command spins a sleeping disk up
+ * again. "temporary write through" changes only the kernel's view of the cache, until the next
+ * start, so that last flush is not sent; nothing about the disk itself changes.
  *
  * Every step is bounded, and a disk that will not sleep is said in the log and left as it is: the
  * power-off goes ahead regardless.
  * @param {any[]} drives the drives as prepareDrivesForReboot found and left them
- * @param {{ run: typeof fixedRun, log: ((line: string, stream: string) => void) | null, host: typeof hostView, outOfTime: () => boolean, left: (cap: number) => number }} options
+ * @param {{ run: typeof fixedRun, log: ((line: string, stream: string) => void) | null, host: typeof hostView, outOfTime: () => boolean, left: (cap: number) => number, sleep: (ms: number) => Promise<void> }} options
  */
-async function putDisksToSleep(drives, { run, log, host, outOfTime, left }) {
+async function putDisksToSleep(drives, { run, log, host, outOfTime, left, sleep }) {
   const held = new Set();
   const wanted = new Map();
   for (const drive of drives) {
@@ -466,16 +502,9 @@ async function putDisksToSleep(drives, { run, log, host, outOfTime, left }) {
     const busy = held.has(disk) || (members.ok && members.stdout.split("\n").map((line) => line.trim()).some((member) => inUse.has(member)));
     if (busy) { entry.state = "in-use"; log?.(`${which} still has something on it in use, so it was left spinning: the power goes while it spins`, "stderr"); continue; }
     if (outOfTime()) { entry.state = "out-of-time"; log?.(`Out of time before ${which} could be put to sleep; the power goes while it spins`, "stderr"); continue; }
-    await run(binaries.sgSync, [disk], { timeout: left(30_000) });
-    const standby = await run(binaries.smartctl, ["-s", "standby,now", disk], { timeout: left(30_000) });
-    let asleep = await diskAsleep(run, disk, left(15_000));
-    if (!asleep) {
-      await run(binaries.sgStart, ["--stop", disk], { timeout: left(30_000) });
-      asleep = await diskAsleep(run, disk, left(15_000));
-    }
-    if (!asleep) {
-      const reason = standby.ok ? "it does not say it is in standby" : tail(standby.stderr || standby.stdout).replace(/\.+$/, "") || "smartctl failed";
-      log?.(`Could not put ${which} to sleep (${reason}); the power goes while it spins`, "stderr");
+    const slept = await sleepDisk(run, disk, { wait: sleep, left, outOfTime });
+    if (!slept.asleep) {
+      log?.(`Could not put ${which} to sleep (${slept.reason}); the power goes while it spins`, "stderr");
       continue;
     }
     entry.state = "asleep";
@@ -485,7 +514,8 @@ async function putDisksToSleep(drives, { run, log, host, outOfTime, left }) {
       entry.cache = cache;
       entry.cachePath = cachePath;
     }
-    log?.(`Put ${which} to sleep with its heads parked${entry.cache ? "; until the next start the kernel treats its cache as write-through, so its last cache flush does not spin it up again" : ""}`, "stdout");
+    const kept = entry.cache ? "; until the next start the kernel treats its cache as write-through, so its last cache flush does not spin it up again" : "";
+    log?.(slept.already ? `${which} was already asleep with its heads parked, so it was left asleep${kept}` : `Put ${which} to sleep with its heads parked${kept}`, "stdout");
   }
   return disks;
 }
@@ -560,6 +590,65 @@ export function parseExtState(text) {
 export function parseSystemdUtcTimestamp(text) {
   const match = String(text ?? "").trim().match(/^[A-Z][a-z]{2} (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) UTC$/);
   return match ? new Date(`${match[1]}T${match[2]}Z`).toISOString() : null;
+}
+
+const listOf = (names) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/**
+ * Safely remove a drive BoxPilot mounted (storage.safely-remove): unmount it, keep its fstab entry,
+ * and put its disk to sleep, so its dock can be switched off or its cable pulled without the disk
+ * losing power while it spins. Storage's Unmount removes the entry; this is the one for hardware
+ * work, or for carrying a drive away and bringing it back.
+ *
+ * Refused while an app uses the drive: stopping the app here would leave it stopped with nothing to
+ * say when to start it again. File-sharing clients are let go of it as for a check
+ * (unmountFromHost). A disk with another of its filesystems still mounted is left spinning, and the
+ * result says it is not safe to unplug. The drive mounts again at the next start, or now with
+ * storage.remount, which mounts it from the same entry.
+ * @param {{ name?: string }} [parameters]
+ */
+export async function storageSafelyRemove({ name } = {}, { run = fixedRun, log = null, files = { readFile }, host = hostView, sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), processes = undefined, settleMs = flushSettleMs } = {}) {
+  const drive = await managedDrive(name, files);
+  const { mountpoint } = drive;
+  const mounted = await hostMountAt(run, mountpoint);
+  let device = mounted?.source ?? null;
+  let sharingClosedFor = [];
+  if (mounted) {
+    const apps = await containersBoundTo(run, mountpoint);
+    if (apps.length) throw new Error(`${listOf(apps)} ${apps.length === 1 ? "uses" : "use"} ${mountpoint}, so nothing was changed. Stop ${apps.length === 1 ? "it" : "them"} first, then safely remove the drive.`);
+    const unmounted = await unmountFromHost(mountpoint, { run, log, files, sleep });
+    if (!unmounted.ok) {
+      const holders = mounted.majMin ? await processesUsing(mounted.majMin, processes) : [];
+      throw new Error(`${mountpoint} is still in use${holders.length ? ` by ${holders.map((holder) => `${holder.command} (${holder.pid})`).join(", ")}` : ""}, so it was left mounted: ${tail(unmounted.result?.stderr) || "target is busy"}. Close whatever is using it (a copy in progress, a shell sitting in the folder) and try again.`);
+    }
+    sharingClosedFor = unmounted.clients ?? [];
+    log?.(`Unmounted ${mountpoint}. Its fstab entry is kept, so it mounts again at the next start, or now with Mount again`, "stdout");
+  } else {
+    device = (await deviceFor(run, drive.source)).device;
+    if (!device) throw new Error(`${mountpoint} is not mounted and its drive (${drive.source}) is not connected, so there is nothing to remove.`);
+    log?.(`${mountpoint} was not mounted`, "stdout");
+  }
+
+  const inUse = await devicesInUse(run, host);
+  const disks = [];
+  for (const disk of await disksUnder(run, device)) {
+    const entry = { disk, state: "awake" };
+    disks.push(entry);
+    const { plan } = await powerOffPlan(disk, host);
+    if (plan === "solid-state") { entry.state = "solid-state"; log?.(`${disk} is solid-state, so it has no heads to park`, "stdout"); continue; }
+    const members = await run(binaries.lsblk, ["-nrpo", "NAME", disk], { timeout: 15_000 });
+    const others = members.ok ? members.stdout.split("\n").map((line) => line.trim()).filter((member) => inUse.has(member)) : [];
+    if (others.length) { entry.state = "in-use"; log?.(`${disk} still has ${listOf(others)} mounted or in use, so it was left spinning`, "stderr"); continue; }
+    if (plan === "unknown") { entry.state = "unknown"; log?.(`BoxPilot cannot tell whether ${disk} spins, so it was left as it is`, "stderr"); continue; }
+    const slept = await sleepDisk(run, disk, { wait: sleep, settleMs });
+    entry.state = slept.asleep ? "asleep" : "awake";
+    log?.(slept.asleep ? `${disk} is asleep with its heads parked` : `Could not put ${disk} to sleep (${slept.reason})`, slept.asleep ? "stdout" : "stderr");
+  }
+  const safeToUnplug = disks.length > 0 && disks.every((disk) => disk.state === "asleep" || disk.state === "solid-state");
+  log?.(safeToUnplug
+    ? `Safe to switch off or unplug the drive for ${mountpoint}`
+    : `${mountpoint} is unmounted, but its disk may still spin: wait until it is quiet before switching it off or unplugging it`, safeToUnplug ? "stdout" : "stderr");
+  return { removed: true, name: drive.name, mountpoint, wasMounted: Boolean(mounted), disks, safeToUnplug, sharingClosedFor };
 }
 
 /**

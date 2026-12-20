@@ -6,7 +6,7 @@ import { BACKUP_MOUNT_NAME, BACKUP_MOUNTPOINT, mountpointFor } from "../../mount
 import { mayServe } from "../../servedFolder";
 import type { MapApp, MapSambaShare } from "../../storageMap";
 import { Button, Checkbox, EmptyState, Field, KeyValue, Notice, Panel, Sheet, StatusChip, Table, Tag, TextInput, mayStart, type KnownOperation, riskOf, type Status, type TableColumn } from "../../ui";
-import { DriveHealthPanel } from "./DriveHealthPanel";
+import { badSectorWords, DriveHealthPanel } from "./DriveHealthPanel";
 import { DriveLossPanel } from "./DriveLossPanel";
 import { ReconnectSwitch, UsageMeter } from "./parts";
 import { checkableFs, diskOfMount, gib, healthChip, managedMounts, nameValid, percentUsed, permissionlessFs, slug, type DeviceRow, type DriveHealth, type MountRow, type StorageReport } from "./types";
@@ -113,6 +113,11 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
   const knownDisks = driveHealth.map((disk) => disk.device);
   const healthOfMount = (mount: MountRow) => { const disk = diskOfMount(report, mount, knownDisks); return disk ? healthBy.get(disk) : undefined; };
   const healthOfDevice = (device: DeviceRow) => (device.type === "disk" && device.path ? healthBy.get(device.path) : undefined);
+  const mountsOfDisk = (device: string) => drives.filter(({ mount }) => diskOfMount(report, mount, knownDisks) === device).map(({ mount }) => mount.target);
+  const failing = driveHealth.filter((disk) => healthChip(disk).status === "danger");
+  // An entry BoxPilot keeps for a drive that is not mounted now: safely removed, switched off, or not yet back.
+  const mountedTargets = new Set((report?.mounts ?? []).map((mount) => mount.target));
+  const notMounted = [...managed].filter(([target, name]) => target === mountpointFor(name) && !mountedTargets.has(target)).map(([target, name]) => ({ target, name }));
 
   const may = (operationId: KnownOperation) => mayStart(role, operationId);
 
@@ -147,6 +152,23 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
       preview: <span>Unmounts <code>{mount.target}</code> and removes its fstab entry. Data on the disk and the empty directory are kept.{users.length ? ` ${users.join(", ")} ${users.length === 1 ? "keeps" : "keep"} data there: stop ${users.length === 1 ? "it" : "them"} first, or ${users.length === 1 ? "it" : "they"} would write to the system disk instead.` : ""}{shares.length ? ` The share${shares.length === 1 ? "" : "s"} ${shares.join(", ")} stop${shares.length === 1 ? "s" : ""} answering until it is mounted again.` : ""}</span>,
     });
   };
+  // Before hardware work or carrying a drive away: the entry stays, and the disk is parked so the
+  // power can go without an emergency head retract (a USB dock never gets the kernel's own stop).
+  const safelyRemove = (name: string, mount: MountRow) => {
+    const { users, shares } = dependents(mount);
+    start({
+      operationId: "storage.safely-remove",
+      title: `Safely remove ${mount.target}`,
+      parameters: { name },
+      preview: <span>{users.length ? <><strong>{users.join(", ")} {users.length === 1 ? "keeps" : "keep"} data there: stop {users.length === 1 ? "it" : "them"} first.</strong> This is refused while an app uses the drive. </> : null}Unmounts <code>{mount.target}</code>, keeps its fstab entry, and puts its disk to sleep with its heads parked. Then the drive can be switched off or unplugged.{shares.length ? ` Computers using the ${shares.join(", ")} share${shares.length === 1 ? " are" : "s are"} disconnected, and see an empty folder until the drive is mounted again.` : ""} It mounts again at the next start, or with Mount again here.</span>,
+    });
+  };
+  const mountAgain = (name: string, target: string) => start({
+    operationId: "storage.remount",
+    title: `Mount ${target} again`,
+    parameters: { name },
+    preview: <span>Checks that the drive is connected, then mounts <code>{target}</code> from its fstab entry and checks that it reads. If it is not connected, nothing is changed.</span>,
+  });
   const format = (device: DeviceRow) => start({
     operationId: "storage.format",
     title: `Erase and format ${device.path}`,
@@ -213,6 +235,9 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
           {may("storage.check") && mount.target === mountpointFor(name) && checkableFs(mount.fstype) && (
             <Button risk={riskOf("storage.check")} aria-label={`Check this drive: ${mount.target}`} onClick={() => checkDrive(name, mount)}>Check</Button>
           )}
+          {may("storage.safely-remove") && mount.target === mountpointFor(name) && (
+            <Button risk={riskOf("storage.safely-remove")} aria-label={`Safely remove ${mount.target}`} onClick={() => safelyRemove(name, mount)}>Safely remove</Button>
+          )}
           {may("storage.unmount") && <Button risk={riskOf("storage.unmount")} aria-label={`Unmount ${mount.target}`} onClick={() => unmount(name, mount)}>Unmount</Button>}
         </span>
       ),
@@ -277,6 +302,39 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
         </Notice>
       ))}
 
+      {failing.map((disk) => {
+        const mounts = mountsOfDisk(disk.device);
+        const sectors = badSectorWords(disk);
+        return (
+          <Notice
+            key={`failing-${disk.device}`}
+            tone="danger"
+            title={`${disk.device.replace(/^\/dev\//, "")}${mounts.length ? ` (${mounts.join(", ")})` : ""} is failing`}
+            action={may("storage.smart.selftest") ? (
+              <Button risk={riskOf("storage.smart.selftest")} onClick={() => start({
+                operationId: "storage.smart.selftest",
+                title: `Run a short self-test on ${disk.device}`,
+                parameters: { device: disk.device, kind: "short" },
+                preview: <span>{disk.device} reads a sample of itself in its own firmware, for about two minutes. It keeps working meanwhile, and nothing on it is changed. The result shows under Drive health after the next health check.</span>,
+              })}>Run a short self-test</Button>
+            ) : undefined}
+          >
+            {sectors ? `${sectors}` : "Its SMART health says it is failing"}{disk.reason === "asleep" ? ", as read the last time it was awake" : ""}. Copy what you want to keep to another drive now, and plan its replacement: each power cycle is a risk for a disk in this state. Before you switch it off or unplug it, use Safely remove under BoxPilot's drives.
+          </Notice>
+        );
+      })}
+
+      {notMounted.map(({ target, name }) => (
+        <Notice
+          key={`not-mounted-${target}`}
+          tone="info"
+          title={`${target} is not mounted`}
+          action={may("storage.remount") ? <Button risk={riskOf("storage.remount")} onClick={() => mountAgain(name, target)}>Mount again</Button> : undefined}
+        >
+          BoxPilot keeps its entry, so it mounts at the next start. If you safely removed it or switched it off, switch it on or plug it in, then mount it again.
+        </Notice>
+      ))}
+
       <Panel
         title="BoxPilot's drives"
         count={report ? drives.length : undefined}
@@ -319,7 +377,7 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
         />
       </Panel>
 
-      <DriveHealthPanel health={driveHealth} mountsOf={(device) => drives.filter(({ mount }) => diskOfMount(report, mount, knownDisks) === device).map(({ mount }) => mount.target)} />
+      <DriveHealthPanel health={driveHealth} mountsOf={mountsOfDisk} />
 
       <DriveLossPanel report={report} mapApps={mapApps} sambaShares={sambaShares} />
 
