@@ -80,6 +80,35 @@ describe("storage operations", () => {
     const runUnit = { runTask: vi.fn(async (task, parameters) => ({ task, parameters })) };
     await expect(operation.run({ name: "the-dump" }, { runUnit, jobLog: null })).resolves.toEqual({ task: "storage.safely-remove", parameters: { name: "the-dump" } });
   });
+
+  it("copies a managed drive onto another at an unmount's tier, with a budget the task stops itself inside", async () => {
+    const { validateParameters } = await import("./registry.mjs");
+    const operation = operations["storage.copy-drive"];
+    expect(operation.risk).toBe("medium");
+    expect(operation.timeoutMs).toBe(6 * 60 * 60_000);
+    // It stops itself before its time runs out, so "more time" would never be offered.
+    expect(operation.maxTimeoutMs ?? null).toBeNull();
+    expect(validateParameters(operation.parameters, { from: "media", to: "spare" }, "t")).toBeNull();
+    expect(validateParameters(operation.parameters, { from: "media", to: "spare", folder: "from-media/2026", verify: "contents", retryUnreadable: true }, "t")).toBeNull();
+    expect(validateParameters(operation.parameters, { from: "media", to: "../etc" }, "t")).toContain("invalid value");
+    expect(validateParameters(operation.parameters, { from: "media", to: "spare", folder: "../escape" }, "t")).toContain("invalid value");
+    expect(validateParameters(operation.parameters, { from: "media", to: "spare", verify: "never" }, "t")).not.toBeNull();
+    const runUnit = { runTask: vi.fn(async (task, parameters, options) => ({ task, parameters, timeoutMs: options.timeoutMs })) };
+    await expect(operation.run({ from: "media", to: "spare" }, { runUnit, jobLog: null })).resolves.toEqual({
+      task: "storage.copy-drive", parameters: { from: "media", to: "spare", folder: null, verify: "sizes", retryUnreadable: false, budgetMs: 358 * 60_000 }, timeoutMs: 358 * 60_000,
+    });
+  });
+
+  it("puts a copy in a drive's place by names only, keeping the old entry under another", async () => {
+    const { validateParameters } = await import("./registry.mjs");
+    const operation = operations["storage.swap-drive"];
+    expect(operation.risk).toBe("medium");
+    expect(validateParameters(operation.parameters, { from: "media", to: "spare", keepAs: "media-old", old: "mounted" }, "t")).toBeNull();
+    expect(validateParameters(operation.parameters, { from: "media", to: "spare", keepAs: "Media Old" }, "t")).toContain("invalid value");
+    expect(validateParameters(operation.parameters, { from: "media", to: "spare", keepAs: "media-old", old: "deleted" }, "t")).not.toBeNull();
+    const runUnit = { runTask: vi.fn(async (task, parameters) => ({ task, parameters })) };
+    await expect(operation.run({ from: "media", to: "spare", keepAs: "media-old" }, { runUnit, jobLog: null })).resolves.toEqual({ task: "storage.swap-drive", parameters: { from: "media", to: "spare", keepAs: "media-old", old: "removed" } });
+  });
 });
 
 describe("lvm snapshot operations", () => {

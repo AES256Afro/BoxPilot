@@ -291,6 +291,31 @@ describe("operations that can restart Docker", () => {
  * mid-check bound the empty folder on the system disk, and the check's own start afterwards left
  * that container as it was: Jellyfin wrote to the system disk, hidden under the drive.
  */
+describe("copying a drive onto another", () => {
+  it("holds a lane per drive rather than the host's, so hours of copying do not hold up the rest", async () => {
+    expect(laneFor("storage.copy-drive", { from: "media", to: "spare" })).toEqual(["drive:media", "drive:spare"]);
+    expect(laneFor("storage.swap-drive", { from: "media", to: "spare", keepAs: "media-old" })).toEqual(["host", dockerLane, "drive:media", "drive:spare"]);
+    const queues = createLaneQueues();
+    const order = [];
+    let releaseCopy;
+    const copying = queues.run(laneFor("storage.copy-drive", { from: "media", to: "spare" }), async () => {
+      order.push("copy:start");
+      await new Promise((resolve) => { releaseCopy = resolve; });
+      order.push("copy:end");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // An install and an app start go ahead beside it; putting the copy in place waits for it.
+    expect(queues.busy(laneFor("apt.install", { packages: ["rsync"] }))).toBe(false);
+    expect(queues.busy(laneFor("app.action", { id: "jellyfin", action: "start" }))).toBe(false);
+    const swapping = queues.run(laneFor("storage.swap-drive", { from: "media", to: "spare", keepAs: "media-old" }), async () => { order.push("swap"); });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(["copy:start"]);
+    releaseCopy();
+    await Promise.all([copying, swapping]);
+    expect(order).toEqual(["copy:start", "copy:end", "swap"]);
+  });
+});
+
 describe("operations that unmount a drive under the apps", () => {
   const underApps = [
     ["storage.check", { name: "media" }],

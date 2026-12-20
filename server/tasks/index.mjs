@@ -14,6 +14,7 @@ import { storageWritable } from "./drive-writable.mjs";
 import { shareMount, shareReconnect, shareUnmount } from "./shares.mjs";
 import { moveBackupMount } from "./backup-mount-move.mjs";
 import { appDataMove } from "./app-data-move.mjs";
+import { storageCopyDrive, storageSwapDrive } from "./drive-copy.mjs";
 import { smartSelfTest } from "./smart-selftest.mjs";
 import { restoreConfigApply, restoreConfigKeep } from "./restore-config.mjs";
 import { housekeepingRemoveTrees } from "./housekeeping.mjs";
@@ -84,6 +85,8 @@ export const tasks = Object.freeze({
   "storage.writable": storageWritable,
   "storage.check": storageCheck,
   "storage.safely-remove": storageSafelyRemove,
+  "storage.copy-drive": storageCopyDrive,
+  "storage.swap-drive": storageSwapDrive,
   "storage.clear-mark": storageClearMark,
   "storage.boot-mark-clear": clearBootPartitionMark,
   "storage.docker-order": storageDockerOrder,

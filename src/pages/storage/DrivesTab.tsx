@@ -5,7 +5,7 @@ import { autoReconnectRule, type AutoReconnectControl } from "../../AutoReconnec
 import { BACKUP_MOUNT_NAME, BACKUP_MOUNTPOINT, mountpointFor } from "../../mountpoints";
 import { mayServe } from "../../servedFolder";
 import type { MapApp, MapSambaShare } from "../../storageMap";
-import { Button, Checkbox, EmptyState, Field, KeyValue, Notice, Panel, Sheet, StatusChip, Table, Tag, TextInput, mayStart, type KnownOperation, riskOf, type Status, type TableColumn } from "../../ui";
+import { Button, Checkbox, EmptyState, Field, KeyValue, Notice, Panel, Select, Sheet, StatusChip, Table, Tag, TextInput, mayStart, type KnownOperation, riskOf, type Status, type TableColumn } from "../../ui";
 import { badSectorWords, DriveHealthPanel } from "./DriveHealthPanel";
 import { DriveLossPanel } from "./DriveLossPanel";
 import { ReconnectSwitch, UsageMeter } from "./parts";
@@ -40,6 +40,13 @@ export interface DrivesTabProps {
 }
 
 interface MountForm { device: DeviceRow; name: string; readOnly: boolean; appWritable: boolean }
+/** Copying a failing drive onto another: storage.copy-drive. */
+interface CopyForm { from: string; source: MountRow; to: string; folder: string; contents: boolean; retry: boolean }
+/** Putting that copy in the failing drive's place: storage.swap-drive. */
+interface SwapForm { from: string; source: MountRow; to: string; keepAs: string; keepMounted: boolean }
+
+// The folder a copy may go into on the other drive, as the server takes it (server/tasks/drive-copy.mjs).
+const copyFolderValid = (folder: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){0,3}$/.test(folder);
 
 // storage.lvm.extend keeps 32 GiB unallocated for snapshots and does nothing below 256 MiB of real
 // growth, so the offer only appears when there is something to claim.
@@ -95,8 +102,10 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
   // The device just formatted, whose mount form opens once the drives are read again: its new
   // filesystem and UUID are what Mount needs, and the report from before the format has neither.
   const [mountNext, setMountNext] = useState<string | null>(null);
+  const [copyForm, setCopyForm] = useState<CopyForm | null>(null);
+  const [swapForm, setSwapForm] = useState<SwapForm | null>(null);
 
-  const quiet = !form && !active;
+  const quiet = !form && !copyForm && !swapForm && !active;
   useEffect(() => {
     if (!onReread || !quiet) return undefined;
     const timer = window.setInterval(() => { if (document.visibilityState !== "hidden") onReread(); }, rereadEveryMs);
@@ -161,6 +170,49 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
       title: `Safely remove ${mount.target}`,
       parameters: { name },
       preview: <span>{users.length ? <><strong>{users.join(", ")} {users.length === 1 ? "keeps" : "keep"} data there: stop {users.length === 1 ? "it" : "them"} first.</strong> This is refused while an app uses the drive. </> : null}Unmounts <code>{mount.target}</code>, keeps its fstab entry, and puts its disk to sleep with its heads parked. Then the drive can be switched off or unplugged.{shares.length ? ` Computers using the ${shares.join(", ")} share${shares.length === 1 ? " are" : "s are"} disconnected, and see an empty folder until the drive is mounted again.` : ""} It mounts again at the next start, or with Mount again here.</span>,
+    });
+  };
+  // A failing drive's way out: copied onto another drive BoxPilot mounted, on another disk, never the
+  // backup drive; then, once the copy is complete and compared, put in its place.
+  const copyTargets = (from: string, source: MountRow) => {
+    const sourceDisk = diskOfMount(report, source, knownDisks);
+    return drives.filter(({ name, mount }) => name !== from && name !== BACKUP_MOUNT_NAME && mount.target === mountpointFor(name) && (!sourceDisk || diskOfMount(report, mount, knownDisks) !== sourceDisk));
+  };
+  // The first drive with room for the whole copy, or the first at all.
+  const likelyTarget = (from: string, source: MountRow) => {
+    const targets = copyTargets(from, source);
+    return (targets.find(({ mount }) => mount.availableBytes === null || source.usedBytes === null || mount.availableBytes >= source.usedBytes) ?? targets[0])?.name ?? "";
+  };
+  const openCopy = (from: string, source: MountRow) => setCopyForm({ from, source, to: likelyTarget(from, source), folder: "", contents: false, retry: false });
+  const openSwap = (from: string, source: MountRow, to = "") => {
+    const taken = new Set(managed.values());
+    const keepAs = [`${from}-old`, ...Array.from({ length: 8 }, (_, index) => `${from}-old${index + 2}`)].find((name) => nameValid(name) && !taken.has(name)) ?? "";
+    setSwapForm({ from, source, to: to || likelyTarget(from, source), keepAs, keepMounted: false });
+  };
+  const submitCopy = () => {
+    if (!copyForm || !copyForm.to || (copyForm.folder && !copyFolderValid(copyForm.folder))) return;
+    const { from, source, to, folder, contents, retry } = copyForm;
+    const destination = `${mountpointFor(to)}${folder ? `/${folder}` : ""}`;
+    setCopyForm(null);
+    start({
+      operationId: "storage.copy-drive",
+      title: `Copy ${source.target} to ${destination}`,
+      parameters: { from, to, ...(folder ? { folder } : {}), ...(contents ? { verify: "contents" } : {}), ...(retry ? { retryUnreadable: true } : {}) },
+      // Only a copy on the top of a drive can take the old drive's place.
+      after: folder ? undefined : { label: "Put the copy in its place", open: () => openSwap(from, source, to) },
+      preview: <span>Copies everything on <code>{source.target}</code>{source.usedBytes !== null ? ` (${gib(source.usedBytes)})` : ""} onto <code>{destination}</code>, then compares the two by {contents ? "the contents of every file" : "each file's size and time"}. A file that cannot be read is listed by name and the copy goes on. If it has not finished after six hours it stops; run it again and it continues where it stopped. Nothing on <code>{source.target}</code> is changed, and nothing is deleted.</span>,
+    });
+  };
+  const submitSwap = () => {
+    if (!swapForm || !swapForm.to || !nameValid(swapForm.keepAs)) return;
+    const { from, source, to, keepAs, keepMounted } = swapForm;
+    const { users, shares } = dependents(source);
+    setSwapForm(null);
+    start({
+      operationId: "storage.swap-drive",
+      title: `Put the copy on ${mountpointFor(to)} in place of ${source.target}`,
+      parameters: { from, to, keepAs, old: keepMounted ? "mounted" : "removed" },
+      preview: <span>{users.length ? `Stops ${users.join(", ")}, makes ` : "Makes "}<code>{source.target}</code> read-only and brings over what changed since the copy, then checks the two match. Then the copy on <code>{mountpointFor(to)}</code> mounts at <code>{source.target}</code>, so apps, shares and schedules keep their paths{users.length ? `, and ${users.length === 1 ? "it starts" : "they start"} again` : ""}. The old drive&apos;s entry is kept as <code>{mountpointFor(keepAs)}</code>{keepMounted ? ", mounted there" : ", and its disk is put to sleep so it can be unplugged"}.{shares.length ? ` Computers using the ${shares.join(", ")} share${shares.length === 1 ? " are" : "s are"} disconnected for a moment.` : ""} fstab is saved first, and put back with both drives as they were if the copy does not mount.</span>,
     });
   };
   const mountAgain = (name: string, target: string) => start({
@@ -305,21 +357,32 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
       {failing.map((disk) => {
         const mounts = mountsOfDisk(disk.device);
         const sectors = badSectorWords(disk);
+        // The drive BoxPilot mounted from this disk, the one a copy is made of.
+        const own = drives.find(({ name, mount }) => mount.target === mountpointFor(name) && name !== BACKUP_MOUNT_NAME && diskOfMount(report, mount, knownDisks) === disk.device);
+        const actions = [
+          own && may("storage.copy-drive") && (
+            <Button key="copy" variant="primary" risk={riskOf("storage.copy-drive")} aria-label={`Copy ${own.mount.target} to another drive`} onClick={() => openCopy(own.name, own.mount)}>Copy to another drive…</Button>
+          ),
+          own && may("storage.swap-drive") && (
+            <Button key="swap" variant="ghost" risk={riskOf("storage.swap-drive")} aria-label={`Put a copy in place of ${own.mount.target}`} onClick={() => openSwap(own.name, own.mount)}>Put a copy in its place…</Button>
+          ),
+          may("storage.smart.selftest") && (
+            <Button key="selftest" risk={riskOf("storage.smart.selftest")} onClick={() => start({
+              operationId: "storage.smart.selftest",
+              title: `Run a short self-test on ${disk.device}`,
+              parameters: { device: disk.device, kind: "short" },
+              preview: <span>{disk.device} reads a sample of itself in its own firmware, for about two minutes. It keeps working meanwhile, and nothing on it is changed. The result shows under Drive health after the next health check.</span>,
+            })}>Run a short self-test</Button>
+          ),
+        ].filter(Boolean);
         return (
           <Notice
             key={`failing-${disk.device}`}
             tone="danger"
             title={`${disk.device.replace(/^\/dev\//, "")}${mounts.length ? ` (${mounts.join(", ")})` : ""} is failing`}
-            action={may("storage.smart.selftest") ? (
-              <Button risk={riskOf("storage.smart.selftest")} onClick={() => start({
-                operationId: "storage.smart.selftest",
-                title: `Run a short self-test on ${disk.device}`,
-                parameters: { device: disk.device, kind: "short" },
-                preview: <span>{disk.device} reads a sample of itself in its own firmware, for about two minutes. It keeps working meanwhile, and nothing on it is changed. The result shows under Drive health after the next health check.</span>,
-              })}>Run a short self-test</Button>
-            ) : undefined}
+            action={actions.length ? <>{actions}</> : undefined}
           >
-            {sectors ? `${sectors}` : "Its SMART health says it is failing"}{disk.reason === "asleep" ? ", as read the last time it was awake" : ""}. Copy what you want to keep to another drive now, and plan its replacement: each power cycle is a risk for a disk in this state. Before you switch it off or unplug it, use Safely remove under BoxPilot's drives.
+            {sectors ? `${sectors}` : "Its SMART health says it is failing"}{disk.reason === "asleep" ? ", as read the last time it was awake" : ""}. Copy what you want to keep to another drive now, and plan its replacement: each power cycle is a risk for a disk in this state.{own ? " Once the copy is complete, it can take this drive's place, so apps and shares keep their paths." : ""} Before you switch it off or unplug it, use Safely remove under BoxPilot's drives.
           </Notice>
         );
       })}
@@ -419,6 +482,115 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
           />
         </Sheet>
       )}
+
+      {copyForm && (() => {
+        const targets = copyTargets(copyForm.from, copyForm.source);
+        const target = targets.find(({ name }) => name === copyForm.to)?.mount;
+        const needed = copyForm.source.usedBytes;
+        const short = target && needed !== null && target.availableBytes !== null && target.availableBytes < needed;
+        const folderBad = Boolean(copyForm.folder) && !copyFolderValid(copyForm.folder);
+        return (
+          <Sheet
+            className="storage-sheet"
+            kicker="Copy a failing drive"
+            title={copyForm.source.target}
+            onClose={() => setCopyForm(null)}
+            footer={<>
+              <Button variant="ghost" onClick={() => setCopyForm(null)}>Cancel</Button>
+              <Button variant="primary" risk={riskOf("storage.copy-drive")} disabled={!target || folderBad} onClick={submitCopy}>Copy</Button>
+            </>}
+          >
+            <KeyValue items={[
+              { id: "from", label: "Copy from", value: copyForm.source.target, mono: true },
+              { id: "needed", label: "Space needed", value: needed !== null ? gib(needed) : "Not known", mono: true },
+              ...(target ? [{ id: "free", label: `Free on ${target.target}`, value: target.availableBytes !== null ? gib(target.availableBytes) : "Not known", mono: true }] : []),
+            ]} />
+            {targets.length === 0 ? (
+              <Notice tone="warning" title="No other drive to copy onto">
+                Connect a drive at least {needed !== null ? gib(needed) : "as large as this one"}, on another disk, and mount it under Disks and partitions below. Then come back to copy onto it.
+              </Notice>
+            ) : (
+              <Field
+                label="Copy onto"
+                hint={short
+                  ? <>That is {gib((needed ?? 0) - (target?.availableBytes ?? 0))} less than the copy needs, so a new copy onto it is refused. A copy it already holds part of continues.</>
+                  : "A drive BoxPilot mounted, on another disk. It must be empty, or hold this drive's own copy from before, which is then continued."}
+              >
+                <Select
+                  mono
+                  placeholder="Choose a drive"
+                  value={copyForm.to}
+                  options={targets.map(({ name, mount }) => ({ value: name, label: `${mount.target}${mount.availableBytes !== null ? ` · ${gib(mount.availableBytes)} free` : ""}` }))}
+                  onValueChange={(value) => setCopyForm({ ...copyForm, to: value })}
+                />
+              </Field>
+            )}
+            <Field
+              label="Into a folder (optional)"
+              hint={<>Leave it empty to copy onto the top of the drive: only a copy there can take <code>{copyForm.source.target}</code>&apos;s place afterwards. A folder is made new, and keeps the copy apart from what the drive already holds.</>}
+              error={folderBad ? "Letters, digits, dots, dashes and underscores, up to four folders deep, starting with a letter or digit." : undefined}
+            >
+              <TextInput mono placeholder="from-old-drive" autoComplete="off" value={copyForm.folder} onValueChange={(value) => setCopyForm({ ...copyForm, folder: value.replace(/^\/+|\/+$/g, "") })} />
+            </Field>
+            <Checkbox
+              label="Compare contents too"
+              description="After the copy, reads every file on both drives again and compares what is in them. That is as much reading again for the failing disk; without it, each file is compared by size and time."
+              checked={copyForm.contents}
+              onChange={(checked) => setCopyForm({ ...copyForm, contents: checked })}
+            />
+            <Checkbox
+              label="Try unreadable files again"
+              description="When this continues a copy, the files that could not be read last time are left out, to spare the disk. Tick this to read them once more."
+              checked={copyForm.retry}
+              onChange={(checked) => setCopyForm({ ...copyForm, retry: checked })}
+            />
+          </Sheet>
+        );
+      })()}
+
+      {swapForm && (() => {
+        const targets = copyTargets(swapForm.from, swapForm.source);
+        const taken = new Set(managed.values());
+        const keepAsError = !swapForm.keepAs ? undefined
+          : !nameValid(swapForm.keepAs) ? "Lower case letters, digits and dashes, starting with a letter or digit."
+            : taken.has(swapForm.keepAs) ? `BoxPilot already has a drive named ${swapForm.keepAs}.` : undefined;
+        return (
+          <Sheet
+            className="storage-sheet"
+            kicker="Put a copy in the drive's place"
+            title={swapForm.source.target}
+            onClose={() => setSwapForm(null)}
+            footer={<>
+              <Button variant="ghost" onClick={() => setSwapForm(null)}>Cancel</Button>
+              <Button variant="primary" risk={riskOf("storage.swap-drive")} disabled={!swapForm.to || !swapForm.keepAs || Boolean(keepAsError)} onClick={submitSwap}>Put it in place</Button>
+            </>}
+          >
+            <p className="storage-dim">
+              Use this after Copy to another drive has finished and compared the copy. The copy then mounts at <code>{swapForm.source.target}</code>, so apps, shares and schedules carry on with it, and the old drive is kept under another name.
+            </p>
+            {targets.length === 0 ? (
+              <Notice tone="warning" title="No other drive holds a copy">Copy this drive onto another drive first.</Notice>
+            ) : (
+              <Field label="The copy is on" hint="The top of this drive must hold the copy BoxPilot made, complete and compared.">
+                <Select mono placeholder="Choose a drive" value={swapForm.to} options={targets.map(({ name, mount }) => ({ value: name, label: mount.target }))} onValueChange={(value) => setSwapForm({ ...swapForm, to: value })} />
+              </Field>
+            )}
+            <Field
+              label="New name for the old drive"
+              hint={<>Its entry is kept, at <code>{nameValid(swapForm.keepAs) ? mountpointFor(swapForm.keepAs) : "/mnt/<name>"}</code>, so it can be mounted again to look for anything left on it.</>}
+              error={keepAsError}
+            >
+              <TextInput mono autoComplete="off" value={swapForm.keepAs} onValueChange={(value) => setSwapForm({ ...swapForm, keepAs: value.toLowerCase() })} />
+            </Field>
+            <Checkbox
+              label="Keep the old drive mounted"
+              description="Without this its disk is put to sleep, so it can be unplugged. Each power cycle is a risk for a failing disk."
+              checked={swapForm.keepMounted}
+              onChange={(checked) => setSwapForm({ ...swapForm, keepMounted: checked })}
+            />
+          </Sheet>
+        );
+      })()}
     </>
   );
 }

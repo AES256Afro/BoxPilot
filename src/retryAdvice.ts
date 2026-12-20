@@ -51,7 +51,8 @@ const rules: Rule[] = [
   { test: /refused the credentials|share does not exist on that host/i, retry: false, next: shares },
   { test: /Save a VPN profile in the VPN section first/i, retry: false, next: { label: "Open VPN", view: "network", tab: "vpn" } },
   { test: /save it under Settings first/i, retry: false, next: { label: "Open Credentials", view: "settings", tab: "credentials" } },
-  { test: /is not mounted, so there is nothing to \w+ yet|Reconnect the drive first|mount it first/i, retry: false, next: { label: "Open Storage", view: "storage" } },
+  { test: /is not mounted, so there is nothing to \w+ yet|Reconnect the drive first|mount it first|Mount (?:it again|the drive) under Storage/i, retry: false, next: { label: "Open Storage", view: "storage" } },
+  { test: /Install the [\w.+-]+ package under Updates/, retry: false, next: { label: "Open Updates", view: "updates", tab: "install" } },
   { test: /is already installed(?:; use reconfigure or update|\. Open it in)|start or restart it instead/i, retry: false, next: { label: "Open Apps", view: "catalog" } },
   // Nothing BoxPilot can change by running it again.
   { test: /has no data to back up|is already scheduled/i, retry: false },

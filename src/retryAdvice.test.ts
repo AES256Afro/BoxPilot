@@ -27,6 +27,10 @@ describe("whether running a failure again can work", () => {
     expect(adviseRetry("The NAS refused the credentials. Check the username and password; on a WD My Cloud Home you must first enable local network access.")).toMatchObject({ retry: false, next: { view: "storage", tab: "shares" } });
     expect(adviseRetry("Jellyfin is set to use the shared VPN profile, but none is saved. Save a VPN profile in the VPN section first, or turn off \"Use my VPN profile\" and give this app its own connection.")).toMatchObject({ retry: false, next: { view: "network", tab: "vpn" } });
     expect(adviseRetry("/mnt/media is not mounted, so there is nothing to check yet. Reconnect the drive first.")).toMatchObject({ retry: false, next: { view: "storage" } });
+    // Copying a failing drive: the tool comes from Updates, a drive that dropped off is mounted again under Storage.
+    expect(adviseRetry("rsync is not installed on this server, so nothing was copied. Install the rsync package under Updates, then try again.")).toEqual({ retry: false, next: { label: "Open Updates", view: "updates", tab: "install" } });
+    expect(adviseRetry("/mnt/media stopped answering during the copy: its drive may have dropped off. Mount it again under Storage, then run the copy again.")).toMatchObject({ retry: false, next: { view: "storage" } });
+    expect(adviseRetry("Nothing is mounted at /mnt/spare, so nothing was copied: it would have filled the system disk. Mount the drive under Storage first.")).toMatchObject({ retry: false, next: { view: "storage" } });
     expect(adviseRetry("Immich is already installed; use reconfigure or update")).toMatchObject({ retry: false, next: { view: "catalog" } });
     // The server's words since 1.240, and the ones a job from before it still carries.
     expect(adviseRetry("Immich is already installed. Open it in Apps to change its settings or update it.")).toMatchObject({ retry: false, next: { view: "catalog" } });

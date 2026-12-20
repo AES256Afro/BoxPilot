@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- A failing drive's notice under Storage → Drives now offers Copy to another drive: it copies everything onto an empty drive BoxPilot mounted (or a new folder on one) with rsync, lists each file that cannot be read instead of stopping, continues where it stopped when run again, and compares the copy by size and time or by contents. Put a copy in its place then stops the apps that use the drive, brings over the last changes, and mounts the copy at the old drive's path, so apps, shares and schedules carry on with it; the old drive is kept under a new name, mounted or asleep and safe to unplug. The copy needs rsync, which Updates → Install adds if it is missing.
+
 ## 1.260.0 (2026-12-20)
 
 - Power off now really puts a USB disk to sleep: on a real dock, the cache flush 1.259.0 sent just before the sleep command undid it, so the disk lost power while spinning. A disk that is already asleep is left alone, an awake one gets a pause between the flush and the sleep command, and the command is sent again if it does not hold. Storage → Drives gains Safely remove (unmounts a drive, keeps its entry and puts its disk to sleep, so it can be switched off or unplugged), Mount again for a drive of BoxPilot's that is not mounted, and, for a failing disk, what to do next with a short self-test one press away.
