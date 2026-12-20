@@ -217,13 +217,12 @@ describe("what the second sweep of 2026-11 found", () => {
   });
 });
 
-describe("Discord, Telegram and Matrix, and a second target (M63)", () => {
+describe("Discord and Matrix, and a second target (M63)", () => {
   const discord = { kind: "discord", url: "https://discord.com/api/webhooks/123456789012345678/AbC-def_123" };
-  const telegram = { kind: "telegram", url: "https://api.telegram.org", token: "123456789:AAH-example_token_example_token_00", chatId: "-1001234567890" };
   const matrix = { kind: "matrix", url: "https://matrix.example.org", token: "syt_example_token", room: "!AbCdEf:example.org" };
 
   it("takes each service's own address and fields, and refuses what would leave its shape", () => {
-    for (const target of [discord, { ...discord, url: "https://ptb.discordapp.com/api/webhooks/1/x" }, telegram, { ...telegram, chatId: "@house_alerts" }, matrix, { ...matrix, room: "!Qx3uJbS8nV2l_JqzX6dPTH1N0aB4cD5eF6gH7iJ8kL9" }]) {
+    for (const target of [discord, { ...discord, url: "https://ptb.discordapp.com/api/webhooks/1/x" }, matrix, { ...matrix, room: "!Qx3uJbS8nV2l_JqzX6dPTH1N0aB4cD5eF6gH7iJ8kL9" }]) {
       expect(validateTarget(target), JSON.stringify(target)).toBeNull();
     }
     const refused = [
@@ -232,11 +231,7 @@ describe("Discord, Telegram and Matrix, and a second target (M63)", () => {
       [{ ...discord, url: "http://discord.com/api/webhooks/1/x" }, "Discord webhook"],
       [{ ...discord, url: "https://discord.com/api/webhooks/1/x?wait=true" }, "Discord webhook"],
       [{ ...discord, token: "extra" }, "leave the token empty"],
-      // The bot token goes into the path: nothing in it may end the path or start a query.
-      [{ ...telegram, token: "123:abc/../../getMe?x=aaaaaaaaaaaaaaaaaaaaaaaa" }, "bot token"],
-      [{ ...telegram, token: undefined }, "bot token"],
-      [{ ...telegram, chatId: "-100&text=hijack" }, "chatId"],
-      [{ ...telegram, chatId: 12345 }, "chatId"],
+      [{ kind: "telegram", url: "https://api.telegram.org", token: "1:x", chatId: "-1" }, "kind must be one of"],
       [{ ...matrix, room: "#alerts:example.org" }, "room ID"],
       [{ ...matrix, room: "!a/../../admin:example.org" }, "room ID"],
       [{ ...matrix, token: "" }, "token is required for Matrix"],
@@ -254,10 +249,6 @@ describe("Discord, Telegram and Matrix, and a second target (M63)", () => {
     expect(JSON.parse(toDiscord.options.body)).toEqual({ username: "BoxPilot", content: `@everyone Back up failed\n\ndisk full\n\n${click}`, allowed_mentions: { parse: [] } });
     expect(JSON.parse(buildRequest(discord, { title: "T", message: "x".repeat(5000) }).options.body).content).toHaveLength(2000);
 
-    const toTelegram = buildRequest(telegram, { title: "<b>T</b>", message: "*M*" });
-    expect(toTelegram.url).toBe(`https://api.telegram.org/bot${telegram.token}/sendMessage`);
-    expect(JSON.parse(toTelegram.options.body)).toEqual({ chat_id: "-1001234567890", text: "<b>T</b>\n\n*M*", disable_web_page_preview: true });
-
     const toMatrix = buildRequest(matrix, { title: "T", message: "M", txn: "txn/1" });
     expect(toMatrix.url).toBe("https://matrix.example.org/_matrix/client/v3/rooms/!AbCdEf%3Aexample.org/send/m.room.message/txn%2F1");
     expect(toMatrix.options).toMatchObject({ method: "PUT", headers: { Authorization: "Bearer syt_example_token" } });
@@ -271,22 +262,22 @@ describe("Discord, Telegram and Matrix, and a second target (M63)", () => {
     expect(() => service.setTarget(discord, { updatedBy: owner.id, slot: "second" })).toThrow("Set where alerts go first");
     expect(() => service.setTarget(discord, { updatedBy: owner.id, slot: "third" })).toThrow("slot must be first or second");
     service.setTarget({ kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot" }, { updatedBy: owner.id });
-    service.setTarget(telegram, { updatedBy: owner.id, slot: "second" });
+    service.setTarget(matrix, { updatedBy: owner.id, slot: "second" });
     expect(service.describe()).toEqual({
       configured: true, kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot", hasToken: false, guessable: false,
-      second: { configured: true, kind: "telegram", url: "https://api.telegram.org", topic: null, hasToken: true, guessable: false, chatId: "-1001234567890" },
+      second: { configured: true, kind: "matrix", url: "https://matrix.example.org", topic: null, hasToken: true, guessable: false, room: "!AbCdEf:example.org" },
     });
-    expect(JSON.stringify(service.describe())).not.toContain(telegram.token);
+    expect(JSON.stringify(service.describe())).not.toContain(matrix.token);
     // A change to the second that sends no token keeps the saved one, as the first's does.
-    expect(service.setTarget({ ...telegram, token: undefined, chatId: "@house_alerts" }, { updatedBy: owner.id, slot: "second" })).toMatchObject({ token: telegram.token, chatId: "@house_alerts" });
+    expect(service.setTarget({ ...matrix, token: undefined, room: "!Other:example.org" }, { updatedBy: owner.id, slot: "second" })).toMatchObject({ token: matrix.token, room: "!Other:example.org" });
     await expect(service.send({ title: "T", message: "M" })).resolves.toEqual({ sent: true, kind: "ntfy" });
-    expect(requests.map((request) => request.url)).toEqual(["http://127.0.0.1:8093/boxpilot", `https://api.telegram.org/bot${telegram.token}/sendMessage`]);
+    expect(requests.map((request) => request.url)).toEqual(["http://127.0.0.1:8093/boxpilot", expect.stringContaining("https://matrix.example.org/_matrix/client/v3/rooms/")]);
     // A test is for one target.
     await service.send({ title: "Test", message: "M" }, { immediate: true, slot: "second" });
-    expect(requests.at(-1).url).toContain("/sendMessage");
+    expect(requests.at(-1).url).toContain("/_matrix/");
     expect(requests).toHaveLength(3);
     expect(store.listAudit().map((entry) => entry.type)).toEqual(expect.arrayContaining(["notifications.configured"]));
-    expect(JSON.stringify(store.listAudit(200))).not.toContain(telegram.token);
+    expect(JSON.stringify(store.listAudit(200))).not.toContain(matrix.token);
     store.close();
   });
 
@@ -312,11 +303,23 @@ describe("Discord, Telegram and Matrix, and a second target (M63)", () => {
     service.setTarget(null, { updatedBy: owner.id });
     expect(service.describe()).toMatchObject({ configured: true, kind: "discord", second: { configured: false } });
     expect(service.getTarget()).toMatchObject({ kind: "discord" });
-    service.setTarget(telegram, { updatedBy: owner.id, slot: "second" });
+    service.setTarget(matrix, { updatedBy: owner.id, slot: "second" });
     service.setTarget(null, { updatedBy: owner.id, slot: "second" });
     expect(service.describe()).toMatchObject({ kind: "discord", second: { configured: false } });
     service.setTarget(null, { updatedBy: owner.id });
     expect(service.describe()).toMatchObject({ configured: false, second: { configured: false } });
+    store.close();
+  });
+
+  it("treats a Telegram target saved before Telegram was removed as no target, and never sends to it", async () => {
+    const { store, service, requests } = await setup();
+    const telegram = { kind: "telegram", url: "https://api.telegram.org", topic: null, token: "1:old-bot-token", chatId: "-1" };
+    store.setSetting("notifications", telegram);
+    store.setSetting("notifications.second", telegram);
+    expect(service.getTarget()).toBeNull();
+    expect(service.describe()).toEqual({ configured: false, kind: null, url: null, topic: null, hasToken: false, second: { configured: false, kind: null, url: null, topic: null, hasToken: false } });
+    await expect(service.send({ title: "T", message: "M" })).rejects.toThrow("No notification target is configured");
+    expect(requests).toHaveLength(0);
     store.close();
   });
 });

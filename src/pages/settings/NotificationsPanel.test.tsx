@@ -378,32 +378,34 @@ describe("Notification settings", () => {
     expect(within(theirs).getByText("not pushed")).toBeTruthy();
   });
 
-  it("asks Telegram for its bot token and chat, and keeps Telegram's own address unless changed (M63)", async () => {
+  it("asks Matrix for its room and access token, and no longer offers Telegram (M63)", async () => {
     let saved: string | undefined;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input.toString();
-      if (url.endsWith("/settings/notifications") && init?.method === "PUT") { saved = init.body as string; return json({ configured: true, kind: "telegram", url: "https://api.telegram.org", topic: null, chatId: "-1001234567890", hasToken: true, second: { configured: false, kind: null, url: null, topic: null, hasToken: false } }); }
+      if (url.endsWith("/settings/notifications") && init?.method === "PUT") { saved = init.body as string; return json({ configured: true, kind: "matrix", url: "https://matrix.example.org", topic: null, room: "!abc123:example.org", hasToken: true, second: { configured: false, kind: null, url: null, topic: null, hasToken: false } }); }
       if (url.endsWith("/settings/notifications")) return json({ configured: false, kind: null, url: null, topic: null, hasToken: false, second: { configured: false, kind: null, url: null, topic: null, hasToken: false } });
-      if (url.endsWith("/settings/notifications/test")) return json({ sent: true, kind: "telegram" });
+      if (url.endsWith("/settings/notifications/test")) return json({ sent: true, kind: "matrix" });
       return json({ applications: [], host: {} });
     }));
     render(<NotificationSettings csrfToken="csrf-token" />);
-    fireEvent.change(await screen.findByLabelText("Notification service"), { target: { value: "telegram" } });
-    expect((screen.getByLabelText("Bot API URL") as HTMLInputElement).value).toBe("https://api.telegram.org");
+    const service = await screen.findByLabelText("Notification service") as HTMLSelectElement;
+    expect([...service.options].map((option) => option.value)).toEqual(["ntfy", "gotify", "webhook", "discord", "matrix"]);
+    fireEvent.change(service, { target: { value: "matrix" } });
     expect(screen.queryByLabelText("Topic")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Homeserver URL"), { target: { value: "https://matrix.example.org" } });
     fireEvent.change(screen.getByLabelText("Owner password"), { target: { value: "correct horse battery" } });
     const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
-    // No chat and no bot token yet: nothing a push could reach.
+    // No room and no access token yet: nothing a push could reach.
     expect(save.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Chat ID"), { target: { value: "-1001234567890" } });
+    fireEvent.change(screen.getByLabelText("Room ID"), { target: { value: "!abc123:example.org" } });
     expect(save.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Bot token"), { target: { value: "123456789:AAH-example_token_example_token_00" } });
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "syt_example_token" } });
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
     expect(await screen.findByText("Saved, and a test was sent. Check your device.")).toBeTruthy();
-    expect(JSON.parse(saved ?? "{}")).toEqual({ target: { kind: "telegram", url: "https://api.telegram.org", chatId: "-1001234567890", token: "123456789:AAH-example_token_example_token_00" }, password: "correct horse battery" });
-    expect(screen.getByText("On · Telegram")).toBeTruthy();
-    expect(screen.getByText("-1001234567890")).toBeTruthy();
+    expect(JSON.parse(saved ?? "{}")).toEqual({ target: { kind: "matrix", url: "https://matrix.example.org", room: "!abc123:example.org", token: "syt_example_token" }, password: "correct horse battery" });
+    expect(screen.getByText("On · Matrix")).toBeTruthy();
+    expect(screen.getByText("!abc123:example.org")).toBeTruthy();
   });
 
   it("adds a second target beside the first, tests each on its own, and never shows a Discord key (M63)", async () => {

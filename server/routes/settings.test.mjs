@@ -195,14 +195,14 @@ describe("GET /settings/notifications", () => {
     }
   });
 
-  it("hides a Telegram chat, a Matrix room and the second target's address from everyone but the owner (M63)", async () => {
+  it("hides a Matrix room and the second target's address from everyone but the owner (M63)", async () => {
     const original = notifications.describe;
-    notifications.describe = () => ({ configured: true, kind: "telegram", url: "https://api.telegram.org", topic: null, hasToken: true, chatId: "-1001234567890", second: { configured: true, kind: "matrix", url: "https://matrix.example.org", topic: null, hasToken: true, room: "!abc:example.org" } });
+    notifications.describe = () => ({ configured: true, kind: "matrix", url: "https://matrix.example.org", topic: null, hasToken: true, room: "!abc:example.org", second: { configured: true, kind: "discord", url: "https://discord.com/api/webhooks/1/x", topic: null, hasToken: false } });
     try {
       const at = async (role) => (await fetch(`${base}/api/v1/settings/notifications`, { headers: { "x-test-role": role } })).json();
-      expect(await at("owner")).toMatchObject({ chatId: "-1001234567890", second: { url: "https://matrix.example.org", room: "!abc:example.org" } });
+      expect(await at("owner")).toMatchObject({ room: "!abc:example.org", second: { url: "https://discord.com/api/webhooks/1/x" } });
       for (const role of ["operator", "viewer"]) {
-        expect(await at(role)).toEqual({ configured: true, kind: "telegram", url: null, topic: null, hasToken: true, chatId: null, second: { configured: true, kind: "matrix", url: null, topic: null, hasToken: true, room: null } });
+        expect(await at(role)).toEqual({ configured: true, kind: "matrix", url: null, topic: null, hasToken: true, room: null, second: { configured: true, kind: "discord", url: null, topic: null, hasToken: false } });
       }
     } finally {
       notifications.describe = original;
