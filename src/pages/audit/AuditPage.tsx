@@ -65,6 +65,13 @@ function expiryWords(iso: string | null | undefined, clock: number): { value: st
   return { value: `${days} ${days === 1 ? "day" : "days"} left`, status: days <= 3 ? "danger" : days <= 14 ? "warning" : "good" };
 }
 
+/**
+ * What a failed finding says first. Most checks are named for the state they want ("DNSSEC is
+ * active"), so their detail ("DNSSEC is disabled.") is the problem; a repository's alert is named
+ * for the problem itself.
+ */
+export const headlineOf = (finding: Pick<Finding, "check" | "title" | "detail" | "status">) => (finding.status === "fail" && finding.detail && !/-alert$/.test(finding.check) ? finding.detail : finding.title);
+
 const subjectWords = (finding: Pick<Finding, "subject">) => (finding.subject.parent ? `${finding.subject.name} · ${finding.subject.parent}` : finding.subject.name);
 const count = (value: number | null | undefined) => (value === null || value === undefined ? "—" : String(value));
 const onOff = (value: boolean | null | undefined): { label: string; status: Status } => (value === null || value === undefined ? { label: "Not read", status: "unknown" } : value ? { label: "On", status: "good" } : { label: "Off", status: "warning" });
@@ -196,13 +203,13 @@ export default function AuditPage({ csrfToken, role = "owner", now = Date.now }:
     {
       id: "finding", header: "Finding", sortValue: (entry) => entry.title, cell: (entry) => (
         <span className="audit-finding">
-          <span className="audit-finding__title">{entry.title}{appeared.has(entry.key) && <Tag tone="warning">new</Tag>}</span>
+          <span className="audit-finding__title">{headlineOf(entry)}{appeared.has(entry.key) && <Tag tone="warning">new</Tag>}</span>
           <span className="audit-finding__about"><Tag>{sourceName[entry.source]}</Tag><code>{subjectWords(entry)}</code></span>
           {entry.fix?.summary && <span className="audit-finding__fix">{entry.fix.summary}</span>}
         </span>
       ),
     },
-    { id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "Actions", className: "audit-actions-cell", cell: (entry) => <Button variant="ghost" onClick={() => setOpen(entry.key)} aria-label={`How to fix: ${entry.title}`}>How to fix</Button> },
+    { id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "Actions", className: "audit-actions-cell", cell: (entry) => <Button variant="ghost" onClick={() => setOpen(entry.key)} aria-label={`How to fix: ${headlineOf(entry)}`}>How to fix</Button> },
   ];
 
   const opened = open ? results.find((entry) => entry.key === open) ?? null : null;
@@ -296,12 +303,12 @@ export default function AuditPage({ csrfToken, role = "owner", now = Date.now }:
       )}
 
       {opened && (
-        <Sheet kicker={`${sourceName[opened.source]} · ${severityWords[opened.severity].label}`} title={opened.title} side="right" onClose={() => setOpen(null)}>
+        <Sheet kicker={`${sourceName[opened.source]} · ${severityWords[opened.severity].label}`} title={headlineOf(opened)} side="right" onClose={() => setOpen(null)}>
           <div className="audit-sheet">
             <KeyValue layout="rows" items={[
               { id: "subject", label: opened.subject.kind, value: subjectWords(opened), mono: true },
               { id: "check", label: "Check", value: opened.check, mono: true },
-              ...(opened.detail ? [{ id: "detail", label: "What was seen", value: opened.detail }] : []),
+              ...(headlineOf(opened) === opened.title ? (opened.detail ? [{ id: "detail", label: "What was seen", value: opened.detail }] : []) : [{ id: "expected", label: "Expected", value: opened.title }]),
             ]} />
             {opened.fix && <>
               <h3 className="audit-sheet__heading">The fix</h3>

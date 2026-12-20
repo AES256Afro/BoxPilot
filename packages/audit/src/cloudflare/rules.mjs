@@ -123,7 +123,7 @@ function botChecks(zone) {
     source, check: "ai-training", subject, status: !trainingKnown ? "unknown" : trainingBlocked ? "pass" : "fail", severity: "medium",
     title: "AI training crawlers are blocked",
     detail: "Crawlers that collect pages for AI training (GPTBot, ClaudeBot, CCBot and others) are allowed on this domain.",
-    fix: { summary: "Block AI training crawlers (owner rule: no AI harvesting of live sites).", steps: ["Security, Settings, Bot traffic: AI Crawler and Agent access policies.", "Training: Disallow. Agents acting for a person: only on ad pages. Save."], link },
+    fix: { summary: "Block crawlers that collect pages for AI training.", steps: ["Security, Settings, Bot traffic: AI Crawler and Agent access policies.", "Training: Disallow. Agents acting for a person: only on ad pages. Save."], link },
   }));
   out.push(result({
     source, check: "ai-labyrinth", subject, status: bots.crawlerProtection === null ? "unknown" : bots.crawlerProtection === "enabled" ? "pass" : "fail", severity: "low",

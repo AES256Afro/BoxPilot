@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AuditPage, { reposFrom, tokenProblem } from "./AuditPage";
+// The demo's worlds, built by the real service: untyped .mjs, imported on purpose.
+// @ts-expect-error -- untyped .mjs
 import { demoAuditStatus } from "../../../scripts/demo-audit.mjs";
 
 /*
