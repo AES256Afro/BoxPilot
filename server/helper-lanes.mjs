@@ -63,7 +63,7 @@ const dockerUnit = /^(docker|containerd)\.(service|socket)$/;
  * mid-check, Jellyfin bound the empty folder on the system disk, the check's own `docker start`
  * afterwards left that container as it was, and it wrote to the system disk hidden under the drive.
  */
-const driveUnderAppsOperations = new Set(["storage.check", "storage.dirty-mark.clear", "storage.remount", "storage.writable", "storage.unmount", "share.reconnect", "share.unmount"]);
+const driveUnderAppsOperations = new Set(["storage.check", "storage.dirty-mark.clear", "storage.remount", "storage.writable", "storage.unmount", "storage.safely-remove", "share.reconnect", "share.unmount"]);
 const isAppLane = (lane) => lane.startsWith("app:");
 
 /** The lanes an operation must hold, as an array. Read-only operations never queue, so never get here. */

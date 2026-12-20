@@ -69,6 +69,17 @@ describe("storage operations", () => {
       .resolves.toEqual({ task: "storage.remount", parameters: { name: "the-dump" } });
     expect(operations["storage.remount"].risk).toBe("medium");
   });
+
+  it("safely removes a managed drive by name, at the tier of an unmount", async () => {
+    const { validateParameters } = await import("./registry.mjs");
+    const operation = operations["storage.safely-remove"];
+    expect(operation.risk).toBe("medium");
+    expect(operation.readOnly).toBeFalsy();
+    expect(validateParameters(operation.parameters, { name: "the-dump" }, "t")).toBeNull();
+    expect(validateParameters(operation.parameters, { name: "../etc" }, "t")).toContain("invalid value");
+    const runUnit = { runTask: vi.fn(async (task, parameters) => ({ task, parameters })) };
+    await expect(operation.run({ name: "the-dump" }, { runUnit, jobLog: null })).resolves.toEqual({ task: "storage.safely-remove", parameters: { name: "the-dump" } });
+  });
 });
 
 describe("lvm snapshot operations", () => {

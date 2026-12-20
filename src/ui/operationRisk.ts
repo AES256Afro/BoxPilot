@@ -148,6 +148,7 @@ export const operationRisk = {
   "storage.lvm.snapshot.rollback": "high",
   "storage.mount": "medium",
   "storage.remount": "medium",
+  "storage.safely-remove": "medium",
   "storage.swapfile.set": "medium",
   "storage.unmount": "medium",
   "storage.writable": "medium",

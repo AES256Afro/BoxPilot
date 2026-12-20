@@ -319,6 +319,41 @@ describe("Storage page", () => {
       await waitFor(() => expect(JSON.parse(staged["storage.check"] ?? "{}")).toEqual({ parameters: { name: "olddata" } }));
     });
 
+    it("safely removes a drive BoxPilot mounted, keeping its entry and parking its disk", async () => {
+      const { staged } = mockFetch();
+      render(<StoragePage csrfToken="csrf-token" />);
+      const remove = await screen.findByRole("button", { name: "Safely remove /mnt/olddata" });
+      expect(remove.getAttribute("data-risk")).toBe("medium");
+      fireEvent.click(remove);
+      expect(await screen.findByText(/Unmounts .*, keeps its fstab entry, and puts its disk to sleep with its heads parked\. Then the drive can be switched off or unplugged\./)).toBeTruthy();
+      await waitFor(() => expect(JSON.parse(staged["storage.safely-remove"] ?? "{}")).toEqual({ parameters: { name: "olddata" } }));
+    });
+
+    it("offers to mount again a drive BoxPilot keeps an entry for but has not mounted", async () => {
+      const away = { ...report, fstab: [...report.fstab, { device: "UUID=data-uuid", mountpoint: "/mnt/media", fstype: "ext4", options: "defaults,nofail", managedName: "media" }] };
+      const { staged } = mockFetch({ overview: away });
+      render(<StoragePage csrfToken="csrf-token" />);
+      expect(await screen.findByText("/mnt/media is not mounted")).toBeTruthy();
+      // Only the drive that is away: /mnt/olddata is mounted.
+      expect(screen.queryByText("/mnt/olddata is not mounted")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Mount again" }));
+      expect(await screen.findByText(/Checks that the drive is connected, then mounts/)).toBeTruthy();
+      await waitFor(() => expect(JSON.parse(staged["storage.remount"] ?? "{}")).toEqual({ parameters: { name: "media" } }));
+    });
+
+    it("says what to do about a failing drive, and runs a short self-test on it", async () => {
+      const inventory = { storage: { smart: { disks: [
+        { device: "/dev/sdb", health: "unknown", reason: "asleep", lastHealth: "critical", passed: null, mediaErrors: null, ataErrors: { reallocated: 62, pending: 13, offlineUncorrectable: 13, reportedUncorrectable: 2, notSectorCounts: [] } },
+      ] } } };
+      const { staged } = mockFetch({ extra: (url) => (url === "/api/v1/inventory" ? json(inventory) : url === "/api/v1/storage/smart-history" ? json({ disks: [] }) : url === "/api/v1/settings/storage-wake" ? json({ enabled: false }) : null) });
+      render(<StoragePage csrfToken="csrf-token" />);
+      openTab(/^Drives/);
+      expect(await screen.findByText("sdb is failing")).toBeTruthy();
+      expect(screen.getByText(/28 unreadable · 62 remapped, as read the last time it was awake\. Copy what you want to keep to another drive now/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Run a short self-test" }));
+      await waitFor(() => expect(JSON.parse(staged["storage.smart.selftest"] ?? "{}")).toEqual({ parameters: { device: "/dev/sdb", kind: "short" } }));
+    });
+
     it("arms a drive to reconnect by itself with its switch, and states the limits once", async () => {
       let armed = false;
       let request: { method?: string; csrf: string | null } | null = null;

@@ -26,7 +26,7 @@ export function wearWords(trend: SmartTrend): string {
 }
 
 /** A SATA disk's bad sectors by kind, for under its error count: what could not be read, and what was remapped. */
-function badSectorWords(disk: DriveHealth | undefined): string | null {
+export function badSectorWords(disk: DriveHealth | undefined): string | null {
   const ata = disk?.ataErrors;
   if (!ata) return null;
   // A count the drive names as something else (an MX500's 197) is not a bad sector.

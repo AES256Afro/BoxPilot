@@ -52,6 +52,7 @@ const reviewed = {
   "storage.dirty-mark.clear": "a managed drive by name, after a clean check",
   "storage.remount": "a managed drive by name",
   "storage.writable": "a managed drive by name; ownership to the apps user",
+  "storage.safely-remove": "a managed drive by name; refused while an app uses it, and its fstab entry is kept",
   "storage.unmount": "a managed drive by name; a disk that is in use is refused",
   "storage.lvm.extend": "grows a volume into free space; no data loss",
   "storage.lvm.snapshot.create": "creates a snapshot; name patterns",

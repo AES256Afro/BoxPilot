@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { hostView, managedDriveEntries, mountUnitName, parseContainers, parseExtState, parseSystemdUtcTimestamp, parseVerifySummary, planDockerOrder, powerOffCheck, prepareDrivesForReboot, resumeAfterCancelledReboot, stopSignalOf, storageDockerOrder, storageVolumeState, verificationAllows } from "./drive-shutdown.mjs";
+import { hostView, managedDriveEntries, mountUnitName, parseContainers, parseExtState, parseSystemdUtcTimestamp, parseVerifySummary, planDockerOrder, powerOffCheck, prepareDrivesForReboot, storageSafelyRemove, resumeAfterCancelledReboot, stopSignalOf, storageDockerOrder, storageVolumeState, verificationAllows } from "./drive-shutdown.mjs";
 import { afterResume, systemPowerOff, systemReboot } from "./system.mjs";
 import { exfatVolumeFlags, withDockerOrder } from "./storage.mjs";
 import { buildShareEntry } from "./shares.mjs";
@@ -258,9 +258,11 @@ describe("reading the host", () => {
 
 /**
  * The disk under the drive, as sysfs and smartctl see it: by default a spinning disk behind a USB
- * bridge, which the kernel never stops, that goes to sleep when smartctl asks.
+ * bridge, which the kernel never stops, that goes to sleep when smartctl asks. A cache flush wakes
+ * it, and with `undoesStandbyWithinMs` a standby sent that soon after a flush does not hold, as on
+ * the ASMedia dock measured on 2026-12-19.
  */
-const usbDisk = (overrides = {}) => ({ path: "/dev/sda", rotational: "1", kernelStops: false, cache: "write back", ataStandby: true, scsiStop: false, otherMounted: false, asleep: false, ...overrides });
+const usbDisk = (overrides = {}) => ({ path: "/dev/sda", rotational: "1", kernelStops: false, cache: "write back", ataStandby: true, scsiStop: false, otherMounted: false, asleep: false, undoesStandbyWithinMs: 0, flushedAt: null, ...overrides });
 
 /**
  * A server in memory for the reboot steps: fstab, what PID 1 has mounted, Docker and its
@@ -284,17 +286,19 @@ function rebootHost({ fstab = OWNER_FSTAB, mounted = { "/mnt/the-dump": "/dev/sd
     if (disk && name === "blkid") return { ok: true, stdout: `${disk.path}2`, stderr: "" };
     if (disk && name === "lsblk" && args[0] === "-nrpso") return { ok: true, stdout: `${args.at(-1)} part\n${disk.path} disk`, stderr: "" };
     if (disk && name === "lsblk" && args[0] === "-nrpo") return { ok: true, stdout: [disk.path, `${disk.path}1`, `${disk.path}2`].join("\n"), stderr: "" };
+    if (disk && name === "sg_sync") { disk.asleep = false; disk.flushedAt = now; return { ok: true, stdout: "", stderr: "" }; }
     if (disk && name === "smartctl" && args[0] === "-s") {
-      if (disk.ataStandby) disk.asleep = true;
+      if (disk.ataStandby) disk.asleep = disk.flushedAt === null || now - disk.flushedAt >= disk.undoesStandbyWithinMs;
       return disk.ataStandby ? { ok: true, stdout: "Device placed in STANDBY mode", stderr: "" } : { ok: false, stdout: "", stderr: "Read Device Identity failed: Unsupported field in scsi command" };
     }
     if (disk && name === "smartctl" && args[0] === "-n") return disk.asleep ? { ok: false, code: 2, stdout: "Device is in STANDBY mode, exit(2)", stderr: "" } : { ok: true, stdout: "Power mode is:    ACTIVE or IDLE", stderr: "" };
     if (disk && name === "sg_start") { if (disk.scsiStop) disk.asleep = true; return { ok: true, stdout: "", stderr: "" }; }
     if (name === "findmnt") {
       const target = args.at(-1);
-      return mounted[target] ? { ok: true, stdout: args.includes("SOURCE,FSTYPE,MAJ:MIN") ? mounted[target] : target, stderr: "" } : { ok: false, stdout: "", stderr: "" };
+      return mounted[target] ? { ok: true, stdout: args.some((arg) => arg.startsWith("SOURCE,FSTYPE,MAJ:MIN")) ? mounted[target] : target, stderr: "" } : { ok: false, stdout: "", stderr: "" };
     }
     if (name === "docker" && args[0] === "ps") return { ok: true, stdout: containers.map((container) => container.id).join("\n"), stderr: "" };
+    if (name === "docker" && args[0] === "inspect" && args[1] === "--format") return { ok: true, stdout: containers.map((container) => `/${container.name}\t${container.binds.join("\t")}\t`).join("\n"), stderr: "" };
     if (name === "docker" && args[0] === "inspect") {
       return { ok: true, stdout: JSON.stringify(containers.map((container) => ({ Id: container.id, Name: `/${container.name}`, State: { Pid: container.pid }, Config: { ...(container.stopSignal ? { StopSignal: container.stopSignal } : {}), ...(container.stopTimeout ? { StopTimeout: container.stopTimeout } : {}) }, Mounts: container.binds.map((source) => ({ Type: "bind", Source: source })) }))), stderr: "" };
     }
@@ -522,17 +526,88 @@ describe("getting the drives ready before a reboot", () => {
 const sleepLog = "Put /dev/sda (/mnt/the-dump) to sleep with its heads parked; until the next start the kernel treats its cache as write-through, so its last cache flush does not spin it up again";
 const cachePath = "/sys/block/sda/device/scsi_disk/0:0:0:0/cache_type";
 
+describe("safely removing a drive", () => {
+  const remove = (server, extra = {}) => storageSafelyRemove({ name: "the-dump" }, { ...server.options, processes: { fs: { readdir: async () => [], stat: async () => ({}) } }, ...extra });
+
+  it("unmounts the drive, keeps its fstab entry and puts its disk to sleep", async () => {
+    const server = rebootHost({ disk: usbDisk({ undoesStandbyWithinMs: 5_000 }) });
+    const result = await remove(server);
+    expect(result).toMatchObject({ removed: true, mountpoint: "/mnt/the-dump", wasMounted: true, safeToUnplug: true, disks: [{ disk: "/dev/sda", state: "asleep" }] });
+    expect(server.calls.some((call) => call.startsWith("umount") && call.endsWith("/mnt/the-dump"))).toBe(true);
+    // Nothing is written: the fstab entry stays, and the kernel's view of the cache is a power-off's business.
+    expect(server.written).toEqual([]);
+    expect(server.log).toHaveBeenCalledWith("Safe to switch off or unplug the drive for /mnt/the-dump", "stdout");
+  });
+
+  it("refuses while an app uses the drive, and changes nothing", async () => {
+    const server = rebootHost({ disk: usbDisk(), containers: [{ id: "c1", name: "bp-jellyfin", pid: 10, binds: ["/mnt/the-dump/media"] }] });
+    await expect(remove(server)).rejects.toThrow("bp-jellyfin uses /mnt/the-dump, so nothing was changed. Stop it first, then safely remove the drive.");
+    expect(server.calls.filter((call) => /^(umount|smartctl -s|sg_)/.test(call))).toEqual([]);
+  });
+
+  it("leaves a drive that will not let go mounted, and its disk alone", async () => {
+    const server = rebootHost({ disk: usbDisk(), busy: { "/mnt/the-dump": [{ pid: 4242, command: "rsync" }] } });
+    await expect(remove(server)).rejects.toThrow(/^\/mnt\/the-dump is still in use, so it was left mounted/);
+    expect(server.calls.filter((call) => /^(smartctl -s|sg_)/.test(call))).toEqual([]);
+  });
+
+  it("parks the disk of a drive that is already unmounted, and leaves one already asleep as it is", async () => {
+    const server = rebootHost({ mounted: {}, disk: usbDisk({ asleep: true }) });
+    expect(await remove(server)).toMatchObject({ wasMounted: false, safeToUnplug: true, disks: [{ disk: "/dev/sda", state: "asleep" }] });
+    expect(server.calls.filter((call) => /^(umount|smartctl -s|sg_)/.test(call))).toEqual([]);
+  });
+
+  it("says when the drive is not connected", async () => {
+    const server = rebootHost({ mounted: {} });
+    await expect(remove(server)).rejects.toThrow("/mnt/the-dump is not mounted and its drive (UUID=0023-7927) is not connected, so there is nothing to remove.");
+  });
+
+  it("does not call a disk safe to unplug while another of its filesystems is mounted", async () => {
+    const server = rebootHost({ disk: usbDisk({ otherMounted: true }) });
+    expect(await remove(server)).toMatchObject({ safeToUnplug: false, disks: [{ disk: "/dev/sda", state: "in-use" }] });
+    expect(server.calls.filter((call) => /^(smartctl -s|sg_)/.test(call))).toEqual([]);
+  });
+});
+
 describe("putting the disks to sleep before a power-off", () => {
   it("parks a disk behind a USB bridge once its drive is unmounted, and keeps the kernel's last flush from waking it", async () => {
     const server = rebootHost({ disk: usbDisk() });
     const summary = await prepareDrivesForReboot({}, { ...server.options, occasion: "shutdown" });
     const at = (call) => server.calls.indexOf(call);
     expect(at("sg_sync /dev/sda")).toBeGreaterThan(at("findmnt --task 1 -n --mountpoint /mnt/the-dump"));
+    expect(at("smartctl -n standby -i /dev/sda")).toBeLessThan(at("sg_sync /dev/sda"));
     expect(at("smartctl -s standby,now /dev/sda")).toBeGreaterThan(at("sg_sync /dev/sda"));
-    expect(at("smartctl -n standby -i /dev/sda")).toBeGreaterThan(at("smartctl -s standby,now /dev/sda"));
+    expect(server.calls.lastIndexOf("smartctl -n standby -i /dev/sda")).toBeGreaterThan(at("smartctl -s standby,now /dev/sda"));
+    expect(server.calls.filter((call) => call === "smartctl -s standby,now /dev/sda")).toHaveLength(1);
     expect(server.calls).not.toContain("sg_start --stop /dev/sda");
     expect(server.written).toEqual([[cachePath, "temporary write through"]]);
     expect(summary.disks).toEqual([{ disk: "/dev/sda", mountpoints: ["/mnt/the-dump"], state: "asleep", cache: "write back", cachePath }]);
+    expect(server.log).toHaveBeenCalledWith(sleepLog, "stdout");
+  });
+
+  it("leaves a disk that is already asleep alone: a flush would only spin it up", async () => {
+    const server = rebootHost({ mounted: {}, disk: usbDisk({ asleep: true, undoesStandbyWithinMs: 5_000 }) });
+    const summary = await prepareDrivesForReboot({}, { ...server.options, occasion: "shutdown" });
+    expect(server.calls.filter((call) => /^(sg_sync|sg_start|smartctl -s)/.test(call))).toEqual([]);
+    expect(summary.disks).toEqual([{ disk: "/dev/sda", mountpoints: ["/mnt/the-dump"], state: "asleep", cache: "write back", cachePath }]);
+    expect(server.written).toEqual([[cachePath, "temporary write through"]]);
+    expect(server.log).toHaveBeenCalledWith("/dev/sda (/mnt/the-dump) was already asleep with its heads parked, so it was left asleep; until the next start the kernel treats its cache as write-through, so its last cache flush does not spin it up again", "stdout");
+  });
+
+  it("waits after the flush, because a dock undoes a standby sent straight after one", async () => {
+    const server = rebootHost({ disk: usbDisk({ undoesStandbyWithinMs: 5_000 }) });
+    const summary = await prepareDrivesForReboot({}, { ...server.options, occasion: "shutdown" });
+    expect(summary.disks).toMatchObject([{ state: "asleep" }]);
+    expect(server.calls.filter((call) => call === "smartctl -s standby,now /dev/sda")).toHaveLength(1);
+    expect(server.calls).not.toContain("sg_start --stop /dev/sda");
+  });
+
+  it("tells the disk again when the first standby does not hold", async () => {
+    const server = rebootHost({ disk: usbDisk({ undoesStandbyWithinMs: 9_000 }) });
+    const summary = await prepareDrivesForReboot({}, { ...server.options, occasion: "shutdown" });
+    expect(summary.disks).toMatchObject([{ state: "asleep" }]);
+    expect(server.calls.filter((call) => call === "smartctl -s standby,now /dev/sda")).toHaveLength(2);
+    expect(server.calls).not.toContain("sg_start --stop /dev/sda");
     expect(server.log).toHaveBeenCalledWith(sleepLog, "stdout");
   });
 
