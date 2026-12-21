@@ -6,19 +6,17 @@ import { logged } from "./logged-loop.mjs";
 /**
  * Failed-job push notifications (M8.4 v1). Subscribes to the store's job events and sends
  * one push per failed job to the configured targets: ntfy, Gotify, a plain webhook, or (M63)
- * Discord, Telegram or Matrix. The catalog can deploy ntfy or Gotify on this host, so alerts need
+ * Discord or Matrix. The catalog can deploy ntfy or Gotify on this host, so alerts need
  * no cloud account. A second target (M63) gets every push the first does.
  */
 
-export const notificationKinds = Object.freeze(["ntfy", "gotify", "webhook", "discord", "telegram", "matrix"]);
+export const notificationKinds = Object.freeze(["ntfy", "gotify", "webhook", "discord", "matrix"]);
 const settingKey = "notifications";
 const secondKey = "notifications.second";
 const slots = Object.freeze({ first: settingKey, second: secondKey });
 
 // Discord's own hosts only: anything else that takes the same JSON is a webhook.
 const discordWebhook = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/webhooks\/\d{1,25}\/[A-Za-z0-9_-]{1,128}$/;
-const telegramToken = /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/;
-const telegramChat = /^(?:-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{3,31})$/;
 // Room versions before 12 end in :server; version 12 IDs are the hash alone.
 const matrixRoom = /^![A-Za-z0-9._=+-]{1,200}(?::[A-Za-z0-9.-]{1,253}(?::\d{1,5})?)?$/;
 
@@ -94,10 +92,6 @@ export function validateTarget(target) {
     if (!discordWebhook.test(target.url)) return "url must be a Discord webhook address (https://discord.com/api/webhooks/…)";
     if (target.token) return "A Discord webhook address carries its own key; leave the token empty";
   }
-  if (target.kind === "telegram") {
-    if (typeof target.token !== "string" || !telegramToken.test(target.token)) return "token must be the bot token @BotFather gave (digits, a colon, then letters)";
-    if (typeof target.chatId !== "string" || !telegramChat.test(target.chatId)) return "chatId must be a chat's number or a channel's @name";
-  }
   if (target.kind === "matrix") {
     if (typeof target.token !== "string" || !target.token) return "token is required for Matrix (the sending account's access token)";
     if (typeof target.room !== "string" || !matrixRoom.test(target.room)) return "room must be a room ID (!…), from the room's settings";
@@ -136,18 +130,6 @@ export function buildRequest(target, { title, message, priority = "default", cli
         headers: { "Content-Type": "application/json" },
         // No mentions: a job titled "@everyone" would otherwise ping the whole server.
         body: JSON.stringify({ username: "BoxPilot", content: chatText(title, message, opens, 2000), allowed_mentions: { parse: [] } }),
-      },
-    };
-  }
-  if (target.kind === "telegram") {
-    const base = target.url.replace(/\/+$/, "");
-    return {
-      url: `${base}/bot${target.token}/sendMessage`,
-      options: {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // Plain text: no parse_mode, so nothing in a job's title is read as markup.
-        body: JSON.stringify({ chat_id: target.chatId, text: chatText(title, message, opens, 4096), disable_web_page_preview: true }),
       },
     };
   }
@@ -198,21 +180,28 @@ export function buildRequest(target, { title, message, priority = "default", cli
 export function createNotificationService({ store, fetcher = fetch, lookup = dnsLookup, now = () => new Date(), claimed = (_job) => false, history = null, timeZone = undefined }) {
   const notified = new Set();
 
+  /**
+   * A saved target, or null when there is none. A target of a kind BoxPilot no longer sends to
+   * (Telegram, since it was removed) reads as none, so it is never sent its token in a request built
+   * for another service.
+   */
+  const known = (target) => (target && notificationKinds.includes(target.kind) ? target : null);
+
   /** The first target: set whenever any is, because turning it off moves the second up. */
   function getTarget() {
-    return store.getSetting(settingKey, null);
+    return known(store.getSetting(settingKey, null));
   }
 
   /** Every target, the first and then the second, each with its slot. */
   function targets() {
-    return Object.entries(slots).map(([slot, key]) => ({ slot, target: store.getSetting(key, null) })).filter((entry) => entry.target);
+    return Object.entries(slots).map(([slot, key]) => ({ slot, target: known(store.getSetting(key, null)) })).filter((entry) => entry.target);
   }
 
   function setTarget(requested, { updatedBy = null, slot = "first" } = {}) {
     if (!Object.hasOwn(slots, slot)) throw new Error("slot must be first or second");
     const key = slots[slot];
     if (requested === null) {
-      const second = store.getSetting(secondKey, null);
+      const second = known(store.getSetting(secondKey, null));
       // Turning the first off with a second set moves the second up, rather than leaving a second
       // target nothing reads (and every "is a target set" check answering no).
       if (slot === "first" && second) {
@@ -236,7 +225,6 @@ export function createNotificationService({ store, fetcher = fetch, lookup = dns
     if (problem) throw new Error(problem);
     const saved = {
       kind: target.kind, url: target.url, topic: target.topic ?? null, token: target.token ?? null,
-      ...(target.kind === "telegram" ? { chatId: target.chatId } : {}),
       ...(target.kind === "matrix" ? { room: target.room } : {}),
     };
     store.setSetting(key, saved, { updatedBy });
@@ -260,12 +248,12 @@ export function createNotificationService({ store, fetcher = fetch, lookup = dns
   }
 
   const describeOne = (target) => (target
-    ? { configured: true, kind: target.kind, url: target.url, topic: target.topic ?? null, hasToken: Boolean(target.token), guessable: guessableNtfyTarget(target), ...(target.kind === "telegram" ? { chatId: target.chatId ?? null } : {}), ...(target.kind === "matrix" ? { room: target.room ?? null } : {}) }
+    ? { configured: true, kind: target.kind, url: target.url, topic: target.topic ?? null, hasToken: Boolean(target.token), guessable: guessableNtfyTarget(target), ...(target.kind === "matrix" ? { room: target.room ?? null } : {}) }
     : { configured: false, kind: null, url: null, topic: null, hasToken: false });
 
   /** Redacted view for the UI: never returns a token. The first target, with the second beside it. */
   function describe() {
-    return { ...describeOne(getTarget()), second: describeOne(store.getSetting(secondKey, null)) };
+    return { ...describeOne(getTarget()), second: describeOne(known(store.getSetting(secondKey, null))) };
   }
 
   /**

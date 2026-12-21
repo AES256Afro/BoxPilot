@@ -6,10 +6,10 @@ import { alertDestination } from "../../home/alertDestination";
 import { passwordAsked, passwordAskedWords, useOwnerPassword } from "../../ownerPassword";
 import { tooShort } from "../../passwordRule";
 
-type Kind = "ntfy" | "gotify" | "webhook" | "discord" | "telegram" | "matrix";
+type Kind = "ntfy" | "gotify" | "webhook" | "discord" | "matrix";
 type Slot = "first" | "second";
 /** One target as the server describes it (server/notifications.mjs): never its token. */
-interface TargetView { configured: boolean; kind: Kind | null; url: string | null; topic: string | null; chatId?: string | null; room?: string | null; hasToken: boolean; guessable?: boolean }
+interface TargetView { configured: boolean; kind: Kind | null; url: string | null; topic: string | null; room?: string | null; hasToken: boolean; guessable?: boolean }
 /** The first target, with the second beside it (M63); a server from before then sends no second. */
 interface NotificationState extends TargetView { second?: TargetView }
 interface WatchCondition { key: string; label: string; active: boolean; details: Array<{ title: string; since: string | null; muted?: boolean }>; enabled?: boolean; snoozedUntil?: string | null }
@@ -23,21 +23,18 @@ interface WeeklyReportStatus { enabled: boolean; cadence: string; nextDueAt: str
 
 const services: Array<{ value: Kind; label: string }> = [
   { value: "ntfy", label: "ntfy" }, { value: "gotify", label: "Gotify" }, { value: "webhook", label: "Webhook" },
-  { value: "discord", label: "Discord" }, { value: "telegram", label: "Telegram" }, { value: "matrix", label: "Matrix" },
+  { value: "discord", label: "Discord" }, { value: "matrix", label: "Matrix" },
 ];
 const serviceLabel = (kind: string | null) => services.find((service) => service.value === kind)?.label ?? kind ?? "";
-const telegramApi = "https://api.telegram.org";
 
 /** What each service's form asks for (M63); the server checks each again (validateTarget). */
-const urlLabel = (kind: Kind) => (kind === "discord" ? "Webhook URL" : kind === "telegram" ? "Bot API URL" : kind === "matrix" ? "Homeserver URL" : "Server URL");
-const urlPlaceholder = (kind: Kind) => (kind === "webhook" ? "https://example.net/hook" : kind === "discord" ? "https://discord.com/api/webhooks/…" : kind === "telegram" ? telegramApi : kind === "matrix" ? "https://matrix.example.org" : "http://127.0.0.1:8093");
+const urlLabel = (kind: Kind) => (kind === "discord" ? "Webhook URL" : kind === "matrix" ? "Homeserver URL" : "Server URL");
+const urlPlaceholder = (kind: Kind) => (kind === "webhook" ? "https://example.net/hook" : kind === "discord" ? "https://discord.com/api/webhooks/…" : kind === "matrix" ? "https://matrix.example.org" : "http://127.0.0.1:8093");
 const urlHint = (kind: Kind) => (kind === "discord" ? "In Discord: the channel's settings, Integrations, Webhooks, Copy Webhook URL. Whoever has it can post there."
-  : kind === "telegram" ? "Telegram's own, unless you run a Bot API server."
-    : kind === "matrix" ? "Where the sending account lives." : undefined);
-const tokenLabel = (kind: Kind) => (kind === "telegram" ? "Bot token" : kind === "matrix" ? "Access token" : "Token");
+  : kind === "matrix" ? "Where the sending account lives." : undefined);
+const tokenLabel = (kind: Kind) => (kind === "matrix" ? "Access token" : "Token");
 const tokenHint = (kind: Kind) => (kind === "gotify" ? "The application token." : kind === "ntfy" ? "An access token, if the topic needs one."
-  : kind === "telegram" ? "From @BotFather, after /newbot."
-    : kind === "matrix" ? "The sending account's. An account of its own for BoxPilot, invited to the room, is best." : "A bearer token, if the webhook needs one.");
+  : kind === "matrix" ? "The sending account's. An account of its own for BoxPilot, invited to the room, is best." : "A bearer token, if the webhook needs one.");
 /** A Discord address is its own key: the facts show where it goes, not the key. */
 const shownUrl = (view: TargetView) => (view.kind === "discord" ? (view.url ?? "").replace(/\/[^/]+$/, "/…") : view.url ?? "");
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : null);
@@ -210,7 +207,7 @@ function QuietHours({ csrfToken }: { csrfToken: string }) {
 
 /**
  * Settings → Notifications: where alerts and the weekly report go (ntfy, Gotify, a webhook, or
- * Discord, Telegram or Matrix; ntfy and Gotify are both in Apps, so the target can live on this very
+ * Discord or Matrix; ntfy and Gotify are both in Apps, so the target can live on this very
  * server), a second target that gets every push too (M63), what BoxPilot watches for, and the
  * weekly report. Owner-only (ADR-003): the target and its token are the box's.
  */
@@ -221,7 +218,6 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
   const [kind, setKind] = useState<Kind>("ntfy");
   const [url, setUrl] = useState("");
   const [topic, setTopic] = useState(newTopic);
-  const [chatId, setChatId] = useState("");
   const [room, setRoom] = useState("");
   const [token, setToken] = useState("");
   const [password, setPassword] = useState("");
@@ -308,13 +304,12 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
     setUrl(view?.url ?? "");
     // A saved topic anyone can read is replaced, not offered again (M103).
     setTopic(view?.guessable || !view?.topic ? newTopic() : view.topic);
-    setChatId(view?.chatId ?? "");
     setRoom(view?.room ?? "");
     setToken("");
     setMessage(null); setError(null);
   };
 
-  const save = async (target: { kind: string; url: string; topic?: string; chatId?: string; room?: string; token?: string } | null, slot: Slot) => {
+  const save = async (target: { kind: string; url: string; topic?: string; room?: string; token?: string } | null, slot: Slot) => {
     setBusy(true); setError(null); setMessage(null);
     try {
       const response = await fetch("/api/v1/settings/notifications", { method: "PUT", headers: { "Content-Type": "application/json", "X-BoxPilot-CSRF": csrfToken }, body: JSON.stringify({ target, ...(slot === "second" ? { slot } : {}), ...(owner.free ? {} : { password }) }) });
@@ -373,12 +368,10 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
   const keepsToken = Boolean(editedView?.hasToken && editedView.kind === kind);
   const tokenReady = Boolean(token) || keepsToken;
   const fieldsReady = Boolean(url) && (kind !== "gotify" || tokenReady)
-    && (kind !== "telegram" || (Boolean(chatId) && tokenReady))
     && (kind !== "matrix" || (Boolean(room) && tokenReady));
   const targetInput = () => ({
     kind, url,
     ...(kind === "ntfy" ? { topic } : {}),
-    ...(kind === "telegram" ? { chatId } : {}),
     ...(kind === "matrix" ? { room } : {}),
     ...(token && kind !== "discord" ? { token } : {}),
   });
@@ -386,7 +379,6 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
     { id: "kind", label: "Service", value: serviceLabel(view.kind) },
     { id: "url", label: "Sends to", value: shownUrl(view), mono: true },
     ...(view.kind === "ntfy" && view.topic ? [{ id: "topic", label: "Topic", value: view.topic, mono: true }] : []),
-    ...(view.kind === "telegram" && view.chatId ? [{ id: "chat", label: "Chat", value: view.chatId, mono: true }] : []),
     ...(view.kind === "matrix" && view.room ? [{ id: "room", label: "Room", value: view.room, mono: true }] : []),
     ...(view.kind === "discord" ? [] : [{ id: "token", label: "Token", value: view.hasToken ? "kept on this server" : "none" }]),
   ];
@@ -395,7 +387,7 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
     <form className="settings-form" onSubmit={(event) => { event.preventDefault(); if (passwordReady && fieldsReady) void save(targetInput(), slot); }}>
       <div className="settings-grid-form">
         <Field label="Notification service">
-          <Select options={services} value={kind} onValueChange={(value) => { const next = value as Kind; setKind(next); if (next === "telegram" && !url) setUrl(telegramApi); }} />
+          <Select options={services} value={kind} onValueChange={(value) => setKind(value as Kind)} />
         </Field>
         <Field label={urlLabel(kind)} hint={urlHint(kind)}>
           <TextInput mono placeholder={urlPlaceholder(kind)} value={url} onValueChange={(value) => setUrl(value.trim())} autoComplete="off" spellCheck={false} />
@@ -403,11 +395,6 @@ export default function NotificationsPanel({ csrfToken, decides = true, onChange
         {kind === "ntfy" && (
           <Field label="Topic" hint={url && !privateServer(url) && topic.length < guessableTopic ? "Anyone who knows this topic can read it on a public server" : undefined}>
             <TextInput mono placeholder="topic" value={topic} onValueChange={(value) => setTopic(value.trim())} autoComplete="off" spellCheck={false} />
-          </Field>
-        )}
-        {kind === "telegram" && (
-          <Field label="Chat ID" hint="Your chat's number, or a channel's @name with the bot added as an admin.">
-            <TextInput mono placeholder="-1001234567890" value={chatId} onValueChange={(value) => setChatId(value.trim())} autoComplete="off" spellCheck={false} />
           </Field>
         )}
         {kind === "matrix" && (
