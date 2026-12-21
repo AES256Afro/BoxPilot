@@ -130,8 +130,8 @@ export function createSettingsRouter({ state, notifications, notificationHistory
     // Where alerts go is the owner's to see (M29.4): an ntfy topic on a shared server, or a webhook
     // URL, works like a password - whoever knows it can read the alerts or send fake ones. Everyone
     // else learns whether a target is set, and of what kind, which is all the Overview needs. A
-    // Telegram chat or Matrix room (M63) is where too, and so is the second target.
-    const unseen = (view) => ({ ...view, url: null, topic: null, ...("chatId" in view ? { chatId: null } : {}), ...("room" in view ? { room: null } : {}) });
+    // Matrix room (M63) is where too, and so is the second target.
+    const unseen = (view) => ({ ...view, url: null, topic: null, ...("room" in view ? { room: null } : {}) });
     if ((request.boxpilotSession?.owner?.role ?? "disabled") !== "owner") return response.json({ ...unseen(described), ...(described.second ? { second: unseen(described.second) } : {}) });
     response.json(described);
   });
