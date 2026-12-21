@@ -27,7 +27,15 @@ function sampleCredentials(saved) {
  * GET /api/v1/account-audit's answer for one world, as the real service builds it.
  * @param {{ world?: "default" | "fresh" | "trouble", now?: Date }} [options]
  */
-export async function demoAuditStatus({ world = "default", now = new Date() } = {}) {
+export async function demoAuditStatus(options = {}) {
+  return (await demoAuditWorld(options)).status();
+}
+
+/**
+ * One world's audit service after its runs: its status, and its report as the download gives it.
+ * @param {{ world?: "default" | "fresh" | "trouble", now?: Date }} [options]
+ */
+export async function demoAuditWorld({ world = "default", now = new Date() } = {}) {
   const saved = world !== "fresh";
   let clock = now.getTime() - 26 * 3600_000;
   const store = memoryStore();
@@ -40,7 +48,7 @@ export async function demoAuditStatus({ world = "default", now = new Date() } = 
     },
   };
   const service = createAuditService({ store, helper, now: () => new Date(clock), warn: () => {} });
-  if (!saved) return service.status();
+  if (!saved) return service;
   // Yesterday parked.example still allowed TLS 1.0 (fixed since) and blog.example's DNSSEC was on
   // (turned off since, so it shows as new).
   const yesterday = sampleCloudflare({ now: new Date(clock) });
@@ -53,7 +61,7 @@ export async function demoAuditStatus({ world = "default", now = new Date() } = 
   fetcher = sampleFetch({ cloudflare: sampleCloudflare({ now: new Date(clock), selfCanWrite: world === "trouble" }), github: sampleGithub({ now: new Date(clock) }) });
   await service.run("schedule");
   clock = now.getTime();
-  return service.status();
+  return service;
 }
 
 /** What the demo says when asked to run the audit or change it: the results are made up, and stay as they are. */

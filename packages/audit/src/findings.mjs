@@ -15,12 +15,16 @@ const text = (value, max) => (typeof value === "string" ? value.slice(0, max) : 
 
 /**
  * One result. `subject` names what was looked at (a zone, a Worker, a token, a repository);
- * `fix` is what a person does about a failure, with a link to where they do it.
- * @param {{ source: string, check: string, subject: { kind: string, name: string, id?: string, parent?: string }, status: string, severity?: string, title: string, detail?: string, fix?: { summary: string, steps?: string[], link?: string }, evidence?: Record<string, unknown> }} input
+ * `title` is what the check wants ("Push protection is on"), the same whatever the status, so a pass
+ * and a fail of one check line up; `problem` is what a failure found ("Push protection is off"), the
+ * heading a report gives it. `fix` is what a person does about a failure, with a link to where they
+ * do it and, in `links`, the other pages on the way (where a key is rotated, then the alert to close).
+ * @param {{ source: string, check: string, subject: { kind: string, name: string, id?: string, parent?: string }, status: string, severity?: string, title: string, problem?: string, detail?: string, fix?: { summary: string, steps?: string[], link?: string, links?: Array<{ label: string, url: string }> }, evidence?: Record<string, unknown> }} input
  */
-export function result({ source, check, subject, status, severity = "info", title, detail = "", fix = null, evidence = null }) {
+export function result({ source, check, subject, status, severity = "info", title, problem = "", detail = "", fix = null, evidence = null }) {
   if (!statuses.includes(status)) throw new Error(`Unknown status ${status}`);
   if (!severityRank.has(severity)) throw new Error(`Unknown severity ${severity}`);
+  /** @type {{ source: string, check: string, subject: { kind: string, name: string, id?: string, parent?: string }, [field: string]: any }} */
   const out = {
     source: text(source, 40),
     check: text(check, 80),
@@ -28,10 +32,13 @@ export function result({ source, check, subject, status, severity = "info", titl
     status,
     severity: status === "fail" ? severity : "info",
     title: text(title, 200),
+    ...(status === "fail" && text(problem, 200) ? { problem: text(problem, 200) } : {}),
     detail: text(detail, 1200),
   };
   if (fix && status === "fail") {
     out.fix = { summary: text(fix.summary, 400), steps: (Array.isArray(fix.steps) ? fix.steps : []).slice(0, 12).map((step) => text(step, 400)), ...(typeof fix.link === "string" && /^https:\/\//.test(fix.link) ? { link: fix.link.slice(0, 500) } : {}) };
+    const links = (Array.isArray(fix.links) ? fix.links : []).filter((entry) => typeof entry?.url === "string" && /^https:\/\//.test(entry.url) && text(entry.label, 120)).slice(0, 6).map((entry) => ({ label: text(entry.label, 120), url: entry.url.slice(0, 500) }));
+    if (links.length) out.fix.links = links;
   }
   if (evidence && typeof evidence === "object") out.evidence = evidence;
   out.key = keyOf(out);
@@ -44,6 +51,9 @@ export function keyOf({ source, check, subject }) {
 }
 
 export const findingsOf = (results) => results.filter((entry) => entry.status === "fail");
+
+/** A finding's heading: what is wrong, or, for a result saved before `problem` existed, the check. */
+export const headingOf = (entry) => entry.problem || entry.title;
 
 export function bySeverity(a, b) {
   return (severityRank.get(a.severity) ?? 9) - (severityRank.get(b.severity) ?? 9) || a.source.localeCompare(b.source) || a.subject.name.localeCompare(b.subject.name) || a.check.localeCompare(b.check);

@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { cloudflareReadPermissions, cloudflareTokenPage } from "./cloudflare/client.mjs";
 import { githubReadPermissions, githubTokenPage } from "./github/client.mjs";
-import { renderMarkdown } from "./report.mjs";
+import { renderHtml, renderMarkdown } from "./report.mjs";
 import { runAudit } from "./run.mjs";
 
 const usage = `Usage: boxpilot-audit [options]
@@ -31,6 +31,7 @@ Options:
   --repos <owner/name,...>   only these GitHub repositories
   --previous <run.json>      compare with an earlier run (made with --json)
   --json                     print the run as JSON instead of Markdown
+  --html                     print one self-contained HTML page instead (open it in a browser)
   --out <file>               write to a file instead of the screen
   --permissions              list the read permissions each token needs, and where to make it
   --help
@@ -47,7 +48,7 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
   try {
     parsed = parseArgs({ args: argv, options: {
       "cloudflare-token-file": { type: "string" }, "github-token-file": { type: "string" }, repos: { type: "string" },
-      previous: { type: "string" }, json: { type: "boolean" }, out: { type: "string" }, permissions: { type: "boolean" }, help: { type: "boolean" },
+      previous: { type: "string" }, json: { type: "boolean" }, html: { type: "boolean" }, out: { type: "string" }, permissions: { type: "boolean" }, help: { type: "boolean" },
     } });
   } catch (error) {
     stderr.write(`${error.message}\n\n${usage}`);
@@ -67,7 +68,7 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
   }
   const previous = options.previous ? JSON.parse(await readFile(options.previous, "utf8")) : null;
   const run = await runAudit({ cloudflareToken, githubToken, githubRepos: options.repos ? options.repos.split(",").map((name) => name.trim()).filter(Boolean) : null, fetcher });
-  const text = options.json ? `${JSON.stringify(run, null, 2)}\n` : renderMarkdown(run, { previous });
+  const text = options.json ? `${JSON.stringify(run, null, 2)}\n` : options.html ? renderHtml(run, { previous }) : renderMarkdown(run, { previous });
   if (options.out) await writeFile(options.out, text, { mode: 0o600 });
   else stdout.write(text);
   if (Object.values(run.sources).some((source) => !source.ok)) return 2;

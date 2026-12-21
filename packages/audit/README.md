@@ -55,6 +55,7 @@ machine could read them in the process list.
 export BOXPILOT_AUDIT_CLOUDFLARE_TOKEN=…   # or --cloudflare-token-file ~/.config/audit/cloudflare
 export BOXPILOT_AUDIT_GITHUB_TOKEN=…       # or --github-token-file ~/.config/audit/github
 node packages/audit/src/cli.mjs                         # Markdown on the screen
+node packages/audit/src/cli.mjs --html --out audit.html # one page to open in a browser
 node packages/audit/src/cli.mjs --json --out run.json   # the whole run, for next time
 node packages/audit/src/cli.mjs --previous run.json     # what is new and what was fixed since
 node packages/audit/src/cli.mjs --repos owner/one,owner/two
@@ -64,7 +65,13 @@ node packages/audit/src/cli.mjs --repos owner/one,owner/two
 # Windows (PowerShell)
 $env:BOXPILOT_AUDIT_GITHUB_TOKEN = Get-Content "$HOME\.config\audit\github" -Raw
 node packages\audit\src\cli.mjs --out audit.md
+node packages\audit\src\cli.mjs --html --out audit.html
 ```
+
+The HTML page is one file with nothing loaded from elsewhere: findings with the same problem share a
+card, each fix lists the pages to open in order (for a leaked key, where it is rotated, then the
+alert to close), and the boxes ticked off are kept in that browser only. The Markdown is the same
+findings one per entry, which is what BoxPilot's agents read.
 
 `--out` writes the file readable by its owner only where the system has such permissions. The exit
 code is 0 when nothing high or critical is open, 1 when something is, and 2 when a source could not
