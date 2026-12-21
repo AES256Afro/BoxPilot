@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.266.0 (2026-12-21)
+
 - BaselineWatch 0.59.0: it answers a repeat of its vulnerability table or CSV from memory for five minutes, so a scraper that sends a cookie to get past Cloudflare's cache no longer costs the server a database query and a page render each time.
 - The Audit can ask Google whether a leaked Google API key is yours. Save a Google Cloud service account under Audit, Setup (it needs only the read-only **API Keys Viewer** role on your projects; the page links each step), and each Google API key GitHub finds is looked up with Google: one in your project is critical and links that project's credentials page, and one that is someone else's or not a real key at all is low, with the alert to close. The key's value goes to Google for that one question and is never kept. The command-line audit takes `--google-key-file` for the same.
 - The audit reads where each committed-secret alert was found and who made that commit, and calls one that sits only in a secret scanner's ignore list, in tests, in examples or in vendored code, or that came with someone else's commit to your own repository, "probably not a live key": low instead of critical, with the alert to close as "False positive" or "Used in tests". A key GitHub found still working stays critical. The value is still never read.
