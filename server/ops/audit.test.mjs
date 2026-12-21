@@ -3,6 +3,7 @@
  * write is refused and the one saved before is put back, and the run and token list are internal
  * reads nothing else can schedule, flow or propose.
  */
+import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { registry } from "./index.mjs";
 import { auditCredentials } from "../audit.mjs";
@@ -32,9 +33,9 @@ describe("the audit's operations", () => {
     expect(registry.get("audit.tokens.inspect")).toMatchObject({ risk: "low", readOnly: true, internal: true });
   });
 
-  it("treat the token as a secret and accept only the two sources", () => {
+  it("treat the token as a secret and accept only the three sources", () => {
     expect(registry.get("audit.connect").parameters.fields.token.secret).toBe(true);
-    expect(registry.validate("audit.connect", { source: "aws", token: "x".repeat(30) })).toMatch(/must be one of cloudflare, github/);
+    expect(registry.validate("audit.connect", { source: "aws", token: "x".repeat(30) })).toMatch(/must be one of cloudflare, github, google/);
     expect(registry.validate("audit.collect", { githubRepos: ["owner/repo", "../etc"] })).toMatch(/owner\/repository/);
     expect(registry.validate("audit.collect", { githubRepos: ["example-org/web-shop"] })).toBeNull();
   });
@@ -56,6 +57,22 @@ describe("the audit's operations", () => {
     expect(answer.warnings[0]).toMatch(/Read/);
     expect(runUnit.runTask).toHaveBeenCalledWith("audit.token.check", { source: "github" }, expect.any(Object));
     expect(JSON.stringify(runUnit.runTask.mock.calls)).not.toContain("github_pat_");
+  });
+
+  it("keep only the sign-in fields of a Google service account key, and refuse a key file given as a token", async () => {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
+    const file = JSON.stringify({ type: "service_account", project_id: "audit-test", private_key_id: "abc", private_key: privateKey, client_email: "audit@audit-test.iam.gserviceaccount.com", client_id: "1", auth_uri: "https://accounts.google.com/o/oauth2/auth", token_uri: "https://oauth2.googleapis.com/token", universe_domain: "googleapis.com" }, null, 2);
+    expect(registry.validate("audit.connect", { source: "google", token: file })).toBeNull();
+    const credentials = memoryStore();
+    const runUnit = { runTask: vi.fn(async () => ({ ok: true, kind: "service-account", login: "audit@audit-test.iam.gserviceaccount.com", readOnly: null })) };
+    const answer = await registry.execute("audit.connect", { source: "google", token: file }, { credentials, runUnit, progress: () => {} });
+    const kept = JSON.parse(credentials.values.get(auditCredentials.google));
+    expect(Object.keys(kept).sort()).toEqual(["client_email", "private_key", "private_key_id", "project_id", "type"]);
+    expect(credentials.values.get(auditCredentials.google).length).toBeLessThan(4096);
+    expect(answer).toMatchObject({ source: "google", saved: true, login: "audit@audit-test.iam.gserviceaccount.com" });
+    expect(answer.warnings[0]).toMatch(/API Keys Viewer/);
+    await expect(registry.execute("audit.connect", { source: "github", token: file }, { credentials, runUnit, progress: () => {} })).rejects.toThrow(/JSON file, not a GitHub token/);
+    await expect(registry.execute("audit.connect", { source: "google", token: "github_pat_0123456789abcdefghij" }, { credentials, runUnit, progress: () => {} })).rejects.toThrow(/JSON key file/);
   });
 
   it("refuse a token that can write and put the one before back", async () => {

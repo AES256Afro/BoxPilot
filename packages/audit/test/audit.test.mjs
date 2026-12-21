@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compareRuns, createCloudflareReader, createReadOnlyClient, renderHtml, renderMarkdown, runAudit } from "../src/index.mjs";
 import { secretFix } from "../src/github/secret-fixes.mjs";
+import { triageSecret } from "../src/github/secret-triage.mjs";
 import { sampleCloudflare, sampleFetch, sampleGithub } from "../src/sample.mjs";
 import { createGithubReader, expiryOf, nextQuery } from "../src/github/client.mjs";
 import { collectGithub } from "../src/github/collect.mjs";
@@ -78,7 +79,7 @@ describe("an audit of the sample account", () => {
 
   it("asks GitHub to hide secret values", async () => {
     const { log } = await sampleRun();
-    const secretReads = log.filter((entry) => entry.url.includes("/secret-scanning/alerts"));
+    const secretReads = log.filter((entry) => new URL(entry.url).pathname.endsWith("/secret-scanning/alerts"));
     expect(secretReads.length).toBeGreaterThan(0);
     for (const entry of secretReads) expect(new URL(entry.url).searchParams.get("hide_secret")).toBe("true");
   });
@@ -157,8 +158,12 @@ describe("an audit of the sample account", () => {
     const critical = run.results.find((entry) => entry.check === "dependency-alert" && entry.evidence?.package === "image-resize");
     expect(critical).toMatchObject({ status: "fail", severity: "critical", evidence: { cve: "CVE-2099-0002", patched: "2.0.4" } });
     expect(critical.fix.summary).toContain("2.0.4");
-    const secret = run.results.find((entry) => entry.check === "secret-alert");
-    expect(secret).toMatchObject({ status: "fail", severity: "critical" });
+    const secret = run.results.find((entry) => entry.check === "secret-alert" && entry.subject.id === "3");
+    expect(secret).toMatchObject({ status: "fail", severity: "critical", problem: "A working Stripe API Key is committed to example-org/web-shop", evidence: { triage: "real", places: ["src/payments/config.js:12"] } });
+    const fixture = run.results.find((entry) => entry.check === "secret-alert" && entry.subject.id === "4");
+    expect(fixture).toMatchObject({ severity: "low", problem: "Slack Incoming Webhook URL in example-org/web-shop is probably not a live key", evidence: { triage: "likely-false-positive", addedBy: "example-org" } });
+    expect(fixture.fix.summary).toContain('"Used in tests"');
+    expect(fixture.fix.link).toBe("https://github.com/example-org/web-shop/security/secret-scanning/4");
     expect(find(run, "dependabot-on", "example-org/home-scripts")).toMatchObject({ status: "fail", severity: "medium" });
     expect(find(run, "secret-scanning-on", "example-org/home-scripts")).toMatchObject({ status: "fail", severity: "low" });
     expect(run.results.some((entry) => entry.subject.name === "example-org/old-site" || entry.subject.parent === "example-org/old-site")).toBe(false);
@@ -299,6 +304,46 @@ describe("the report", () => {
     expect(page).toContain("3 places");
     expect(page.match(/console\.cloud\.google\.com\/apis\/credentials/g)).toHaveLength(1);
     for (const number of [1, 2, 3]) expect(page).toContain(`secret-scanning/${number}"`);
+  });
+});
+
+describe("a first read of a committed secret from where it was found", () => {
+  const at = (...paths) => paths.map((path, index) => ({ path, line: index + 1 }));
+
+  it("reads a key in a scanner's ignore list as not live", () => {
+    const triage = triageSecret({ validity: "unknown", locations: at("cli/src/repos/gitleaks.toml"), addedBy: "AES256Afro" }, { owner: "AES256Afro" });
+    expect(triage).toMatchObject({ verdict: "likely-false-positive", resolution: "false_positive", places: ["cli/src/repos/gitleaks.toml:1"] });
+    expect(triage.reasons[0]).toContain("ignore list");
+    for (const path of [".secrets.baseline", "config/.gitleaks.toml", ".gitguardian.yaml"]) expect(triageSecret({ locations: at(path) }).verdict).toBe("likely-false-positive");
+  });
+
+  it("reads a key in tests as used in tests", () => {
+    for (const path of ["server/notifications.test.mjs", "tests/test_bot.py", "pkg/client_test.go", "src/__fixtures__/a.json", "spec/api.spec.ts"]) {
+      expect(triageSecret({ locations: at(path) })).toMatchObject({ verdict: "likely-false-positive", resolution: "used_in_tests" });
+    }
+  });
+
+  it("reads a key that came with someone else's commit as theirs, in the owner's own repository only", () => {
+    const alert = { validity: "unknown", locations: at("searx/engines/youtube_noapi.py"), addedBy: "return42" };
+    const triage = triageSecret(alert, { owner: "AES256Afro" });
+    expect(triage.verdict).toBe("likely-false-positive");
+    expect(triage.reasons[0]).toContain("return42");
+    expect(triageSecret(alert, { owner: null }).verdict).toBe("unknown");
+    expect(triageSecret({ ...alert, addedBy: "aes256afro" }, { owner: "AES256Afro" }).verdict).toBe("unknown");
+  });
+
+  it("treats a key GitHub found working, or one also in real code, as real", () => {
+    expect(triageSecret({ validity: "active", locations: at("test/a.test.js") }).verdict).toBe("real");
+    expect(triageSecret({ locations: at("test/a.test.js", "src/config.js") }).verdict).toBe("unknown");
+    expect(triageSecret({ locations: at("README.md") }).verdict).toBe("unknown");
+    expect(triageSecret({ locations: at("docs/setup.md") }).verdict).toBe("unknown");
+    expect(triageSecret({ locations: null }).verdict).toBe("unknown");
+  });
+
+  it("counts examples and vendored code as harmless places", () => {
+    expect(triageSecret({ locations: at(".env.example") }).verdict).toBe("likely-false-positive");
+    expect(triageSecret({ locations: at("vendor/lib/x.js") }).verdict).toBe("likely-false-positive");
+    expect(triageSecret({ locations: at("examples/demo.py") }).verdict).toBe("likely-false-positive");
   });
 });
 

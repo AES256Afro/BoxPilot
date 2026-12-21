@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import AuditPage, { reposFrom, tokenProblem } from "./AuditPage";
+import AuditPage, { reposFrom, serviceAccountOf, tokenProblem } from "./AuditPage";
 // The demo's worlds, built by the real service: untyped .mjs, imported on purpose.
 // @ts-expect-error -- untyped .mjs
 import { demoAuditStatus } from "../../../scripts/demo-audit.mjs";
@@ -115,5 +115,13 @@ describe("Audit page", () => {
     expect(tokenProblem("short")).toMatch(/too short/);
     expect(tokenProblem("has a space in it somewhere")).toMatch(/no spaces/);
     expect(tokenProblem("a".repeat(40))).toBeUndefined();
+  });
+});
+
+describe("a chosen Google service account key file", () => {
+  it("names the account, or says why the file is not a key", () => {
+    expect(serviceAccountOf(JSON.stringify({ type: "service_account", client_email: "audit@p.iam.gserviceaccount.com", private_key: "-----BEGIN PRIVATE KEY-----" }))).toEqual({ email: "audit@p.iam.gserviceaccount.com" });
+    expect(serviceAccountOf("{")).toEqual({ problem: expect.stringMatching(/not JSON/) });
+    expect(serviceAccountOf(JSON.stringify({ type: "authorized_user" }))).toEqual({ problem: expect.stringMatching(/not a service account key/) });
   });
 });

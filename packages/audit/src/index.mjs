@@ -5,6 +5,7 @@ export { collectCloudflare } from "./cloudflare/collect.mjs";
 export { cloudflareChecks, cloudflareInventory } from "./cloudflare/rules.mjs";
 export { createGithubReader, githubReadPaths, githubReadPermissions, githubTokenPage, githubWriteScopes } from "./github/client.mjs";
 export { collectGithub } from "./github/collect.mjs";
+export { createGoogleKeyChecker, parseServiceAccount } from "./google/client.mjs";
 export { githubChecks, githubInventory } from "./github/rules.mjs";
 export { renderHtml, renderMarkdown } from "./report.mjs";
 export { auditFormat, runAudit } from "./run.mjs";
