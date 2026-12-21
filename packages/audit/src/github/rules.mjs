@@ -5,6 +5,7 @@
  */
 import { result } from "../findings.mjs";
 import { githubTokenPage, githubWriteScopes } from "./client.mjs";
+import { secretFix } from "./secret-fixes.mjs";
 
 const source = "github";
 const day = 86_400_000;
@@ -16,14 +17,14 @@ function tokenChecks(token, now) {
   if (token.kind === "classic") {
     const writes = (token.scopes ?? []).filter((scope) => githubWriteScopes.includes(scope));
     out.push(writes.length
-      ? result({ source, check: "audit-token-read-only", subject, status: "fail", severity: "critical", title: "The GitHub audit token can only read", detail: `It is a classic token with ${writes.join(", ")}: it can change your repositories. Classic tokens cannot read private alerts without repo, which can write.`, fix: { summary: "Make a fine-grained token with Read permissions only, save it, and delete this one.", link: githubTokenPage } })
+      ? result({ source, check: "audit-token-read-only", subject, status: "fail", severity: "critical", title: "The GitHub audit token can only read", problem: "The GitHub audit token can change your repositories", detail: `It is a classic token with ${writes.join(", ")}: it can change your repositories. Classic tokens cannot read private alerts without repo, which can write.`, fix: { summary: "Make a fine-grained token with Read permissions only, save it, and delete this one.", link: githubTokenPage } })
       : result({ source, check: "audit-token-read-only", subject, status: "pass", title: "The GitHub audit token can only read", detail: "A classic token with no write scopes (it reads public repositories only)." }));
   } else {
     out.push(result({ source, check: "audit-token-read-only", subject, status: "unknown", title: "The GitHub audit token can only read", detail: "GitHub does not tell a fine-grained token's permissions to the token itself. When you made it, every permission should have been Read." }));
   }
   const left = token.expiresOn ? Math.floor((Date.parse(token.expiresOn) - now.getTime()) / day) : null;
-  if (left === null) out.push(result({ source, check: "audit-token-expiry", subject, status: "fail", severity: "low", title: "The GitHub audit token has an expiry date", detail: "It never expires.", fix: { summary: "Make a new token with an expiry date (up to a year).", link: githubTokenPage } }));
-  else if (left <= 14) out.push(result({ source, check: "audit-token-expiry", subject, status: "fail", severity: left <= 3 ? "high" : "medium", title: "The GitHub audit token has an expiry date", detail: `It expires in ${left} days; the GitHub audit stops then.`, fix: { summary: "Regenerate the token and save it in BoxPilot.", link: "https://github.com/settings/personal-access-tokens" } }));
+  if (left === null) out.push(result({ source, check: "audit-token-expiry", subject, status: "fail", severity: "low", title: "The GitHub audit token has an expiry date", problem: "The GitHub audit token never expires", detail: "It never expires.", fix: { summary: "Make a new token with an expiry date (up to a year).", link: githubTokenPage } }));
+  else if (left <= 14) out.push(result({ source, check: "audit-token-expiry", subject, status: "fail", severity: left <= 3 ? "high" : "medium", title: "The GitHub audit token has an expiry date", problem: `The GitHub audit token expires in ${left} days`, detail: `It expires in ${left} days; the GitHub audit stops then.`, fix: { summary: "Regenerate the token and save it in BoxPilot.", link: "https://github.com/settings/personal-access-tokens" } }));
   else out.push(result({ source, check: "audit-token-expiry", subject, status: "pass", title: "The GitHub audit token has an expiry date", detail: `Expires ${token.expiresOn.slice(0, 10)}.` }));
   return out;
 }
@@ -36,12 +37,12 @@ function repoChecks(repo) {
   const settingsLink = `https://github.com/${repo.name}/settings/security_analysis`;
 
   if (!repo.dependabotOn?.ok) out.push(unread(repo, "dependabot-on", "Dependabot alerts are on", repo.dependabotOn, "Administration · Read"));
-  else out.push(repo.dependabotOn.value ? result({ source, check: "dependabot-on", subject, status: "pass", title: "Dependabot alerts are on" }) : result({ source, check: "dependabot-on", subject, status: "fail", severity: "medium", title: "Dependabot alerts are on", detail: "GitHub is not told to watch this repository's dependencies for known vulnerabilities.", fix: { summary: "Turn on Dependabot alerts (and security updates).", steps: ["Settings, Code security: Dependabot alerts, Enable."], link: settingsLink } }));
+  else out.push(repo.dependabotOn.value ? result({ source, check: "dependabot-on", subject, status: "pass", title: "Dependabot alerts are on" }) : result({ source, check: "dependabot-on", subject, status: "fail", severity: "medium", title: "Dependabot alerts are on", problem: "Dependabot alerts are off", detail: "GitHub is not told to watch this repository's dependencies for known vulnerabilities.", fix: { summary: "Turn on Dependabot alerts (and security updates).", steps: ["Settings, Code security: Dependabot alerts, Enable."], link: settingsLink } }));
 
   if (repo.settings?.ok) {
     const { secretScanning, pushProtection } = repo.settings.value;
-    if (secretScanning !== null) out.push(secretScanning === "enabled" ? result({ source, check: "secret-scanning-on", subject, status: "pass", title: "Secret scanning is on" }) : result({ source, check: "secret-scanning-on", subject, status: "fail", severity: repo.private ? "low" : "medium", title: "Secret scanning is on", detail: "Committed keys and tokens are not reported.", fix: { summary: "Turn on secret scanning.", link: settingsLink } }));
-    if (pushProtection !== null) out.push(pushProtection === "enabled" ? result({ source, check: "push-protection-on", subject, status: "pass", title: "Push protection is on" }) : result({ source, check: "push-protection-on", subject, status: "fail", severity: "low", title: "Push protection is on", detail: "A push that contains a key is not stopped.", fix: { summary: "Turn on push protection.", link: settingsLink } }));
+    if (secretScanning !== null) out.push(secretScanning === "enabled" ? result({ source, check: "secret-scanning-on", subject, status: "pass", title: "Secret scanning is on" }) : result({ source, check: "secret-scanning-on", subject, status: "fail", severity: repo.private ? "low" : "medium", title: "Secret scanning is on", problem: "Secret scanning is off", detail: "Committed keys and tokens are not reported.", fix: { summary: "Turn on secret scanning.", link: settingsLink } }));
+    if (pushProtection !== null) out.push(pushProtection === "enabled" ? result({ source, check: "push-protection-on", subject, status: "pass", title: "Push protection is on" }) : result({ source, check: "push-protection-on", subject, status: "fail", severity: "low", title: "Push protection is on", problem: "Push protection is off", detail: "A push that contains a key is not stopped.", fix: { summary: "Turn on push protection.", link: settingsLink } }));
   }
 
   if (!repo.dependabot?.ok) out.push(unread(repo, "dependency-alert", "No open dependency vulnerabilities", repo.dependabot, "Dependabot alerts · Read"));
@@ -55,7 +56,7 @@ function repoChecks(repo) {
         title: (alert.summary ?? "").toLowerCase().startsWith(`${String(alert.package).toLowerCase()}:`) ? alert.summary : `${alert.package}: ${alert.summary ?? id}`,
         detail: `${id} in ${alert.ecosystem ?? "a"} package ${alert.package} (${alert.vulnerableRange ?? "affected versions"}), ${alert.manifest ?? "manifest unknown"}${alert.scope === "development" ? ", development only" : ""}.`,
         fix: alert.patched
-          ? { summary: `Update ${alert.package} to ${alert.patched} or later in ${alert.manifest ?? "the manifest"}.`, steps: [`Raise ${alert.package} to ${alert.patched}, regenerate the lock file, run the tests.`, "Or merge Dependabot's pull request if it opened one."], link: alert.url ?? undefined }
+          ? { summary: `Update ${alert.package} to ${alert.patched} or later in ${alert.manifest ?? "the manifest"}.`, steps: [`Raise ${alert.package} to ${alert.patched}, regenerate the lock file, run the tests.`, "Or merge Dependabot's pull request if it opened one."], link: alert.url ?? undefined, links: [{ label: "Dependabot's open pull requests", url: `https://github.com/${repo.name}/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot` }] }
           : { summary: `No fixed version of ${alert.package} yet: remove it, replace it, or check whether the vulnerable code is reached.`, link: alert.url ?? undefined },
         evidence: { cve: alert.cve, ghsa: alert.ghsa, package: alert.package, ecosystem: alert.ecosystem, patched: alert.patched, manifest: alert.manifest },
       }));
@@ -70,7 +71,7 @@ function repoChecks(repo) {
         status: "fail", severity: alert.validity === "inactive" ? "medium" : repo.private ? "high" : "critical",
         title: `${alert.type} committed to ${repo.name}`,
         detail: `${alert.publiclyLeaked ? "Found in public. " : ""}${alert.validity === "active" ? "GitHub checked it: it still works. " : alert.validity === "inactive" ? "GitHub reports it no longer works. " : ""}${alert.pushProtectionBypassed ? "Push protection was bypassed. " : ""}`.trim() || "A secret is in the repository's history.",
-        fix: { summary: "Revoke or rotate the secret where it was issued, then close the alert as revoked. Removing it from the code does not take it out of the history.", link: alert.url ?? undefined },
+        fix: secretFix(alert.type, alert.url ?? undefined),
       }));
     }
   }
@@ -86,7 +87,7 @@ function repoChecks(repo) {
 
 export function githubChecks(snapshot, { now = new Date() } = {}) {
   if (!snapshot?.ok) {
-    return [result({ source, check: "audit-token-active", subject: { kind: "audit-token", name: "GitHub token" }, status: "fail", severity: "high", title: "The GitHub audit token works", detail: snapshot?.message ?? "GitHub could not be read.", fix: { summary: "Make a new read-only fine-grained token and save it in BoxPilot.", link: githubTokenPage } })];
+    return [result({ source, check: "audit-token-active", subject: { kind: "audit-token", name: "GitHub token" }, status: "fail", severity: "high", title: "The GitHub audit token works", problem: "GitHub could not be read with the audit token", detail: snapshot?.message ?? "GitHub could not be read.", fix: { summary: "Make a new read-only fine-grained token and save it in BoxPilot.", link: githubTokenPage } })];
   }
   const out = [...tokenChecks(snapshot.token, now)];
   for (const repo of snapshot.repos) if (!repo.skipped) out.push(...repoChecks(repo));

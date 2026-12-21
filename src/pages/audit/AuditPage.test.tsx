@@ -22,6 +22,7 @@ function mockFetch(status: unknown) {
     if (url === "/api/v1/account-audit") return json(status);
     if (url === "/api/v1/account-audit/run") return json({ started: true }, 202);
     if (url === "/api/v1/account-audit/settings") return json({ ...(status as { settings: object }).settings, ...(sent.at(-1)?.body as object) });
+    if (url.startsWith("/api/v1/account-audit/report?format=")) return json({ report: url.endsWith("html") ? "<!DOCTYPE html><title>report</title>" : "# report" });
     return json({ error: "not in this test" }, 404);
   }));
   return sent;
@@ -43,6 +44,21 @@ describe("Audit page", () => {
     fireEvent.click(within(rows[0]).getByRole("button", { name: /^How to fix/ }));
     expect(await screen.findByText("The fix")).toBeTruthy();
     expect(screen.getByText(/the audit's tokens only read/)).toBeTruthy();
+  });
+
+  it("downloads the report as one HTML page, or as Markdown", async () => {
+    const sent = mockFetch(await demoAuditStatus({ now: new Date(clock) }));
+    const saved: Array<{ name: string; type: string }> = [];
+    vi.stubGlobal("URL", Object.assign(Object.create(URL), { createObjectURL: (blob: Blob) => { saved.push({ name: "", type: blob.type }); return "blob:x"; }, revokeObjectURL: () => {} }));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved[saved.length - 1].name = this.download; });
+    render(<AuditPage csrfToken="csrf" now={now} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Download report" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Download as Markdown" }));
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect(saved).toEqual([{ name: "audit-2026-12-20.html", type: "text/html" }, { name: "audit-2026-12-20.md", type: "text/markdown" }]);
+    expect(sent.filter((entry) => entry.url.includes("/report")).map((entry) => entry.url)).toEqual(["/api/v1/account-audit/report?format=html", "/api/v1/account-audit/report?format=markdown"]);
+    click.mockRestore();
   });
 
   it("lists the Cloudflare domains, Workers, tunnels and tokens, and the GitHub repositories", async () => {

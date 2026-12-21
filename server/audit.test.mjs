@@ -45,7 +45,7 @@ describe("the audit service", () => {
     expect(store.values.get(auditPreviousKey)).toBeDefined();
     expect(alerts.tell).toHaveBeenCalledTimes(1);
     expect(alerts.tell.mock.calls[0][0]).toMatchObject({ key: "audit.findings", priority: "high" });
-    expect(alerts.tell.mock.calls[0][0].message).toMatch(/The audit token can only read/);
+    expect(alerts.tell.mock.calls[0][0].message).toMatch(/critical: Audit token, The audit token can change the account/);
     const status = await service.status();
     expect(status.changes.appeared.length).toBe(1);
     expect(status.latest.inventory.cloudflare.zones).toHaveLength(4);

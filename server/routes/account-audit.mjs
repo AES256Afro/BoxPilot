@@ -19,8 +19,10 @@ export function createAuditRouter({ audit, auth }) {
     }
   });
 
-  router.get("/account-audit/report", ownerOnly, (_request, response) => {
-    response.json({ markdown: audit.report() });
+  router.get("/account-audit/report", ownerOnly, (request, response) => {
+    const format = request.query.format ?? "markdown";
+    if (format !== "markdown" && format !== "html") return response.status(400).json({ error: "format must be markdown or html", code: "invalid_format" });
+    response.json({ report: audit.report(format) });
   });
 
   router.post("/account-audit/run", auth.requireCsrf, ownerOnly, (request, response) => {

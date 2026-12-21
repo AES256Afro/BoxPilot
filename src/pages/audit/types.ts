@@ -12,8 +12,10 @@ export interface Finding {
   status: FindingStatus;
   severity: Severity;
   title: string;
+  /** What a failure found ("Push protection is off"); a run saved before it existed has none. */
+  problem?: string | null;
   detail?: string | null;
-  fix?: { summary: string; steps?: string[]; link?: string | null } | null;
+  fix?: { summary: string; steps?: string[]; link?: string | null; links?: Array<{ label: string; url: string }> } | null;
 }
 
 export interface CloudflareZone {

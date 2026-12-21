@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { compareRuns, createCloudflareReader, createReadOnlyClient, renderMarkdown, runAudit } from "../src/index.mjs";
+import { compareRuns, createCloudflareReader, createReadOnlyClient, renderHtml, renderMarkdown, runAudit } from "../src/index.mjs";
+import { secretFix } from "../src/github/secret-fixes.mjs";
 import { sampleCloudflare, sampleFetch, sampleGithub } from "../src/sample.mjs";
 import { createGithubReader, expiryOf, nextQuery } from "../src/github/client.mjs";
 import { collectGithub } from "../src/github/collect.mjs";
@@ -249,6 +250,72 @@ describe("the report", () => {
     expect(text).toContain("\\<script\\>");
     expect(text).toContain("evil\\`name");
   });
+
+  it("heads a failure with what is wrong, keeps the check as what was expected, and lists the trail", async () => {
+    const { run } = await sampleRun();
+    const push = find(run, "push-protection-on", "example-org/home-scripts");
+    expect(push).toMatchObject({ status: "fail", title: "Push protection is on", problem: "Push protection is off" });
+    expect(run.results.filter((entry) => entry.status === "pass").every((entry) => entry.problem === undefined)).toBe(true);
+    // Every failing check that is named for what it wants says what it found instead.
+    const unnamed = run.results.filter((entry) => entry.status === "fail" && !entry.problem && !/-alert$/.test(entry.check) && !["zone-paused", "zone-status"].includes(entry.check));
+    expect(unnamed.map((entry) => entry.check)).toEqual([]);
+    const text = renderMarkdown(run);
+    expect(text).toContain("example-org/home-scripts: Push protection is off");
+    expect(text).toContain("  - Expected: Push protection is on");
+    expect(text).toContain("  - Where: <https://dashboard.stripe.com/apikeys>");
+    expect(text).toContain("  - The alert, to close as revoked: <https://github.com/example-org/web-shop/security/secret-scanning/3>");
+  });
+
+  it("makes one self-contained HTML page: escaped, grouped, linked, nothing loaded from outside", async () => {
+    const { run } = await sampleRun();
+    run.results.unshift({ ...run.results[0], key: "x", status: "fail", severity: "critical", title: "t", problem: "<img src=x onerror=alert(1)>", detail: "\"><script>alert(2)</script>", subject: { kind: "zone", name: "a&b" }, fix: { summary: "s", link: "javascript:alert(3)" } });
+    const page = renderHtml(run, { previous: { results: [] }, title: "BoxPilot audit" });
+    expect(page.startsWith("<!DOCTYPE html>")).toBe(true);
+    expect(page).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(page).toContain("&lt;script&gt;alert(2)&lt;/script&gt;");
+    expect(page).toContain("a&amp;b");
+    expect(page).not.toContain("javascript:");
+    // The only <script> is the page's own; nothing is fetched from anywhere.
+    expect(page.match(/<script\b/g)).toHaveLength(1);
+    expect(page).not.toMatch(/\b(src|srcset)=["']?https?:/);
+    expect(page).not.toMatch(/@import|url\(/);
+    expect(page).toContain("default-src 'none'");
+    // Every link opens a page where the change is made, in a new tab, with no referrer.
+    for (const tag of page.match(/<a [^>]+>/g) ?? []) {
+      expect(tag).toMatch(/href="https:\/\//);
+      expect(tag).toContain('rel="noopener noreferrer"');
+    }
+    expect(page).toContain("Push protection is off");
+    expect(page).toContain("https://dashboard.stripe.com/apikeys");
+    expect(page).toContain('data-key="');
+  });
+
+  it("puts the same problem in many places on one card, with each place's own link", async () => {
+    const { run } = await sampleRun();
+    const base = run.results.find((entry) => entry.check === "secret-alert");
+    run.results = [1, 2, 3].map((number) => ({ ...base, key: `k${number}`, subject: { ...base.subject, name: `Google API Key #${number}` }, fix: secretFix("Google API Key", `https://github.com/example-org/web-shop/security/secret-scanning/${number}`) })).map((entry) => ({ ...entry, title: "Google API Key committed to example-org/web-shop" }));
+    const page = renderHtml(run);
+    expect(page.match(/<article /g)).toHaveLength(1);
+    expect(page).toContain("3 places");
+    expect(page.match(/console\.cloud\.google\.com\/apis\/credentials/g)).toHaveLength(1);
+    for (const number of [1, 2, 3]) expect(page).toContain(`secret-scanning/${number}"`);
+  });
+});
+
+describe("where a committed secret is rotated", () => {
+  it("names the issuer's page first and the alert to close last", () => {
+    const google = secretFix("Google API Key", "https://github.com/o/r/security/secret-scanning/1");
+    expect(google.links.map((link) => link.url)).toEqual(["https://console.cloud.google.com/apis/credentials", "https://github.com/o/r/security/secret-scanning/1"]);
+    expect(google.link).toBe("https://console.cloud.google.com/apis/credentials");
+    expect(secretFix("Telegram Bot Token", undefined).links).toEqual([{ label: "BotFather", url: "https://t.me/BotFather" }]);
+    expect(secretFix("Amazon AWS Access Key ID", "https://github.com/a").summary).toContain("AWS IAM");
+  });
+
+  it("falls back to the alert alone for a type it does not know", () => {
+    const fix = secretFix("Acme Widget Key", "https://github.com/o/r/security/secret-scanning/9");
+    expect(fix.link).toBe("https://github.com/o/r/security/secret-scanning/9");
+    expect(fix.summary).toMatch(/^Revoke or rotate/);
+  });
 });
 
 describe("the command line", () => {
@@ -260,6 +327,9 @@ describe("the command line", () => {
       const code = await main([], { stdout: { write: (text) => out.push(text) }, stderr: { write: () => {} }, fetcher: sampleFetch({ cloudflare: sampleCloudflare({ now }) }) });
       expect(code).toBe(1);
       expect(out.join("")).toContain("## Open findings");
+      out.length = 0;
+      expect(await main(["--html"], { stdout: { write: (text) => out.push(text) }, stderr: { write: () => {} }, fetcher: sampleFetch({ cloudflare: sampleCloudflare({ now }) }) })).toBe(1);
+      expect(out.join("")).toMatch(/^<!DOCTYPE html>/);
     } finally {
       if (before === undefined) delete process.env.BOXPILOT_AUDIT_CLOUDFLARE_TOKEN;
       else process.env.BOXPILOT_AUDIT_CLOUDFLARE_TOKEN = before;
