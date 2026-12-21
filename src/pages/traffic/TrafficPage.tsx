@@ -23,8 +23,8 @@ const trendWords: Record<Trend, { status: Status; label: string }> = {
 const whole = new Intl.NumberFormat("en-US");
 export const countText = (value: number | null | undefined) => (value === null || value === undefined ? "—" : whole.format(Math.round(value)));
 /** "1,234 of them yours" under a last-day figure, when the owner's own addresses were read. */
-export const yoursWords = (own: { requests: number } | null | undefined) => (own && own.requests > 0 ? `${countText(own.requests)} of them yours` : null);
-export const addressList = (text: string) => text.split(/[\s,]+/).map((entry) => entry.trim()).filter(Boolean);
+const yoursWords = (own: { requests: number } | null | undefined) => (own && own.requests > 0 ? `${countText(own.requests)} of them yours` : null);
+const addressList = (text: string) => text.split(/[\s,]+/).map((entry) => entry.trim()).filter(Boolean);
 const domainsWord = (count: number) => `${count} ${count === 1 ? "domain" : "domains"} with no website`;
 const share = (value: number | null | undefined) => (value === null || value === undefined ? "—" : `${Math.round(value * 100)}%`);
 const regionNames = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["en"], { type: "region" }) : null;
