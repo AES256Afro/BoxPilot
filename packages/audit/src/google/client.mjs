@@ -15,12 +15,12 @@ import { createReadOnlyClient, readBody } from "../http.mjs";
 
 export const googleTokenUrl = "https://oauth2.googleapis.com/token";
 export const googleApiKeysOrigin = "https://apikeys.googleapis.com";
-export const googleReadScope = "https://www.googleapis.com/auth/cloud-platform.read-only";
+const googleReadScope = "https://www.googleapis.com/auth/cloud-platform.read-only";
 export const googleServiceAccountsPage = "https://console.cloud.google.com/iam-admin/serviceaccounts";
 export const googleIamPage = "https://console.cloud.google.com/iam-admin/iam";
 export const googleReadRole = "API Keys Viewer (roles/serviceusage.apiKeysViewer)";
 /** At most this many keys are looked up in one run, so a repository full of alerts cannot spend the quota. */
-export const googleLookupLimit = 100;
+const googleLookupLimit = 100;
 
 const emailPattern = /^[a-z0-9-]{1,63}@[a-z0-9-]{1,63}\.iam\.gserviceaccount\.com$/;
 
@@ -54,7 +54,7 @@ const base64url = (value) => Buffer.from(typeof value === "string" ? value : JSO
  * @param {{ fetcher?: typeof fetch, now?: () => Date, timeoutMs?: number }} [options]
  * @returns {Promise<{ ok: boolean, token?: string, message?: string }>}
  */
-export async function googleAccessToken(account, { fetcher = fetch, now = () => new Date(), timeoutMs = 15_000 } = {}) {
+async function googleAccessToken(account, { fetcher = fetch, now = () => new Date(), timeoutMs = 15_000 } = {}) {
   const issued = Math.floor(now().getTime() / 1000);
   const head = base64url({ alg: "RS256", typ: "JWT", ...(account.privateKeyId ? { kid: account.privateKeyId } : {}) });
   const claims = base64url({ iss: account.clientEmail, scope: googleReadScope, aud: googleTokenUrl, iat: issued, exp: issued + 3600 });
