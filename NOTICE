@@ -1,0 +1,24 @@
+BoxPilot
+Copyright (C) 2026 AES256Afro
+https://github.com/AES256Afro/BoxPilot
+
+BoxPilot is licensed under the GNU Affero General Public License, version 3 only
+(AGPL-3.0-only). The full text is in LICENSE.
+
+Additional terms under section 7 of the AGPL-3.0
+
+These terms apply to every copy of BoxPilot and to every work based on it,
+including a modified version run as a network service.
+
+(b) Attribution. Keep this NOTICE file, and keep the line
+
+      Based on BoxPilot by AES256Afro (https://github.com/AES256Afro/BoxPilot)
+
+    in the README or main documentation and, where the program shows legal
+    notices or an About screen, in that place in its user interface.
+
+(c) Origin. A modified version must say that it has been changed and must
+    not be presented as the original BoxPilot.
+
+(e) Names. This license grants no right to use the names "BoxPilot" or
+    "AES256Afro", or their logos, except in the attribution line above.
