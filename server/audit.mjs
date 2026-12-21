@@ -10,7 +10,7 @@
  * Every read here is the owner's: the page, the report and the agents' tool are owner-only, since the
  * results map the owner's whole account (zones, addresses, Workers, tokens by name).
  */
-import { compareRuns, countBySeverity, findingsOf, renderMarkdown, severities } from "../packages/audit/src/index.mjs";
+import { compareRuns, countBySeverity, findingsOf, renderHtml, renderMarkdown, severities } from "../packages/audit/src/index.mjs";
 
 export const auditCredentials = Object.freeze({ cloudflare: "audit-cloudflare-token", github: "audit-github-token" });
 export const auditSources = Object.freeze(Object.keys(auditCredentials));
@@ -65,7 +65,7 @@ export function findingsForAgents(run, { limit = 40 } = {}) {
     ran: true,
     at: run.finishedAt ?? null,
     counts: countBySeverity(run.results),
-    findings: open.slice(0, limit).map((entry) => ({ severity: entry.severity, source: entry.source, check: entry.check, subject: entry.subject, title: entry.title, detail: entry.detail, fix: entry.fix ?? null })),
+    findings: open.slice(0, limit).map((entry) => ({ severity: entry.severity, source: entry.source, check: entry.check, subject: entry.subject, title: entry.title, problem: entry.problem ?? null, detail: entry.detail, fix: entry.fix ?? null })),
     more: Math.max(0, open.length - limit),
   };
 }
@@ -113,7 +113,7 @@ export function createAuditService({ store, helper = null, alerts = null, now = 
     const diff = compareRuns(before.results, run.results);
     const serious = diff.appeared.filter((entry) => entry.severity === "critical" || entry.severity === "high");
     if (!serious.length) return;
-    const lines = serious.slice(0, 5).map((entry) => `${entry.severity}: ${entry.subject.parent ? `${entry.subject.name} (${entry.subject.parent})` : entry.subject.name}, ${entry.title}`);
+    const lines = serious.slice(0, 5).map((entry) => `${entry.severity}: ${entry.subject.parent ? `${entry.subject.name} (${entry.subject.parent})` : entry.subject.name}, ${entry.problem || entry.title}`);
     await alerts.tell({
       key: auditNoticeFamily,
       title: `The audit found ${serious.length} new ${serious.length === 1 ? "problem" : "problems"} to fix`,
@@ -184,10 +184,11 @@ export function createAuditService({ store, helper = null, alerts = null, now = 
     };
   }
 
-  function report() {
+  /** The last run as a report: Markdown (what the agents read too) or one self-contained HTML page. */
+  function report(format = "markdown") {
     const last = latest();
     if (!last) return null;
-    return renderMarkdown(last, { previous: previous(), title: "BoxPilot audit" });
+    return (format === "html" ? renderHtml : renderMarkdown)(last, { previous: previous(), title: "BoxPilot audit" });
   }
 
   function warnOnce(error) {

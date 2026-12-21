@@ -66,11 +66,11 @@ function expiryWords(iso: string | null | undefined, clock: number): { value: st
 }
 
 /**
- * What a failed finding says first. Most checks are named for the state they want ("DNSSEC is
- * active"), so their detail ("DNSSEC is disabled.") is the problem; a repository's alert is named
- * for the problem itself.
+ * What a failed finding says first: its problem ("Push protection is off"). Checks are named for the
+ * state they want, so a run saved before findings carried a problem falls back to the detail ("DNSSEC
+ * is disabled."); a repository's alert is named for the problem itself.
  */
-const headlineOf = (finding: Pick<Finding, "check" | "title" | "detail" | "status">) => (finding.status === "fail" && finding.detail && !/-alert$/.test(finding.check) ? finding.detail : finding.title);
+const headlineOf = (finding: Pick<Finding, "check" | "title" | "problem" | "detail" | "status">) => (finding.status !== "fail" ? finding.title : finding.problem || (finding.detail && !/-alert$/.test(finding.check) ? finding.detail : finding.title));
 
 const subjectWords = (finding: Pick<Finding, "subject">) => (finding.subject.parent ? `${finding.subject.name} · ${finding.subject.parent}` : finding.subject.name);
 const count = (value: number | null | undefined) => (value === null || value === undefined ? "—" : String(value));
@@ -147,11 +147,13 @@ export default function AuditPage({ csrfToken, role = "owner", now = Date.now }:
     }
   };
 
-  const downloadReport = async () => {
+  const downloadReport = async (format: "markdown" | "html") => {
     try {
-      const body = await readJson<{ markdown: string | null }>(await fetch("/api/v1/account-audit/report"));
-      if (!body.markdown) { setNotice({ tone: "warning", text: "There is no run to report yet." }); return; }
-      saveFile(`audit-${new Date(now()).toISOString().slice(0, 10)}.md`, body.markdown, "text/markdown");
+      const body = await readJson<{ report: string | null }>(await fetch(`/api/v1/account-audit/report?format=${format}`));
+      if (!body.report) { setNotice({ tone: "warning", text: "There is no run to report yet." }); return; }
+      const day = new Date(now()).toISOString().slice(0, 10);
+      if (format === "html") saveFile(`audit-${day}.html`, body.report, "text/html");
+      else saveFile(`audit-${day}.md`, body.report, "text/markdown");
     } catch (caught) {
       setNotice({ tone: "danger", text: caught instanceof Error ? caught.message : "The report could not be made" });
     }
@@ -223,7 +225,8 @@ export default function AuditPage({ csrfToken, role = "owner", now = Date.now }:
           <b>{latest.counts.critical ?? 0}</b> critical · <b>{latest.counts.high ?? 0}</b> high · <b>{latest.counts.medium ?? 0}</b> medium · <b>{latest.counts.low ?? 0}</b> low · read <RelativeTime at={latest.finishedAt} now={clock} fallback="never" />
         </> : undefined}
         actions={<>
-          {latest && <Button variant="ghost" onClick={() => void downloadReport()}>Download report</Button>}
+          {latest && <Button variant="ghost" onClick={() => void downloadReport("html")}>Download report</Button>}
+          {latest && <Button variant="ghost" onClick={() => void downloadReport("markdown")}>Download as Markdown</Button>}
           <Button variant="primary" disabled={!anyToken || status?.running} busy={starting || Boolean(status?.running)} onClick={() => void runNow()}>Run now</Button>
         </>}
         about={<>
@@ -308,13 +311,17 @@ export default function AuditPage({ csrfToken, role = "owner", now = Date.now }:
             <KeyValue layout="rows" items={[
               { id: "subject", label: opened.subject.kind, value: subjectWords(opened), mono: true },
               { id: "check", label: "Check", value: opened.check, mono: true },
-              ...(headlineOf(opened) === opened.title ? (opened.detail ? [{ id: "detail", label: "What was seen", value: opened.detail }] : []) : [{ id: "expected", label: "Expected", value: opened.title }]),
+              ...(headlineOf(opened) === opened.title ? [] : [{ id: "expected", label: "Expected", value: opened.title }]),
+              ...(opened.detail && headlineOf(opened) !== opened.detail ? [{ id: "detail", label: "What was seen", value: opened.detail }] : []),
             ]} />
             {opened.fix && <>
               <h3 className="audit-sheet__heading">The fix</h3>
               <p className="audit-note">{opened.fix.summary}</p>
               {opened.fix.steps && opened.fix.steps.length > 0 && <ol className="audit-steps">{opened.fix.steps.map((step) => <li key={step}>{step}</li>)}</ol>}
               {opened.fix.link && <p className="audit-note"><a href={opened.fix.link} target="_blank" rel="noreferrer">Open the page where this is changed</a></p>}
+              {opened.fix.links && opened.fix.links.some((link) => link.url !== opened.fix?.link) && (
+                <ol className="audit-steps" aria-label="Pages on the way">{opened.fix.links.filter((link) => link.url !== opened.fix?.link).map((link) => <li key={link.url}><a href={link.url} target="_blank" rel="noreferrer">{link.label}</a></li>)}</ol>
+              )}
             </>}
             <p className="audit-note audit-dim">BoxPilot cannot make this change: the audit&apos;s tokens only read.</p>
           </div>

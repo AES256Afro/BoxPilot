@@ -34,7 +34,7 @@ import { validateParameters } from "../server/ops/registry.mjs";
 import { keepsBackupData } from "../server/catalog/schema.mjs";
 import { registry as operationRegistry } from "../server/ops/index.mjs";
 import { createAgentsDemo } from "./demo-agents.mjs";
-import { demoAuditRefusal, demoAuditStatus } from "./demo-audit.mjs";
+import { demoAuditRefusal, demoAuditWorld } from "./demo-audit.mjs";
 import { demoTrafficRefusal, demoTrafficStatus } from "./demo-traffic.mjs";
 import { powerOnGuidance } from "../server/power-on-guidance.mjs";
 import { alertTriggers } from "../server/alert-triggers.mjs";
@@ -1733,8 +1733,14 @@ api.post("/assistant/ask", (_request, response) => json(response, {
 const auditWorlds = new Map();
 api.get("/account-audit", async (request, response, next) => {
   const scenario = scenarioOf(request.get("referer"));
-  if (!auditWorlds.has(scenario)) auditWorlds.set(scenario, demoAuditStatus({ world: scenario }));
-  try { response.json(await auditWorlds.get(scenario)); } catch (error) { next(error); }
+  if (!auditWorlds.has(scenario)) auditWorlds.set(scenario, demoAuditWorld({ world: scenario }));
+  try { response.json(await (await auditWorlds.get(scenario)).status()); } catch (error) { next(error); }
+});
+api.get("/account-audit/report", async (request, response, next) => {
+  const scenario = scenarioOf(request.get("referer"));
+  const format = request.query.format === "html" ? "html" : "markdown";
+  if (!auditWorlds.has(scenario)) auditWorlds.set(scenario, demoAuditWorld({ world: scenario }));
+  try { response.json({ report: (await auditWorlds.get(scenario)).report(format) }); } catch (error) { next(error); }
 });
 api.post("/account-audit/run", (_request, response) => response.status(409).json({ started: false, running: false, reason: demoAuditRefusal }));
 api.put("/account-audit/settings", (_request, response) => response.status(409).json({ error: demoAuditRefusal, code: "demo_audit" }));
