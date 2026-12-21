@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.267.1 (2026-12-21)
+
 - Build and test tools updated (Vite 8.4, TypeScript 7.1, Vitest 5.1, ESLint 10.17, cross-spawn 7.1.2), which closes BoxPilot's six Dependabot alerts. All six were in tools used only to build and test; nothing on the server or the page changes.
 
 ## 1.267.0 (2026-12-21)
