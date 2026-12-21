@@ -4,6 +4,7 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- BaselineWatch 0.60.0: a new optional setting, **Addresses not counted as visitors**, leaves your own home connection out of its Visitors page. Behind the tunnel your reading arrived as a public address and counted like a stranger's.
 - Repair stops checking on a running job while its browser tab is hidden, and catches up within ten seconds of being shown again. A tab left open on the hosted demo had been asking every ten seconds around the clock.
 
 ## 1.266.0 (2026-12-21)

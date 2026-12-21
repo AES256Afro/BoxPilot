@@ -10,8 +10,8 @@ description: "Security news, CVEs and advisories in one timeline; a change regis
 website: https://github.com/AES256Afro/BaselineWatch
 risk: low
 image:
-  reference: ghcr.io/aes256afro/baselinewatch:0.59.0@sha256:7fc2c586e6c0d162b98e2805fe8738918924a34a9ee8322865693d6bdc16c542
-  version: "0.59.0"
+  reference: ghcr.io/aes256afro/baselinewatch:0.60.0@sha256:ec5157dba9161805c7425028abc1397cee888611c68c322af2843f2871054a15
+  version: "0.60.0"
 ports:
   - id: web
     label: Web UI
@@ -93,6 +93,10 @@ env:
   - name: BW_PROBE_ORIGIN
     label: Scan probe origin (optional)
     description: "A second origin that serves the Scan page's probe images, such as another BaselineWatch instance or this one on a different hostname (https://probe.example.net, an origin only). Lets the ad-request check test a cross-site load beside the same-site one. Unset tests same-site only."
+    default: ""
+  - name: BW_VISITS_IGNORE
+    label: Addresses not counted as visitors (optional)
+    description: "Your own home connection's public address (or a CIDR range), comma separated, so your own reading is left out of the Visitors page. Find it at https://ifconfig.me from home."
     default: ""
 signIn:
   path: /login
