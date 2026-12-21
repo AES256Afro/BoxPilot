@@ -14,6 +14,8 @@ export interface Site {
   error: string | null;
   hasWebsite: boolean;
   lastDay: { requests: number; bytes: number; pageViews: number; cachedBytesShare: number | null; hourly: TrafficHour[] };
+  /** How much of the last day came from the owner's own addresses; null when none are set or it was not read. */
+  own: { requests: number; bytes: number } | null;
   yesterday: TrafficDay | null;
   today: TrafficDay | null;
   last7: TrafficTotal;
@@ -30,7 +32,7 @@ export interface Site {
 }
 
 export interface TrafficStatus {
-  settings: { enabled: boolean; everyHours: number };
+  settings: { enabled: boolean; everyHours: number; ownAddresses: string[] };
   intervalChoices: number[];
   running: boolean;
   runningSince: string | null;
@@ -42,6 +44,7 @@ export interface TrafficStatus {
   totals: {
     sites: number;
     lastDay: { requests: number; bytes: number; pageViews: number };
+    own: { requests: number; bytes: number } | null;
     last30: { requests: number; bytes: number; pageViews: number; visitorsPerDay: number; threats: number };
     busier: string[];
   };

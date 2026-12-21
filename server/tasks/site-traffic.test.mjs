@@ -32,6 +32,11 @@ function cloudflare({ analytics = true, seen = [] } = {}) {
     if (pathname.endsWith("/graphql")) {
       if (!analytics) return reply(200, { data: null, errors: [{ message: "not authorized for that account" }] });
       const { query } = JSON.parse(init.body);
+      if (query.includes("Own")) {
+        const { variables } = JSON.parse(init.body);
+        if (variables.zone === "zone-b") return reply(200, { data: null, errors: [{ message: "too many requests" }] });
+        return reply(200, { data: { viewer: { zones: [{ own: [{ count: 12, sum: { edgeResponseBytes: 3400 } }] }] } } });
+      }
       if (query.includes("Paths")) return reply(200, { data: { viewer: { zones: [{ paths: [{ count: 7, dimensions: { clientRequestPath: "/" }, sum: { edgeResponseBytes: 700 } }] }] } } });
       return reply(200, { data: { viewer: { zones: [zoneAnswer] } } });
     }
@@ -80,6 +85,18 @@ describe("the traffic read", () => {
     const variables = JSON.parse(seen.find((call) => call.body?.includes("Days")).body).variables;
     expect(variables).toMatchObject({ since: "2026-12-17", until: "2026-12-20", mapsSince: "2026-11-21", hoursUntil: "2026-12-20T13:00:00.000Z" });
     expect(JSON.stringify(answer)).not.toContain(token);
+  });
+
+  it("reads the owner's own share of the last day only when asked, and loses only that when it is refused", async () => {
+    const seen = [];
+    const asked = await siteTrafficCollect({ backfillDays: 3, ownAddresses: ["203.0.113.7"] }, { credentials: credentialsWith(token), state, fetcher: cloudflare({ seen }), now: () => now });
+    expect(asked.zones.map((zone) => [zone.name, zone.own, zone.error ?? null])).toEqual([["example.com", { requests: 12, bytes: 3400 }, null], ["example.org", null, null]]);
+    const variables = JSON.parse(seen.find((call) => call.body?.includes("Own")).body).variables;
+    expect(variables).toMatchObject({ addresses: ["203.0.113.7"], since: "2026-12-19T12:30:00.000Z", until: "2026-12-20T12:30:00.000Z" });
+    const plain = [];
+    const notAsked = await siteTrafficCollect({ backfillDays: 3 }, { credentials: credentialsWith(token), state, fetcher: cloudflare({ seen: plain }), now: () => now });
+    expect(notAsked.zones[0]).not.toHaveProperty("own");
+    expect(plain.some((call) => call.body?.includes("Own"))).toBe(false);
   });
 
   it("stops at the first refusal and names the permission the token lacks", async () => {

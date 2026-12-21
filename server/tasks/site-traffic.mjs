@@ -49,6 +49,16 @@ const pathsQuery = `query Paths($zone: String!, $since: Time!, $until: Time!) {
   } }
 }`;
 
+// Cloudflare's daily figures cannot be filtered by address; this sampled dataset can, for the last day only.
+const ownQuery = `query Own($zone: String!, $since: Time!, $until: Time!, $addresses: [String!]) {
+  viewer { zones(filter: { zoneTag: $zone }) {
+    own: httpRequestsAdaptiveGroups(limit: 1, filter: { datetime_geq: $since, datetime_lt: $until, clientIP_in: $addresses }) {
+      count
+      sum { edgeResponseBytes }
+    }
+  } }
+}`;
+
 /** Adds up one field of the daily maps over every day they cover, largest first. */
 function sumMap(groups, field, keyField, valueFields, limit) {
   const totals = new Map();
@@ -113,10 +123,11 @@ async function inBatches(items, size, work) {
  * countries, answers and browsers, the last 48 hours by the hour, and the last day's busiest paths.
  * A domain that could not be read is kept with its error; a token that may not read analytics at
  * all ends the run with the permission it needs.
- * @param {{ backfillDays?: number }} [parameters]
+ * With the owner's own addresses, also how much of the last day came from them.
+ * @param {{ backfillDays?: number, ownAddresses?: string[] }} [parameters]
  * @param {{ credentials?: any, state?: any, fetcher?: typeof fetch, now?: () => Date, log?: (line: string, stream?: string) => void }} [context]
  */
-export async function siteTrafficCollect({ backfillDays = 35 } = {}, { credentials = createCredentialStore(), state = createTunnelStateStore(), fetcher = fetch, now = () => new Date(), log = () => {} } = {}) {
+export async function siteTrafficCollect({ backfillDays = 35, ownAddresses = [] } = {}, { credentials = createCredentialStore(), state = createTunnelStateStore(), fetcher = fetch, now = () => new Date(), log = () => {} } = {}) {
   const startedAt = now().toISOString();
   const token = await credentials.read(cloudflareApiCredential);
   if (!token) return { startedAt, finishedAt: now().toISOString(), zones: [], error: "BoxPilot has no Cloudflare API token: connect Cloudflare first (Apps, Cloudflare Tunnel, Tunnel tab)", needsPermission: null };
@@ -151,8 +162,12 @@ export async function siteTrafficCollect({ backfillDays = 35 } = {}, { credentia
       // Paths come from a sampled dataset with its own limits: a refusal there costs only the paths.
       const paths = await api.graphql(pathsQuery, { zone: zone.id, since: new Date(today - dayMs).toISOString(), until: new Date(today).toISOString() }, { what: `reading ${zone.name}'s busiest pages` })
         .then((answer) => (Array.isArray(answer?.viewer?.zones?.[0]?.paths) ? answer.viewer.zones[0].paths : []).map((group) => ({ path: String(group?.dimensions?.clientRequestPath ?? "").slice(0, 300), requests: number(group?.count), bytes: number(group?.sum?.edgeResponseBytes) })).filter((row) => row.path), () => null);
+      const own = Array.isArray(ownAddresses) && ownAddresses.length
+        ? await api.graphql(ownQuery, { zone: zone.id, since: new Date(today - dayMs).toISOString(), until: new Date(today).toISOString(), addresses: ownAddresses }, { what: `reading ${zone.name}'s traffic from your own addresses` })
+          .then((answer) => { const groups = Array.isArray(answer?.viewer?.zones?.[0]?.own) ? answer.viewer.zones[0].own : []; return { requests: groups.reduce((total, group) => total + number(group?.count), 0), bytes: groups.reduce((total, group) => total + number(group?.sum?.edgeResponseBytes), 0) }; }, () => null)
+        : undefined;
       const records = (await Promise.all([zone.name, `www.${zone.name}`].map((name) => api.dnsRecords(zone.id, name).catch(() => [])))).flat();
-      return { ...base, hosting: hostingOf(records, ownTunnelId), ...traffic, paths };
+      return { ...base, hosting: hostingOf(records, ownTunnelId), ...traffic, paths, ...(own === undefined ? {} : { own }) };
     } catch (error) {
       const message = String(error?.message ?? error).slice(0, 300);
       if (error instanceof CloudflareError && message.includes(analyticsPermission)) refused = message;

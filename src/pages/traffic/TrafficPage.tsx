@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { onPageRefresh } from "../../shell/refresh";
 import { readJson } from "../../http";
 import { formatBytes } from "../../formatBytes";
-import { Button, EmptyState, KeyValue, Notice, PageHeader, Panel, RelativeTime, Select, Sheet, Sparkline, StatusChip, Switch, Table, Tag, type KeyValueItem, type Status, type TableColumn } from "../../ui";
+import { Button, EmptyState, Field, KeyValue, Notice, PageHeader, Panel, RelativeTime, Select, Sheet, Sparkline, StatusChip, Switch, Table, Tag, TextInput, type KeyValueItem, type Status, type TableColumn } from "../../ui";
 import { isTrafficStatus, type Site, type Trend, type TrafficStatus } from "./types";
 import "./traffic.css";
 
@@ -22,6 +22,9 @@ const trendWords: Record<Trend, { status: Status; label: string }> = {
 
 const whole = new Intl.NumberFormat("en-US");
 export const countText = (value: number | null | undefined) => (value === null || value === undefined ? "—" : whole.format(Math.round(value)));
+/** "1,234 of them yours" under a last-day figure, when the owner's own addresses were read. */
+const yoursWords = (own: { requests: number } | null | undefined) => (own && own.requests > 0 ? `${countText(own.requests)} of them yours` : null);
+const addressList = (text: string) => text.split(/[\s,]+/).map((entry) => entry.trim()).filter(Boolean);
 const domainsWord = (count: number) => `${count} ${count === 1 ? "domain" : "domains"} with no website`;
 const share = (value: number | null | undefined) => (value === null || value === undefined ? "—" : `${Math.round(value * 100)}%`);
 const regionNames = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["en"], { type: "region" }) : null;
@@ -98,7 +101,9 @@ export default function TrafficPage({ csrfToken, role = "owner", now = Date.now 
     try {
       const saved = await send<TrafficStatus["settings"]>("PUT", "/api/v1/site-traffic/settings", patch);
       setStatus((current) => (current ? { ...current, settings: saved } : current));
-      setNotice({ tone: "success", text: saved.enabled ? `Traffic is read every ${saved.everyHours} hours.` : "Traffic is read only when you ask." });
+      setNotice({ tone: "success", text: Object.hasOwn(patch, "ownAddresses")
+        ? (saved.ownAddresses.length ? `Your ${saved.ownAddresses.length === 1 ? "address is" : "addresses are"} counted apart from the next read.` : "No address is counted apart.")
+        : saved.enabled ? `Traffic is read every ${saved.everyHours} hours.` : "Traffic is read only when you ask." });
     } catch (caught) {
       setNotice({ tone: "danger", text: caught instanceof Error ? caught.message : "The schedule could not be saved" });
     } finally {
@@ -136,7 +141,7 @@ export default function TrafficPage({ csrfToken, role = "owner", now = Date.now 
     { id: "visitors", label: "Visitors a day", value: countText(totals.last30.visitorsPerDay), mono: true, hint: "all sites, 30-day average" },
     { id: "views", label: "Page views", value: countText(totals.last30.pageViews), mono: true, hint: "last 30 days" },
     { id: "data", label: "Data sent", value: formatBytes(totals.last30.bytes), mono: true, hint: "last 30 days" },
-    { id: "day", label: "Requests", value: countText(totals.lastDay.requests), mono: true, hint: `last 24 hours · ${formatBytes(totals.lastDay.bytes)}` },
+    { id: "day", label: "Requests", value: countText(totals.lastDay.requests), mono: true, hint: [`last 24 hours · ${formatBytes(totals.lastDay.bytes)}`, yoursWords(totals.own)].filter(Boolean).join(" · ") },
     { id: "read", label: "Read", value: lastRun.finishedAt ? <RelativeTime at={lastRun.finishedAt} now={clock} /> : "never", hint: status?.settings.enabled ? `every ${status.settings.everyHours} h` : "only when asked" },
   ] : [];
 
@@ -157,7 +162,7 @@ export default function TrafficPage({ csrfToken, role = "owner", now = Date.now 
     { id: "views", header: "Page views, 30 days", numeric: true, sortValue: (site) => site.last30.pageViews, cell: (site) => countText(site.last30.pageViews) },
     { id: "data", header: "Data, 30 days", numeric: true, sortValue: (site) => site.last30.bytes, cell: (site) => formatBytes(site.last30.bytes) },
     { id: "cached", header: "From cache", numeric: true, hideOnPhone: true, sortValue: (site) => site.last30.cachedShare ?? -1, cell: (site) => share(site.last30.cachedShare) },
-    { id: "day", header: "Requests, 24 h", numeric: true, hideOnPhone: true, sortValue: (site) => site.lastDay.requests, cell: (site) => countText(site.lastDay.requests) },
+    { id: "day", header: "Requests, 24 h", numeric: true, hideOnPhone: true, sortValue: (site) => site.lastDay.requests, cell: (site) => <span className="traffic-figure--stack">{countText(site.lastDay.requests)}{yoursWords(site.own) && <span className="traffic-dim">{yoursWords(site.own)}</span>}</span> },
     { id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "Actions", className: "traffic-actions-cell", cell: (site) => <Button variant="ghost" onClick={() => setOpen(site.id)} aria-label={`Details for ${site.name}`}>Details</Button> },
   ];
 
@@ -213,6 +218,7 @@ export default function TrafficPage({ csrfToken, role = "owner", now = Date.now 
             <label className="traffic-inline">Every
               <Select aria-label="Read every" disabled={saving} options={status.intervalChoices.map((hours) => ({ value: String(hours), label: `${hours} hours` }))} value={String(status.settings.everyHours)} onValueChange={(value) => void saveSettings({ everyHours: Number(value) })} />
             </label>
+            <OwnAddresses saved={status.settings.ownAddresses} disabled={saving} onSave={(ownAddresses) => void saveSettings({ ownAddresses })} />
             <p className="traffic-note">Reads use the Cloudflare API token saved for the tunnel, which needs <code>{status.permission}</code> as well. {status.nextAt && status.settings.enabled ? <>Next read <RelativeTime at={status.nextAt} now={clock} fallback="soon" />.</> : null}</p>
           </div>
         </Panel>
@@ -244,6 +250,21 @@ function ListPanel<Row>({ title, rows, empty, cell }: { title: string; rows: Row
   );
 }
 
+/** The owner's own public addresses, so their own use of the last day is shown apart. */
+function OwnAddresses({ saved, disabled, onSave }: { saved: string[]; disabled: boolean; onSave: (addresses: string[]) => void }) {
+  const [text, setText] = useState(saved.join(", "));
+  useEffect(() => setText(saved.join(", ")), [saved]);
+  const changed = addressList(text).join(",") !== saved.join(",");
+  return (
+    <div className="traffic-own">
+      <Field label="Your own addresses" hint={<>Your home connection&apos;s public address (find it at <a href="https://ifconfig.me" target="_blank" rel="noreferrer">ifconfig.me</a> from home), comma separated. The last 24 hours then show how many requests were yours. Cloudflare&apos;s daily figures cannot leave an address out, so the 30-day figures still include you.</>}>
+        <TextInput mono value={text} placeholder="203.0.113.7" maxLength={600} onValueChange={setText} />
+      </Field>
+      <Button disabled={disabled || !changed} onClick={() => onSave(addressList(text))}>Save addresses</Button>
+    </div>
+  );
+}
+
 function SiteSheet({ site, onClose }: { site: Site; onClose: () => void }) {
   const countryTotal = site.countries.reduce((total, row) => total + row.requests, 0) || 1;
   const facts: KeyValueItem[] = [
@@ -251,7 +272,7 @@ function SiteSheet({ site, onClose }: { site: Site; onClose: () => void }) {
     { id: "trend", label: "Yesterday", value: comparedWords(site), status: trendWords[site.trend].status },
     { id: "visitors7", label: "Visitors a day", value: `${countText(site.last7.visitorsPerDay)} (7 days) · ${countText(site.last30.visitorsPerDay)} (30 days)`, mono: true },
     { id: "views", label: "Page views", value: `${countText(site.last7.pageViews)} (7 days) · ${countText(site.last30.pageViews)} (30 days)`, mono: true },
-    { id: "requests", label: "Requests", value: `${countText(site.lastDay.requests)} (24 h) · ${countText(site.last30.requests)} (30 days)`, mono: true, hint: site.baseline ? `usually ${countText(site.baseline.requests)} a day` : undefined },
+    { id: "requests", label: "Requests", value: `${countText(site.lastDay.requests)} (24 h) · ${countText(site.last30.requests)} (30 days)`, mono: true, hint: [yoursWords(site.own) && `${yoursWords(site.own)} in the last 24 hours`, site.baseline && `usually ${countText(site.baseline.requests)} a day`].filter(Boolean).join(" · ") || undefined },
     { id: "data", label: "Data sent", value: `${formatBytes(site.lastDay.bytes)} (24 h) · ${formatBytes(site.last30.bytes)} (30 days)`, mono: true, hint: `${share(site.last30.cachedBytesShare)} of it from Cloudflare's cache` },
     { id: "threats", label: "Threats stopped", value: countText(site.last30.threats), mono: true, hint: "last 30 days, by Cloudflare" },
   ];
