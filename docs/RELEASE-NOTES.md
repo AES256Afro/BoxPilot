@@ -4,6 +4,7 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Site traffic can show how much of the last 24 hours was your own use: under Reading, list your home connection's public address (the page links ifconfig.me to find it), and each site's 24-hour requests say how many of them were yours. Cloudflare's daily figures cannot leave an address out, so the 30-day figures still include you.
 - Repair stops checking on a running job while its browser tab is hidden, and catches up within ten seconds of being shown again. A tab left open on the hosted demo had been asking every ten seconds around the clock.
 
 ## 1.266.0 (2026-12-21)

@@ -4,6 +4,7 @@
  * read now, and change the cadence.
  */
 import { Router } from "express";
+import { maxOwnAddresses, ownAddress } from "../site-traffic.mjs";
 
 /** @param {{ siteTraffic: ReturnType<typeof import("../site-traffic.mjs").createSiteTrafficService>, auth: any }} options */
 export function createSiteTrafficRouter({ siteTraffic, auth }) {
@@ -33,6 +34,13 @@ export function createSiteTrafficRouter({ siteTraffic, auth }) {
     if (Object.hasOwn(body, "everyHours")) {
       if (!Number.isInteger(body.everyHours)) return response.status(400).json({ error: "everyHours must be a whole number of hours", code: "invalid_setting" });
       patch.everyHours = body.everyHours;
+    }
+    if (Object.hasOwn(body, "ownAddresses")) {
+      const list = body.ownAddresses;
+      if (!Array.isArray(list) || list.length > maxOwnAddresses) return response.status(400).json({ error: `ownAddresses must be a list of at most ${maxOwnAddresses} addresses`, code: "invalid_setting" });
+      const wrong = list.find((entry) => typeof entry !== "string" || !ownAddress(entry));
+      if (wrong !== undefined) return response.status(400).json({ error: `${String(wrong).slice(0, 60)} is not one IP address (a range cannot be matched)`, code: "invalid_setting" });
+      patch.ownAddresses = list;
     }
     return response.json(siteTraffic.setSettings(patch, request.boxpilotSession.owner.id));
   });

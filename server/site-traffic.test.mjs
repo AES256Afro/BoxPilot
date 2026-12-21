@@ -19,8 +19,12 @@ function daysBefore(count, visitors, visitorsOn = () => visitors) {
 
 describe("settings", () => {
   it("keep a known cadence and default to every six hours", () => {
-    expect(normalizeSiteTrafficSettings({ everyHours: 5 })).toEqual({ enabled: true, everyHours: 6 });
-    expect(normalizeSiteTrafficSettings({ enabled: false, everyHours: 12 })).toEqual({ enabled: false, everyHours: 12 });
+    expect(normalizeSiteTrafficSettings({ everyHours: 5 })).toEqual({ enabled: true, everyHours: 6, ownAddresses: [] });
+    expect(normalizeSiteTrafficSettings({ enabled: false, everyHours: 12 })).toEqual({ enabled: false, everyHours: 12, ownAddresses: [] });
+  });
+
+  it("keep the owner's own addresses as single canonical addresses, once each", () => {
+    expect(normalizeSiteTrafficSettings({ ownAddresses: [" 203.0.113.7 ", "2001:DB8:0:0::1", "203.0.113.7", "203.0.113.0/24", "nonsense", 5] }).ownAddresses).toEqual(["203.0.113.7", "2001:db8::1"]);
   });
 });
 
@@ -74,6 +78,7 @@ describe("the site traffic service", () => {
     clock += 7 * 3600_000;
     await service.tick();
     expect(helper.request).toHaveBeenLastCalledWith("traffic.collect", { backfillDays: 35 }, expect.anything());
+    expect(service.status().totals.own).toBeNull();
 
     const status = service.status();
     expect(status.sites.map((site) => site.name)).toEqual(["busy.example", "quiet.example"]);
@@ -81,6 +86,18 @@ describe("the site traffic service", () => {
     expect(status.totals).toMatchObject({ sites: 1, lastDay: { requests: 10, bytes: 2000, pageViews: 4 } });
     expect(status.sites[0].lastDay.hourly).toEqual([{ at: "2026-12-20T11:00:00Z", requests: 10, bytes: 2000, pageViews: 4, visitors: 3 }]);
     expect(status.permission).toBe("Zone · Analytics · Read");
+  });
+
+  it("asks for the owner's own share of the last day once addresses are set, and adds it up", async () => {
+    const store = settingsStore();
+    const helper = { request: vi.fn(async () => ({ zones: [zone("a", "busy.example", daysBefore(30, 50), { own: { requests: 4, bytes: 400 } }), zone("b", "calm.example", daysBefore(30, 20), { own: { requests: 0, bytes: 0 } }), zone("c", "unread.example", daysBefore(30, 20), { own: null })], error: null })) };
+    const service = createSiteTrafficService({ store, helper, now: () => now });
+    service.setSettings({ ownAddresses: ["203.0.113.7"] });
+    await service.run("owner");
+    expect(helper.request).toHaveBeenLastCalledWith("traffic.collect", { backfillDays: 364, ownAddresses: ["203.0.113.7"] }, expect.anything());
+    const status = service.status();
+    expect(status.sites.map((site) => [site.name, site.own])).toEqual([["busy.example", { requests: 4, bytes: 400 }], ["calm.example", { requests: 0, bytes: 0 }], ["unread.example", null]]);
+    expect(status.totals.own).toEqual({ requests: 4, bytes: 400 });
   });
 
   it("keeps the last good detail when a read fails, and says why", async () => {
