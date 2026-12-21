@@ -1,7 +1,9 @@
 /**
  * One read of the GitHub repositories the token can see: each repository's security settings and its
  * open Dependabot, secret scanning and code scanning alerts. Archived repositories are listed and
- * skipped. Secret alerts carry the kind of secret and where, never its value.
+ * skipped. Secret alerts carry the kind of secret and where, never its value: where is the alert's
+ * locations (path, line, commit) and the login of whoever made that commit, so the checks can tell a
+ * key in a test or a scanner's ignore list, or one that came with someone else's code, from a leak.
  */
 import { mapLimited } from "../cloudflare/collect.mjs";
 import { isRepoName } from "./client.mjs";
@@ -42,6 +44,42 @@ function secretAlert(alert) {
   };
 }
 
+/** How many secret alerts per repository get their locations read: each is one request more. */
+const secretContextLimit = 50;
+const commitSha = /^[0-9a-f]{7,40}$/;
+
+function secretLocation(entry) {
+  const details = entry?.details ?? {};
+  return {
+    type: str(entry?.type, 40),
+    path: str(details.path, 300),
+    line: Number.isInteger(details.start_line) ? details.start_line : null,
+    commit: typeof details.commit_sha === "string" && commitSha.test(details.commit_sha) ? details.commit_sha : null,
+  };
+}
+
+/**
+ * Each alert's locations, and the author of the commit that added it. A private repository answers
+ * the commit read only with Contents access, which the audit token does not ask for: its author is
+ * then unknown, and the path still counts.
+ */
+async function secretContext(reader, name, alerts) {
+  const authors = new Map();
+  const authorOf = (sha) => {
+    if (!authors.has(sha)) authors.set(sha, reader.get(`/repos/${name}/commits/${sha}`).then((answer) => (answer.ok ? str(answer.result?.author?.login, 100) : null)));
+    return authors.get(sha);
+  };
+  const read = await mapLimited(alerts.slice(0, secretContextLimit), 4, async (alert) => {
+    if (!Number.isInteger(alert.number)) return alert;
+    const answer = await reader.get(`/repos/${name}/secret-scanning/alerts/${alert.number}/locations`, { per_page: "5" });
+    if (!answer.ok || !Array.isArray(answer.result)) return { ...alert, locations: null, addedBy: null };
+    const locations = answer.result.slice(0, 5).map(secretLocation);
+    const commit = locations.find((location) => location.commit)?.commit;
+    return { ...alert, locations, addedBy: commit ? await authorOf(commit) : null };
+  });
+  return [...read, ...alerts.slice(secretContextLimit)];
+}
+
 function codeAlert(alert) {
   return {
     number: Number.isInteger(alert?.number) ? alert.number : null,
@@ -74,6 +112,7 @@ async function readRepo(reader, entry) {
     reader.list(`/repos/${name}/code-scanning/alerts`, { state: "open" }),
   ]);
   const security = details.ok ? details.result?.security_and_analysis ?? null : null;
+  const secretAlerts = secrets.ok && !secrets.off ? await secretContext(reader, name, secrets.result.map(secretAlert)) : null;
   const statusOf = (key) => (typeof security?.[key]?.status === "string" ? security[key].status : null);
   return {
     ...base,
@@ -86,7 +125,7 @@ async function readRepo(reader, entry) {
     dependabotOn: vulnerabilityAlerts.ok ? { ok: true, value: true } : vulnerabilityAlerts.missing ? { ok: true, value: false } : part(vulnerabilityAlerts),
     // A feature that is off has no alerts to read; whether it should be on is its own check.
     dependabot: dependabot.off ? { ok: true, value: [], off: true } : part(dependabot, (alerts) => alerts.map(dependabotAlert)),
-    secrets: secrets.off ? { ok: true, value: [], off: true } : part(secrets, (alerts) => alerts.map(secretAlert)),
+    secrets: secrets.off ? { ok: true, value: [], off: true } : secretAlerts ? { ok: true, value: secretAlerts, ...(secrets.truncated ? { truncated: true } : {}) } : part(secrets),
     // Code scanning answers 404 when no analysis was ever uploaded, and 403 when it is not set up:
     // nothing to report either way, not unread.
     code: code.missing || code.off ? { ok: true, value: [], none: true } : part(code, (alerts) => alerts.map(codeAlert)),

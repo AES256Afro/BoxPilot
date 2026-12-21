@@ -109,10 +109,19 @@ export function sampleGithub({ now = new Date(), classicScopes = null } = {}) {
     "example-org/home-scripts": [],
   };
   const secrets = {
-    "example-org/web-shop": [{ number: 3, secret_type: "stripe_api_key", secret_type_display_name: "Stripe API Key", validity: "active", publicly_leaked: false, push_protection_bypassed: true, created_at: days(-5), html_url: "https://github.com/example-org/web-shop/security/secret-scanning/3" }],
+    "example-org/web-shop": [
+      { number: 3, secret_type: "stripe_api_key", secret_type_display_name: "Stripe API Key", validity: "active", publicly_leaked: false, push_protection_bypassed: true, created_at: days(-5), html_url: "https://github.com/example-org/web-shop/security/secret-scanning/3" },
+      { number: 4, secret_type: "slack_incoming_webhook_url", secret_type_display_name: "Slack Incoming Webhook URL", validity: "unknown", publicly_leaked: false, push_protection_bypassed: false, created_at: days(-40), html_url: "https://github.com/example-org/web-shop/security/secret-scanning/4" },
+    ],
     "example-org/home-scripts": [],
   };
-  return { login: "example-org", classicScopes, expiresOn: `${days(200).slice(0, 10)} 00:00:00 UTC`, repos, details, dependabotOn, dependabot, secrets };
+  // Where each alert was found and who made that commit: never the value.
+  const secretLocations = {
+    "example-org/web-shop/3": [{ type: "commit", details: { path: "src/payments/config.js", start_line: 12, commit_sha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" } }],
+    "example-org/web-shop/4": [{ type: "commit", details: { path: "test/fixtures/notify.json", start_line: 3, commit_sha: "0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6" } }],
+  };
+  const commits = { a1b2c3d4e5f60718293a4b5c6d7e8f9012345678: "example-org", "0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6": "example-org" };
+  return { login: "example-org", classicScopes, expiresOn: `${days(200).slice(0, 10)} 00:00:00 UTC`, repos, details, dependabotOn, dependabot, secrets, secretLocations, commits };
 }
 
 const json = (status, body, headers = {}) => new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -186,6 +195,10 @@ function githubAnswer(world, url) {
     if (rest === "/vulnerability-alerts") return world.dependabotOn[name] ? json(204, null, headers) : json(404, { message: "Vulnerability alerts are disabled." }, headers);
     if (rest === "/dependabot/alerts") return list(world.dependabot[name] ?? []);
     if (rest === "/secret-scanning/alerts") return list((world.secrets[name] ?? []).map((alert) => (url.searchParams.get("hide_secret") === "true" ? alert : { ...alert, secret: "sk_live_THIS_WOULD_BE_THE_VALUE" })));
+    const located = /^\/secret-scanning\/alerts\/(\d+)\/locations$/.exec(rest);
+    if (located) return json(200, world.secretLocations?.[`${name}/${located[1]}`] ?? [], headers);
+    const commit = /^\/commits\/([0-9a-f]+)$/.exec(rest);
+    if (commit) return world.commits?.[commit[1]] ? json(200, { sha: commit[1], author: { login: world.commits[commit[1]] } }, headers) : json(404, { message: "No commit found" }, headers);
     if (rest === "/code-scanning/alerts") return json(404, { message: "no analysis found" }, headers);
   }
   return json(404, { message: "Not Found" }, headers);

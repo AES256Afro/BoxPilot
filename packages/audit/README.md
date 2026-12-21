@@ -23,7 +23,12 @@ active, when it expires, and that it cannot write.
 
 **GitHub**, per repository: Dependabot alerts on, secret scanning and push protection on, each open
 Dependabot alert with the version that fixes it, each open secret-scanning alert (its type and where;
-never the secret), and each open code-scanning alert. Its own token: classic tokens with a scope that
+never the secret), and each open code-scanning alert. A secret alert is read once more for the
+files it was found in and who made that commit: one found only in a scanner's ignore list, in tests
+or fixtures, in examples or in vendored code, or added by someone other than you in your own
+repository, is called "probably not a live key" (low, with how to close it) unless GitHub found it
+still working. A private repository's commit author needs Contents read, which the token does not
+ask for, so there only the files count. Its own token: classic tokens with a scope that
 can write are called critical; fine-grained tokens are taken at their word, since GitHub does not
 tell a token its own permissions.
 

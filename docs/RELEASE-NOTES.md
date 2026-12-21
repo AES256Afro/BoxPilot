@@ -4,6 +4,7 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- The audit reads where each committed-secret alert was found and who made that commit, and calls one that sits only in a secret scanner's ignore list, in tests, in examples or in vendored code, or that came with someone else's commit to your own repository, "probably not a live key": low instead of critical, with the alert to close as "False positive" or "Used in tests". A key GitHub found still working stays critical. The value is still never read.
 - The Audit page downloads its report as one HTML page you can open anywhere (findings with the same problem on one card, filters, search, and boxes to tick off as you fix things), with **Download as Markdown** beside it. Each finding is now headed by what is wrong ("Push protection is off") rather than by what the check wants, and a leaked key's fix links the page where that kind of key is rotated (Google Cloud, AWS, GitHub, Cloudflare, Stripe and others) before the alert to close. A Cloudflare account's tokens are named by the account rather than its ID; their findings show once as new and once as not checked on the first run after the upgrade. The command-line audit takes `--html` for the same page.
 
 ## 1.265.0 (2026-12-20)

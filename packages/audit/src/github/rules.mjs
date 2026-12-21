@@ -6,6 +6,7 @@
 import { result } from "../findings.mjs";
 import { githubTokenPage, githubWriteScopes } from "./client.mjs";
 import { secretFix } from "./secret-fixes.mjs";
+import { triageSecret } from "./secret-triage.mjs";
 
 const source = "github";
 const day = 86_400_000;
@@ -31,7 +32,8 @@ function tokenChecks(token, now) {
 
 const unread = (repo, check, title, part, permission) => result({ source, check, subject: { kind: "repository", name: repo.name }, status: part?.denied ? "unavailable" : "unknown", title, detail: part?.denied ? `The token needs ${permission} on ${repo.name}.` : `Not read: ${part?.message ?? "no answer"}.` });
 
-function repoChecks(repo) {
+/** @param {any} repo @param {string | null} login the audit token's user */
+function repoChecks(repo, login) {
   const out = [];
   const subject = { kind: "repository", name: repo.name };
   const settingsLink = `https://github.com/${repo.name}/settings/security_analysis`;
@@ -65,13 +67,40 @@ function repoChecks(repo) {
 
   if (!repo.secrets?.ok) out.push(unread(repo, "secret-alert", "No committed secrets are open", repo.secrets, "Secret scanning alerts · Read"));
   else {
+    // Whose commit it was says something only in a person's own repository: in an organization's,
+    // every member's commit is "someone else's".
+    const owner = login && repo.name.split("/")[0].toLowerCase() === login.toLowerCase() ? login : null;
     for (const alert of repo.secrets.value) {
+      const triage = triageSecret(alert, { owner });
+      const where = triage.places.length ? ` Found in ${triage.places.slice(0, 3).join(", ")}${triage.places.length > 3 ? ` and ${triage.places.length - 3} more` : ""}.` : "";
+      const seen = `${alert.publiclyLeaked ? "Found in public. " : ""}${alert.validity === "active" ? "GitHub checked it: it still works. " : alert.validity === "inactive" ? "GitHub reports it no longer works. " : ""}${alert.pushProtectionBypassed ? "Push protection was bypassed. " : ""}`.trim() || "A secret is in the repository's history.";
+      const subject = { kind: "secret-alert", name: `${alert.type} #${alert.number}`, id: String(alert.number), parent: repo.name };
+      const evidence = { triage: triage.verdict, reasons: triage.reasons, places: triage.places, addedBy: alert.addedBy ?? null };
+      if (triage.verdict === "likely-false-positive") {
+        const as = triage.resolution === "used_in_tests" ? "Used in tests" : "False positive";
+        out.push(result({
+          source, check: "secret-alert", subject, status: "fail", severity: "low",
+          title: `${alert.type} committed to ${repo.name}`,
+          problem: `${alert.type} in ${repo.name} is probably not a live key`,
+          detail: `Probably not a live key: ${triage.reasons.join("; ")}.${where}`,
+          fix: {
+            summary: `Look at it once, then close the alert as "${as}". If it is a key of yours after all, rotate it instead.`,
+            steps: [`Open the alert and check the file it names.`, `Close it as "${as}".`],
+            ...(alert.url ? { link: alert.url } : {}),
+            links: secretFix(alert.type, undefined).links,
+          },
+          evidence,
+        }));
+        continue;
+      }
       out.push(result({
-        source, check: "secret-alert", subject: { kind: "secret-alert", name: `${alert.type} #${alert.number}`, id: String(alert.number), parent: repo.name },
+        source, check: "secret-alert", subject,
         status: "fail", severity: alert.validity === "inactive" ? "medium" : repo.private ? "high" : "critical",
         title: `${alert.type} committed to ${repo.name}`,
-        detail: `${alert.publiclyLeaked ? "Found in public. " : ""}${alert.validity === "active" ? "GitHub checked it: it still works. " : alert.validity === "inactive" ? "GitHub reports it no longer works. " : ""}${alert.pushProtectionBypassed ? "Push protection was bypassed. " : ""}`.trim() || "A secret is in the repository's history.",
+        problem: alert.validity === "active" ? `A working ${alert.type} is committed to ${repo.name}` : `${alert.type} committed to ${repo.name}`,
+        detail: `${seen}${where}`,
         fix: secretFix(alert.type, alert.url ?? undefined),
+        evidence,
       }));
     }
   }
@@ -90,7 +119,7 @@ export function githubChecks(snapshot, { now = new Date() } = {}) {
     return [result({ source, check: "audit-token-active", subject: { kind: "audit-token", name: "GitHub token" }, status: "fail", severity: "high", title: "The GitHub audit token works", problem: "GitHub could not be read with the audit token", detail: snapshot?.message ?? "GitHub could not be read.", fix: { summary: "Make a new read-only fine-grained token and save it in BoxPilot.", link: githubTokenPage } })];
   }
   const out = [...tokenChecks(snapshot.token, now)];
-  for (const repo of snapshot.repos) if (!repo.skipped) out.push(...repoChecks(repo));
+  for (const repo of snapshot.repos) if (!repo.skipped) out.push(...repoChecks(repo, snapshot.token?.login ?? null));
   return out;
 }
 

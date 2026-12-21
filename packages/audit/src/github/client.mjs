@@ -28,6 +28,9 @@ export const githubReadPaths = Object.freeze([
   new RegExp(`^/repos/${owner}/${repo}/vulnerability-alerts$`),
   new RegExp(`^/repos/${owner}/${repo}/dependabot/alerts$`),
   new RegExp(`^/repos/${owner}/${repo}/secret-scanning/alerts$`),
+  // Where a secret alert was found (path, line, commit; never the value), and who made that commit.
+  new RegExp(`^/repos/${owner}/${repo}/secret-scanning/alerts/\\d{1,9}/locations$`),
+  new RegExp(`^/repos/${owner}/${repo}/commits/[0-9a-f]{7,40}$`),
   new RegExp(`^/repos/${owner}/${repo}/code-scanning/alerts$`),
 ]);
 
