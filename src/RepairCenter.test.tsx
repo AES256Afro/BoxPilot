@@ -356,6 +356,42 @@ describe("Repair Center", () => {
   });
 });
 
+describe("Repair's job polling", () => {
+  it("asks for the jobs every ten seconds while one runs, and not while the tab is hidden", async () => {
+    const running = { id: "job-1", operationId: "apt.repair", state: "applying", createdAt: "2026-12-20T00:00:00Z", parameters: {}, steps: [] };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url.includes("/jobs")) return new Response(JSON.stringify({ jobs: [running] }));
+      if (url.includes("prerequisites")) return new Response(JSON.stringify({ checks: [] }));
+      return new Response("{}");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const ticks: Array<() => void> = [];
+    const realSetInterval = window.setInterval.bind(window);
+    const spy = vi.spyOn(window, "setInterval").mockImplementation(((handler: TimerHandler, delay?: number) => {
+      if (delay === 10_000 && typeof handler === "function") ticks.push(handler as () => void);
+      return realSetInterval(() => {}, 1 << 30);
+    }) as typeof window.setInterval);
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    try {
+      render(<RepairCenter csrfToken="csrf-token" />);
+      await waitFor(() => expect(ticks.length).toBeGreaterThan(0));
+      const tick = ticks.at(-1)!;
+      const polls = () => fetchMock.mock.calls.filter(([input]) => input.toString() === "/api/v1/jobs?limit=25").length;
+      const before = polls();
+      visibility.mockReturnValue("hidden");
+      for (let i = 0; i < 5; i += 1) act(() => tick());
+      expect(polls()).toBe(before);
+      visibility.mockReturnValue("visible");
+      act(() => tick());
+      expect(polls()).toBe(before + 1);
+    } finally {
+      spy.mockRestore();
+      visibility.mockRestore();
+    }
+  });
+});
+
 describe("Repair that fixes (M35)", () => {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   /** A moment `ms` before now: a try's age is read against the clock. */
