@@ -7,6 +7,7 @@ import { result } from "../findings.mjs";
 import { githubTokenPage, githubWriteScopes } from "./client.mjs";
 import { secretFix } from "./secret-fixes.mjs";
 import { triageSecret } from "./secret-triage.mjs";
+import { googleIamPage } from "../google/client.mjs";
 
 const source = "github";
 const day = 86_400_000;
@@ -75,17 +76,55 @@ function repoChecks(repo, login) {
       const where = triage.places.length ? ` Found in ${triage.places.slice(0, 3).join(", ")}${triage.places.length > 3 ? ` and ${triage.places.length - 3} more` : ""}.` : "";
       const seen = `${alert.publiclyLeaked ? "Found in public. " : ""}${alert.validity === "active" ? "GitHub checked it: it still works. " : alert.validity === "inactive" ? "GitHub reports it no longer works. " : ""}${alert.pushProtectionBypassed ? "Push protection was bypassed. " : ""}`.trim() || "A secret is in the repository's history.";
       const subject = { kind: "secret-alert", name: `${alert.type} #${alert.number}`, id: String(alert.number), parent: repo.name };
-      const evidence = { triage: triage.verdict, reasons: triage.reasons, places: triage.places, addedBy: alert.addedBy ?? null };
+      const issuer = alert.issuer ?? null;
+      const evidence = { triage: triage.verdict, reasons: triage.reasons, places: triage.places, addedBy: alert.addedBy ?? null, ...(issuer ? { issuer } : {}) };
+      const closeAs = triage.resolution === "used_in_tests" ? "Used in tests" : "False positive";
+      // Google's own answer settles it where it can; the file-based guess is for everything else.
+      if (issuer?.answer === "yours") {
+        const project = issuer.project ?? null;
+        const credentials = `https://console.cloud.google.com/apis/credentials${project ? `?project=${encodeURIComponent(project)}` : ""}`;
+        const fix = secretFix(alert.type, alert.url ?? undefined);
+        out.push(result({
+          source, check: "secret-alert", subject, status: "fail", severity: repo.private ? "high" : "critical",
+          title: `${alert.type} committed to ${repo.name}`,
+          problem: `Your Google API key is committed to ${repo.name}`,
+          detail: `Google says this key is in your project ${project ?? "(number not given)"}.${where}`,
+          fix: { ...fix, link: credentials, links: [{ label: `Google Cloud credentials for project ${project ?? ""}`.trim(), url: credentials }, ...fix.links.filter((link) => !link.url.startsWith("https://console.cloud.google.com/apis/credentials"))] },
+          evidence,
+        }));
+        continue;
+      }
+      if (issuer && ["not-a-key", "not-found", "other-project"].includes(issuer.answer)) {
+        const words = {
+          "not-a-key": { problem: `${alert.type} in ${repo.name} is not a real Google key`, detail: "Google could not decode it as an API key: it is an example or made-up value." },
+          "not-found": { problem: `${alert.type} in ${repo.name} no longer exists`, detail: "Google has no key with this value: it was deleted, or never issued." },
+          "other-project": { problem: `${alert.type} in ${repo.name} is not one of your keys`, detail: "Google says it is a real key in a project your audit account cannot see, so someone else's. If you have a project you did not give the account access to, give it the API Keys Viewer role there and run again." },
+        }[issuer.answer];
+        out.push(result({
+          source, check: "secret-alert", subject, status: "fail", severity: "low",
+          title: `${alert.type} committed to ${repo.name}`,
+          problem: words.problem,
+          detail: `${words.detail}${where}`,
+          fix: {
+            summary: `Close the alert as "${closeAs}".`,
+            steps: [`Open the alert and close it as "${closeAs}".`],
+            ...(alert.url ? { link: alert.url } : {}),
+            links: issuer.answer === "other-project" ? [{ label: "Google Cloud IAM, to give the audit account a project it is missing", url: googleIamPage }] : [],
+          },
+          evidence,
+        }));
+        continue;
+      }
+      const asked = issuer?.answer === "unknown" ? ` Google could not be asked: ${issuer.message ?? "no answer"}.` : "";
       if (triage.verdict === "likely-false-positive") {
-        const as = triage.resolution === "used_in_tests" ? "Used in tests" : "False positive";
         out.push(result({
           source, check: "secret-alert", subject, status: "fail", severity: "low",
           title: `${alert.type} committed to ${repo.name}`,
           problem: `${alert.type} in ${repo.name} is probably not a live key`,
-          detail: `Probably not a live key: ${triage.reasons.join("; ")}.${where}`,
+          detail: `Probably not a live key: ${triage.reasons.join("; ")}.${where}${asked}`,
           fix: {
-            summary: `Look at it once, then close the alert as "${as}". If it is a key of yours after all, rotate it instead.`,
-            steps: [`Open the alert and check the file it names.`, `Close it as "${as}".`],
+            summary: `Look at it once, then close the alert as "${closeAs}". If it is a key of yours after all, rotate it instead.`,
+            steps: [`Open the alert and check the file it names.`, `Close it as "${closeAs}".`],
             ...(alert.url ? { link: alert.url } : {}),
             links: secretFix(alert.type, undefined).links,
           },
@@ -98,7 +137,7 @@ function repoChecks(repo, login) {
         status: "fail", severity: alert.validity === "inactive" ? "medium" : repo.private ? "high" : "critical",
         title: `${alert.type} committed to ${repo.name}`,
         problem: alert.validity === "active" ? `A working ${alert.type} is committed to ${repo.name}` : `${alert.type} committed to ${repo.name}`,
-        detail: `${seen}${where}`,
+        detail: `${seen}${where}${asked}`,
         fix: secretFix(alert.type, alert.url ?? undefined),
         evidence,
       }));

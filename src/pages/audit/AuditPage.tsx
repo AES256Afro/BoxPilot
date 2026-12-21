@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { onPageRefresh } from "../../shell/refresh";
 import { useOperation } from "../../shell/ApproveDialog";
 import { readJson } from "../../http";
@@ -23,6 +23,18 @@ const cloudflarePermissions = [
 const githubPermissions = ["Repository access · All repositories, or the ones to audit", "Metadata · Read (always on)", "Administration · Read", "Dependabot alerts · Read", "Secret scanning alerts · Read", "Code scanning alerts · Read"];
 export const cloudflareTokenPage = "https://dash.cloudflare.com/profile/api-tokens";
 export const githubTokenPage = "https://github.com/settings/personal-access-tokens/new";
+const googleServiceAccountsPage = "https://console.cloud.google.com/iam-admin/serviceaccounts";
+const googleApiKeysApiPage = "https://console.cloud.google.com/apis/library/apikeys.googleapis.com";
+
+/** The service account in a chosen key file, or why the file is not one. The key itself stays in memory until it is sent. */
+export function serviceAccountOf(text: string): { email: string } | { problem: string } {
+  let data: unknown;
+  try { data = JSON.parse(text); } catch { return { problem: "That file is not JSON. Choose the .json key file Google downloaded." }; }
+  const fields = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  if (fields.type !== "service_account") return { problem: "That JSON is not a service account key." };
+  if (typeof fields.client_email !== "string" || typeof fields.private_key !== "string") return { problem: "The key file is missing its email or private key." };
+  return { email: fields.client_email };
+}
 
 const severityWords: Record<Severity, { status: Status; label: string }> = {
   critical: { status: "danger", label: "Critical" },
@@ -32,7 +44,7 @@ const severityWords: Record<Severity, { status: Status; label: string }> = {
   info: { status: "neutral", label: "Info" },
 };
 const severityRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-const sourceName: Record<AuditSource, string> = { cloudflare: "Cloudflare", github: "GitHub" };
+const sourceName: Record<AuditSource, string> = { cloudflare: "Cloudflare", github: "GitHub", google: "Google Cloud" };
 
 /** Whether a pasted token can be one; the server checks the same, and the service the rest. */
 export function tokenProblem(token: string): string | undefined {
@@ -196,6 +208,10 @@ export default function AuditPage({ csrfToken, role = "owner", now = Date.now }:
         hint: !has ? <Button variant="ghost" onClick={() => setTab("setup")}>Add a read-only token</Button> : part && !part.ok ? part.message ?? undefined : part ? `${part.requests} reads` : undefined,
       };
     }),
+    ...(saved?.google?.saved ? [(() => {
+      const part = latest?.sources?.google;
+      return { id: "google", label: "Google keys", value: !part ? "Not asked yet" : part.ok ? "Asked" : "Not asked", status: (!part ? "unknown" : part.ok ? "good" : "danger") as Status, hint: part && !part.ok ? part.message ?? undefined : part ? `${part.requests} lookups` : undefined };
+    })()] : []),
     { id: "cadence", label: "Runs", value: status.settings.enabled ? `every ${status.settings.everyHours} h` : "Off", mono: status.settings.enabled, status: status.settings.enabled ? undefined : "warning", hint: status.running ? "running now" : status.nextAt && anyToken ? <>next <RelativeTime at={status.nextAt} now={clock} fallback="soon" /></> : undefined },
     { id: "last", label: "Last run", value: latest?.finishedAt ? <RelativeTime at={latest.finishedAt} now={clock} /> : "never", hint: latest?.lastAttempt?.error ? `the last try failed: ${latest.lastAttempt.error}` : undefined },
   ] : [];
@@ -292,9 +308,9 @@ export default function AuditPage({ csrfToken, role = "owner", now = Date.now }:
           onSettings={saveSettings}
           onConnect={(source, token) => start({
             operationId: "audit.connect",
-            title: `Save the ${sourceName[source]} audit token`,
+            title: source === "google" ? "Save the Google Cloud service account" : `Save the ${sourceName[source]} audit token`,
             parameters: { source, token },
-            preview: <span>Checks the token with {sourceName[source]} first: it must work, and <strong>a token that can change anything is refused</strong>. Then it is saved on this server, readable by root only, and never shown again. Only the audit uses it; no app, agent or request from this page can send it anywhere else. The token saved before, if any, stays when the check fails.</span>,
+            preview: source === "google" ? <span>Signs the service account in to Google and asks a test question first: it must work, and the API Keys API must be on. Then only the fields the sign-in needs are saved on this server, readable by root only, and never shown again. The audit uses it only to ask Google which project a leaked Google API key is in. The key saved before, if any, stays when the check fails.</span> : <span>Checks the token with {sourceName[source]} first: it must work, and <strong>a token that can change anything is refused</strong>. Then it is saved on this server, readable by root only, and never shown again. Only the audit uses it; no app, agent or request from this page can send it anywhere else. The token saved before, if any, stays when the check fails.</span>,
           })}
           onDisconnect={(source) => start({
             operationId: "audit.disconnect",
@@ -460,6 +476,7 @@ function SetupSection({ status, clock, saving, onSettings, onConnect, onDisconne
         <p className="audit-note">Every other permission stays at No access. A classic token with the <code>repo</code> scope is refused, because it can push.</p>
       </>}
     />
+    <GooglePanel saved={status.tokens?.google ?? null} clock={clock} onConnect={onConnect} onDisconnect={onDisconnect} />
     <Panel title="Repositories to read" padded>
       <form className="audit-form" onSubmit={(event: FormEvent) => { event.preventDefault(); if (!parsed.bad.length) void onSettings({ githubRepos: parsed.names }, parsed.names.length ? `${parsed.names.length} repositories are read from the next run.` : "Every repository the token can read is read from the next run."); }}>
         <Field label="Repositories" hint="Leave empty to read every repository the token can read. Otherwise one owner/repository a line, up to 100." error={parsed.bad.length ? `Not a repository name: ${parsed.bad.slice(0, 3).join(", ")}` : undefined} optional>
@@ -469,6 +486,43 @@ function SetupSection({ status, clock, saving, onSettings, onConnect, onDisconne
       </form>
     </Panel>
   </>;
+}
+
+/** Optional: a Google Cloud service account that can only view API keys, so a leaked Google key is looked up with Google. */
+function GooglePanel({ saved, clock, onConnect, onDisconnect }: { saved: { saved: boolean; savedAt: string | null } | null; clock: number; onConnect: SetupProps["onConnect"]; onDisconnect: SetupProps["onDisconnect"] }) {
+  const [chosen, setChosen] = useState<{ text: string; email: string } | null>(null);
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+  async function choose(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    setChosen(null);
+    if (!file) return;
+    if (file.size > 16_000) { setProblem("That file is too large to be a service account key."); return; }
+    const text = await file.text();
+    const account = serviceAccountOf(text);
+    if ("problem" in account) { setProblem(account.problem); return; }
+    setProblem(undefined);
+    setChosen({ text, email: account.email });
+  }
+  return (
+    <Panel title="Google Cloud (optional)" padded count={saved?.saved ? { status: "good", label: "Saved" } : { status: "neutral", label: "None" }}
+      actions={saved?.saved ? <Button risk={riskOf("audit.disconnect")} onClick={() => onDisconnect("google")}>Forget it</Button> : undefined}>
+      <p className="audit-note">With this, each Google API key GitHub finds in your repositories is looked up with Google, which says whether it is in one of your projects, someone else&apos;s, or not a real key at all. The key&apos;s value goes to Google for that one question and is never kept. It needs the GitHub token.</p>
+      {saved?.saved && <p className="audit-note">A service account key is saved{saved.savedAt ? <>, <RelativeTime at={saved.savedAt} now={clock} /></> : null}. Choose a new file below to replace it.</p>}
+      <ol className="audit-permissions">
+        <li>On <a href={googleServiceAccountsPage} target="_blank" rel="noreferrer">Google Cloud&apos;s service accounts page</a>, make a service account (for example <code>boxpilot-audit</code>).</li>
+        <li>Give it the <strong>API Keys Viewer</strong> role, and nothing else, on every project that has API keys (IAM, Grant access). It can see keys but not change them.</li>
+        <li>Turn on the <a href={googleApiKeysApiPage} target="_blank" rel="noreferrer">API Keys API</a> in the service account&apos;s own project.</li>
+        <li>On the service account&apos;s Keys tab: Add key, Create new key, JSON. Choose that file here.</li>
+      </ol>
+      <form className="audit-form" aria-label="Save the Google Cloud service account" onSubmit={(event) => { event.preventDefault(); if (chosen) { onConnect("google", chosen.text); setChosen(null); } }}>
+        <Field label="Service account key file" hint={chosen ? `${chosen.email}. Checked with Google first, then saved on this server for root alone.` : "The .json file Google downloaded. It is read in this browser and sent only when you save."} error={problem}>
+          <input type="file" accept=".json,application/json" aria-label="Service account key file" onChange={(event) => void choose(event)} />
+        </Field>
+        <div><Button type="submit" variant="primary" risk={riskOf("audit.connect")} disabled={!chosen}>Check and save</Button></div>
+      </form>
+    </Panel>
+  );
 }
 
 function TokenPanel({ source, saved, clock, how, onConnect, onDisconnect }: { source: AuditSource; saved: { saved: boolean; savedAt: string | null } | null; clock: number; how: ReactNode; onConnect: SetupProps["onConnect"]; onDisconnect: SetupProps["onDisconnect"] }) {

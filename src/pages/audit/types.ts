@@ -2,7 +2,7 @@
 
 export type Severity = "critical" | "high" | "medium" | "low" | "info";
 export type FindingStatus = "pass" | "fail" | "unknown" | "unavailable";
-export type AuditSource = "cloudflare" | "github";
+export type AuditSource = "cloudflare" | "github" | "google";
 
 export interface Finding {
   key: string;

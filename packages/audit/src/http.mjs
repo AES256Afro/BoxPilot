@@ -105,11 +105,21 @@ export function createReadOnlyClient({ origin, basePath = "", allow, token, auth
    */
   /**
    * @param {string} path
-   * @param {{ query?: Record<string, any>, interpret?: (response: Response, body: any) => any }} [options]
+   * `hide` names query fields whose values must stay out of the request log and every message (a
+   * leaked key sent to its issuer to look up).
+   * @param {{ query?: Record<string, any>, interpret?: (response: Response, body: any) => any, hide?: string[] }} [options]
    */
-  async function get(path, { query = {}, interpret } = {}) {
+  async function get(path, { query = {}, interpret, hide = [] } = {}) {
     const url = urlFor(path, query);
-    requests.push(`GET ${url.pathname}${url.search}`);
+    const hidden = hide.map((field) => String(query?.[field] ?? "")).filter((value) => value.length >= 8);
+    const logged = new URL(url);
+    for (const field of hide) if (logged.searchParams.has(field)) logged.searchParams.set(field, "[hidden]");
+    requests.push(`GET ${logged.pathname}${logged.search.replace(/%5Bhidden%5D/g, "[hidden]")}`);
+    const quiet = (answer) => (hidden.length && typeof answer?.message === "string" ? { ...answer, message: hidden.reduce((text, value) => text.split(value).join("[hidden]"), answer.message) } : answer);
+    return quiet(await readOnce(url, interpret));
+  }
+
+  async function readOnce(url, interpret) {
     for (let attempt = 0; ; attempt += 1) {
       const answer = await once(url);
       if (!answer.response) return answer;

@@ -7,10 +7,11 @@
  */
 import { defineOperation } from "./registry.mjs";
 import { auditCredentials, auditSources } from "../audit.mjs";
+import { parseServiceAccount } from "../../packages/audit/src/index.mjs";
 
 const minutes = (count) => count * 60_000;
 const sourceField = { type: "string", enum: auditSources };
-const sourceName = { cloudflare: "Cloudflare", github: "GitHub" };
+const sourceName = { cloudflare: "Cloudflare", github: "GitHub", google: "Google Cloud" };
 const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 
 async function savedTokens(credentials) {
@@ -36,15 +37,24 @@ export function auditOperations() {
     defineOperation({
       // high: whoever holds this token can read the whole account or every repository.
       id: "audit.connect", title: "Save a read-only audit token", risk: "high", minimumRole: "owner", timeoutMs: minutes(3),
-      description: "Saves a read-only Cloudflare or GitHub token as a root-only credential for the Audit, and checks it first: it must work, and a token that can change your account or repositories is refused. The token is never shown again, never sent anywhere but its own API, and no other part of BoxPilot can use it. If the check fails, the token saved before stays.",
+      description: "Saves a read-only Cloudflare or GitHub token, or a Google Cloud service account's JSON key, as a root-only credential for the Audit, and checks it first: it must work, and a token that can change your account or repositories is refused. The token is never shown again, never sent anywhere but its own API, and no other part of BoxPilot can use it. If the check fails, the token saved before stays.",
       parameters: { fields: {
         source: sourceField,
-        token: { type: "string", secret: true, maxLength: 4096, validate: (value) => (/^\S{20,4096}$/.test(value) ? null : "must be the token exactly as it was shown: 20 to 4096 characters, no spaces") },
+        // A Google service account key is a JSON file with spaces and line breaks; a token has neither.
+        token: { type: "string", secret: true, maxLength: 16_384, validate: (value) => (/^\S{20,4096}$/.test(value) || /^\s*\{[\s\S]{20,16000}\}\s*$/.test(value) ? null : "must be the token exactly as it was shown (20 to 4096 characters, no spaces), or a service account's JSON key file") },
       } },
       run: async (parameters, { credentials, runUnit, progress }) => {
         const name = auditCredentials[parameters.source];
+        const isJson = /^\s*\{/.test(parameters.token);
+        if (isJson !== (parameters.source === "google")) throw new Error(parameters.source === "google" ? "Google Cloud takes the service account's JSON key file, not a token." : `That is a JSON file, not a ${sourceName[parameters.source]} token.`);
+        // Only the fields the sign-in uses are kept, which also keeps it under the store's size limit.
+        let value = parameters.token;
+        if (isJson) {
+          const account = parseServiceAccount(parameters.token);
+          value = JSON.stringify({ type: "service_account", client_email: account.clientEmail, private_key: account.privateKey, private_key_id: account.privateKeyId, project_id: account.projectId });
+        }
         const before = await credentials.read(name).catch(() => null);
-        await credentials.set({ name, value: parameters.token });
+        await credentials.set({ name, value });
         let checked;
         try {
           checked = await runUnit.runTask("audit.token.check", { source: parameters.source }, { timeoutMs: minutes(1) });
@@ -63,7 +73,9 @@ export function auditOperations() {
           login: checked.login ?? null,
           expiresOn: checked.expiresOn ?? null,
           readOnly: checked.readOnly,
-          ...(checked.readOnly === null ? { warnings: [parameters.source === "cloudflare"
+          ...(checked.readOnly === null ? { warnings: [parameters.source === "google"
+            ? "Google does not show a service account its own roles. Check that it has only API Keys Viewer on your projects."
+            : parameters.source === "cloudflare"
             ? "Cloudflare would not show this token its own permissions, so BoxPilot could not confirm it only reads. Add User · API Tokens · Read (or Account · Account API Tokens · Read) so it can."
             : "GitHub does not show a fine-grained token's permissions to the token itself. Check that every permission you gave it is Read."] } : {}),
         };

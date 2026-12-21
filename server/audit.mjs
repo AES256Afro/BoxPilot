@@ -12,7 +12,8 @@
  */
 import { compareRuns, countBySeverity, findingsOf, renderHtml, renderMarkdown, severities } from "../packages/audit/src/index.mjs";
 
-export const auditCredentials = Object.freeze({ cloudflare: "audit-cloudflare-token", github: "audit-github-token" });
+// google is a service account's JSON key, used only to ask Google whose a leaked Google API key is (ADR-021, addendum).
+export const auditCredentials = Object.freeze({ cloudflare: "audit-cloudflare-token", github: "audit-github-token", google: "audit-google-account" });
 export const auditSources = Object.freeze(Object.keys(auditCredentials));
 
 export const auditSettingKey = "audit";

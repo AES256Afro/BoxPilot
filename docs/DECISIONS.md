@@ -1630,3 +1630,30 @@ auditing tool, has the checks but writes to Cloudflare as well as reading.
   Cloudflare token and a fine-grained GitHub token limited to chosen repositories bound that.
 - A fine-grained GitHub token's permissions cannot be read back by the token itself, so for those
   the audit takes the owner's word and says so.
+
+**Addendum (unreleased): a leaked Google API key is checked with Google, which needs its value.**
+The audit read where a committed secret was found, never what it was. That cannot say whether a key
+is the owner's: 16 of the first run's 17 "Google API keys" were example values copied with a
+scanner's config, and one was YouTube's public key, and only Google can tell those from a live key
+of the owner's. So:
+
+- A third root-only, managed credential, `audit-google-account`: a Google Cloud service account's
+  JSON key, saved through `audit.connect` like the tokens. The owner gives that account the
+  **API Keys Viewer** role on the projects to check, and nothing else.
+- When it is saved, and only for alerts GitHub types as a Google API key, the root task asks GitHub
+  for that one alert's value and sends it to Google's `keys:lookupKey`, the issuer's own "which
+  project is this key in" lookup. Google answers one of three things: the project it is in (the
+  owner's), that it is not a Google key at all, or that it is in a project this account cannot see.
+- The value lives in the task's memory for that one request. It is never written to the snapshot,
+  the results, the request log (the query is logged as `keyString=[hidden]`) or a message, and the
+  task refuses its own answer if any looked-up value appears in it, as it does for the tokens.
+- The key is never used to call anything. Asking its issuer which project holds it is not using it.
+- The account signs in with a short-lived, read-only OAuth token (`cloud-platform.read-only`).
+  Getting that token is the one POST in the package, to Google's fixed token address; the reads
+  stay GET-only.
+
+Consequences: root on the server can now read the service account's key, and with it list the API
+keys (and their values) in the projects it was given. The API Keys Viewer role cannot create, change
+or delete a key. "Not in a project this account can see" is not proof a key is someone else's if the
+owner left a project out, and the finding says which projects to grant. Other issuers (AWS,
+Cloudflare, GitHub) can be added the same way, each with its own read-only credential.

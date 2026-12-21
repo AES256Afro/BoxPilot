@@ -4,7 +4,7 @@
  * header to its own API through packages/audit's GET-only readers, and returns results with no token
  * in them. Nothing here writes anywhere but the task's own result.
  */
-import { createCloudflareReader, createGithubReader, githubWriteScopes, runAudit } from "../../packages/audit/src/index.mjs";
+import { createCloudflareReader, createGithubReader, createGoogleKeyChecker, githubWriteScopes, parseServiceAccount, runAudit } from "../../packages/audit/src/index.mjs";
 import { auditCredentials } from "../audit.mjs";
 import { createCredentialStore } from "../credentials.mjs";
 
@@ -18,20 +18,23 @@ const writePermission = (name) => /\b(edit|write)\b/i.test(name ?? "");
  */
 export async function auditCollect({ githubRepos = [] } = {}, { credentials = createCredentialStore(), fetcher = fetch, now = () => new Date(), log = () => {} } = {}) {
   const repos = (Array.isArray(githubRepos) ? githubRepos : []).filter((name) => typeof name === "string" && repoPattern.test(name) && !name.includes("..")).slice(0, 100);
-  const [cloudflareToken, githubToken] = await Promise.all([credentials.read(auditCredentials.cloudflare), credentials.read(auditCredentials.github)]);
+  const [cloudflareToken, githubToken, googleAccount] = await Promise.all([credentials.read(auditCredentials.cloudflare), credentials.read(auditCredentials.github), credentials.read(auditCredentials.google)]);
   if (!cloudflareToken && !githubToken) return { startedAt: now().toISOString(), finishedAt: now().toISOString(), sources: {}, results: [], counts: {}, error: "No audit token is saved. Save a read-only Cloudflare or GitHub token on the Audit page." };
-  log(`Reading ${[cloudflareToken ? "Cloudflare" : null, githubToken ? "GitHub" : null].filter(Boolean).join(" and ")} with read-only tokens`, "stdout");
-  const run = await runAudit({ cloudflareToken, githubToken, githubRepos: repos.length ? repos : null, fetcher, now });
+  log(`Reading ${[cloudflareToken ? "Cloudflare" : null, githubToken ? "GitHub" : null].filter(Boolean).join(" and ")} with read-only tokens${googleAccount && githubToken ? ", and asking Google whose each leaked Google key is" : ""}`, "stdout");
+  const run = await runAudit({ cloudflareToken, githubToken, githubRepos: repos.length ? repos : null, googleAccount: googleAccount || null, fetcher, now });
   const text = JSON.stringify(run);
   // A token must never leave this task, whatever an API echoed back.
-  for (const token of [cloudflareToken, githubToken]) if (token && text.includes(token)) throw new Error("The audit's answer held a token, so it was not kept");
+  let privateKey = null;
+  try { privateKey = googleAccount ? parseServiceAccount(googleAccount).privateKey : null; } catch { privateKey = null; }
+  const keyBody = privateKey ? privateKey.replace(/-----[A-Z ]+-----/g, "").replace(/\s+/g, "").slice(0, 64) : null;
+  for (const token of [cloudflareToken, githubToken, keyBody]) if (token && text.includes(token)) throw new Error("The audit's answer held a token, so it was not kept");
   return run;
 }
 
 /**
  * A token just saved, checked before it is kept: that it works, when it expires, and that it cannot
  * change anything where that can be told. A token that can write is refused.
- * @param {{ source?: "cloudflare" | "github" }} [parameters]
+ * @param {{ source?: "cloudflare" | "github" | "google" }} [parameters]
  * @param {{ credentials?: any, fetcher?: typeof fetch }} [context]
  */
 export async function auditTokenCheck({ source } = {}, { credentials = createCredentialStore(), fetcher = fetch } = {}) {
@@ -39,6 +42,16 @@ export async function auditTokenCheck({ source } = {}, { credentials = createCre
   if (!name) throw new Error("Unknown audit source");
   const token = await credentials.read(name);
   if (!token) throw new Error("No token is saved for this source");
+  if (source === "google") {
+    let account;
+    try { account = parseServiceAccount(token); } catch (error) { return { ok: false, reason: error.message }; }
+    const checker = await createGoogleKeyChecker({ account, fetcher });
+    if (!checker.ok) return { ok: false, reason: checker.message };
+    // A value that is no Google key: Google must say so, which proves the API is on and the account may ask.
+    const probe = await checker.lookup(`AIzaSy${"0".repeat(33)}`);
+    if (probe.answer === "unknown") return { ok: false, reason: probe.message ?? "Google did not answer a test lookup" };
+    return { ok: true, kind: "service-account", login: account.clientEmail, expiresOn: null, readOnly: null, writes: [], reason: null };
+  }
   if (source === "cloudflare") {
     const reader = createCloudflareReader({ token, fetcher });
     const verify = await reader.verify();

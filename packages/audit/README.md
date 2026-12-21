@@ -48,7 +48,20 @@ expiration, the repositories to audit, and **Read** on Administration, Dependabo
 scanning alerts and Code scanning alerts (Metadata is always on). Leave every other permission at No
 access.
 
-`boxpilot-audit --permissions` prints both lists with their pages.
+**Google Cloud** (optional, needs the GitHub token): a service account whose only role is **API Keys
+Viewer**, on every project that has API keys. Make it at
+<https://console.cloud.google.com/iam-admin/serviceaccounts>, grant the role at
+<https://console.cloud.google.com/iam-admin/iam> (or for every project at once in Cloud Shell, with
+`gcloud projects add-iam-policy-binding <project> --member=serviceAccount:<email>
+--role=roles/serviceusage.apiKeysViewer`), turn on the API Keys API in the service account's own
+project, and make a JSON key on its Keys tab. With it, each open alert GitHub types as a Google API
+key is read once with its value, and the value is sent to Google's `keys:lookupKey`, which says one
+of three things: the key is in one of your projects (critical, with that project's credentials page),
+it is a real key in a project the account cannot see (someone else's), or it is not a Google key at
+all. The value is never kept, logged or written to the results. See ADR-021's addendum in
+`docs/DECISIONS.md`.
+
+`boxpilot-audit --permissions` prints the lists with their pages.
 
 ## The command line
 
@@ -58,6 +71,7 @@ machine could read them in the process list.
 ```sh
 # Linux and macOS
 export BOXPILOT_AUDIT_CLOUDFLARE_TOKEN=…   # or --cloudflare-token-file ~/.config/audit/cloudflare
+# optional: export BOXPILOT_AUDIT_GOOGLE_KEY_FILE=~/.config/audit/google.json (or --google-key-file)
 export BOXPILOT_AUDIT_GITHUB_TOKEN=…       # or --github-token-file ~/.config/audit/github
 node packages/audit/src/cli.mjs                         # Markdown on the screen
 node packages/audit/src/cli.mjs --html --out audit.html # one page to open in a browser
