@@ -167,7 +167,8 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
     if (!running) return undefined;
     let busy = false;
     const interval = window.setInterval(() => {
-      if (busy) return;
+      // A tab left open in the background polled all night; the next tick after it is shown catches up.
+      if (busy || document.visibilityState === "hidden") return;
       busy = true;
       fetch("/api/v1/jobs?limit=25").then((response) => (response.ok ? response.json() : null)).then((body: { jobs?: typeof jobs } | null) => { if (Array.isArray(body?.jobs)) setJobs(body.jobs); }).catch(() => {}).finally(() => { busy = false; });
     }, 10_000);

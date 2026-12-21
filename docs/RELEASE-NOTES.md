@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Repair stops checking on a running job while its browser tab is hidden, and catches up within ten seconds of being shown again. A tab left open on the hosted demo had been asking every ten seconds around the clock.
+
 ## 1.266.0 (2026-12-21)
 
 - BaselineWatch 0.59.0: it answers a repeat of its vulnerability table or CSV from memory for five minutes, so a scraper that sends a cookie to get past Cloudflare's cache no longer costs the server a database query and a page render each time.
