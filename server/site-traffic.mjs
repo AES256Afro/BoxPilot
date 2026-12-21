@@ -10,6 +10,7 @@
  * latest run's detail (hours, countries, pages), and works out each site's baseline: its median day
  * over the four weeks before yesterday. Owner only, like the account it maps.
  */
+import { isIP } from "node:net";
 import { analyticsPermission } from "./cloudflare-api.mjs";
 
 const siteTrafficSettingKey = "siteTraffic";
@@ -35,10 +36,26 @@ const warningLimit = 20;
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const number = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+/** Addresses the owner reads their sites from; Cloudflare's filter matches whole addresses, not ranges. */
+export const maxOwnAddresses = 10;
+
+/** A public address as the owner typed it, canonical, or null when it is not one address. */
+export function ownAddress(value) {
+  const text = String(value ?? "").trim();
+  if (!isIP(text)) return null;
+  return isIP(text) === 6 ? new URL(`http://[${text}]`).hostname.slice(1, -1) : text;
+}
 
 export function normalizeSiteTrafficSettings(value) {
   const raw = isObject(value) ? value : {};
-  return { enabled: raw.enabled !== false, everyHours: intervalChoices.includes(raw.everyHours) ? raw.everyHours : defaultHours };
+  const ownAddresses = [...new Set((Array.isArray(raw.ownAddresses) ? raw.ownAddresses : []).map(ownAddress).filter(Boolean))].slice(0, maxOwnAddresses);
+  return { enabled: raw.enabled !== false, everyHours: intervalChoices.includes(raw.everyHours) ? raw.everyHours : defaultHours, ownAddresses };
+}
+
+/** The owner's own share of a site's last 24 hours, as a run read it, or null when it was not read. */
+function ownShareOf(value) {
+  if (!isObject(value)) return null;
+  return { requests: number(value.requests), bytes: number(value.bytes) };
 }
 
 /** A kept daily row, checked: [date, requests, cachedRequests, bytes, cachedBytes, pageViews, uniques, threats]. */
@@ -165,7 +182,8 @@ export function createSiteTrafficService({ store, helper = null, now = () => new
     let answer;
     try {
       if (!helper) throw new Error("BoxPilot's helper is not running");
-      answer = await helper.request("traffic.collect", { backfillDays: Object.keys(kept).length ? laterBackfill : firstBackfill }, { timeoutMs: runTimeoutMs });
+      const { ownAddresses } = settings();
+      answer = await helper.request("traffic.collect", { backfillDays: Object.keys(kept).length ? laterBackfill : firstBackfill, ...(ownAddresses.length ? { ownAddresses } : {}) }, { timeoutMs: runTimeoutMs });
       if (!isObject(answer) || !Array.isArray(answer.zones)) throw new Error("the traffic read gave no answer");
     } catch (error) {
       answer = { startedAt, finishedAt: now().toISOString(), zones: [], error: String(error?.message ?? error).slice(0, 300), needsPermission: null };
@@ -211,6 +229,7 @@ export function createSiteTrafficService({ store, helper = null, now = () => new
         hosting: isObject(zone.hosting) ? zone.hosting : null,
         error: zone.error ?? null,
         lastDay: lastDayOf(zone.hours),
+        own: ownShareOf(zone.own),
         ...figures,
         countries: Array.isArray(zone.countries) ? zone.countries : [],
         statuses: Array.isArray(zone.statuses) ? zone.statuses : [],
@@ -234,6 +253,7 @@ export function createSiteTrafficService({ store, helper = null, now = () => new
       totals: {
         sites: shown.length,
         lastDay: { requests: add((site) => site.lastDay.requests), bytes: add((site) => site.lastDay.bytes), pageViews: add((site) => site.lastDay.pageViews) },
+        own: shown.some((site) => site.own) ? { requests: add((site) => site.own?.requests), bytes: add((site) => site.own?.bytes) } : null,
         last30: { requests: add((site) => site.last30.requests), bytes: add((site) => site.last30.bytes), pageViews: add((site) => site.last30.pageViews), visitorsPerDay: add((site) => site.last30.visitorsPerDay), threats: add((site) => site.last30.threats) },
         busier: shown.filter((site) => site.trend === "busier").map((site) => site.name),
       },

@@ -14,6 +14,8 @@
 .traffic-inline { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-family: var(--font-condensed); font-size: 12.5px; }
 
 .traffic-form { display: grid; gap: 10px; max-width: 40rem; padding: 8px 12px; }
+.traffic-own { display: grid; gap: 8px; justify-items: start; }
+.traffic-figure--stack { display: inline-grid; justify-items: end; }
 .traffic-note { margin: 0; color: var(--text); font-size: 13px; line-height: 1.45; }
 .traffic-note code, .traffic-steps code { font-size: 12px; }
 .traffic-steps { display: grid; gap: 4px; margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.45; }

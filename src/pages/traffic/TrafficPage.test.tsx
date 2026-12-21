@@ -97,6 +97,25 @@ describe("Site traffic page", () => {
     await waitFor(() => expect(sent.find((call) => call.url === "/api/v1/site-traffic/settings")?.body).toEqual({ enabled: false }));
   });
 
+  it("shows how much of the last day was the owner's own, and saves their addresses", async () => {
+    const status = await statusAfterRead();
+    const withOwn = { ...status, totals: { ...status.totals, own: { requests: 30, bytes: 6000 } }, sites: status.sites.map((site: { name: string }) => ({ ...site, own: site.name === "shop.example" ? { requests: 30, bytes: 6000 } : { requests: 0, bytes: 0 } })) };
+    const sent = mockFetch(withOwn);
+    render(<TrafficPage csrfToken="csrf" now={now} />);
+    const table = await screen.findByRole("table", { name: "Every website's traffic, busiest first" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(within(rows[0]).getByText("30 of them yours")).toBeTruthy();
+    expect(within(rows[1]).queryByText(/yours/)).toBeNull();
+    expect(screen.getByText(/last 24 hours · .* · 30 of them yours/)).toBeTruthy();
+    const field = screen.getByLabelText(/Your own addresses/);
+    const save = screen.getByRole("button", { name: "Save addresses" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(field, { target: { value: "203.0.113.7,  2001:db8::1" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(sent.find((call) => call.url === "/api/v1/site-traffic/settings")?.body).toEqual({ ownAddresses: ["203.0.113.7", "2001:db8::1"] }));
+    expect(await screen.findByText("Your addresses are counted apart from the next read.")).toBeTruthy();
+  });
+
   it("is the owner's alone", () => {
     render(<TrafficPage csrfToken="csrf" role="operator" now={now} />);
     expect(screen.getByText("Only the owner sees site traffic")).toBeTruthy();
