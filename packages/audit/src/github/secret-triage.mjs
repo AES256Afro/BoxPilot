@@ -1,10 +1,15 @@
 /**
  * A first read of a committed-secret alert from where it was found, never from its value (the audit
  * asks GitHub to hide values and never holds one). A key that sits only in a scanner's ignore list,
- * in tests, in examples or in vendored code, or that came in with a commit by someone other than the
- * repository's owner, is most likely not a live key of the owner's. GitHub's own validity check wins
- * over all of that: a key GitHub found still working is always treated as real.
+ * in tests, in examples or in vendored code is most likely not a live key of the owner's. So is one
+ * that came with someone else's commit into a fork; in the owner's own repository a coding agent, a
+ * bot or a collaborator commits the owner's keys too, so there the author only backs up the place.
+ * GitHub's own validity check wins over all of that: a key GitHub found still working is always
+ * treated as real.
  */
+
+/** The most locations the audit reads of one alert. As many as this may mean there are more. */
+export const locationLimit = 100;
 
 /** Files that list secrets on purpose so a scanner skips them. */
 const ignoreListFile = /(^|\/)(\.?gitleaks(\.toml)?|\.gitleaksignore|\.secrets\.baseline|\.trufflehogignore|trufflehog[^/]*\.ya?ml|\.?gitguardian\.ya?ml|\.secretlintrc[^/]*|\.talismanrc|\.ggignore)$/i;
@@ -33,20 +38,23 @@ const placeReason = {
 
 /**
  * @param {{ validity?: string | null, locations?: Array<{ path: string | null, line: number | null }> | null, addedBy?: string | null }} alert
- * @param {{ owner?: string | null }} [context] the login that owns the repository, when it is a person's own
+ * @param {{ owner?: string | null, fork?: boolean }} [context] the login that owns the repository, when it is a person's own
  * @returns {{ verdict: "likely-false-positive" | "real" | "unknown", reasons: string[], places: string[], resolution: "used_in_tests" | "false_positive" | null }}
  */
-export function triageSecret(alert, { owner = null } = {}) {
-  const locations = Array.isArray(alert.locations) ? alert.locations.filter((location) => location.path) : [];
+export function triageSecret(alert, { owner = null, fork = false } = {}) {
+  const known = Array.isArray(alert.locations) ? alert.locations : [];
+  const locations = known.filter((location) => location.path);
+  // An issue or a comment has no path, and a full page may not be all of them: neither is harmless.
+  const allPlaces = known.length === locations.length && known.length < locationLimit;
   const places = locations.map((location) => `${location.path}${location.line ? `:${location.line}` : ""}`);
   if (alert.validity === "active") return { verdict: "real", reasons: ["GitHub checked it and it still works"], places, resolution: null };
 
   const kinds = locations.map((location) => placeOf(/** @type {string} */ (location.path)));
   const reasons = [];
   // Every place must be harmless: one copy in real code is enough to make it worth rotating.
-  if (kinds.length && kinds.every(Boolean)) reasons.push(...new Set(kinds.map((kind) => placeReason[/** @type {string} */ (kind)])));
+  if (allPlaces && kinds.length && kinds.every(Boolean)) reasons.push(...new Set(kinds.map((kind) => placeReason[/** @type {string} */ (kind)])));
   const byOther = Boolean(owner && alert.addedBy && alert.addedBy.toLowerCase() !== owner.toLowerCase());
-  if (byOther) reasons.push(`it came in with a commit by ${alert.addedBy}, so it is someone else's key, not yours`);
+  if (byOther && (fork || reasons.length)) reasons.push(`it came in with a commit by ${alert.addedBy}, so it is someone else's key, not yours`);
   if (!reasons.length) return { verdict: "unknown", reasons: [], places, resolution: null };
   if (alert.validity === "inactive") reasons.push("GitHub reports it no longer works");
   const resolution = kinds.length && kinds.every((kind) => kind === "test") ? "used_in_tests" : "false_positive";

@@ -29,6 +29,47 @@ export const repoLimit = 100;
 const runNowMinMs = 60_000;
 const auditNoticeFamily = "audit.findings";
 
+/** A source that fails this many runs in a row is told to the owner, once. */
+const unreadNoticeAt = 2;
+const sourceNames = { cloudflare: "Cloudflare", github: "GitHub", google: "Google Cloud" };
+const carriedLimit = 500;
+
+/**
+ * When a service that keeps its last good run tries again: one cadence after that run, and after
+ * failed attempts an hour later, then two, then four, up to the cadence. Counted from the good run
+ * alone, a revoked token meant a root task every ten minutes (audit 2026-12-23).
+ * @param {{ startedAt?: string, lastAttempt?: { startedAt?: string | null, failures?: number } | null } | null} last
+ * @param {number} everyHours
+ * @returns {number | null} null when nothing has run
+ */
+export function retryDueAt(last, everyHours) {
+  const good = Date.parse(last?.startedAt ?? "");
+  const tried = Date.parse(last?.lastAttempt?.startedAt ?? "");
+  const due = Number.isFinite(good) ? good + everyHours * 3600_000 : null;
+  if (!Number.isFinite(tried)) return due;
+  return Math.max(due ?? 0, tried + Math.min(everyHours, 2 ** (Math.max(1, last?.lastAttempt?.failures ?? 1) - 1)) * 3600_000);
+}
+
+/** How many runs in a row each source has failed, for the ones that were read once. */
+function failingSources(before, run) {
+  const names = new Set([...Object.keys(before?.sources ?? {}), ...Object.keys(run.sources ?? {})]);
+  const out = {};
+  for (const name of names) {
+    if (run.sources?.[name]?.ok) continue;
+    // A source whose token was taken away is not failing, unless nothing at all was read.
+    if (!run.sources?.[name] && Object.keys(run.sources ?? {}).length) continue;
+    if (!before?.sources?.[name]?.ok && !before?.failing?.[name]) continue;
+    out[name] = (before?.failing?.[name] ?? 0) + 1;
+  }
+  return out;
+}
+
+/** Findings carried from before that this run did not look at either. */
+function stillCarried(before, run) {
+  const looked = new Map((run.results ?? []).map((entry) => [entry.key, entry.status]));
+  return (Array.isArray(before.carried) ? before.carried : []).filter((key) => !["fail", "pass"].includes(looked.get(key) ?? ""));
+}
+
 const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const warningLimit = 20;
@@ -103,15 +144,28 @@ export function createAuditService({ store, helper = null, alerts = null, now = 
     }
   }
 
+  /** The next run: one cadence after the last good one, or sooner after failed ones (retryDueAt). */
   function dueAt() {
-    const last = latest();
-    const at = Date.parse(last?.startedAt ?? "");
-    return Number.isFinite(at) ? at + settings().everyHours * 3600_000 : now().getTime();
+    return retryDueAt(latest(), settings().everyHours) ?? now().getTime();
+  }
+
+  /** Once, when a source that used to be read has failed twice in a row: until then only the page said so. */
+  async function tellUnread(run, before, failing) {
+    const stopped = Object.entries(failing).filter(([, times]) => times === unreadNoticeAt).map(([name]) => name);
+    if (!alerts?.tell || !before || !stopped.length) return;
+    const named = stopped.map((name) => sourceNames[name] ?? name);
+    const why = stopped.map((name) => run.sources?.[name]?.message).find(Boolean) ?? run.error ?? "no answer";
+    await alerts.tell({
+      key: auditNoticeFamily,
+      title: `The audit can no longer read ${named.join(" and ")}`,
+      message: `The last two runs could not read ${named.join(" and ")}: ${why}. Nothing new there is found until it reads again. Open Audit to check the token.`,
+      priority: "default",
+    }).catch(() => {});
   }
 
   async function tell(run, before) {
     if (!alerts?.tell || !before) return;
-    const diff = compareRuns(before.results, run.results);
+    const diff = compareRuns(before.results, run.results, { carried: before.carried });
     const serious = diff.appeared.filter((entry) => entry.severity === "critical" || entry.severity === "high");
     if (!serious.length) return;
     const lines = serious.slice(0, 5).map((entry) => `${entry.severity}: ${entry.subject.parent ? `${entry.subject.name} (${entry.subject.parent})` : entry.subject.name}, ${entry.problem || entry.title}`);
@@ -138,7 +192,9 @@ export function createAuditService({ store, helper = null, alerts = null, now = 
     const before = latest();
     // A run that read nothing (no tokens, the helper away) does not push the last good one out.
     const readSomething = Object.values(run.sources ?? {}).some((source) => source?.ok);
+    const failing = failingSources(before, run);
     if (readSomething) {
+      run = { ...run, failing, carried: before ? compareRuns(before.results, run.results).unchecked.map((entry) => entry.key).concat(stillCarried(before, run)).slice(0, carriedLimit) : [] };
       if (before) store.setSetting(auditPreviousKey, before, { updatedBy: by });
       store.setSetting(auditLatestKey, run, { updatedBy: by });
       await tell(run, before);
@@ -147,7 +203,8 @@ export function createAuditService({ store, helper = null, alerts = null, now = 
     }
     const entry = summarizeRun(run);
     store.setSetting(auditHistoryKey, [entry, ...history()].slice(0, historyLimit), { updatedBy: by });
-    if (!readSomething && before) store.setSetting(auditLatestKey, { ...before, lastAttempt: entry }, { updatedBy: by });
+    if (!readSomething && before) store.setSetting(auditLatestKey, { ...before, failing, lastAttempt: { ...entry, failures: (before.lastAttempt?.failures ?? 0) + 1 } }, { updatedBy: by });
+    await tellUnread(run, before, failing);
     return entry;
   }
 
@@ -170,7 +227,7 @@ export function createAuditService({ store, helper = null, alerts = null, now = 
   async function status() {
     const last = latest();
     const before = previous();
-    const diff = last && before ? compareRuns(before.results, last.results) : null;
+    const diff = last && before ? compareRuns(before.results, last.results, { carried: before.carried }) : null;
     return {
       settings: settings(),
       intervalChoices: auditIntervalChoices,

@@ -39,7 +39,9 @@ export async function runAudit({ cloudflareToken = null, githubToken = null, git
       try {
         const snapshot = await collectCloudflare(createCloudflareReader({ token: cloudflareToken, fetcher, sleep }), { now });
         results.push(...cloudflareChecks(snapshot, { now: now() }));
-        sources.cloudflare = { ok: snapshot.ok, message: snapshot.ok ? null : snapshot.message, startedAt: snapshot.startedAt, finishedAt: snapshot.finishedAt, inventory: cloudflareInventory(snapshot), requests: snapshot.requests.length };
+        // With neither list there is nothing under them either: that is a source not read, whatever the token said.
+        const listed = !snapshot.ok || snapshot.accountsRead.ok || snapshot.zonesRead.ok;
+        sources.cloudflare = { ok: snapshot.ok && listed, message: !snapshot.ok ? snapshot.message : listed ? null : `Neither the accounts nor the domains could be read: ${snapshot.zonesRead.message ?? snapshot.accountsRead.message ?? "no answer"}`, startedAt: snapshot.startedAt, finishedAt: snapshot.finishedAt, inventory: cloudflareInventory(snapshot), requests: snapshot.requests.length };
       } catch (error) {
         sources.cloudflare = { ok: false, message: String(error?.message ?? error).split(cloudflareToken).join("[token]").slice(0, 300), inventory: null, requests: 0 };
       }

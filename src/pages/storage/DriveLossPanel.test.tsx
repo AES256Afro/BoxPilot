@@ -38,4 +38,13 @@ describe("if a disk died right now, on Storage", () => {
     expect(media.textContent).toContain("Shares that stop answering until it is replaced: media.");
     expect(within(panel).getByText("1 would lose data")).toBeTruthy();
   });
+
+  it("does not say everything comes back when part of it is not known", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ error: "unavailable" }, 503)));
+    render(<DriveLossPanel report={report} mapApps={[]} sambaShares={[{ name: "media", path: "/mnt/media" }] as never} />);
+    const panel = screen.getByRole("region", { name: "If a disk died right now" });
+    expect(await within(panel).findByText("2 not fully known")).toBeTruthy();
+    expect(within(panel).queryByText("everything comes back")).toBeNull();
+    expect(panel.textContent).not.toContain("lost for good");
+  });
 });

@@ -72,12 +72,12 @@ function repoChecks(repo, login) {
     // every member's commit is "someone else's".
     const owner = login && repo.name.split("/")[0].toLowerCase() === login.toLowerCase() ? login : null;
     for (const alert of repo.secrets.value) {
-      const triage = triageSecret(alert, { owner });
+      const triage = triageSecret(alert, { owner, fork: repo.fork });
       const where = triage.places.length ? ` Found in ${triage.places.slice(0, 3).join(", ")}${triage.places.length > 3 ? ` and ${triage.places.length - 3} more` : ""}.` : "";
       const seen = `${alert.publiclyLeaked ? "Found in public. " : ""}${alert.validity === "active" ? "GitHub checked it: it still works. " : alert.validity === "inactive" ? "GitHub reports it no longer works. " : ""}${alert.pushProtectionBypassed ? "Push protection was bypassed. " : ""}`.trim() || "A secret is in the repository's history.";
       const subject = { kind: "secret-alert", name: `${alert.type} #${alert.number}`, id: String(alert.number), parent: repo.name };
       const issuer = alert.issuer ?? null;
-      const evidence = { triage: triage.verdict, reasons: triage.reasons, places: triage.places, addedBy: alert.addedBy ?? null, ...(issuer ? { issuer } : {}) };
+      const evidence = { triage: triage.verdict, reasons: triage.reasons, places: triage.places.slice(0, 10), addedBy: alert.addedBy ?? null, ...(issuer ? { issuer } : {}) };
       const closeAs = triage.resolution === "used_in_tests" ? "Used in tests" : "False positive";
       // Google's own answer settles it where it can; the file-based guess is for everything else.
       if (issuer?.answer === "yours") {
@@ -94,11 +94,29 @@ function repoChecks(repo, login) {
         }));
         continue;
       }
-      if (issuer && ["not-a-key", "not-found", "other-project"].includes(issuer.answer)) {
+      // A refusal is not an answer: Google says the same for a stranger's key and for one of the
+      // owner's in a project the audit account was never given. It never makes a finding milder.
+      const unseen = issuer?.answer === "other-project";
+      if (unseen && triage.verdict === "unknown" && alert.validity !== "inactive" && !alert.publiclyLeaked) {
+        out.push(result({
+          source, check: "secret-alert", subject, status: "fail", severity: "medium",
+          title: `${alert.type} committed to ${repo.name}`,
+          problem: `${alert.type} in ${repo.name} is real, and may be yours`,
+          detail: `Google knows this key but will not say whose it is: it is in a project the audit account has no access to, someone else's or one of yours.${where}`,
+          fix: {
+            summary: "Give the audit account the API Keys Viewer role in each Google Cloud project you own, then run the audit again. Close the alert only when the key is in none of them.",
+            steps: ["Google Cloud, IAM: grant the audit account API Keys Viewer in every project of yours.", "Run the audit again: a key of yours is then named with its project.", "If it is still not yours, open the alert and close it as \"False positive\"."],
+            ...(alert.url ? { link: alert.url } : {}),
+            links: [{ label: "Google Cloud IAM, to give the audit account a project it is missing", url: googleIamPage }],
+          },
+          evidence,
+        }));
+        continue;
+      }
+      if (issuer && ["not-a-key", "not-found"].includes(issuer.answer)) {
         const words = {
           "not-a-key": { problem: `${alert.type} in ${repo.name} is not a real Google key`, detail: "Google could not decode it as an API key: it is an example or made-up value." },
           "not-found": { problem: `${alert.type} in ${repo.name} no longer exists`, detail: "Google has no key with this value: it was deleted, or never issued." },
-          "other-project": { problem: `${alert.type} in ${repo.name} is not one of your keys`, detail: "Google says it is a real key in a project your audit account cannot see, so someone else's. If you have a project you did not give the account access to, give it the API Keys Viewer role there and run again." },
         }[issuer.answer];
         out.push(result({
           source, check: "secret-alert", subject, status: "fail", severity: "low",
@@ -109,13 +127,13 @@ function repoChecks(repo, login) {
             summary: `Close the alert as "${closeAs}".`,
             steps: [`Open the alert and close it as "${closeAs}".`],
             ...(alert.url ? { link: alert.url } : {}),
-            links: issuer.answer === "other-project" ? [{ label: "Google Cloud IAM, to give the audit account a project it is missing", url: googleIamPage }] : [],
+            links: [],
           },
           evidence,
         }));
         continue;
       }
-      const asked = issuer?.answer === "unknown" ? ` Google could not be asked: ${issuer.message ?? "no answer"}.` : "";
+      const asked = issuer?.answer === "unknown" ? ` Google could not be asked: ${issuer.message ?? "no answer"}.` : unseen ? " Google knows the key, in a project the audit account has no access to: someone else's, or one of yours." : "";
       if (triage.verdict === "likely-false-positive") {
         out.push(result({
           source, check: "secret-alert", subject, status: "fail", severity: "low",

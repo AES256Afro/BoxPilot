@@ -353,7 +353,7 @@ export default function RepairCenter({ csrfToken, role = "owner", onNavigate = (
 
       <div className="rp-grid">
         <Prerequisites checks={checks} loading={loading} unread={Boolean(prerequisiteError)} role={role} startOperation={startOperation} />
-        <ApprovalDesk csrfToken={csrfToken} job={awaitingApproval} onChanged={refresh} />
+        <ApprovalDesk key={awaitingApproval?.id ?? "none"} csrfToken={csrfToken} job={awaitingApproval} onChanged={refresh} />
       </div>
 
       <div className="rp-grid rp-grid--three">

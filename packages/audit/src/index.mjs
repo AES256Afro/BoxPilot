@@ -2,7 +2,7 @@ export { createReadOnlyClient, readBody, readLimits } from "./http.mjs";
 export { bySeverity, compareRuns, countBySeverity, findingsOf, keyOf, result, severities, statuses, worstOf } from "./findings.mjs";
 export { cloudflareReadPaths, cloudflareReadPermissions, cloudflareTokenPage, createCloudflareReader } from "./cloudflare/client.mjs";
 export { collectCloudflare } from "./cloudflare/collect.mjs";
-export { cloudflareChecks, cloudflareInventory } from "./cloudflare/rules.mjs";
+export { cloudflareChecks, cloudflareInventory, writePermission } from "./cloudflare/rules.mjs";
 export { createGithubReader, githubReadPaths, githubReadPermissions, githubTokenPage, githubWriteScopes } from "./github/client.mjs";
 export { collectGithub } from "./github/collect.mjs";
 export { createGoogleKeyChecker, parseServiceAccount } from "./google/client.mjs";

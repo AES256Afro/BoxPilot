@@ -71,6 +71,8 @@ describe("where a site is served from", () => {
     expect(hostingOf([{ type: "AAAA", content: "100::" }, { type: "A", content: "192.0.2.1" }]).kind).toBe("cloudflare");
     expect(hostingOf([{ type: "A", content: "203.0.113.9" }])).toEqual({ kind: "elsewhere", label: "Elsewhere (an address)" });
     expect(hostingOf([{ type: "MX", content: "mail.example.com" }]).kind).toBe("none");
+    // www pointing at the bare name says nothing about where that is served from.
+    expect(hostingOf([{ type: "A", content: "203.0.113.9" }, { type: "CNAME", content: "Example.com" }], null, "example.com")).toEqual({ kind: "elsewhere", label: "Elsewhere (an address)" });
   });
 });
 
@@ -99,7 +101,7 @@ describe("the traffic read", () => {
     expect(plain.some((call) => call.body?.includes("Own"))).toBe(false);
   });
 
-  it("stops at the first refusal and names the permission the token lacks", async () => {
+  it("stops when the first domains are all refused and names the permission the token lacks", async () => {
     const answer = await siteTrafficCollect({}, { credentials: credentialsWith(token), state, fetcher: cloudflare({ analytics: false }), now: () => now });
     expect(answer.needsPermission).toBe("Zone · Analytics · Read");
     expect(answer.error).toMatch(/Zone · Analytics · Read/);

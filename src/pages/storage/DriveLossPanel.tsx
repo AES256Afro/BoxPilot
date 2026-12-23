@@ -26,15 +26,16 @@ const syncedAt = (answer: DestinationAnswer | null) => (typeof answer?.lastSync 
 
 export function DriveLossPanel({ report, mapApps, sambaShares }: { report: StorageReport | null; mapApps: MapApp[]; sambaShares: MapSambaShare[] }) {
   const [backups, setBackups] = useState<LossBackup[] | null>(null);
-  const [offBoxAt, setOffBoxAt] = useState<string | null>(null);
-  const [snapshotAt, setSnapshotAt] = useState<string | null>(null);
+  const [offBoxAt, setOffBoxAt] = useState<string | null | undefined>(undefined);
+  const [snapshotAt, setSnapshotAt] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
     inspectOperation<{ available?: boolean; apps?: Array<{ id: string; name: string; newestAt: string | null }> }>("app.backup.protection")
       .then(({ result }) => { if (live && result?.available !== false && Array.isArray(result?.apps)) setBackups(result.apps.map((app) => ({ id: app.id, name: app.name, newestAt: app.newestAt ?? null }))); })
       .catch(() => {});
     Promise.all(["/api/v1/settings/cloud-destination", "/api/v1/settings/backup-destination"].map((url) => fetch(url).then((response) => readJson<DestinationAnswer>(response)).catch(() => null)))
-      .then((answers) => { if (live) setOffBoxAt(answers.map(syncedAt).filter((at): at is string => Boolean(at)).sort().at(-1) ?? null); });
+      // One place unread and the other empty is still not known.
+      .then((answers) => { if (live) setOffBoxAt(answers.map(syncedAt).filter((at): at is string => Boolean(at)).sort().at(-1) ?? (answers.includes(null) ? undefined : null)); });
     inspectOperation<{ sync?: { lastSync?: { completedAt?: string } | null } }>("host.snapshot.inspect")
       .then(({ result }) => { if (live) setSnapshotAt(result?.sync?.lastSync?.completedAt ?? null); })
       .catch(() => {});
@@ -58,9 +59,10 @@ export function DriveLossPanel({ report, mapApps, sambaShares }: { report: Stora
     backupDrive: backupMounted ? { target: BACKUP_MOUNTPOINT, syncedAt: snapshotAt } : null,
   });
   const losing = losses.filter((loss) => loss.verdict === "loses-data").length;
+  const unknown = losses.filter((loss) => loss.verdict === "unknown").length;
   return (
     <Panel className="storage-loss" title="If a disk died right now"
-      count={{ status: losing ? "danger" : "good", label: losing ? `${losing} would lose data` : "everything comes back" }}
+      count={losing ? { status: "danger", label: `${losing} would lose data` } : unknown ? { status: "unknown", label: `${unknown} not fully known` } : { status: "good", label: "everything comes back" }}
       meta="what goes with each disk, and where it would come back from">
       <ul className="storage-loss__disks">
         {losses.map((loss) => {

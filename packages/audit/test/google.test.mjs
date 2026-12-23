@@ -76,11 +76,11 @@ describe("asking Google whose a key is", () => {
 });
 
 describe("an audit run with the Google service account", () => {
-  async function googleRun() {
+  async function googleRun({ theirs = {}, theirsAt = "test/fixtures/maps.json" } = {}) {
     const github = sampleGithub({ now });
     const alerts = { 21: keys.mine, 22: keys.fake, 23: keys.theirs };
-    github.secrets["example-org/web-shop"].push(...Object.keys(alerts).map((number) => ({ number: Number(number), secret_type: "google_api_key", secret_type_display_name: "Google API Key", validity: "unknown", created_at: now.toISOString(), html_url: `https://github.com/example-org/web-shop/security/secret-scanning/${number}` })));
-    for (const number of Object.keys(alerts)) github.secretLocations[`example-org/web-shop/${number}`] = [{ type: "commit", details: { path: "test/fixtures/maps.json", start_line: 1, commit_sha: "0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6" } }];
+    github.secrets["example-org/web-shop"].push(...Object.keys(alerts).map((number) => ({ number: Number(number), secret_type: "google_api_key", secret_type_display_name: "Google API Key", validity: "unknown", ...(number === "23" ? theirs : {}), created_at: now.toISOString(), html_url: `https://github.com/example-org/web-shop/security/secret-scanning/${number}` })));
+    for (const number of Object.keys(alerts)) github.secretLocations[`example-org/web-shop/${number}`] = [{ type: "commit", details: { path: number === "23" ? theirsAt : "test/fixtures/maps.json", start_line: 1, commit_sha: "0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6" } }];
     const log = [];
     const base = sampleFetch({ cloudflare: sampleCloudflare({ now }), github, log });
     const google = fakeGoogle();
@@ -92,15 +92,23 @@ describe("an audit run with the Google service account", () => {
     return runAudit({ githubToken: "github_pat_sample_0123456789abcdef", googleAccount: keyFile, fetcher, now: () => now, sleep: async () => {} });
   }
 
-  it("calls your own key critical even in a test file, and the others not yours", async () => {
+  it("calls your own key critical even in a test file, and the others there probably not live", async () => {
     const run = await googleRun();
     const of = (id) => run.results.find((entry) => entry.check === "secret-alert" && entry.subject.id === id);
     expect(of("21")).toMatchObject({ severity: "critical", problem: "Your Google API key is committed to example-org/web-shop", evidence: { issuer: { issuer: "google", answer: "yours", project: "853210528746" } } });
     expect(of("21").fix.link).toBe("https://console.cloud.google.com/apis/credentials?project=853210528746");
     expect(of("22")).toMatchObject({ severity: "low", problem: "Google API Key in example-org/web-shop is not a real Google key" });
-    expect(of("23")).toMatchObject({ severity: "low", problem: "Google API Key in example-org/web-shop is not one of your keys" });
-    expect(of("23").fix.summary).toBe('Close the alert as "Used in tests".');
+    expect(of("23")).toMatchObject({ severity: "low", problem: "Google API Key in example-org/web-shop is probably not a live key" });
     expect(run.sources.google).toMatchObject({ ok: true, inventory: { looked: 3, yours: 1, notAKey: 1, otherProject: 1 } });
+  });
+
+  it("never makes a finding milder because Google would not say whose the key is", async () => {
+    const theirs = async (options) => (await googleRun(options)).results.find((entry) => entry.check === "secret-alert" && entry.subject.id === "23");
+    const unsaid = await theirs({ theirsAt: "src/config.js" });
+    expect(unsaid).toMatchObject({ severity: "medium", problem: "Google API Key in example-org/web-shop is real, and may be yours" });
+    expect(unsaid.fix.summary).toMatch(/API Keys Viewer role in each Google Cloud project you own/);
+    expect(await theirs({ theirs: { validity: "active" } })).toMatchObject({ severity: "critical", problem: "A working Google API Key is committed to example-org/web-shop" });
+    expect((await theirs({ theirsAt: "src/config.js", theirs: { publicly_leaked: true } })).severity).toBe("critical");
   });
 
   it("keeps every looked-up key and the private key out of the run", async () => {

@@ -36,6 +36,14 @@ describe("if a disk died right now", () => {
     expect(system.shares).toEqual(["home"]);
   });
 
+  it("says not known, never lost, when the copies kept elsewhere could not be read", () => {
+    const unread = { ...base, shares: [], offBoxAt: undefined, backupDrive: { target: "/mnt/boxpilot/backup", syncedAt: undefined } };
+    expect(of(unread, "/dev/nvme0n1")).toMatchObject({ verdict: "unknown", lines: [{ from: null, unknown: true, why: "the copies kept off this disk could not be read" }] });
+    // One of the two read and found is enough; both read and empty is a loss.
+    expect(of({ ...unread, offBoxAt: "2026-12-02T03:00:00Z" }, "/dev/nvme0n1").verdict).toBe("recoverable");
+    expect(of({ ...unread, offBoxAt: null, backupDrive: null }, "/dev/nvme0n1").verdict).toBe("loses-data");
+  });
+
   it("says which app's data on a drive has a backup elsewhere, and which is lost for good", () => {
     const media = of(base, "/dev/sdb");
     expect(media.verdict).toBe("loses-data");

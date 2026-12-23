@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSiteTrafficService, keepDays, mergeDays, normalizeSiteTrafficSettings, siteFigures, siteTrafficDaysKey, siteTrafficLatestKey } from "./site-traffic.mjs";
+import { createSiteTrafficService, keepDays, mergeDays, normalizeSiteTrafficSettings, siteFigures, siteTrafficDaysKey, siteTrafficLatestKey, withQuietDays } from "./site-traffic.mjs";
 
 const now = new Date("2026-12-20T12:00:00Z");
 
@@ -51,6 +51,22 @@ describe("a site's figures", () => {
     expect(siteFigures(daysBefore(30, 50, (index) => (index === 29 ? 10 : 50)), "2026-12-20").trend).toBe("quieter");
     expect(siteFigures(daysBefore(30, 4, (index) => (index === 29 ? 0 : 4)), "2026-12-20").trend).toBe("normal");
     expect(siteFigures(daysBefore(4, 50), "2026-12-20")).toMatchObject({ trend: "new", baseline: null });
+  });
+
+  it("go by the date: last month's rows are not yesterday, the last week or busier", () => {
+    const stale = daysBefore(30, 50, (index) => (index === 29 ? 600 : 50));
+    const figures = siteFigures(stale, "2027-01-12");
+    expect(figures).toMatchObject({ yesterday: null, ratio: null, last7: { days: 0, requests: 0 } });
+    expect(figures.trend).not.toBe("busier");
+  });
+
+  it("count a day a good read gave no row for as no visitors, from the first day known", () => {
+    const row = (date, people) => [date, people, 0, 0, 0, 0, people, 0];
+    const rows = withQuietDays([row("2026-12-14", 40), row("2026-12-17", 40)], "2026-12-20", 35);
+    expect(rows.map(([date, , , , , , people]) => [date, people])).toEqual([["2026-12-14", 40], ["2026-12-15", 0], ["2026-12-16", 0], ["2026-12-17", 40], ["2026-12-18", 0], ["2026-12-19", 0]]);
+    // Only the days that read covered.
+    expect(withQuietDays([row("2026-12-01", 40)], "2026-12-20", 3).map(([date]) => date)).toEqual(["2026-12-01", "2026-12-17", "2026-12-18", "2026-12-19"]);
+    expect(withQuietDays([], "2026-12-20", 35)).toEqual([]);
   });
 
   it("leave today's partial day out of yesterday and the baseline", () => {
@@ -114,6 +130,18 @@ describe("the site traffic service", () => {
     const status = service.status();
     expect(status.sites[0].countries).toHaveLength(1);
     expect(status.lastRun.lastAttempt).toMatchObject({ needsPermission: "Zone · Analytics · Read" });
+  });
+
+  it("waits longer after each failed read instead of starting one every ten minutes", async () => {
+    const store = settingsStore();
+    let clock = now.getTime();
+    let runs = 0;
+    const helper = { request: async () => { runs += 1; if (runs === 1) return { zones: [zone("a", "busy.example", daysBefore(30, 50))], error: null }; throw new Error("refused"); } };
+    const service = createSiteTrafficService({ store, helper, now: () => new Date(clock), warn: () => {} });
+    for (let minutes = 0; minutes <= 48 * 60; minutes += 10) { await service.tick(); clock += 10 * 60_000; }
+    // The good one, then from hour 6: +1, +2, +4 and every 6 hours after.
+    expect(runs).toBeLessThanOrEqual(11);
+    expect(runs).toBeGreaterThan(6);
   });
 
   it("refuses a second read while one runs or one just ended", async () => {

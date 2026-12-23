@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { auditHistoryKey, auditLatestKey, auditPreviousKey, auditSettingKey, createAuditService, findingsForAgents, normalizeAuditSettings } from "./audit.mjs";
 import { runAudit } from "../packages/audit/src/index.mjs";
-import { sampleCloudflare, sampleFetch } from "../packages/audit/src/sample.mjs";
+import { sampleCloudflare, sampleFetch, sampleGithub } from "../packages/audit/src/sample.mjs";
 
 const now = new Date("2026-12-20T12:00:00Z");
 
@@ -78,6 +78,33 @@ describe("the audit service", () => {
     expect(latest.startedAt).toBe(good.startedAt);
     expect(latest.lastAttempt.error).toMatch(/helper went away/);
     expect(store.values.get(auditHistoryKey)).toHaveLength(2);
+  });
+
+  it("tries again after an hour, two, four, not every ten minutes, and tells the owner once that it cannot read", async () => {
+    const store = settingsStore();
+    const good = await sampleRun();
+    let clock = now.getTime();
+    let runs = 0;
+    const helper = { request: async (operation) => { if (operation === "audit.tokens.inspect") return { tokens: { cloudflare: { saved: true } } }; runs += 1; if (runs === 1) return good; return { ...good, startedAt: new Date(clock).toISOString(), sources: { cloudflare: { ok: false, message: "Cloudflare did not accept this token" } }, results: [] }; } };
+    const alerts = { tell: vi.fn(async () => ({})) };
+    const service = createAuditService({ store, helper, alerts, now: () => new Date(clock) });
+    for (let minutes = 0; minutes <= 48 * 60; minutes += 10) { await service.tick(); clock += 10 * 60_000; }
+    // The good run, then from hour 24: +1, +2, +4, +8.
+    expect(runs).toBe(6);
+    expect(alerts.tell).toHaveBeenCalledTimes(1);
+    expect(alerts.tell.mock.calls[0][0]).toMatchObject({ key: "audit.findings", title: "The audit can no longer read Cloudflare", message: expect.stringMatching(/did not accept this token/) });
+  });
+
+  it("does not announce old findings as new after a run that could not read one source", async () => {
+    const store = settingsStore();
+    const both = await runAudit({ cloudflareToken: "cf-sample-token-0123456789abcdef", githubToken: "github_pat_sample_0123456789abcdef", fetcher: sampleFetch({ cloudflare: sampleCloudflare({ now }), github: sampleGithub({ now }) }), now: () => now });
+    const blind = { ...both, sources: { ...both.sources, github: { ok: false, message: "timed out" } }, results: both.results.filter((entry) => entry.source !== "github") };
+    let clock = now.getTime();
+    const alerts = { tell: vi.fn(async () => ({})) };
+    const service = createAuditService({ store, helper: helperWith([both, blind, blind, both]), alerts, now: () => new Date(clock) });
+    for (let run = 0; run < 4; run += 1) { await service.run(); clock += 25 * 3600_000; }
+    expect(alerts.tell.mock.calls.map(([notice]) => notice.title)).toEqual(["The audit can no longer read GitHub"]);
+    expect((await service.status()).changes.appeared).toEqual([]);
   });
 
   it("refuses a second run from the page while one runs or just ended", async () => {

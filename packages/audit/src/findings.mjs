@@ -65,11 +65,25 @@ export function countBySeverity(results) {
   return counts;
 }
 
+/** Checks with one row per open alert: a closed alert has no row to pass, only a list it is gone from. */
+const alertChecks = new Set(["dependency-alert", "secret-alert", "code-alert"]);
+function listReadAgain(entry, current) {
+  if (!alertChecks.has(entry.check)) return false;
+  const repository = current.filter((other) => other.source === entry.source && other.subject.kind === "repository" && other.subject.name === entry.subject.parent);
+  return repository.length > 0 && !repository.some((other) => other.check === entry.check);
+}
+
 /**
- * How this run differs from the one before: new findings, fixed ones (fail before, pass now),
- * still open, and not checked this time (fail before, unknown or missing now).
+ * How this run differs from the one before: new findings, fixed ones (fail before, pass now, or an
+ * alert gone from a list that was read), still open, and not checked this time (fail before, unknown
+ * or missing now). `carried` is the keys of findings that were open when last looked at but were not
+ * checked by the run before: back again after a read that failed, they are open, not new.
+ * @param {any[] | null | undefined} previous
+ * @param {any[] | null | undefined} current
+ * @param {{ carried?: string[] }} [options]
  */
-export function compareRuns(previous, current) {
+export function compareRuns(previous, current, { carried = [] } = {}) {
+  const wasOpen = new Set(carried);
   const before = new Map((previous ?? []).map((entry) => [entry.key, entry]));
   const now = new Map((current ?? []).map((entry) => [entry.key, entry]));
   const appeared = [];
@@ -78,13 +92,13 @@ export function compareRuns(previous, current) {
   const unchecked = [];
   for (const entry of now.values()) {
     if (entry.status !== "fail") continue;
-    if (before.get(entry.key)?.status === "fail") open.push(entry);
+    if (before.get(entry.key)?.status === "fail" || wasOpen.has(entry.key)) open.push(entry);
     else appeared.push(entry);
   }
   for (const entry of before.values()) {
     if (entry.status !== "fail") continue;
     const later = now.get(entry.key);
-    if (later?.status === "pass") fixed.push(entry);
+    if (later?.status === "pass" || (!later && listReadAgain(entry, current ?? []))) fixed.push(entry);
     else if (!later || later.status === "unknown" || later.status === "unavailable") unchecked.push(entry);
   }
   return { appeared: appeared.sort(bySeverity), fixed: fixed.sort(bySeverity), open: open.sort(bySeverity), unchecked: unchecked.sort(bySeverity) };

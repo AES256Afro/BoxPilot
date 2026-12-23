@@ -130,10 +130,12 @@ export function createReadOnlyClient({ origin, basePath = "", allow, token, auth
       }
       const read = interpret(response, data);
       if (read.ok) return { ok: true, status: response.status, result: read.result, info: read.info ?? null, headers: response.headers };
+      // GitHub answers a spent rate limit with 403 as well: that is "later", not a permission to add.
+      const limited = response.status === 429 || (response.status === 403 && (response.headers?.get?.("x-ratelimit-remaining") === "0" || Boolean(response.headers?.get?.("retry-after")) || /rate limit/i.test(String(read.message ?? ""))));
       return {
         ok: false,
         status: response.status,
-        denied: response.status === 401 || response.status === 403,
+        denied: !limited && (response.status === 401 || response.status === 403),
         missing: response.status === 404,
         // The API said the feature is turned off for this subject: an answer, not a refusal.
         off: read.off === true,
