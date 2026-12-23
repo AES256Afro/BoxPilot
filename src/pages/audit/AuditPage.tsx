@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormE
 import { onPageRefresh } from "../../shell/refresh";
 import { useOperation } from "../../shell/ApproveDialog";
 import { readJson } from "../../http";
-import { Button, EmptyState, Field, KeyValue, Notice, PageHeader, Panel, RelativeTime, SecretInput, Select, Segmented, Sheet, StatusChip, Switch, Table, Tag, Textarea, riskOf, saveFile, type KeyValueItem, type Status, type TableColumn } from "../../ui";
+import { Button, EmptyState, Field, KeyValue, Notice, PageHeader, Panel, RelativeTime, SecretInput, Select, Segmented, Sheet, StatusChip, Switch, Table, Tag, Textarea, riskOf, saveFile, useUrlParam, type KeyValueItem, type Status, type TableColumn } from "../../ui";
 import { isAuditStatus, type AuditSource, type AuditStatus, type CloudflareToken, type CloudflareZone, type Finding, type GithubRepo, type Severity } from "./types";
 import "./audit.css";
 
@@ -19,10 +19,12 @@ const cloudflarePermissions = [
   "Account · Account Settings · Read", "Account · Workers Scripts · Read", "Account · Cloudflare Tunnel · Read", "Account · Account API Tokens · Read",
   "Zone · Zone · Read", "Zone · Zone Settings · Read", "Zone · DNS · Read", "Zone · Zone WAF · Read", "Zone · Single Redirect · Read", "Zone · Bot Management · Read", "Zone · Workers Routes · Read",
   "User · API Tokens · Read",
+  "Account · Cloudflare Pages · Read (only if a site is on Pages)",
 ];
-const githubPermissions = ["Repository access · All repositories, or the ones to audit", "Metadata · Read (always on)", "Administration · Read", "Dependabot alerts · Read", "Secret scanning alerts · Read", "Code scanning alerts · Read"];
+const githubPermissions = ["Repository access · All repositories, or the ones to audit", "Metadata · Read (always on)", "Administration · Read", "Dependabot alerts · Read", "Secret scanning alerts · Read", "Code scanning alerts · Read", "Contents · Read", "Pull requests · Read", "Actions · Read"];
 export const cloudflareTokenPage = "https://dash.cloudflare.com/profile/api-tokens";
-export const githubTokenPage = "https://github.com/settings/personal-access-tokens/new";
+/** GitHub fills its form in from the address: the name, a year, and each permission below. */
+export const githubTokenPage = "https://github.com/settings/personal-access-tokens/new?name=BoxPilot+audit&expires_in=366&administration=read&vulnerability_alerts=read&secret_scanning_alerts=read&security_events=read&contents=read&pull_requests=read&actions=read";
 const googleServiceAccountsPage = "https://console.cloud.google.com/iam-admin/serviceaccounts";
 const googleApiKeysApiPage = "https://console.cloud.google.com/apis/library/apikeys.googleapis.com";
 
@@ -94,13 +96,14 @@ export interface AuditPageProps {
   now?: () => number;
 }
 
-type Tab = "findings" | "cloudflare" | "github" | "setup";
+const tabIds = ["findings", "cloudflare", "github", "setup"] as const;
+type Tab = typeof tabIds[number];
 
 export default function AuditPage({ csrfToken, role = "owner", now = Date.now }: AuditPageProps) {
   const [status, setStatus] = useState<AuditStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "success" | "danger" | "warning"; text: string } | null>(null);
-  const [tab, setTab] = useState<Tab>("findings");
+  const [tab, setTab] = useUrlParam<Tab>("tab", tabIds, "findings");
   const [open, setOpen] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -471,8 +474,9 @@ function SetupSection({ status, clock, saving, onSettings, onConnect, onDisconne
       onConnect={onConnect}
       onDisconnect={onDisconnect}
       how={<>
-        <p className="audit-note">Make a <strong>fine-grained</strong> token on <a href={githubTokenPage} target="_blank" rel="noreferrer">GitHub&apos;s new token page</a> (Settings, Developer settings, Personal access tokens, Fine-grained tokens). Set an expiration, then give it:</p>
+        <p className="audit-note">Make a <strong>fine-grained</strong> token on <a href={githubTokenPage} target="_blank" rel="noreferrer">GitHub&apos;s new token page</a> (Settings, Developer settings, Personal access tokens, Fine-grained tokens). The link fills in a year and these permissions; choose the repositories yourself and check that it has:</p>
         <ul className="audit-permissions">{githubPermissions.map((permission) => <li key={permission}>{permission}</li>)}</ul>
+        <p className="audit-note">The last three are for <strong>Updates</strong>: what waits in each repository, and whether a website runs its newest commit. Contents lets a token read your code; BoxPilot asks only for the list of files, the newest commit and <code>.github/dependabot.yml</code>. A token you saved before can be given them on <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noreferrer">GitHub&apos;s list of your tokens</a>, and stays the same.</p>
         <p className="audit-note">Every other permission stays at No access. A classic token with the <code>repo</code> scope is refused, because it can push.</p>
       </>}
     />

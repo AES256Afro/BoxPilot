@@ -44,8 +44,9 @@
 @media (max-width: 640px) {
   .updates-actions { justify-content: flex-start; padding-top: 4px; }
   .updates-actions-cell { width: auto; }
-  /* A row with nothing to run has no "Actions:" line. */
-  .updates-actions-cell:has(.updates-actions:empty) { display: none; }
+  /* A row with nothing to run, or nothing that happens next, has no line for it. */
+  .updates-actions-cell:has(.updates-actions:empty),
+  .updates-next-cell:has(.updates-next:empty) { display: none; }
 }
 
 /* The reboot night under the Restart tile (M59): one line that says when it restarts by itself. */
@@ -80,3 +81,10 @@
   .updates-link { padding-block: 12px; margin-block: -12px; }
   .updates-everything__current > summary { padding-block: 14px; }
 }
+
+/* A repository's setup sheet: one section a step, each with where it stands beside its name. */
+.updates-setup { display: grid; gap: 14px; min-width: 0; }
+.updates-setup section { display: grid; gap: 8px; min-width: 0; }
+.updates-setup h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; color: var(--text-strong); font-size: 14px; font-weight: 600; }
+.updates-setup p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.updates-setup ol { display: grid; gap: 8px; margin: 0; padding-left: 1.4em; }

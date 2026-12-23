@@ -37,7 +37,7 @@ import { validateParameters } from "../server/ops/registry.mjs";
 import { keepsBackupData } from "../server/catalog/schema.mjs";
 import { registry as operationRegistry } from "../server/ops/index.mjs";
 import { createAgentsDemo } from "./demo-agents.mjs";
-import { demoAuditRefusal, demoAuditWorld } from "./demo-audit.mjs";
+import { demoAuditRefusal, demoAuditWorld, demoSourceUpdates } from "./demo-audit.mjs";
 import { demoTrafficRefusal, demoTrafficStatus } from "./demo-traffic.mjs";
 import { powerOnGuidance } from "../server/power-on-guidance.mjs";
 import { alertTriggers } from "../server/alert-triggers.mjs";
@@ -1343,7 +1343,14 @@ function updatePolicyOf(manifest) {
     trial: manifest.id === "homepage" ? { since: ago(3), until: ago(-21), reference: manifest.image.reference, version, from: "ghcr.io/gethomepage/homepage:v1.12.0", restarts: 0 } : null,
   };
 }
-// Updates, Everything: the server's own join of the fictional server, its apps and its releases.
+// The repositories and websites of that list, read once per world.
+const sourceWorlds = new Map();
+function demoSources(request) {
+  const world = scenarioOf(request.get("referer"));
+  if (!sourceWorlds.has(world)) sourceWorlds.set(world, demoSourceUpdates({ world, now: now() }));
+  return sourceWorlds.get(world);
+}
+// Updates, Everything: the server's own join of the fictional server, its apps and its releases, and the owner's repositories and websites.
 api.get("/updates/overview", async (request, response) => {
   const { manifests } = await loadCatalog();
   const scenario = scenarioOf(request.get("referer"));
@@ -1356,7 +1363,7 @@ api.get("/updates/overview", async (request, response) => {
     server: { ...server, report: scenario === "trouble" ? { ...report, listsReadAt: ago(31), problems: [{ source: "lists", message: "Ubuntu's package lists could not be read: Temporary failure resolving 'archive.ubuntu.com'" }] } : report },
     release: { current: { version: productVersion }, latest: { version: productVersion, url: "https://github.com/AES256Afro/BoxPilot/releases" }, checkedAt: ago(0.2), error: null },
     apps: { manifests, live: manifests.filter(({ id }) => id in present || (scenario !== "fresh" && installedWithoutPorts.has(id))).map((manifest) => ({ id: manifest.id, installed: true, installedImage: manifest.image.reference, ...updatePolicyOf(manifest) })) },
-    automatic: Boolean(world["apt.unattended.inspect"].enabled), schedules: [], now: now(),
+    automatic: Boolean(world["apt.unattended.inspect"].enabled), schedules: [], sources: await (await demoSources(request)).look(), now: now(),
   }));
 });
 api.get("/catalog/:id/release-notes", async (request, response) => {
@@ -1810,6 +1817,14 @@ api.get("/account-audit/report", async (request, response, next) => {
   try { response.json({ report: (await auditWorlds.get(scenario)).report(format) }); } catch (error) { next(error); }
 });
 api.post("/account-audit/run", (_request, response) => response.status(409).json({ started: false, running: false, reason: demoAuditRefusal }));
+api.get("/account-audit/updates/setup", async (request, response) => {
+  const setup = (await demoSources(request)).setup(String(request.query.repository ?? ""));
+  if (!setup) return response.status(404).json({ error: "BoxPilot has not read that repository", code: "repository_unknown" });
+  response.json({ setup });
+});
+api.get("/account-audit/updates/script", async (request, response) => response.json({ script: (await demoSources(request)).script() }));
+// Accepted, and like every change here not kept.
+api.put("/account-audit/updates/site", (_request, response) => response.json({ saved: true }));
 api.put("/account-audit/settings", (_request, response) => response.status(409).json({ error: demoAuditRefusal, code: "demo_audit" }));
 
 /**

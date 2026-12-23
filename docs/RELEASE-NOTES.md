@@ -10,6 +10,9 @@ One section per release, newest first. Changes merged since the last release go 
 - Ubuntu's package lists are read every hour. Ubuntu's own timer does it once or twice a day, so a security fix could be out for hours before Updates said so.
 - Updates, Runtimes lists the command-line tools too: the global npm packages of each Node.js, Composer, and pipx tools, each beside its newest release and updated from there. A new major version is a choice of its own. If a tool's command stops answering after an update, the old release is put back. Composer and pipx can be added from the same place, and PHP is offered with the modules Composer needs.
 - Another Node.js line can be installed beside BoxPilot's, as node26, npm26 and npx26, updated and removed again.
+- Updates, Everything lists your GitHub repositories and your websites on Cloudflare too, for the owner. A repository shows the updates and security alerts that wait in it and whether anything looks for new versions; a website shows whether its newest commit is live and what waits in the repository it is built from. Read every six hours with the Audit's read-only tokens.
+- The Audit's GitHub token needs three more permissions for that, all Read: Contents, Pull requests and Actions, and the Cloudflare token needs Cloudflare Pages · Read if a site is on Pages. Updates names what is missing, with the page to add it on; the token stays the same.
+- A repository where nothing looks for new versions gets a ready `dependabot.yml` for its packages, opened on GitHub already filled in, or one script that opens a pull request in each. Where a check has to pass before merging, a workflow that lets GitHub merge patch releases by itself is offered as well. BoxPilot itself changes nothing on GitHub.
 
 ## 1.270.4 (2026-12-23)
 

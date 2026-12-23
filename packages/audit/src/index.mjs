@@ -9,3 +9,4 @@ export { createGoogleKeyChecker, parseServiceAccount } from "./google/client.mjs
 export { githubChecks, githubInventory } from "./github/rules.mjs";
 export { renderHtml, renderMarkdown } from "./report.mjs";
 export { auditFormat, runAudit } from "./run.mjs";
+export { runUpdates } from "./updates.mjs";

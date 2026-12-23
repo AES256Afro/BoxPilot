@@ -26,11 +26,13 @@ const cfToken = "cf-sample-token-0123456789abcdef";
 
 describe("the audit's operations", () => {
   it("are owner-only, and only the token save is high", () => {
-    for (const id of ["audit.tokens.inspect", "audit.collect", "audit.connect", "audit.disconnect"]) expect(registry.get(id)?.minimumRole, id).toBe("owner");
+    for (const id of ["audit.tokens.inspect", "audit.collect", "audit.updates.collect", "audit.connect", "audit.disconnect"]) expect(registry.get(id)?.minimumRole, id).toBe("owner");
     expect(registry.get("audit.connect").risk).toBe("high");
     expect(registry.get("audit.disconnect").risk).toBe("medium");
     expect(registry.get("audit.collect")).toMatchObject({ risk: "low", readOnly: true, internal: true });
     expect(registry.get("audit.tokens.inspect")).toMatchObject({ risk: "low", readOnly: true, internal: true });
+    expect(registry.get("audit.updates.collect")).toMatchObject({ risk: "low", readOnly: true, internal: true });
+    expect(registry.validate("audit.updates.collect", { githubRepos: ["../etc"] })).toMatch(/owner\/repository/);
   });
 
   it("treat the token as a secret and accept only the three sources", () => {

@@ -57,6 +57,8 @@ export const featureDetails: Partial<Record<ViewName, Record<string, { tab?: str
     "Install and remove packages": { tab: "install", keywords: "apt package" },
     "Node.js, PHP and Python": { tab: "runtimes", keywords: "runtimes nodejs node npm php python end of life support" },
     "npm packages, Composer and pipx tools": { tab: "runtimes", keywords: "npm global composer pipx command line cli typescript pypi outdated" },
+    "Updates waiting in your GitHub repositories": { keywords: "github dependabot pull requests repos repository outdated dependencies auto merge" },
+    "Whether each website runs its newest commit": { keywords: "cloudflare pages workers site deployed live behind" },
   },
   system: {
     Hostname: { tab: "time", keywords: "name rename server" },

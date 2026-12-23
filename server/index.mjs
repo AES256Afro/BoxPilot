@@ -84,6 +84,7 @@ import { createToolReleases } from "./tool-releases.mjs";
 import { createSetupService } from "./setup-profiles.mjs";
 import { createUpdateNotifier } from "./update-notifier.mjs";
 import { createUpdatesOverview } from "./updates-overview.mjs";
+import { createSourceUpdates } from "./source-updates.mjs";
 import { createAptLists } from "./apt-lists.mjs";
 import { createHealthAlerts, jobNoticeKey, tellInterrupted } from "./health-alerts.mjs";
 import { createPowerLossWatch } from "./power-loss.mjs";
@@ -438,16 +439,19 @@ const aptLists = createAptLists({ helper, store: state });
 aptLists.start();
 const runtimes = createRuntimesService({ helper, releases: runtimeReleases, store: state, alerts: healthAlerts, lists: aptLists, toolReleases: createToolReleases({ store: state }) });
 runtimes.start();
-const updatesOverview = createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store: state, lists: aptLists });
+// M117: the read-only audit of the owner's Cloudflare account and GitHub repositories, on its own
+// cadence. It never holds a token: each run is a root task that reads them from the credential store.
+const audit = createAuditService({ store: state, helper, alerts: healthAlerts });
+audit.start();
+// What waits in those repositories and on the websites, for Updates: the same tokens, read every six hours.
+const sourceUpdates = createSourceUpdates({ helper, store: state, settings: audit.settings });
+sourceUpdates.start();
+const updatesOverview = createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store: state, lists: aptLists, sources: sourceUpdates });
 // Every public name this server answers for (M42.2), checked on the owner's cadence: the tunnel's
 // routes, hand-made configs, apps that say their address, and names typed in. Pushes once when a
 // name is down and once when a certificate is in its last fortnight, through the same ledger.
 const hostedDomains = createHostedDomainsService({ store: state, helper, catalog: catalogService, alerts: healthAlerts, notifications });
 hostedDomains.start();
-// M117: the read-only audit of the owner's Cloudflare account and GitHub repositories, on its own
-// cadence. It never holds a token: each run is a root task that reads them from the credential store.
-const audit = createAuditService({ store: state, helper, alerts: healthAlerts });
-audit.start();
 // Each website's traffic as Cloudflare saw it, read on its own cadence by a root task with the tunnel's
 // API token; this process keeps the daily rows and works out each site's normal day.
 const siteTraffic = createSiteTrafficService({ store: state, helper });
@@ -673,7 +677,7 @@ app.use("/api/v1", createStorageRouter({ auth, helper, inventory, state }));
 app.use("/api/v1", createPowerRouter({ state, alerts: healthAlerts, auth }));
 app.use("/api/v1", createChecklistRouter({ state, helper, notifications, inventory, network, storage: storageRead }));
 app.use("/api/v1", createHostedDomainsRouter({ hostedDomains, auth }));
-app.use("/api/v1", createAuditRouter({ audit, auth }));
+app.use("/api/v1", createAuditRouter({ audit, sources: sourceUpdates, auth }));
 app.use("/api/v1", createSiteTrafficRouter({ siteTraffic, auth }));
 app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, raisedAgents: () => agents.agentsRaisedByOperators(), controllerProtection, controllerRetention, githubProvenance, releaseUpdates, runtimes, updatesOverview, setup, supportBundle, auth, identity, webHost: host, webPort: port }));
 app.use("/api/v1", createOidcAdminRouter({ oidc, auth }));

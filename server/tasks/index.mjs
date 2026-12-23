@@ -32,7 +32,7 @@ import { wakeOnLanSet } from "./wake-on-lan.mjs";
 import { fail2banApply } from "./fail2ban.mjs";
 import { backupCloudFetch, backupCloudSetup, backupCloudSnapshots, backupCloudSync, backupCloudTest } from "./backup-cloud.mjs";
 import { tailscaleSet } from "./tailscale.mjs";
-import { auditCollect, auditTokenCheck } from "./audit.mjs";
+import { auditCollect, auditTokenCheck, auditUpdates } from "./audit.mjs";
 import { siteTrafficCollect } from "./site-traffic.mjs";
 import { ensureCloudImage } from "./cloud-images.mjs";
 import { systemUpdate } from "./update.mjs";
@@ -187,6 +187,7 @@ export const tasks = Object.freeze({
   "cloudflare.check": (parameters, context) => cloudflareCheck(parameters, { log: context?.log }),
   // M117: the audit's reads, with the read-only tokens only these tasks hold.
   "audit.collect": (parameters, context) => auditCollect(parameters, { log: context?.log }),
+  "audit.updates": (parameters, context) => auditUpdates(parameters, { log: context?.log }),
   "audit.token.check": (parameters) => auditTokenCheck(parameters),
   // Site traffic: Cloudflare's analytics for every domain, with the API token only root tasks read.
   "traffic.collect": (parameters, context) => siteTrafficCollect(parameters, { log: context?.log }),

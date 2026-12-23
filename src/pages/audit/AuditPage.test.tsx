@@ -84,9 +84,10 @@ describe("Audit page", () => {
     expect((screen.getByRole("button", { name: "Run now" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getAllByRole("button", { name: "Add a read-only token" })[0]);
     expect(screen.getByRole("link", { name: "Cloudflare's API tokens page" }).getAttribute("href")).toBe("https://dash.cloudflare.com/profile/api-tokens");
-    expect(screen.getByRole("link", { name: "GitHub's new token page" }).getAttribute("href")).toBe("https://github.com/settings/personal-access-tokens/new");
+    expect(screen.getByRole("link", { name: "GitHub's new token page" }).getAttribute("href")).toMatch(/^https:\/\/github\.com\/settings\/personal-access-tokens\/new\?name=BoxPilot\+audit&(?!.*=write)/);
     const listed = [...document.querySelectorAll(".audit-permissions li")].map((item) => item.textContent ?? "");
     expect(listed.length).toBeGreaterThan(10);
+    expect(listed).toEqual(expect.arrayContaining(["Contents · Read", "Pull requests · Read", "Actions · Read"]));
     expect(listed.filter((permission) => /Edit|Write/.test(permission))).toEqual([]);
   });
 

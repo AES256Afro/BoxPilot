@@ -1,46 +1,28 @@
 import { useState } from "react";
 import { countOf } from "../../data";
 import { Button, EmptyState, Notice, Panel, RelativeTime, Segmented, StatusChip, Table, type Status, type TableColumn } from "../../ui";
+import { ConnectSources, SourceSheets, sourceView, type SourceSheet } from "./SourcePanels";
+import { stateChips as chips, type OverviewGroup, type OverviewReport, type OverviewRow, type OverviewTarget, type RowState } from "./everything";
 
 /*
  * Updates, Everything: one row for each thing on this server that can be out of date, whatever
- * updates it. The states, reasons and what happens next come from the server
- * (server/updates-overview.mjs); a part that could not be read is a row that says so. Each row leads
- * to the page that updates it: nothing is run from here.
+ * updates it, and for the owner their repositories and websites. The states, reasons and what
+ * happens next come from the server (server/updates-overview.mjs); a part that could not be read is
+ * a row that says so. Each row leads to the page that updates it: nothing is run from here.
  */
 
-type RowState = "current" | "behind" | "held" | "unknown";
-export interface OverviewTarget { view: string; tab?: string; app?: string }
-export interface OverviewRow {
-  id: string; kind: string; name: string; installed: string | null; newest: string | null; state: RowState; reason: string | null; security: boolean;
-  /** Ubuntu's packages are counted, not versioned: how many wait, and how many more are in the rows beside it. */
-  waiting?: number; securityCount?: number; elsewhere?: number;
-  next: { by: "you" | "itself"; when: string | null; only: "security" | null } | null;
-  open: OverviewTarget; notes?: string | null; role?: string; where?: string; step?: "major" | "minor" | "patch" | null;
-}
-export interface OverviewReport {
-  groups: Array<{ id: string; title: string; rows: OverviewRow[]; unwatched?: Array<{ id: string; name: string; why?: string }> }>;
-  counts: Record<RowState | "total" | "security", number>;
-  catalog: { version: string | null; newerBoxPilot: string | null };
-  read: { lists: string | null; boxpilot: string | null; node: string | null; tools?: string | null };
-  generatedAt: string;
-}
-
-/** The page's verdict: green only when every row was read and none is behind. */
+/** The page's verdict: green only when every row was read and none is behind, and about no more than was read. */
 export function overviewVerdict(report: OverviewReport | null, loading: boolean): { status: Status; label: string } {
   if (!report) return { status: "unknown", label: loading ? "Checking…" : "Not read" };
   const { behind, unknown, held, security } = report.counts;
   if (behind) return { status: "warning", label: security ? `${behind} behind, ${countOf(security, "security update")}` : `${behind} behind` };
   if (unknown) return { status: "unknown", label: `${unknown} could not be checked` };
-  return held ? { status: "neutral", label: `Nothing waiting, ${held} held back` } : { status: "good", label: "Everything is up to date" };
+  return held ? { status: "neutral", label: `Nothing waiting, ${held} held back` } : { status: "good", label: report.connect && !report.connect.length ? "Everything is up to date" : "This server is up to date" };
 }
 
-const chips: Record<RowState, { status: Status; label: string }> = {
-  current: { status: "good", label: "Up to date" }, behind: { status: "warning", label: "Update available" },
-  held: { status: "neutral", label: "Held back" }, unknown: { status: "unknown", label: "Could not be checked" },
-};
-
 type Filter = "all" | RowState;
+/** A list longer than this shows its first rows and folds the rest. */
+const longList = { over: 12, shown: 8 };
 
 export interface EverythingTabProps {
   report: OverviewReport | null;
@@ -48,6 +30,9 @@ export interface EverythingTabProps {
   loading: boolean;
   retry: () => void;
   open: (target: OverviewTarget) => void;
+  csrfToken: string;
+  /** Reads the list again after a choice made here. */
+  reread: () => void;
 }
 
 function runsNow(row: OverviewRow) {
@@ -67,7 +52,8 @@ function whatNext(row: OverviewRow, open: EverythingTabProps["open"]) {
   return go(`Update it in ${placeOf(row.open)}`);
 }
 
-export default function EverythingTab({ report, error, loading, retry, open }: EverythingTabProps) {
+export default function EverythingTab({ report, error, loading, retry, open, csrfToken, reread }: EverythingTabProps) {
+  const [sheet, setSheet] = useState<SourceSheet | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   if (!report) {
     return error
@@ -83,13 +69,14 @@ export default function EverythingTab({ report, error, loading, retry, open }: E
     { id: "now", header: "Runs now", cell: runsNow },
     { id: "newest", header: "Newest", cell: (row) => (row.kind === "packages" ? <span className="updates-runtime__sub">{row.waiting ? "each listed under Packages" : "nothing newer known"}</span> : row.newest && row.notes ? <a className="updates-runtime__link updates-version" href={row.notes} target="_blank" rel="noreferrer" title="What changed">{row.newest}</a> : <span className="updates-version">{row.newest ?? "not read"}</span>) },
     { id: "state", header: "State", cell: (row) => <span className="updates-runtime"><StatusChip status={chips[row.state].status}>{row.state === "behind" && row.security ? "Security update" : row.state === "behind" && row.step === "major" ? "New major version" : chips[row.state].label}</StatusChip>{row.reason && <span className="updates-runtime__sub">{row.reason}</span>}</span> },
-    { id: "next", header: "What happens next", cell: (row) => whatNext(row, open) },
+    { id: "next", header: "What happens next", className: "updates-next-cell", cell: (row) => <span className="updates-next">{whatNext(row, open)}</span> },
   ];
-  const table = (group: { title: string }, rows: OverviewRow[], more = "") => <Table className="updates-everything__table" caption={`${group.title}${more}`} columns={columns} rows={rows} rowKey={(row) => row.id} />;
+  const isSource = (group: OverviewGroup) => group.id === "repositories" || group.id === "websites";
 
   return (
     <div className="updates-runtimes">
       {error && <Notice tone="warning" title="This could not be read again" action={<Button onClick={retry} busy={loading}>Try again</Button>}>{error} What is below is from the read before.</Notice>}
+      {report.running && <p className="updates-note" role="status">Reading your repositories and websites. It takes about a minute, and the list fills in by itself.</p>}
       <Segmented<Filter> label="Which to show" className="updates-everything__filter" value={shown} onChange={setFilter} options={[
         { value: "all", label: "All", count: counts.total },
         { value: "behind", label: "Behind", count: counts.behind, disabled: !counts.behind },
@@ -104,10 +91,14 @@ export default function EverythingTab({ report, error, loading, retry, open }: E
         const of = (state: RowState) => group.rows.filter((row) => row.state === state).length;
         const said = [[of("behind"), "behind"], [of("held"), "held back"], [of("unknown"), "not checked"], [of("current"), "up to date"]].filter(([count]) => count).map(([count, words]) => `${count} ${words}`).join(" · ");
         const apps = group.id === "apps";
+        const source = isSource(group) ? sourceView(group, now, setSheet, open) : null;
+        const table = (list: OverviewRow[], more = "") => <Table className="updates-everything__table" caption={`${group.title}${more}`} columns={source?.columns ?? columns} rows={list} rowKey={(row) => row.id} />;
+        const first = rows.length > longList.over ? rows.slice(0, longList.shown) : rows;
+        const rest = rows.slice(first.length);
         return (
           <Panel
             key={group.id} title={group.title} count={group.rows.length} meta={said || undefined}
-            footer={apps ? (group.rows.length > 0 || Boolean(group.unwatched?.length)) && <span className="updates-runtimes__sources">
+            footer={source ? source.footer : apps ? (group.rows.length > 0 || Boolean(group.unwatched?.length)) && <span className="updates-runtimes__sources">
               {group.rows.length > 0 && <>Compared with the versions BoxPilot {report.catalog.version} brings. {report.catalog.newerBoxPilot ? `BoxPilot ${report.catalog.newerBoxPilot} is out and may bring newer ones.` : "Newer ones come with BoxPilot's own updates."}</>}
               {Boolean(group.unwatched?.length) && <> Not compared, because BoxPilot knows only the version you saved: {group.unwatched!.map((app, index) => <span key={app.id}>{index > 0 && ", "}<button type="button" className="updates-link" onClick={() => open({ view: "catalog", app: app.id })}>{app.name}</button></span>)}.</>}
             </span> : group.id === "tools" ? <span className="updates-runtimes__sources">
@@ -115,17 +106,26 @@ export default function EverythingTab({ report, error, loading, retry, open }: E
               {Boolean(group.unwatched?.length) && <> Not compared: {group.unwatched!.map((tool) => `${tool.name} (${tool.why})`).join(", ")}.</>}
             </span> : <span className="updates-runtimes__sources">Read: Ubuntu's package lists <RelativeTime at={report.read.lists} now={now} fallback="never" />, BoxPilot's releases <RelativeTime at={report.read.boxpilot} now={now} fallback="never" />, Node.js releases <RelativeTime at={report.read.node} now={now} fallback="never" />. BoxPilot looks every hour.</span>}
           >
-            {rows.length > 0 && table(group, rows)}
-            {!group.rows.length && <EmptyState title={apps ? "No apps to compare" : "Nothing to compare"}>{apps ? "Apps you install are listed here with their newest version." : "Check again reads the server once more."}</EmptyState>}
+            {source?.above}
+            {first.length > 0 && table(first)}
+            {rest.length > 0 && (
+              <details className="updates-everything__current">
+                <summary>Show {rest.length} more</summary>
+                {table(rest, ", the rest")}
+              </details>
+            )}
+            {!group.rows.length && <EmptyState title={source ? source.empty.title : apps ? "No apps to compare" : "Nothing to compare"}>{source ? source.empty.text : apps ? "Apps you install are listed here with their newest version." : "Check again reads the server once more."}</EmptyState>}
             {current.length > 0 && (
               <details className="updates-everything__current">
                 <summary>{rows.length ? `Show ${current.length} up to date` : `All ${current.length} up to date`}</summary>
-                {table(group, current, ", up to date")}
+                {table(current, ", up to date")}
               </details>
             )}
           </Panel>
         );
       })}
+      {shown === "all" && Boolean(report.connect?.length) && <ConnectSources missing={report.connect!} open={open} />}
+      <SourceSheets sheet={sheet} repositories={report.groups.find((group) => group.id === "websites")?.repositories ?? []} csrfToken={csrfToken} onClose={() => setSheet(null)} onSaved={() => { setSheet(null); reread(); }} />
     </div>
   );
 }

@@ -24,7 +24,7 @@ describe("GET /runtimes", () => {
     await get("/runtimes", { runtimes });
     await get("/runtimes?refresh=1", { runtimes, role: "operator" });
     await get("/runtimes?refresh=1", { runtimes, role: "viewer" });
-    expect(runtimes.inspect.mock.calls.map(([options]) => options)).toEqual([{ refresh: false, people: true }, { refresh: true, people: true }, { refresh: false, people: false }]);
+    expect(runtimes.inspect.mock.calls.map(([options]) => options)).toEqual([{ refresh: false, people: true, owner: true }, { refresh: true, people: true, owner: false }, { refresh: false, people: false, owner: false }]);
   });
 
   it("says in plain words when the admin service does not answer, and keeps other errors to itself", async () => {
@@ -43,7 +43,7 @@ describe("GET /updates/overview", () => {
     await get("/updates/overview", { updatesOverview });
     await get("/updates/overview?refresh=1", { updatesOverview, role: "operator" });
     await get("/updates/overview?refresh=1", { updatesOverview, role: "viewer" });
-    expect(updatesOverview.inspect.mock.calls.map(([options]) => options)).toEqual([{ refresh: false, people: true }, { refresh: true, people: true }, { refresh: false, people: false }]);
+    expect(updatesOverview.inspect.mock.calls.map(([options]) => options)).toEqual([{ refresh: false, people: true, owner: true }, { refresh: true, people: true, owner: false }, { refresh: false, people: false, owner: false }]);
     expect(await get("/updates/overview", {})).toMatchObject({ status: 503, body: { code: "updates_unavailable" } });
   });
 });

@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openViewEvent } from "../../activityEvents";
-import { overviewVerdict, type OverviewReport, type OverviewRow } from "./EverythingTab";
+import { overviewVerdict } from "./EverythingTab";
+import type { OverviewReport, OverviewRow } from "./everything";
 import UpdatesPage from "./UpdatesPage";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
@@ -87,7 +88,10 @@ describe("Updates, Everything", () => {
 
   it("is green only when every row was read", () => {
     expect(overviewVerdict(null, false)).toEqual({ status: "unknown", label: "Not read" });
-    expect(overviewVerdict(report([rows.boxpilot], [rows.wiki]), false)).toEqual({ status: "good", label: "Everything is up to date" });
+    expect(overviewVerdict(report([rows.boxpilot], [rows.wiki]), false)).toEqual({ status: "good", label: "This server is up to date" });
+    // The repositories and websites are part of "everything" only when they were read.
+    expect(overviewVerdict(report([rows.boxpilot], [rows.wiki], { connect: ["github"] }), false).label).toBe("This server is up to date");
+    expect(overviewVerdict(report([rows.boxpilot], [rows.wiki], { connect: [] }), false).label).toBe("Everything is up to date");
     expect(overviewVerdict(report([rows.boxpilot, rows.python], [rows.wiki]), false)).toEqual({ status: "unknown", label: "1 could not be checked" });
     expect(overviewVerdict(report([rows.boxpilot], [rows.dns]), false)).toEqual({ status: "neutral", label: "Nothing waiting, 1 held back" });
   });

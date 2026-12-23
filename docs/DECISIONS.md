@@ -1657,3 +1657,27 @@ keys (and their values) in the projects it was given. The API Keys Viewer role c
 or delete a key. "Not in a project this account can see" is not proof a key is someone else's if the
 owner left a project out, and the finding says which projects to grant. Other issuers (AWS,
 Cloudflare, GitHub) can be added the same way, each with its own read-only credential.
+
+**Addendum (unreleased): the same tokens say what waits to be updated, which needs three more GitHub permissions.**
+The owner wants to see in one place whether their repositories and websites are up to date. The audit
+token could read Dependabot's alerts, but not its pull requests, whether anything looks for new
+versions, or what is live. So:
+
+- The tokens are the audit's, with more read permissions: GitHub **Contents**, **Pull requests** and
+  **Actions**, and Cloudflare **Cloudflare Pages** where a site is on Pages. A token without them keeps
+  working for the audit; Updates names what it may not read.
+- It is a read of its own (`audit.updates.collect`, a root task, internal and owner only) every six
+  hours, because it is made more often than the audit and answers another question. The Audit's switch
+  turns both off.
+- The rows are in the owner's answer of `/api/v1/updates/overview` only. Another role is not told that
+  they exist.
+- **BoxPilot gets no token that can write to GitHub.** What a repository needs (`dependabot.yml`, the
+  workflow that merges patch releases) is shown as text, with a link to GitHub's own page for a new
+  file, or as a script the owner runs with their own sign-in. Each ends in a pull request.
+- Merging by itself is offered only where a check has to pass first. GitHub does it, not BoxPilot.
+
+Consequences: Contents · Read lets the token read the source of every repository it was given,
+private ones too, so root on the server could. The path list allows the list of files, a branch's
+newest commit, the commit of a leaked key and `.github/dependabot.yml`, and no other file. Whoever
+wants less gives the token only some repositories. The exact names of a repository's folders are
+stored with the result (the folders that hold a package list), and nothing else of its contents.

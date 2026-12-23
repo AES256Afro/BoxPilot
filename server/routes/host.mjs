@@ -338,10 +338,11 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
   });
 
   // A viewer gets the kept answers, since a fresh look asks other sites, and not the pipx tools in
-  // people's homes, which they could not read themselves (ADR-003).
+  // people's homes, which they could not read themselves (ADR-003). The repositories and websites
+  // map the owner's accounts, so they are in the owner's answer only (ADR-021).
   const readAs = (request) => {
-    const viewer = (request.boxpilotSession?.owner?.role ?? "disabled") === "viewer";
-    return { refresh: request.query.refresh === "1" && !viewer, people: !viewer };
+    const role = request.boxpilotSession?.owner?.role ?? "disabled";
+    return { refresh: request.query.refresh === "1" && role !== "viewer", people: role !== "viewer", owner: role === "owner" };
   };
 
   // Everything on this server that can be out of date, one row each. Open to every role, as the

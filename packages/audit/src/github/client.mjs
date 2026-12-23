@@ -14,6 +14,9 @@ export const githubReadPermissions = Object.freeze([
   "Repository · Dependabot alerts · Read",
   "Repository · Secret scanning alerts · Read",
   "Repository · Code scanning alerts · Read",
+  "Repository · Contents · Read",
+  "Repository · Pull requests · Read",
+  "Repository · Actions · Read",
 ]);
 
 /** Classic scopes that let a token change something. A classic token with none of these can only read public data. */
@@ -21,6 +24,7 @@ export const githubWriteScopes = Object.freeze(["repo", "public_repo", "workflow
 
 const owner = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})";
 const repo = "[A-Za-z0-9._-]{1,100}";
+const branch = "[A-Za-z0-9._-]{1,100}";
 export const githubReadPaths = Object.freeze([
   /^\/user$/,
   /^\/user\/repos$/,
@@ -34,9 +38,19 @@ export const githubReadPaths = Object.freeze([
   new RegExp(`^/repos/${owner}/${repo}/secret-scanning/alerts/\\d{1,9}/locations$`),
   new RegExp(`^/repos/${owner}/${repo}/commits/[0-9a-f]{7,40}$`),
   new RegExp(`^/repos/${owner}/${repo}/code-scanning/alerts$`),
+  // What waits to be updated (ADR-021, second addendum). Contents access could read every file: only
+  // the list of paths and Dependabot's own settings file are on this list.
+  new RegExp(`^/repos/${owner}/${repo}/pulls$`),
+  new RegExp(`^/repos/${owner}/${repo}/actions/runs$`),
+  new RegExp(`^/repos/${owner}/${repo}/git/trees/HEAD$`),
+  new RegExp(`^/repos/${owner}/${repo}/contents/\\.github/dependabot\\.ya?ml$`),
+  new RegExp(`^/repos/${owner}/${repo}/branches/${branch}$`),
+  new RegExp(`^/repos/${owner}/${repo}/rules/branches/${branch}$`),
 ]);
 
 export const isRepoName = (value) => typeof value === "string" && new RegExp(`^${owner}/${repo}$`).test(value) && !value.includes("..");
+
+export const isBranchName = (value) => typeof value === "string" && new RegExp(`^${branch}$`).test(value) && !value.includes("..");
 
 /** GitHub writes the expiry as "2027-01-15 00:00:00 UTC" (sometimes with an offset instead of UTC). */
 export function expiryOf(header) {
