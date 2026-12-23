@@ -53,7 +53,6 @@
     "scripts/catalog-check-images.mjs: getManifest": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "scripts/catalog-check-images.mjs: targetedPlatforms": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "scripts/catalog-update-images.mjs: isMajorMove": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
-    "scripts/catalog-update-images.mjs: registryClient": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "scripts/check-contrast.mjs: consolePairs": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "scripts/check-contrast.mjs: wallpaperPoints": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "scripts/dependency-audit.mjs: blockingSeverity": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
