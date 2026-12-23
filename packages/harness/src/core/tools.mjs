@@ -81,9 +81,9 @@ export function checkInput(schema, value, at = "input") {
   if (actual === "object") {
     const properties = schema.properties ?? {};
     const where = (name) => (at === "input" ? name : `${at}.${name}`);
-    for (const name of schema.required ?? []) if (!(name in value)) return `${where(name)} is missing`;
+    for (const name of schema.required ?? []) if (!Object.hasOwn(value, name)) return `${where(name)} is missing`;
     for (const [name, entry] of Object.entries(value)) {
-      if (!(name in properties)) {
+      if (!Object.hasOwn(properties, name)) {
         if (schema.additionalProperties === false) return `${where(name)} is not a parameter of this tool`;
         continue;
       }

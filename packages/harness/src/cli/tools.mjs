@@ -8,7 +8,8 @@
  * - notes_save, notes_search: the agent's memory between runs, in the harness's own file.
  *
  * Every path is the folder's: relative, inside it after every symlink is followed, and never the
- * harness's own `.harness` folder; nothing writes into `.git`.
+ * harness's own `.harness` folder; nothing writes into `.git`. For the default programs of shell_run
+ * that is checked argument by argument (commandProblem).
  */
 import { execFile } from "node:child_process";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -66,6 +67,40 @@ export function createFolder(root) {
       return { full, relative: relative || "." };
     },
   };
+}
+
+/** The options that make a default program, there to read, write a file or start another program. */
+const actingOptions = {
+  find: /^-(?:exec|execdir|ok|okdir|delete|fls|fprint|fprint0|fprintf)$/,
+  sort: /^(?:-[A-Za-z]*[oT]|--(?:o|comp|t))/,
+  date: /^(?:-[uR]*s|--s)/,
+  file: /^(?:-[A-Za-z]*C|--comp)/,
+};
+
+/**
+ * Why a default program may not be started with these arguments, or null. The folder limit held for
+ * the harness's own file tools only: `cat` read any path on the machine, and `find -exec` ran any
+ * program. A program the person added is theirs to judge, as is a word that names nothing there.
+ * @param {ReturnType<typeof createFolder>} folder @param {string} program @param {string[]} args
+ */
+async function commandProblem(folder, program, args) {
+  if (!defaultPrograms.includes(program)) return null;
+  const acting = args.find((arg) => actingOptions[program]?.test(arg));
+  if (acting) return `${program} ${acting} writes or starts something, and ${program} is only for reading here`;
+  // uniq's second file is where it writes.
+  if (program === "uniq" && args.filter((arg) => !/^(?:-|\d+$)/.test(arg)).length > 1) return "uniq with a second file writes to it; leave that out";
+  const root = await realpath(folder.base);
+  for (const arg of args) {
+    // The word itself, and what follows an option in the same word: --file=/etc/x, -f/etc/x.
+    const words = arg.startsWith("-") ? [arg.slice(arg.indexOf("=") + 1), arg.slice(2)] : [arg];
+    for (const word of words) {
+      const found = word ? await realpath(path.resolve(folder.base, word)).catch(() => null) : null;
+      if (found === null) continue;
+      if (!isWithin(root, found)) return `${word.slice(0, 120)} is outside the working folder`;
+      if (path.relative(root, found).split(path.sep).includes(".harness")) return "The harness's own files are not for its tools";
+    }
+  }
+  return null;
 }
 
 const sizeOf = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 ** 2 ? `${Math.round(bytes / 102.4) / 10} KB` : `${Math.round(bytes / 1024 ** 2 / 0.1) / 10} MB`);
@@ -192,6 +227,8 @@ export function folderTools({ folder, store = null, runId = null, programs = def
       describe: ({ program, args = [] }) => `Run: ${[program, ...args.map((arg) => (/^[\w./:=@%+-]+$/.test(arg) ? arg : JSON.stringify(arg)))].join(" ")}`,
       async run({ program, args = [] }, { signal }) {
         if (!allowed.has(program)) throw new Error(`${program} is not one of the programs this run may start: ${[...allowed].join(", ")}`);
+        const problem = await commandProblem(folder, program, args);
+        if (problem) throw new Error(problem);
         const result = await new Promise((resolve) => {
           execFile(program, args, {
             cwd: folder.base, shell: false, timeout: toolLimits.commandMs, maxBuffer: toolLimits.commandBytes, signal, windowsHide: true,
