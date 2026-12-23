@@ -313,7 +313,10 @@ describe("Virtual machines page", () => {
     fireEvent.change(within(sheet).getByLabelText(/Disk \(GiB\)/), { target: { value: "60" } });
     fireEvent.click(within(sheet).getByRole("button", { name: /Review and create/ }));
     expect(await screen.findByText("Create VM dev-1")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // Cancel waits for the job to be staged.
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(cancel);
     sheet = await screen.findByRole("dialog", { name: "From a cloud image" });
     expect((within(sheet).getByLabelText(/^Name/) as HTMLInputElement).value).toBe("dev-1");
     expect((within(sheet).getByLabelText(/SSH public keys/) as HTMLTextAreaElement).value).toBe("ssh-ed25519 AAAAC3 me@laptop");

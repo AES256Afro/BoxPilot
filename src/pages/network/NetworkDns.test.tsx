@@ -140,7 +140,7 @@ describe("local names and the DNS change assessment", () => {
       },
     });
     const panel = await screen.findByRole("region", { name: "DNS change" });
-    fireEvent.click(within(panel).getByRole("button", { name: "Plan a DNS change…" }));
+    fireEvent.click(await within(panel).findByRole("button", { name: "Plan a DNS change…" }));
     const sheet = await screen.findByRole("dialog", { name: "Check a DNS change" });
     expect((within(sheet).getByLabelText("Live gateway") as HTMLInputElement).value).toBe("192.168.1.1");
     fireEvent.change(within(sheet).getByLabelText("Emergency DNS"), { target: { value: "not-an-address" } });

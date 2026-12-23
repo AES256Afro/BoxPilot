@@ -133,7 +133,10 @@ describe("Firewall page", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: "Add rule" }));
     expect(await screen.findByText(/Opens port 8096\/tcp to devices on this LAN \(192\.168\.1\.0\/24\)/)).toBeTruthy();
     await waitFor(() => expect(staged["firewall.rule.add"]).toEqual({ parameters: { action: "allow", port: 8096, protocol: "tcp", source: "192.168.1.0/24" } }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // Cancel waits for the job to be staged.
+    let cancel = screen.getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(cancel);
 
     delete staged["firewall.rule.add"];
     fireEvent.click(await screen.findByRole("button", { name: "Add a rule…" }));
@@ -141,7 +144,9 @@ describe("Firewall page", () => {
     fireEvent.change(within(sheet).getByLabelText("From"), { target: { value: "tailnet" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "Add rule" }));
     await waitFor(() => expect(staged["firewall.rule.add"]).toEqual({ parameters: { action: "allow", port: 8096, protocol: "tcp", source: "100.64.0.0/10" } }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    cancel = screen.getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(cancel);
 
     delete staged["firewall.rule.add"];
     fireEvent.click(await screen.findByRole("button", { name: "Add a rule…" }));

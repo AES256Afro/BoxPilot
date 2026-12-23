@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { openActivity, openNotifications } from "../../activityEvents";
 import type { HomeProps } from "../../home/Home";
 import { appsForYou, useFacts, valuesOf, type AppFact, type MountFact } from "../../home/facts";
@@ -165,7 +165,9 @@ export default function PhosphorHome({ csrfToken, role, onNavigate, now = Date.n
   } : null;
 
   // Pressing a fix's letter on Home presses its button: the approval dialog opens at its tier.
-  useEffect(() => {
+  // Attached as the list is drawn, so a letter is always the one on screen: the fixes are lettered
+  // again when the list changes, and until an effect ran a key did nothing, or what it did before.
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || event.repeat) return;
       const target = event.target instanceof Element ? event.target : null;

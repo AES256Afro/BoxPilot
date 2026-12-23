@@ -69,7 +69,7 @@ describe("the questions on screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save and run now" }));
     await waitFor(() => expect(mocked.calls).toEqual([`save ${steve.id}`, `save ${steve.id}`, `run ${steve.id}`]));
     expect(await screen.findByText(/^The questions are saved\. The evaluation is running/)).toBeTruthy();
-    expect(dirty).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false));
     expect(screen.getByRole("button", { name: "Run the evaluation now" })).toBeTruthy();
   });
 

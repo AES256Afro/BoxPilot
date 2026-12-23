@@ -4,6 +4,11 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Approvals: Escape pressed just as a job starts running closes the dialog and leaves the job to run, as "Keep working" does. The page could take it for a cancelled approval, put its form back over the running job and miss how the job ended.
+- Apps: the approval for Delete data says how many backups are kept even when you press the button before the app's sheet has counted them. Pressed that early, it did not mention them.
+- Settings, People: a role you choose for someone while another change is still being saved is asked about next. It was dropped when the first change finished.
+- Escape closes a sheet, and a letter key on the Phosphor look's Home starts the fix it is shown beside, from the moment they are drawn. On a busy device the first press could do nothing.
+
 ## 1.270.1 (2026-12-23)
 
 - Site traffic: an address you are typing under "Your own addresses" stays when the page reads its data again. While a read of Cloudflare was running it was wiped every 5 seconds.

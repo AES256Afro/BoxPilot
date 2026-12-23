@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApproveDialog, useOperation, type PendingOperation } from "./ApproveDialog";
+import { drawSlowly, onceDrawn } from "../testDrawn";
 import { pageIsFollowing } from "./refresh";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const stagedJob = { id: "job-1", type: "op:storage.format", title: "Erase and format a disk", state: "awaiting_approval", risk: "high", parameters: { device: "/dev/sdb" }, recovery: {}, steps: [], approvals: [], createdAt: "2026-08-22T00:00:00Z", updatedAt: "2026-08-22T00:00:00Z" };
 
@@ -543,6 +544,51 @@ describe("the approval dialog's tiers", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(finished).toHaveBeenCalledTimes(1);
     expect(closed).not.toHaveBeenCalled();
+  });
+
+  // Escape met the dialog of a moment before: its listener was attached by an effect, after the job was
+  // drawn as running. The page was told it had been cancelled, put its form back over a job doing what
+  // the form asked, and was never told how the job ended.
+  it.each([
+    ["starts running", "running", "completed"],
+    ["has failed", "error", "failed"],
+  ])("closes on Escape as what it shows, pressed the moment the job %s", async (_when, phase, ending) => {
+    stubTier({ tier: "medium", passwordRequired: false, confirmText: null }, { state: ending, error: ending === "failed" ? "E: Could not get lock" : null });
+    const api = vi.mocked(fetch); const normal = api.getMockImplementation()!;
+    let end!: () => void;
+    const over = new Promise<void>((resolve) => { end = resolve; });
+    // The dialog's own wait for the end carries a signal: answered once `end` is called.
+    api.mockImplementation((input, init) => (/\/jobs\/[^/]+$/.test(input.toString()) && !init?.method && init?.signal ? over.then(() => normal(input, init)) : normal(input, init)));
+    drawSlowly();
+    const finished = vi.fn(); const closed = vi.fn();
+    const noParameters = {};
+    function Page() {
+      const { start, dialog } = useOperation("csrf", finished);
+      return <><button type="button" onClick={() => start({ operationId: "apt.upgrade", title: "Install package updates", parameters: noParameters, onClosed: closed })}>Go</button>{dialog}</>;
+    }
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    const run = await screen.findByRole("button", { name: "Confirm and run" });
+    onceDrawn(`[data-phase="${phase}"]`, () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    fireEvent.click(run);
+    if (phase === "error") { await screen.findByRole("progressbar", { name: /Install package updates/ }); end(); }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    end();
+    await waitFor(() => expect(finished).toHaveBeenCalledTimes(1));
+    expect(finished.mock.calls[0][0].state).toBe(ending);
+    // A form is put back for a job that failed while the dialog showed it, never for one left running.
+    if (phase === "error") expect(closed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "failed" }));
+    else expect(closed).not.toHaveBeenCalled();
+  });
+
+  it("never offers to approve what has expired, not even as it is drawn", async () => {
+    stubTier({ tier: "medium", passwordRequired: false, confirmText: null, expiresAt: "2026-01-01T12:30:00Z", expired: true });
+    drawSlowly();
+    render(<ApproveDialog operationId="samba.user.set" title="Update share password" parameters={{ username: "sam" }} csrfToken="csrf" onClose={() => {}} />);
+    const offered = vi.fn();
+    onceDrawn('[data-phase="ready"]', () => offered(!document.querySelector<HTMLButtonElement>(".approve-go")!.disabled));
+    expect(await screen.findByText(/This approval expired/)).toBeTruthy();
+    expect(offered).toHaveBeenCalledExactlyOnceWith(false);
   });
 
   it("puts nothing back when it loses track of a job left running", async () => {

@@ -285,6 +285,7 @@ describe("Users & SSH page", () => {
     mockFetch(report, staged);
     render(<UsersPage csrfToken="csrf" />);
     const table = await screen.findByRole("table", { name: "Accounts that can sign in" });
+    await within(table).findByText("pat");
     const rows = within(table).getAllByRole("row").slice(1);
     expect(within(rows[0]).queryByRole("button", { name: /Lock|Remove/ })).toBeNull();
     expect(within(rows[1]).getByRole("button", { name: "Lock alex" }).getAttribute("data-risk")).toBe("high");
@@ -292,7 +293,10 @@ describe("Users & SSH page", () => {
     expect(lock.getAttribute("data-risk")).toBe("medium");
     fireEvent.click(lock);
     await waitFor(() => expect(staged["users.lock"]).toEqual({ parameters: { username: "pat" } }));
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    // Cancel waits for the job to be staged.
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(cancel);
 
     fireEvent.click(within(rows[2]).getByRole("button", { name: "Remove pat" }));
     const sheet = await screen.findByRole("dialog", { name: "Remove pat" });

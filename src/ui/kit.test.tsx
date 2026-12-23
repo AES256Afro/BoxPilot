@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ShellHostProvider, TopBarSlotProvider } from "../shell/TopBarSlot";
+import { drawSlowly, onceDrawn } from "../testDrawn";
 import {
   Button, Checkbox, CodeBlock, EmptyState, Field, JobProgress, KeyValue, Notice, PageHeader, Panel, Progress, SearchField, SecretInput, Segmented, Select, Sheet,
   Switch, Table, Tabs, Tag, TextInput, Textarea, Toolbar, saveFile, useUrlParam,
@@ -12,7 +13,7 @@ import {
  * technology meets them. The looks are checked in the gallery's screenshots.
  */
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); window.history.replaceState(null, "", "/"); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); window.history.replaceState(null, "", "/"); });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 describe("PageHeader", () => {
@@ -291,6 +292,21 @@ describe("Sheet", () => {
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it("closes on an Escape pressed the moment it is drawn, when the page opened it by itself", async () => {
+    // As an app's sheet opened by a link is, once the catalog has answered.
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      useEffect(() => { const answered = setTimeout(() => setOpen(true)); return () => clearTimeout(answered); }, []);
+      return open ? <Sheet title="Jellyfin" onClose={onClose}><p>facts</p></Sheet> : <p>Reading…</p>;
+    }
+    const onClose = vi.fn();
+    drawSlowly();
+    onceDrawn('[role="dialog"]', () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    render(<Harness />);
+    await screen.findByRole("dialog", { name: "Jellyfin" });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("gives focus to the page's content when what opened it has gone, rather than to nothing", () => {

@@ -69,8 +69,8 @@ describe("restoring from anywhere", () => {
     await waitFor(() => expect(bodies["host.snapshot.describe"]).toHaveLength(2));
     expect(JSON.parse(bodies["host.snapshot.describe"][1])).toEqual({ parameters: { source: "local", artifact: snapshot.artifact, dataFrom: "snapshot" } });
     await waitFor(() => expect(within(sheet).queryByText(/^newer, /)).toBeNull());
-    // The apps chosen stay chosen when the choice of data changes.
-    expect((within(sheet).getByLabelText("Restore immich") as HTMLInputElement).checked).toBe(true);
+    // The apps chosen stay chosen when the choice of data changes, once the snapshot has been read again.
+    expect((await within(sheet).findByLabelText("Restore immich") as HTMLInputElement).checked).toBe(true);
     fireEvent.click(within(sheet).getByRole("button", { name: "Restore 1 app" }));
     await waitFor(() => expect(JSON.parse(bodies["host.snapshot.restore"]?.[0] ?? "{}")).toEqual({ parameters: { source: "local", artifact: snapshot.artifact, apps: ["immich"], restoreData: true, dataFrom: "snapshot" } }));
   });

@@ -24,6 +24,7 @@ describe("drive health over time (M31.2)", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ disks: [wearing, failing] })));
     render(<DriveHealthPanel />);
     const table = await screen.findByRole("table", { name: "Each drive's SMART readings over time" });
+    await within(table).findByText("nvme0n1");
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain("nvme0n1");

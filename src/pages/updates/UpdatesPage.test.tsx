@@ -72,10 +72,15 @@ describe("Updates page", () => {
     }));
     render(<UpdatesPage csrfToken="csrf-token" />);
     const said = async (button: string, words: string) => {
-      fireEvent.click(await screen.findByRole("button", { name: button }));
+      // Off while the lists are being read.
+      const starts = await screen.findByRole("button", { name: button });
+      await waitFor(() => expect(starts.hasAttribute("disabled")).toBe(false));
+      fireEvent.click(starts);
       const dialog = await screen.findByRole("dialog");
       expect(await within(dialog).findByText(words)).toBeTruthy();
       expect(dialog.textContent).not.toMatch(/apt-get|APT::|systemctl/);
+      // Escape waits for the job to be staged, as Cancel does.
+      await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(false));
       fireEvent.keyDown(dialog, { key: "Escape" });
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     };

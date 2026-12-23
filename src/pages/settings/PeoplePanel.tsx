@@ -94,7 +94,9 @@ export default function PeoplePanel({ csrfToken }: { csrfToken: string }) {
     const done = pending.kind === "role" || pending.kind === "enable"
       ? await call("PUT", `/api/v1/people/${pending.id}`, { role: pending.role, password: pending.password }, "confirm")
       : await call("DELETE", `/api/v1/people/${pending.id}`, { password: pending.password }, "confirm");
-    if (done) setPending(null);
+    // Only the one that was confirmed: the role menus stay on while it is saved, and a role chosen for
+    // someone else in the meantime is asked about next, not dropped.
+    if (done) setPending((current) => (current && (current.id !== pending.id || current.kind !== pending.kind || current.role !== pending.role) ? current : null));
   };
 
   const list = people ?? [];

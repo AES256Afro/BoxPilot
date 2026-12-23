@@ -259,7 +259,10 @@ describe("the Cloudflare Tunnel app's Tunnel tab", () => {
     fireEvent.click(within(form).getByLabelText("This port speaks HTTPS"));
     fireEvent.click(within(form).getByRole("button", { name: /^Publish/ }));
     const dialog = await screen.findByRole("dialog", { name: "Publish Forgejo at git.example.org" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    // Cancel waits for the job to be staged.
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(cancel);
     const again = await screen.findByRole("dialog", { name: "Cloudflare Tunnel" });
     const back = await within(again).findByRole("form", { name: "Publish an app" });
     await waitFor(() => expect((within(back).getByLabelText("App") as HTMLSelectElement).value).toBe("forgejo"));
@@ -277,7 +280,10 @@ describe("the Cloudflare Tunnel app's Tunnel tab", () => {
     await waitFor(() => expect(staged["cloudflare.unpublish"]).toEqual({ parameters: { hostname: "files.example.com" } }));
     const dialog = await screen.findByRole("dialog", { name: "Stop publishing files.example.com" });
     expect(dialog.textContent).toContain("Pingvin Share keeps running");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    // Cancel waits for the job to be staged.
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(cancel);
     // Back on the Tunnel tab it was started from.
     const again = await screen.findByRole("dialog", { name: "Cloudflare Tunnel" });
     expect(within(again).getByRole("tab", { name: "Tunnel" }).getAttribute("aria-selected")).toBe("true");

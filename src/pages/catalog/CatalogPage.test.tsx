@@ -183,8 +183,6 @@ describe("App catalog: the page", () => {
     // Not installed, so the page behind it is on the catalog.
     expect(screen.getByRole("tab", { name: /Catalog/ }).getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(sheet, { key: "Escape" });
-    // The sheet closes from a listener on the document, which the sheet's effect attaches after it is
-    // drawn: under the full suite's load it was not always attached by the time Escape was pressed.
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(new URLSearchParams(window.location.search).get("app")).toBeNull();
     expect(new URLSearchParams(window.location.search).get("view")).toBe("catalog");
@@ -426,7 +424,10 @@ describe("App catalog: installing", () => {
     const sheet = await openApp("Jellyfin");
     fireEvent.click(within(sheet).getByRole("button", { name: /^Restart/ }));
     expect(screen.queryByRole("dialog", { name: "Jellyfin" })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    // Cancel waits for the job to be staged.
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(cancel);
     expect(await screen.findByRole("dialog", { name: "Jellyfin" })).toBeTruthy();
   });
 
@@ -1377,7 +1378,10 @@ describe("App catalog: configuration", () => {
     const edited = `${compose}    restart: always\n`;
     fireEvent.change(within(sheet).getByLabelText("Compose file"), { target: { value: edited } });
     fireEvent.click(within(sheet).getByRole("button", { name: "Apply" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    // Cancel waits for the job to be staged.
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(cancel);
     const back = await screen.findByRole("dialog", { name: "Dockge" });
     expect(within(back).getByRole("tab", { name: "Compose" }).getAttribute("aria-selected")).toBe("true");
     expect((await within(back).findByLabelText("Compose file") as HTMLTextAreaElement).value).toBe(edited);
@@ -1526,6 +1530,23 @@ describe("App catalog: backups kept after Delete data, and on the backup drive",
     const sheet = await openNotInstalled();
     await within(sheet).findByRole("tab", { name: "Backups" });
     fireEvent.click(within(sheet).getByRole("button", { name: "Delete data" }));
+    expect(await screen.findByText(/Its 3 backups are kept and can be restored from its Backups tab\./)).toBeTruthy();
+  });
+
+  it("says so too when Delete data is pressed before the backups were counted", async () => {
+    let counted!: () => void;
+    const counting = new Promise<void>((resolve) => { counted = resolve; });
+    serve(catalogOf([{ manifest, live: { ...absent("jellyfin"), dataPresent: true } }]), (url) => {
+      if (url.endsWith("/operations/app.purge/jobs")) return stagedJob("app.purge", "high", true);
+      const answer = counts(3)(url);
+      return answer && counting.then(() => answer);
+    });
+    render(<CatalogPage csrfToken="csrf-token" />);
+    const sheet = await openNotInstalled();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Delete data" }));
+    expect(await screen.findByText(/This cannot be undone\./)).toBeTruthy();
+    expect(screen.queryByText(/backups are kept/)).toBeNull();
+    counted();
     expect(await screen.findByText(/Its 3 backups are kept and can be restored from its Backups tab\./)).toBeTruthy();
   });
 });
