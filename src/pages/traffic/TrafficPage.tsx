@@ -218,7 +218,7 @@ export default function TrafficPage({ csrfToken, role = "owner", now = Date.now 
             <label className="traffic-inline">Every
               <Select aria-label="Read every" disabled={saving} options={status.intervalChoices.map((hours) => ({ value: String(hours), label: `${hours} hours` }))} value={String(status.settings.everyHours)} onValueChange={(value) => void saveSettings({ everyHours: Number(value) })} />
             </label>
-            <OwnAddresses saved={status.settings.ownAddresses} disabled={saving} onSave={(ownAddresses) => void saveSettings({ ownAddresses })} />
+            <OwnAddresses key={status.settings.ownAddresses.join()} saved={status.settings.ownAddresses} disabled={saving} onSave={(ownAddresses) => void saveSettings({ ownAddresses })} />
             <p className="traffic-note">Reads use the Cloudflare API token saved for the tunnel, which needs <code>{status.permission}</code> as well. {status.nextAt && status.settings.enabled ? <>Next read <RelativeTime at={status.nextAt} now={clock} fallback="soon" />.</> : null}</p>
           </div>
         </Panel>
@@ -250,10 +250,12 @@ function ListPanel<Row>({ title, rows, empty, cell }: { title: string; rows: Row
   );
 }
 
-/** The owner's own public addresses, so their own use of the last day is shown apart. */
+/**
+ * The owner's own public addresses, so their own use of the last day is shown apart. Keyed by the saved
+ * list: a re-read that brings the same one leaves what is being typed alone.
+ */
 function OwnAddresses({ saved, disabled, onSave }: { saved: string[]; disabled: boolean; onSave: (addresses: string[]) => void }) {
   const [text, setText] = useState(saved.join(", "));
-  useEffect(() => setText(saved.join(", ")), [saved]);
   const changed = addressList(text).join(",") !== saved.join(",");
   return (
     <div className="traffic-own">

@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { requestRefresh } from "../../shell/refresh";
 import TrafficPage, { comparedWords, countryName, countText } from "./TrafficPage";
 // The real service builds what the page reads, from a made-up Cloudflare answer.
 // @ts-expect-error -- untyped .mjs
@@ -114,6 +115,23 @@ describe("Site traffic page", () => {
     fireEvent.click(save);
     await waitFor(() => expect(sent.find((call) => call.url === "/api/v1/site-traffic/settings")?.body).toEqual({ ownAddresses: ["203.0.113.7", "2001:db8::1"] }));
     expect(await screen.findByText("Your addresses are counted apart from the next read.")).toBeTruthy();
+  });
+
+  it("keeps an address being typed while the page reads its data again, and takes a list saved elsewhere", async () => {
+    const status = await statusAfterRead();
+    const sent = mockFetch(status);
+    render(<TrafficPage csrfToken="csrf" now={now} />);
+    const typed = () => (screen.getByLabelText(/Your own addresses/) as HTMLInputElement).value;
+    fireEvent.change(await screen.findByLabelText(/Your own addresses/), { target: { value: "203.0." } });
+    const reads = () => sent.filter((call) => call.url === "/api/v1/site-traffic").length;
+    await act(async () => { requestRefresh(); });
+    await waitFor(() => expect(reads()).toBe(2));
+    await act(async () => {});
+    expect(typed()).toBe("203.0.");
+
+    status.settings.ownAddresses = ["198.51.100.4"];
+    await act(async () => { requestRefresh(); });
+    await waitFor(() => expect(typed()).toBe("198.51.100.4"));
   });
 
   it("is the owner's alone", () => {

@@ -171,6 +171,14 @@ export async function createAgentsHarness({ limits = {}, runnerOptions = {}, ser
     directory, state, store, service, fake, helper, helperCalls, helperAnswers, inventory, snapshot, told, fetched, newerListing, accounts, caller, runnerId, runner, runtime, client, runNext,
     now, advance: (ms) => { clock.at += ms; }, setTime: (date) => { clock.at = date.getTime(); },
     enable: () => service.saveModule(caller("owner"), { enabled: true }),
-    close: async () => { await fake.close(); await runtime.stop("test over"); store.close(); state.close(); await rm(directory, { recursive: true, force: true }); },
+    close: async () => {
+      await fake.close();
+      await runtime.stop("test over");
+      // Turning agents on writes the runner's key in the background; this one waits behind it, so nothing is written into the folder while it is removed.
+      await service.ensureRunnerToken().catch(() => {});
+      store.close();
+      state.close();
+      await rm(directory, { recursive: true, force: true });
+    },
   };
 }

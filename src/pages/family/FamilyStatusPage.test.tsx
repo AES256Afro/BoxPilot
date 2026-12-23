@@ -44,7 +44,8 @@ describe("the family status page (M63)", () => {
     expect(screen.getByText("Working 99.5% of the last week")).toBeTruthy();
     expect(screen.getByText("Turned off")).toBeTruthy();
     expect(screen.getByText("Off on purpose")).toBeTruthy();
-    expect(document.title).toBe("The Smiths' server");
+    // Set in an effect, which can run after the heading is drawn.
+    await waitFor(() => expect(document.title).toBe("The Smiths' server"));
   });
 
   it("asks for the whole link when the key is missing or is not one, and asks nothing of the server", async () => {
