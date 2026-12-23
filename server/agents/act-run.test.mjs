@@ -307,5 +307,9 @@ describe("the fences no grant opens", () => {
     h.service.killSwitch(h.caller("owner"));
     await vi.waitFor(() => expect(h.state.getJob(action.flags.jobId)).toMatchObject({ state: "cancelled", error: "Withdrawn by the agents' kill switch" }));
     expect(h.store.activeRuns()).toHaveLength(0);
+    // Nor later: a restart after the owner started the agents again made the follow-up up.
+    h.service.resumeModule(h.caller("owner"));
+    h.service.recoverAtStartup();
+    expect(h.store.activeRuns()).toHaveLength(0);
   });
 });

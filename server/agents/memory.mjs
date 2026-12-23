@@ -163,7 +163,7 @@ export function foldThread({ summary = "", turns = [] }, { keep = 6, budget = th
   for (const exchange of older) {
     const question = exchange.find((turn) => turn.role === "user");
     const answer = exchange.find((turn) => turn.role !== "user");
-    folded.push(`Asked "${clip(question?.text, 100)}"${answer ? `; answered: ${firstSentence(answer.text)}` : ""}.`);
+    folded.push(`Asked "${clip(question?.text, 100)}"${answer?.localWords ? "; answered by an agent kept on the local model" : answer ? `; answered: ${firstSentence(answer.text)}` : ""}.`);
   }
   let text = folded.join(" ");
   while (text.length > budget.summaryChars && folded.length > 1) { folded = folded.slice(1); text = folded.join(" "); }

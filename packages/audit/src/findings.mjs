@@ -66,23 +66,54 @@ export function countBySeverity(results) {
 }
 
 /** Checks with one row per open alert: a closed alert has no row to pass, only a list it is gone from. */
-const alertChecks = new Set(["dependency-alert", "secret-alert", "code-alert"]);
-function listReadAgain(entry, current) {
-  if (!alertChecks.has(entry.check)) return false;
-  const repository = current.filter((other) => other.source === entry.source && other.subject.kind === "repository" && other.subject.name === entry.subject.parent);
-  return repository.length > 0 && !repository.some((other) => other.check === entry.check);
+const alertCounts = { "dependency-alert": "dependencyAlerts", "secret-alert": "secretAlerts", "code-alert": "codeAlerts" };
+const unanswered = (entry) => entry.status === "unknown" || entry.status === "unavailable";
+/** Where a finding belongs: its repository, domain or account. */
+const placeOf = (entry) => entry.subject.parent ?? entry.subject.name;
+const rowsOf = (entry, results) => results.filter((other) => other.source === entry.source && [other.subject.name, other.subject.parent].includes(placeOf(entry)));
+
+/**
+ * Whether a run could not look at an earlier finding again: its service was not read, or the list it
+ * comes from. Most checks have a row only for what is wrong, so a finding without one is gone when
+ * its list was read. GitHub gives an empty alert list for a scanner that is off, which is no reading
+ * of it either; the run's inventory has null for that count.
+ * @param {{ key: string, source: string, check: string, subject: any }} entry
+ * @param {any} run
+ */
+export function wentUnread(entry, run) {
+  const results = Array.isArray(run?.results) ? run.results : [];
+  const later = results.find((other) => other.key === entry.key);
+  if (later) return unanswered(later);
+  if (!run?.sources?.[entry.source]?.ok) return true;
+  const count = alertCounts[entry.check];
+  const repository = (run.sources[entry.source].inventory?.repos ?? []).find((repo) => repo?.name === entry.subject.parent);
+  if (count && repository && repository[count] === null) return true;
+  const rows = rowsOf(entry, results);
+  if (rows.some((other) => unanswered(other) && (other.check === entry.check || other.check.endsWith("-read")))) return true;
+  // The lists for the whole service: its domains, its accounts, the token list of the person's profile.
+  return results.some((other) => other.source === entry.source && unanswered(other) && other.check.endsWith("-read") && !other.subject.id && other.subject.kind === "account"
+    && (other.check === "tokens-read" ? entry.subject.kind === "api-token" : !rows.length));
+}
+
+/** Whether an earlier finding without a row now was looked for and is gone. */
+function goneFrom(entry, current, run) {
+  const rows = rowsOf(entry, current);
+  const alert = Object.hasOwn(alertCounts, entry.check);
+  if (run) return !wentUnread(entry, run) && (rows.length > 0 || entry.subject.kind === "api-token");
+  return alert && rows.some((other) => other.subject.kind === "repository") && !rows.some((other) => other.subject.kind === "repository" && other.check === entry.check);
 }
 
 /**
- * How this run differs from the one before: new findings, fixed ones (fail before, pass now, or an
- * alert gone from a list that was read), still open, and not checked this time (fail before, unknown
- * or missing now). `carried` is the keys of findings that were open when last looked at but were not
- * checked by the run before: back again after a read that failed, they are open, not new.
+ * How this run differs from the one before: new findings, fixed ones (fail before, pass now, or gone
+ * from what was read), still open, and not checked this time (fail before, unknown or missing now).
+ * `carried` is the keys of findings that were open when last looked at but were not checked by the
+ * run before: back again after a read that failed, they are open, not new. `run` is the run
+ * `current` comes from: with it a finding whose list was read and that is not on it counts as fixed.
  * @param {any[] | null | undefined} previous
  * @param {any[] | null | undefined} current
- * @param {{ carried?: string[] }} [options]
+ * @param {{ carried?: string[], run?: any }} [options]
  */
-export function compareRuns(previous, current, { carried = [] } = {}) {
+export function compareRuns(previous, current, { carried = [], run = null } = {}) {
   const wasOpen = new Set(carried);
   const before = new Map((previous ?? []).map((entry) => [entry.key, entry]));
   const now = new Map((current ?? []).map((entry) => [entry.key, entry]));
@@ -98,8 +129,8 @@ export function compareRuns(previous, current, { carried = [] } = {}) {
   for (const entry of before.values()) {
     if (entry.status !== "fail") continue;
     const later = now.get(entry.key);
-    if (later?.status === "pass" || (!later && listReadAgain(entry, current ?? []))) fixed.push(entry);
-    else if (!later || later.status === "unknown" || later.status === "unavailable") unchecked.push(entry);
+    if (later?.status === "pass" || (!later && goneFrom(entry, current ?? [], run))) fixed.push(entry);
+    else if (!later || unanswered(later)) unchecked.push(entry);
   }
   return { appeared: appeared.sort(bySeverity), fixed: fixed.sort(bySeverity), open: open.sort(bySeverity), unchecked: unchecked.sort(bySeverity) };
 }

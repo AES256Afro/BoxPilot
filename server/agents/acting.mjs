@@ -121,7 +121,7 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
    */
   async function stageOperation(agent, spec, { runId, operationId, parameters = {}, alsoStaging = 0 }) {
     const halted = stoppedNow(agent?.id);
-    if (halted) return { refused: `${halted}, so nothing is carried out.` };
+    if (halted) return { refused: `${halted}, so nothing is carried out.`, halted: true };
     const level = leaveFor(agent, spec, operationId);
     const operation = registry.get(operationId);
     if (level === "propose") return { refused: `This agent has no leave to carry out ${operationId}. Propose it instead.` };
@@ -142,7 +142,7 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     const withdraw = (reason) => { try { jobs.cancelJob(job.id, maker.id, { role: maker.role, reason }); } catch { /* already moved on */ } };
     // Paused, switched off or stopped while the job was being made.
     const haltedSince = stoppedNow(agent.id);
-    if (haltedSince) { withdraw(haltedSince); return { refused: `${haltedSince}, so nothing is carried out.` }; }
+    if (haltedSince) { withdraw(haltedSince); return { refused: `${haltedSince}, so nothing is carried out.`, halted: true }; }
     if (grant === "propose") {
       withdraw("An agent may not carry this out: it is high risk here");
       return { refused: `${operation.title} is high risk here, so it is a card, not something an agent carries out. Propose it instead.` };
@@ -308,6 +308,8 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     if (step.kind === "operation") {
       if (!step.jobId) {
         const staged = await stageOperation(agent, agent.spec, { runId: plan.runId, operationId: step.operationId, parameters: step.parameters });
+        // Paused while its job was being made: the plan waits at this step, as at any other.
+        if (staged.halted) return false;
         if (staged.refused) return fail(staged.refused.replace(/ Propose it instead\.$/, ""));
         Object.assign(step, { jobId: staged.job.id, grant: staged.grant, risk: staged.job.risk, state: staged.grant === "run" ? "running" : "waiting", startedAt: now().toISOString() });
         // On the run that made the plan, as an act of its own: the day's limit counts it, and its job leads back here.

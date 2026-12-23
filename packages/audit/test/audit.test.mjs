@@ -303,6 +303,28 @@ describe("findings across a read that failed, and alerts that were closed", () =
     const unread = { ...secret, key: "unread", subject: { kind: "repository", name: secret.subject.parent }, status: "unknown" };
     expect(compareRuns(run.results, [...others, unread]).fixed.map((entry) => entry.key)).not.toContain(secret.key);
   });
+
+  it("does not call an alert fixed because its scanner was turned off", async () => {
+    const { run } = await sampleRun();
+    const secret = find(run, "secret-alert");
+    const results = run.results.filter((entry) => !(entry.check === "secret-alert" && entry.subject.parent === secret.subject.parent));
+    const later = (secretAlerts) => ({ ...run, results, sources: { ...run.sources, github: { ...run.sources.github, inventory: { ...run.sources.github.inventory, repos: run.sources.github.inventory.repos.map((repo) => (repo.name === secret.subject.parent ? { ...repo, secretAlerts } : repo)) } } } });
+    const off = compareRuns(run.results, results, { run: later(null) });
+    expect(off.unchecked.map((entry) => entry.key)).toContain(secret.key);
+    expect(off.fixed.map((entry) => entry.key)).not.toContain(secret.key);
+    expect(compareRuns(run.results, results, { run: later(0) }).fixed.map((entry) => entry.key)).toContain(secret.key);
+  });
+
+  it("counts a finding whose list was read without it as fixed, and not when that list went unread", async () => {
+    const { run } = await sampleRun();
+    const route = find(run, "origin-exposed");
+    const without = run.results.filter((entry) => entry.key !== route.key);
+    expect(compareRuns(run.results, without, { run: { ...run, results: without } }).fixed.map((entry) => entry.key)).toContain(route.key);
+    const unread = [...without, { ...route, key: "dns", check: "dns-read", subject: { kind: "zone", name: route.subject.parent }, status: "unknown" }];
+    const diff = compareRuns(run.results, unread, { run: { ...run, results: unread } });
+    expect(diff.fixed.map((entry) => entry.key)).not.toContain(route.key);
+    expect(diff.unchecked.map((entry) => entry.key)).toContain(route.key);
+  });
 });
 
 describe("the report", () => {

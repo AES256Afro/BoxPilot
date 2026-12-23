@@ -651,12 +651,17 @@ export function describeForecast({ disks = {}, apps = {}, now, appSizes = false 
 export function describeAudit(view) {
   if (!view?.ran) return "No audit has run yet. The owner saves a read-only Cloudflare or GitHub token on the Audit page.";
   const when = view.at ? ` of ${String(view.at).slice(0, 16).replace("T", " ")} UTC` : "";
-  if (!view.findings.length) return `The audit${when} found nothing open.`;
+  const missing = [
+    ...(view.unread ?? []).map((entry) => `${entry.source} was not read${entry.message ? `: ${String(entry.message).replace(/[.\s]+$/, "")}` : ""}.`),
+    ...(view.unchecked ? [`${view.unchecked} ${view.unchecked === 1 ? "check" : "checks"} could not be made, because the token may not read them or there was no answer.`] : []),
+    ...(view.lastAttempt ? [`A later run${view.lastAttempt.at ? ` at ${String(view.lastAttempt.at).slice(0, 16).replace("T", " ")} UTC` : ""} read nothing.`] : []),
+  ];
+  if (!view.findings.length) return missing.length ? `The audit${when} found nothing open in what it read. This is not an all clear: ${missing.join(" ")}` : `The audit${when} found nothing open.`;
   const counts = Object.entries(view.counts ?? {}).filter(([, count]) => count > 0).map(([severity, count]) => `${count} ${severity}`).join(", ");
   const lines = view.findings.map((entry) => {
     const about = [entry.source, entry.subject?.parent, entry.subject?.name].filter(Boolean).join(", ");
     const fix = typeof entry.fix === "string" ? entry.fix : entry.fix?.summary;
     return `- ${entry.severity} (${about}): ${entry.problem ?? entry.title}.${entry.detail ? ` ${entry.detail}` : ""}${fix ? ` Fix: ${fix}` : ""}`;
   });
-  return [`The audit${when} has ${counts || view.findings.length} open:`, ...lines, ...(view.more ? [`and ${view.more} less serious ones, on the Audit page.`] : [])].join("\n");
+  return [`The audit${when} has ${counts || view.findings.length} open:`, ...lines, ...(view.more ? [`and ${view.more} less serious ones, on the Audit page.`] : []), ...missing].join("\n");
 }

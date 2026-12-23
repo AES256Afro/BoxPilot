@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { auditHistoryKey, auditLatestKey, auditPreviousKey, auditSettingKey, createAuditService, findingsForAgents, normalizeAuditSettings } from "./audit.mjs";
+import { describeAudit } from "./agents/tool-text.mjs";
 import { runAudit } from "../packages/audit/src/index.mjs";
 import { sampleCloudflare, sampleFetch, sampleGithub } from "../packages/audit/src/sample.mjs";
 
@@ -101,10 +102,49 @@ describe("the audit service", () => {
     const blind = { ...both, sources: { ...both.sources, github: { ok: false, message: "timed out" } }, results: both.results.filter((entry) => entry.source !== "github") };
     let clock = now.getTime();
     const alerts = { tell: vi.fn(async () => ({})) };
-    const service = createAuditService({ store, helper: helperWith([both, blind, blind, both]), alerts, now: () => new Date(clock) });
-    for (let run = 0; run < 4; run += 1) { await service.run(); clock += 25 * 3600_000; }
+    const service = createAuditService({ store, helper: helperWith([both, blind, blind, blind, both]), alerts, now: () => new Date(clock) });
+    for (let run = 0; run < 5; run += 1) { await service.run(); clock += 25 * 3600_000; }
     expect(alerts.tell.mock.calls.map(([notice]) => notice.title)).toEqual(["The audit can no longer read GitHub"]);
     expect((await service.status()).changes.appeared).toEqual([]);
+  });
+
+  it("tells of a problem that was fixed and came back, though its check has a row only while it is wrong", async () => {
+    const store = settingsStore();
+    const good = await sampleRun();
+    const exposed = good.results.find((entry) => entry.status === "fail" && entry.subject.parent && !good.results.some((other) => other.check === entry.check && other.status === "pass"));
+    expect(exposed).toBeDefined();
+    const fixed = { ...good, results: good.results.filter((entry) => entry.key !== exposed.key) };
+    let clock = now.getTime();
+    const alerts = { tell: vi.fn(async () => ({})) };
+    const service = createAuditService({ store, helper: helperWith([good, fixed, fixed, good]), alerts, now: () => new Date(clock) });
+    await service.run();
+    clock += 25 * 3600_000;
+    await service.run();
+    expect((await service.status()).changes.fixed.map((entry) => entry.key)).toEqual([exposed.key]);
+    expect(store.values.get(auditLatestKey).carried).toEqual([]);
+    for (let run = 0; run < 2; run += 1) { clock += 25 * 3600_000; await service.run(); }
+    expect((await service.status()).changes.appeared).toEqual([exposed.key]);
+  });
+
+  it("tries a source that failed again within the week, and keeps the page's comparison with the week before", async () => {
+    const store = settingsStore();
+    store.values.set(auditSettingKey, { enabled: true, everyHours: 168 });
+    const both = await runAudit({ cloudflareToken: "cf-sample-token-0123456789abcdef", githubToken: "github_pat_sample_0123456789abcdef", fetcher: sampleFetch({ cloudflare: sampleCloudflare({ now }), github: sampleGithub({ now }) }), now: () => now });
+    let clock = now.getTime();
+    const collected = [];
+    const helper = { request: async (operation) => {
+      if (operation === "audit.tokens.inspect") return { tokens: { cloudflare: { saved: true }, github: { saved: true } } };
+      collected.push((clock - now.getTime()) / 3600_000);
+      const at = new Date(clock).toISOString();
+      const blind = collected.length > 1 && collected.length < 4;
+      return { ...both, startedAt: at, finishedAt: at, ...(blind ? { sources: { ...both.sources, github: { ok: false, message: "timed out" } }, results: both.results.filter((entry) => entry.source !== "github") } : {}) };
+    } };
+    const service = createAuditService({ store, helper, now: () => new Date(clock) });
+    for (; clock <= now.getTime() + 180 * 3600_000; clock += 3600_000) await service.tick();
+    // The first week, the run that lost GitHub, and its tries one and two hours on; then the next week.
+    expect(collected).toEqual([0, 168, 169, 171]);
+    expect(store.values.get(auditPreviousKey).startedAt).toBe(now.toISOString());
+    expect((await service.status()).changes).toMatchObject({ appeared: [], fixed: [] });
   });
 
   it("refuses a second run from the page while one runs or just ended", async () => {
@@ -124,5 +164,13 @@ describe("what the agents read", () => {
     expect(view.findings[0].severity).toBe("high");
     expect(view.findings[0].fix?.summary).toBeTruthy();
     expect(view.more).toBeGreaterThan(0);
+  });
+
+  it("is no all clear when a service did not answer or a check was not made", async () => {
+    const run = await sampleRun();
+    const clean = { ...run, results: run.results.filter((entry) => entry.status === "pass") };
+    expect(describeAudit(findingsForAgents(clean))).toMatch(/found nothing open\.$/);
+    const blind = { ...clean, sources: { ...clean.sources, github: { ok: false, message: "GitHub answered HTTP 503." } }, results: [...clean.results, { ...clean.results[0], key: "other", status: "unavailable" }] };
+    expect(describeAudit(findingsForAgents(blind))).toMatch(/nothing open in what it read\. This is not an all clear: GitHub was not read: GitHub answered HTTP 503\. 1 check could not be made/);
   });
 });

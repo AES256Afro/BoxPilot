@@ -289,11 +289,19 @@ describe("the folder's fences", () => {
     for (const refused of [["cat", secret], ["cat", "away/secret.txt"], ["cat", "../"], ["grep", "-f", secret, "a.txt"], ["grep", `--file=${secret}`, "a.txt"], ["grep", `-f${secret}`, "a.txt"], ["ls", "/"]]) {
       await expect(run(...refused), refused.join(" ")).rejects.toThrow("outside the working folder");
     }
-    for (const refused of [["find", ".", "-exec", "sh", "-c", "id", ";"], ["find", ".", "-delete"], ["find", ".", "-fprint", "x"], ["sort", "-o", "a.txt", "a.txt"], ["sort", "-ro", "a.txt"], ["sort", "--compress-program=sh"], ["uniq", "a.txt", "b.txt"], ["date", "-s", "2020-01-01"]]) {
-      await expect(run(...refused), refused.join(" ")).rejects.toThrow(/writes/);
+    for (const refused of [["find", ".", "-exec", "sh", "-c", "id", ";"], ["find", ".", "-delete"], ["find", ".", "-fprint", "x"], ["sort", "-o", "a.txt", "a.txt"], ["sort", "-ro", "a.txt"], ["sort", "--compress-program=sh"], ["uniq", "a.txt", "b.txt"], ["date", "-s", "2020-01-01"], ["uniq", "a.txt", "123"], ["uniq", "-f", "1", "a.txt", "123"]]) {
+      await expect(run(...refused), refused.join(" ")).rejects.toThrow(/write/);
     }
+    // Links inside the folder that lead out of it, and lists of file names, which are not in the arguments.
+    for (const refused of [["grep", "-rS", "s3cret", "."], ["grep", "-R", "s3cret", "."], ["find", "-L", "."], ["ls", "-LR"], ["diff", "-r", "away", "."], ["du", "-L"], ["wc", "--files0-from=a.txt"], ["sort", "--files0-from=a.txt"], ["file", `-bf${secret}`]]) {
+      await expect(run(...refused), refused.join(" ")).rejects.toThrow(/leave the working folder/);
+    }
+    await expect(run("grep", `-if${secret}`, "a.txt")).rejects.toThrow("outside the working folder");
     // What they are there for: a word that only looks like a path is a word.
     expect((await run("grep", "/api/v1", "a.txt")).text).toContain("alpha /api/v1");
+    expect((await run("grep", "/", "a.txt")).text).toContain("alpha /api/v1");
+    expect((await run("grep", "-F", "..", "a.txt")).text).toContain("Exit: 1");
+    await expect(run("grep", "-e", "x", "/")).rejects.toThrow("outside the working folder");
     expect((await run("find", ".", "-name", "a.txt")).text).toContain("./a.txt");
     expect((await run("sort", "-t", ":", "-k", "1,1", "a.txt")).text).toContain("Exit: 0");
     expect((await run("uniq", "-f", "1", "a.txt")).text).toContain("Exit: 0");

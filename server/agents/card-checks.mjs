@@ -55,10 +55,13 @@ function resolveTarget(step, { apps, units, nameable }) {
  * }} options `asked`: a person asked for this run; a schedule or an event did not.
  */
 export async function checkPlan(steps, { registry, role, title, allowed, asked, secretEnvNamesFor = null, here }) {
+  // An app an earlier step installs or restores is there for the steps after it.
+  const coming = [];
   const resolved = (Array.isArray(steps) ? steps : []).map((step) => {
     const operationId = typeof step?.operationId === "string" ? step.operationId.slice(0, 120) : null;
     if (allowed !== "*" && !allowed.includes(operationId)) return { operationId, problem: "not on this agent's list of operations it may propose" };
-    const target = resolveTarget(step, here);
+    const target = resolveTarget(step, { ...here, apps: here.apps && [...here.apps, ...coming] });
+    if (operationId?.startsWith("app.") && !onInstalledApp.has(operationId) && typeof step?.parameters?.id === "string") coming.push(step.parameters.id);
     if (target.problem) return { operationId, problem: target.problem };
     const operation = asked ? null : registry.get(operationId);
     if (operation?.risk === "high" && confirmTextFor(operation, target.step.parameters)) return { operationId, problem: `${operation.title} takes a typed confirmation, so it is proposed only when a person asks for it; say in your answer what you found` };

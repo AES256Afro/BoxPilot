@@ -63,6 +63,12 @@ describe("a step's app or service", () => {
     expect((await check([restart("nextcloud")], { here: { apps: null, units: null } })).steps).toHaveLength(1);
     expect(ids((await check([{ operationId: "app.install", parameters: { id: "nextcloud" } }])).steps)).toEqual(["app.install"]);
   });
+
+  it("may be an app that an earlier step of the plan installs, not one a later step does", async () => {
+    const install = { operationId: "app.install", parameters: { id: "nextcloud" } };
+    expect(ids((await check([install, restart("nextcloud")])).steps)).toEqual(["app.install", "app.action"]);
+    expect((await check([restart("nextcloud"), install])).dropped[0].reason).toMatch(/no app called "nextcloud" is installed here/);
+  });
 });
 
 describe("a step that takes a typed confirmation", () => {

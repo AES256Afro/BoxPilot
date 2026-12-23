@@ -128,6 +128,37 @@ describe("a run on Claude", () => {
     expect(modelStep(about.run.id).output).toMatch(/^It is asked about the work of .* which stays on the local model/);
   });
 
+  it("keeps an answer that repeats a local agent out of what later runs on Claude read", async () => {
+    const keeper = h.service.createAgent(h.caller("owner"), { template: "server-keeper" });
+    onClaude(keeper);
+    const auditor = keptLocal("backup-auditor");
+    const next = () => h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    const finish = (claim, answer) => h.service.runnerFinish(claim.run.id, claim.lease, { outcome: "completed", answer, usage: { modelMs: 1 } });
+    ask(keeper, "owner", "Which apps have no backup?");
+    const first = await next();
+    await h.service.runnerTool(first.run.id, first.lease, "agents_handoff", { agent: auditor.name, task: "Which apps have no backup that restores?" });
+    await finish(first, "I asked.");
+    await finish(await next(), "Vaultwarden has none since the blue drive died.");
+    const followUp = await next();
+    await h.service.runnerTool(followUp.run.id, followUp.lease, "notes_write", { title: "Backups", body: "Vaultwarden has none since the blue drive died." });
+    await finish(followUp, "Vaultwarden has none since the blue drive died.");
+    expect(h.store.getRun(followUp.run.id).flags.localWords).toBe(auditor.name);
+
+    // The next question of the same conversation is on Claude, and reads that there was an answer, not which.
+    ask(keeper, "owner", "And what should I do about it?");
+    const second = await next();
+    expect(second.runtime.driver).toBe("claude");
+    expect(JSON.stringify(second)).not.toMatch(/blue drive died/);
+    expect(JSON.stringify(second.messages)).toMatch(/kept on the local model, so the answer is not repeated here/);
+    await finish(second, "Back it up.");
+
+    // A question about that follow-up is a question about the local agent's words.
+    h.service.startRun(h.caller("owner"), keeper.id, { kind: "ask", question: "Explain this", about: { runId: followUp.run.id } });
+    const about = await next();
+    expect(about.runtime.driver).not.toBe("claude");
+    expect(modelStep(about.run.id).output).toBe(`It is asked about the work of ${auditor.name}, which stays on the local model: this run uses the local model.`);
+  });
+
   it("keeps a follow-up on the local model when its first run ran there alone, with the documents", async () => {
     pinnedDocument();
     const keeper = h.service.createAgent(h.caller("owner"), { template: "server-keeper" });

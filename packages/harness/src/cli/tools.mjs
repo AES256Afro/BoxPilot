@@ -69,13 +69,39 @@ export function createFolder(root) {
   };
 }
 
-/** The options that make a default program, there to read, write a file or start another program. */
-const actingOptions = {
-  find: /^-(?:exec|execdir|ok|okdir|delete|fls|fprint|fprint0|fprintf)$/,
-  sort: /^(?:-[A-Za-z]*[oT]|--(?:o|comp|t))/,
+/**
+ * The options that make a default program, there to read inside the folder, do more than that: write
+ * a file, start another program, follow links out of the folder, or read a list of file names.
+ */
+const wideningOptions = {
+  find: /^-(?:exec|execdir|ok|okdir|delete|fls|fprint|fprint0|fprintf|follow|files0-from|[HLP]*L[HLP]*)$/,
+  sort: /^(?:-[A-Za-z]*[oT]|--(?:o|comp|t|fi))/,
   date: /^(?:-[uR]*s|--s)/,
-  file: /^(?:-[A-Za-z]*C|--comp)/,
+  file: /^(?:-[A-Za-z]*[Cf]|--(?:comp|files))/,
+  grep: /^(?:-[A-Za-z]*[RS]|--deref)/,
+  ls: /^(?:-[A-Za-z0-9]*[LH]|--deref)/,
+  du: /^(?:-[A-Za-z0-9]*[LDH]|--(?:deref|fi))/,
+  wc: /^--fi/,
+  // It follows links as it goes down, unless told not to.
+  diff: /^(?:-[A-Za-z]*r|--rec)/,
 };
+
+/** The words of a command that name no file: grep's pattern, when it is not given with -e or -f. */
+function patternAt(program, args) {
+  if (program !== "grep" || args.some((arg) => /^(?:-[A-Za-z]*[ef]|--(?:reg|fi))/.test(arg))) return -1;
+  return args.findIndex((arg) => !arg.startsWith("-"));
+}
+
+/** How many files `uniq` is given: the second is where it writes. */
+function uniqFiles(args) {
+  let files = 0;
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "--") return files + args.length - index - 1;
+    if (/^-[A-Za-z]*[fsw]$/.test(args[index])) index += 1;
+    else if (args[index] === "-" || !args[index].startsWith("-")) files += 1;
+  }
+  return files;
+}
 
 /**
  * Why a default program may not be started with these arguments, or null. The folder limit held for
@@ -85,14 +111,15 @@ const actingOptions = {
  */
 async function commandProblem(folder, program, args) {
   if (!defaultPrograms.includes(program)) return null;
-  const acting = args.find((arg) => actingOptions[program]?.test(arg));
-  if (acting) return `${program} ${acting} writes or starts something, and ${program} is only for reading here`;
-  // uniq's second file is where it writes.
-  if (program === "uniq" && args.filter((arg) => !/^(?:-|\d+$)/.test(arg)).length > 1) return "uniq with a second file writes to it; leave that out";
+  const widening = args.find((arg) => wideningOptions[program]?.test(arg));
+  if (widening) return `${program} ${widening} can write, start a program or leave the working folder, and ${program} is only for reading here`;
+  if (program === "uniq" && uniqFiles(args) > 1) return "uniq with a second file writes to it; leave that out";
   const root = await realpath(folder.base);
-  for (const arg of args) {
-    // The word itself, and what follows an option in the same word: --file=/etc/x, -f/etc/x.
-    const words = arg.startsWith("-") ? [arg.slice(arg.indexOf("=") + 1), arg.slice(2)] : [arg];
+  const pattern = patternAt(program, args);
+  for (const [index, arg] of args.entries()) {
+    if (index === pattern) continue;
+    // The word itself, and a file in the same word as its option: --file=/etc/x, -f/etc/x, -bf/etc/x.
+    const words = arg.startsWith("--") ? [arg.slice(arg.indexOf("=") + 1)] : arg.startsWith("-") ? Array.from({ length: Math.max(0, arg.length - 2) }, (_, at) => arg.slice(at + 2)) : [arg];
     for (const word of words) {
       const found = word ? await realpath(path.resolve(folder.base, word)).catch(() => null) : null;
       if (found === null) continue;

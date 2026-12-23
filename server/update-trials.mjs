@@ -91,12 +91,14 @@ export function createUpdateTrials({ readApps, store, jobs, alerts, now = () => 
       // Tried once for this trial already: the go-back job says how that went, and is not repeated.
       if (earlier?.triedAt) { next[app.id] = earlier; continue; }
       const verdict = judgeTrial(app, { stoppedOnPurpose: Boolean(stops?.[app.id]) });
-      if (!verdict || verdict.well) continue;
-      if (!earlier?.firstAt) { next[app.id] = { trial: app.trial.since, firstAt: at.toISOString(), why: verdict.why }; continue; }
+      // Said once that it is stopped; still watched, for it is started again and may fall over.
+      const told = earlier?.toldStoppedAt ? { trial: app.trial.since, toldStoppedAt: earlier.toldStoppedAt } : null;
+      if (!verdict || verdict.well || (told && verdict.stopped)) { if (told) next[app.id] = told; continue; }
+      if (!earlier?.firstAt) { next[app.id] = { ...told, trial: app.trial.since, firstAt: at.toISOString(), why: verdict.why }; continue; }
       if (at.getTime() - Date.parse(earlier.firstAt) < secondLookMs) { next[app.id] = earlier; continue; }
       if (verdict.stopped) {
         await alerts.tell({ key: `app.update.reverted:${app.id}`, title: `${app.name} is stopped after its update`, message: `${app.name} was updated to ${app.trial.version ?? "a new version"} in the last day and is now stopped${Number.isInteger(app.container.exitCode) ? ` (exit code ${app.container.exitCode})` : ""}. If you stopped it, there is nothing to do. If not, start it from its page; you can also go back to the version it ran before there.` });
-        next[app.id] = { ...earlier, triedAt: at.toISOString(), why: verdict.why };
+        next[app.id] = { trial: app.trial.since, toldStoppedAt: at.toISOString() };
         continue;
       }
       const result = await putBack(app, verdict.why);

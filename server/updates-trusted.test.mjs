@@ -200,6 +200,19 @@ describe("the watch after an update", () => {
     expect(told[0]).toMatchObject({ title: "Jellyfin is stopped after its update", message: expect.stringMatching(/now stopped \(exit code 143\)\. If you stopped it, there is nothing to do/) });
   });
 
+  it("still puts back an app that was started again after that notice and will not stay up", async () => {
+    const { trials, entry, staged, told, later } = server({ container: { running: false, status: "exited", exitCode: 143 } });
+    for (let look = 0; look < 3; look += 1) { await trials.tick(); later(5 * 60_000); }
+    expect(told).toHaveLength(1);
+    Object.assign(entry.container, { running: true, status: "running", exitCode: 0 });
+    await trials.tick();
+    later(5 * 60_000);
+    Object.assign(entry.container, { health: "unhealthy" });
+    for (let look = 0; look < 3; look += 1) { await trials.tick(); later(5 * 60_000); }
+    expect(staged.map((job) => job.operationId)).toEqual(["app.rollback"]);
+    expect(told.filter((notice) => /is stopped after its update/.test(notice.title))).toHaveLength(1);
+  });
+
   it("forgets a bad look once the app is well, and judges nothing while any job runs", async () => {
     const { trials, entry, staged, later, active } = server({ container: { health: "unhealthy" } });
     await trials.tick();

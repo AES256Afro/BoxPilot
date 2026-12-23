@@ -159,6 +159,8 @@ const personWaiting = (run) => (personKinds.has(run.kind) && (run.kind !== "eval
 const heldAnswerTurn = "(Not kept: that run read something that looked like an instruction, so BoxPilot left its answer out of the conversation.)";
 /** What it keeps in place of the tools' lines the runner pasted for want of an answer: they are not something the agent said. */
 const noAnswerTurn = "(It could not answer that time.)";
+/** What a run on Claude reads in place of an answer that repeats an agent kept on the local model. */
+const localAnswerTurn = "(Answered with the words of an agent kept on the local model, so the answer is not repeated here. Ask that agent again if you need it.)";
 /**
  * How many characters of notes, memories and findings a task message may carry (M66): about a
  * quarter of the model's context at 3.6 characters a token, and never under 2,000. Eight notes
@@ -817,7 +819,7 @@ export function createAgentService({
    * agent shares its notes: a shared one is read by everyone, held to its words.
    */
   function ownNotes(agentId, readRole, { limit, run = null }) {
-    return store.listNotes(agentId, { limit }).filter((note) => roleAtLeast(readRole, note.readRole) && !(run && readRole !== "owner" && learnedForSomeoneElse(note, run)));
+    return store.listNotes(agentId, { limit }).filter((note) => roleAtLeast(readRole, note.readRole) && !(run && note.source?.localWords && cloudRuns.has(run.id)) && !(run && readRole !== "owner" && learnedForSomeoneElse(note, run)));
   }
 
   /** Whether a note its agent does not share was learned in the question of a person other than the one `run` answers. */
@@ -854,7 +856,7 @@ export function createAgentService({
         const toCloud = Boolean(run && runGoesToCloud(run, spec));
         for (const note of store.listSharedNotes({ exceptAgentId: agent.id })) {
           // An agent kept on the local model wrote it on the promise that nothing of its leaves (M48.3).
-          if (toCloud && staysLocal(agents.get(note.agentId))) continue;
+          if (toCloud && (note.source?.localWords || staysLocal(agents.get(note.agentId)))) continue;
           if (roleAtLeast(readRole, note.readRole)) items.push({ ...noteItem(note, agent, readRole, { own: false, from: agents.get(note.agentId)?.name ?? "another agent", readAs: run?.readAs ?? null, agents }), tier: note.pinned ? "pinned" : "fact", at: note.updatedAt, freshUntil: note.freshUntil, weight: 0.9 });
         }
       }
@@ -1115,7 +1117,10 @@ export function createAgentService({
     const thread = spec.memory?.threads && run.requestedBy && ["ask", "manual"].includes(run.kind) ? store.getThread(agent.id, run.requestedBy) : null;
     // Not flagged by its words (sweep 3): an answer in it came from a run that was not flagged (a
     // flagged run's answer is not kept), the person's own words are theirs, and its box holds.
-    const context = thread ? foldThread(thread, { keep: spec.memory.turns ?? 6 }) : null;
+    const turns = router ? thread?.turns.map((turn) => (turn.localWords ? { ...turn, text: localAnswerTurn } : turn)) : thread?.turns;
+    const context = thread ? foldThread({ summary: thread.summary, turns }, { keep: spec.memory.turns ?? 6 }) : null;
+    const repeats = !router && !staysLocal({ spec }) ? context?.turns.find((turn) => turn.localWords)?.localWords : null;
+    if (repeats) store.mergeRunFlags(run.id, { localWords: repeats });
     const { handoffSteps, handoffOutputs, handoffs } = foldHandoffs(run, { room: roomLeft });
     const budget = budgetOf({ ...agent, spec });
     const deadlineAt = new Date(Date.parse(run.startedAt) + spec.budget.runSeconds * 1000).toISOString();
@@ -1480,7 +1485,7 @@ export function createAgentService({
     const origins = hop === null || (flagged && !carried) ? [] : [...new Set([...(carried ?? []).flatMap(originsOf), ...(earlierHop !== null ? earlier.source?.injectionFrom ?? [] : [])])].slice(0, 12);
     const note = store.writeNote(run.agentId, {
       title: cleanTitle, body: cleanBody.text,
-      source: { runId: run.id, by: "agent", tools: toolsUsed, injection: hop !== null, ...(hop === null ? {} : { injectionHop: hop }), ...(origins.length ? { injectionFrom: origins } : {}), ...wordsBy },
+      source: { runId: run.id, by: "agent", tools: toolsUsed, injection: hop !== null, ...(hop === null ? {} : { injectionHop: hop }), ...(origins.length ? { injectionFrom: origins } : {}), ...(writing?.flags?.localWords ? { localWords: writing.flags.localWords } : {}), ...wordsBy },
       freshUntil: new Date(now().getTime() + days * 86_400_000).toISOString(), maxNotes: spec.memory.maxNotes, readRole: run.readRole, shared: spec.memory.share === true,
     });
     return answer("note", { text: `Kept the note "${note.title}", fresh for ${days} days.`, input: { title: cleanTitle } });
@@ -1810,7 +1815,8 @@ export function createAgentService({
       // A run that read something like an instruction leaves nothing to be read back later as if it
       // were clean: no episode, and not its answer in the conversation (2026-10 sweep 2).
       const flagged = Boolean(run.flags?.injection);
-      if (!flagged && spec.memory?.enabled && outcomeIsAnswer(run.state) && !["eval", "handoff"].includes(run.kind)) {
+      // Nor does one that holds the words of an agent kept on the local model: the next run may be on Claude.
+      if (!flagged && !run.flags?.localWords && spec.memory?.enabled && outcomeIsAnswer(run.state) && !["eval", "handoff"].includes(run.kind)) {
         const text = episodeOf(run);
         if (text) store.addEpisode({ agentId: agent.id, runId: run.id, text, readRole: run.readRole });
       }
@@ -1830,7 +1836,7 @@ export function createAgentService({
         // short as it may be: the person's next question is about it.
         const said = flagged
           ? { role: "agent", text: heldAnswerTurn, at: run.finishedAt, runId: run.id, held: true }
-          : { role: "agent", text: run.flags?.fallback ? noAnswerTurn : clip(run.answer, 2_000), at: run.finishedAt, runId: run.id };
+          : { role: "agent", text: run.flags?.fallback ? noAnswerTurn : clip(run.answer, 2_000), at: run.finishedAt, runId: run.id, ...(run.flags?.localWords ? { localWords: run.flags.localWords } : {}) };
         const turns = [...thread.turns, { role: "user", text: root.question, at: root.queuedAt }, said];
         const folded = foldThread({ summary: thread.summary, turns }, { keep: (spec.memory.turns ?? 6) * 2 });
         store.saveThread(agent.id, run.requestedBy, { summary: folded.summary, turns: folded.turns });
@@ -1997,8 +2003,9 @@ export function createAgentService({
     if (!children.length && !acted) return;
     if (children.some((entry) => !handoffSettled(entry)) || (acted && !actsSettled(parent.id))) return;
     if (!["completed", "degraded"].includes(parent.state)) return;
-    // Nothing new after the kill switch, a follow-up of a job it dropped included.
-    if (moduleSettings().killedAt) return;
+    // Nothing new after the kill switch, a follow-up of a job it dropped included: written down, or
+    // the next start of BoxPilot after the owner resumes would make it up.
+    if (moduleSettings().killedAt) { store.mergeRunFlags(parent.id, { continued: true }); return; }
     const agent = store.getAgent(parent.agentId);
     if (!agent) return;
     store.mergeRunFlags(parent.id, { continued: true });
@@ -2384,7 +2391,7 @@ export function createAgentService({
 
   // ---- runs on Claude (M45.3), cloud-runs.mjs ----
   const { cloudRuns, houseNamesAll, claimedModel, claudeAllowed, runnerModel } = createCloudRuns({
-    state, store, cloud, houseNamesFor, redact, emit, runtimeClaim, runtimeSettings, heldRun,
+    state, store, cloud, houseNamesFor, redact, emit, runtimeClaim, runtimeSettings, heldRun, followUpOf,
   });
 
   // ---- examples: the work a person approved (M46), examples.mjs ----

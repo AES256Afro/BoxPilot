@@ -729,7 +729,8 @@ export function createFlowService({ store, jobs, secretEnvNamesFor = async () =>
    */
   function recordSkip(id, reason) {
     const flow = store.getFlow(id);
-    if (!flow) return false;
+    // Not over "running step N": that line is what recover() finds a run by after a restart.
+    if (!flow || running.has(id)) return false;
     const result = `skipped: ${reason}`.slice(0, 300);
     if (flow.lastResult === result) return false;
     store.markFlowRun(id, { result, jobIds: [] });

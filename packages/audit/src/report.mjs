@@ -29,7 +29,7 @@ function findingLines(entry) {
 
 /**
  * @param {{ startedAt: string, finishedAt: string, sources: Record<string, any>, results: any[] }} run
- * @param {{ previous?: { results: any[] } | null, title?: string }} [options]
+ * @param {{ previous?: { results: any[], carried?: { key: string }[] } | null, title?: string }} [options]
  */
 export function renderMarkdown(run, { previous = null, title = "Audit report" } = {}) {
   const counts = countBySeverity(run.results);
@@ -39,7 +39,7 @@ export function renderMarkdown(run, { previous = null, title = "Audit report" } 
   }
   lines.push("", `Open findings: ${severities.map((name) => `${counts[name]} ${name}`).join(", ")}.`, "");
   if (previous) {
-    const diff = compareRuns(previous.results, run.results);
+    const diff = compareRuns(previous.results, run.results, { carried: (previous.carried ?? []).map((entry) => entry.key), run });
     lines.push("## Since the last run", "", `${diff.appeared.length} new, ${diff.fixed.length} fixed, ${diff.open.length} still open, ${diff.unchecked.length} not checked this time.`, "");
     if (diff.appeared.length) lines.push("### New", "", ...diff.appeared.flatMap(findingLines), "");
     if (diff.fixed.length) lines.push("### Fixed", "", ...diff.fixed.map((entry) => `- ${md(whereOf(entry))}: ${md(entry.title)}${entry.problem ? ` (was: ${md(entry.problem)})` : ""}`), "");
@@ -172,7 +172,7 @@ document.querySelector(".bar input[type=search]").addEventListener("input",e=>{s
 
 /**
  * @param {{ startedAt: string, finishedAt: string, sources: Record<string, any>, results: any[] }} run
- * @param {{ previous?: { results: any[] } | null, title?: string }} [options]
+ * @param {{ previous?: { results: any[], carried?: { key: string }[] } | null, title?: string }} [options]
  */
 export function renderHtml(run, { previous = null, title = "Audit report" } = {}) {
   const counts = countBySeverity(run.results);
@@ -184,7 +184,7 @@ export function renderHtml(run, { previous = null, title = "Audit report" } = {}
   const sources = Object.entries(run.sources).map(([name, source]) => `<li>${html(sourceLabel(name))}: ${source.ok ? `read (${plural(source.requests, "request")})` : `not read: ${html(source.message)}`}</li>`).join("");
   let since = "";
   if (previous) {
-    const diff = compareRuns(previous.results, run.results);
+    const diff = compareRuns(previous.results, run.results, { carried: (previous.carried ?? []).map((entry) => entry.key), run });
     // A fixed finding now meets its check, so it reads as the check; what it was goes beside it.
     const fixed = diff.fixed.map((entry) => `<li><span class="fixed-mark">Fixed</span> ${html(entry.title)} <span class="dim">${html(whereOf(entry))}${entry.problem ? ` · was: ${html(entry.problem)}` : ""}</span></li>`).join("");
     since = `<h2>Since the last run</h2><p>${diff.appeared.length} new, ${diff.fixed.length} fixed, ${diff.open.length} still open, ${diff.unchecked.length} not checked this time.</p>${fixed ? `<h3>Fixed</h3><ul class="plain">${fixed}</ul>` : ""}`;

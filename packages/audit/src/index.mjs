@@ -1,5 +1,5 @@
 export { createReadOnlyClient, readBody, readLimits } from "./http.mjs";
-export { bySeverity, compareRuns, countBySeverity, findingsOf, keyOf, result, severities, statuses, worstOf } from "./findings.mjs";
+export { bySeverity, compareRuns, countBySeverity, findingsOf, keyOf, result, severities, statuses, wentUnread, worstOf } from "./findings.mjs";
 export { cloudflareReadPaths, cloudflareReadPermissions, cloudflareTokenPage, createCloudflareReader } from "./cloudflare/client.mjs";
 export { collectCloudflare } from "./cloudflare/collect.mjs";
 export { cloudflareChecks, cloudflareInventory, writePermission } from "./cloudflare/rules.mjs";

@@ -216,7 +216,7 @@ export function createAgentFindings({ store, state, limits, now, audit, redact, 
     try {
       const kind = findingKind(run);
       if (!kind || !sharingFor(agent, spec).shareFindings) return null;
-      if (run.state !== "completed" || !run.answer || run.flags?.clarify || run.flags?.injection) return null;
+      if (run.state !== "completed" || !run.answer || run.flags?.clarify || run.flags?.injection || run.flags?.localWords) return null;
       // A supervisor that handed work on answers in its follow-up run: that answer is the finding.
       if (run.kind !== "continue" && store.listChildren(run.id).some((entry) => entry.kind === "handoff")) return null;
       const check = run.flags?.check ?? null;
