@@ -59,6 +59,8 @@ function reportedConditions() {
     // M42.2: raised and cleared by the hosted-domains checks, once per name.
     "hosted.down": "A hosted domain is down",
     "hosted.cert": "A hosted domain's certificate expires soon",
+    // This server's own certificate, raised and cleared by tls-renewal.mjs.
+    "tls.renewal": "BoxPilot's own certificate could not be renewed",
   };
 }
 const reportedFamilies = new Set(Object.keys(reportedConditions()));

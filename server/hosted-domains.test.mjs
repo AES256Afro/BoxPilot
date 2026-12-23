@@ -186,6 +186,7 @@ describe("uptime, history and backups", () => {
     expect(backupStateOf("pingvin-share", protection, schedules, { now: now.getTime() })).toEqual({ state: "ok", newestAt: "2026-10-20T03:00:00.000Z", scheduled: true, backups: 3 });
     expect(backupStateOf("pingvin-share", protection, schedules, { now: now.getTime() + 20 * 86_400_000 })).toMatchObject({ state: "stale" });
     expect(backupStateOf("nasanow", protection, [], { now: now.getTime() })).toMatchObject({ state: "never", scheduled: false });
+    expect(backupStateOf("nasanow", protection, [{ operationId: "app.backup.many", parameters: { ids: ["demo", "nasanow"] } }], { now: now.getTime() })).toMatchObject({ scheduled: true });
     expect(backupStateOf("cloudflared", protection, [], { now: now.getTime() })).toMatchObject({ state: "none" });
     expect(backupStateOf("pingvin-share", null, [], { now: now.getTime() })).toMatchObject({ state: "unknown" });
     expect(backupStateOf(null, protection, [], { now: now.getTime() })).toBeNull();

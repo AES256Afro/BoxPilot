@@ -465,7 +465,7 @@ createPowerLossWatch({
   ups: async () => (await inventory.inspect())?.power?.ups?.available === true,
 }).start();
 // Reissue the LAN certificate before it expires, reusing its CA so trusted devices stay trusted (M18.2).
-createTlsRenewal({ helper, store: state }).start();
+createTlsRenewal({ helper, store: state, alerts: healthAlerts }).start();
 // Sample free space daily so the disk-fill forecast (M23.1) has a trend to project.
 createDiskSampler({ inventory, store: state }).start();
 // What is filling each drive, not just that it is filling (M23.1). Walks the data folders, so it

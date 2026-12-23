@@ -432,7 +432,9 @@ export function createAuthService(store, { sessionTtlMs = 12 * 60 * 60 * 1000, s
       response.status(429).json({ error: "Too many set-up attempts; wait a minute", code: "too_many_attempts" });
       return;
     }
-    const { username, password, bootstrapToken } = request.body ?? {};
+    const { username, password } = request.body ?? {};
+    // The installer prints the code indented, and a copied line brings its spaces along.
+    const bootstrapToken = typeof request.body?.bootstrapToken === "string" ? request.body.bootstrapToken.trim() : null;
     const errors = validateCredentials(username, password);
     if (typeof bootstrapToken !== "string" || bootstrapToken.length < 20) errors.push("Enter the one-time setup code the server printed");
     if (errors.length) {

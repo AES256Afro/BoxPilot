@@ -20,6 +20,7 @@ import { isIP } from "node:net";
 import { hostnamePattern } from "./cloudflare-tunnel.mjs";
 import { containerRunning } from "./app-run-state.mjs";
 import { defaultProbes } from "./hosted-domains-probes.mjs";
+import { scheduledBackupApps } from "./remediations.mjs";
 
 export const settingKey = "hostedDomains";
 export const historyKey = "hostedDomainsHistory";
@@ -336,7 +337,7 @@ export function backupStateOf(appId, protection, schedules = [], { now = Date.no
   if (!appId) return null;
   if (!protection || protection.available === false || !Array.isArray(protection.apps)) return { state: "unknown", newestAt: null, scheduled: false, backups: 0 };
   const app = protection.apps.find((entry) => entry?.id === appId);
-  const scheduled = (Array.isArray(schedules) ? schedules : []).some((schedule) => schedule?.operationId === "app.backup" && schedule.enabled !== false && (schedule.parameters?.id === appId || schedule.parameters?.subject === appId));
+  const scheduled = scheduledBackupApps(schedules).has(appId);
   if (!app || app.protectable === false) return { state: "none", newestAt: null, scheduled, backups: app?.backups ?? 0 };
   const newestAt = typeof app.newestAt === "string" ? app.newestAt : null;
   if (!app.backups || !newestAt) return { state: "never", newestAt: null, scheduled, backups: 0 };

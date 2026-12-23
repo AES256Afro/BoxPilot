@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { isReported } from "./health-alerts.mjs";
 import { createTlsRenewal, shouldRenew } from "./tls-renewal.mjs";
 
 const now = Date.parse("2026-08-28T12:00:00.000Z");
@@ -52,5 +53,19 @@ describe("the renewal check", () => {
     const renewal = createTlsRenewal({ helper, store: { listActiveJobs: () => [], recordAudit }, readStatus: async () => provisioned(inDays(1)), now: () => now });
     expect(await renewal.check()).toMatchObject({ renewed: false, reason: "failed", error: "helper down" });
     expect(recordAudit).toHaveBeenCalledWith("tls.renew.failed", expect.anything());
+  });
+
+  it("raises an alert when a renewal fails, and clears it once the certificate is not due any more", async () => {
+    const alerts = { raise: vi.fn(async () => {}), clear: vi.fn(async () => {}) };
+    let status = provisioned(inDays(1));
+    const helper = { request: vi.fn(async () => { throw new Error("helper down"); }) };
+    const renewal = createTlsRenewal({ helper, alerts, store: { listActiveJobs: () => [] }, readStatus: async () => status, now: () => now });
+    await renewal.check();
+    expect(alerts.raise).toHaveBeenCalledWith(expect.objectContaining({ key: "tls.renewal", priority: "high", message: expect.stringMatching(/runs out on .*helper down/) }));
+    expect(isReported("tls.renewal")).toBe(true);
+    expect(alerts.clear).not.toHaveBeenCalled();
+    status = provisioned(inDays(300));
+    await renewal.check();
+    expect(alerts.clear).toHaveBeenCalledWith("tls.renewal");
   });
 });

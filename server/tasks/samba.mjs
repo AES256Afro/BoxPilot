@@ -87,6 +87,9 @@ export function validateSambaConfig({ workgroup = "WORKGROUP", scope = "tailscal
     names.add(share.name.toLowerCase());
     if (cleanPath(share.path) === null) return `share "${share.name}": path must be an absolute folder outside system locations`;
     if (share.comment !== undefined && share.comment !== null && (typeof share.comment !== "string" || share.comment.length > 80 || /[\r\n]/.test(share.comment))) return `share "${share.name}": comment is too long`;
+    // In smb.conf a line ending in a backslash runs on into the next, and %h in a path is replaced.
+    if (share.comment?.trim().endsWith("\\")) return `share "${share.name}": the comment cannot end in a backslash`;
+    if (/%[A-Za-z$(]/.test(share.path)) return `share "${share.name}": Samba replaces a % and the letter after it in a path, so this folder cannot be shared under its own name`;
     for (const flag of ["readOnly", "guest", "recycle"]) if (share[flag] !== undefined && typeof share[flag] !== "boolean") return `share "${share.name}": ${flag} must be true or false`;
     if (share.users !== undefined && !(Array.isArray(share.users) && share.users.every((user) => typeof user === "string" && sambaUsernamePattern.test(user)))) return `share "${share.name}": users must be a list of usernames`;
     if (share.guest && share.users?.length) return `share "${share.name}": a guest share cannot also be limited to users`;
