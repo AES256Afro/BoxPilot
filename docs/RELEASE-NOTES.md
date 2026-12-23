@@ -5,6 +5,7 @@ One section per release, newest first. Changes merged since the last release go 
 ## Unreleased
 
 - BaselineWatch 0.61.1: visitors no longer see the owner's pages in its menus, and Triage, Digest, Branding, The server's network and History ask for your sign-in. The News leaves out CVEs that are only newly critical, and the vulnerability pages take less work to serve. Its dependencies are updated for 16 security alerts.
+- Site traffic: an address you are typing under "Your own addresses" stays when the page reads its data again. While a read of Cloudflare was running it was wiped every 5 seconds.
 
 ## 1.269.0 (2026-12-23)
 
