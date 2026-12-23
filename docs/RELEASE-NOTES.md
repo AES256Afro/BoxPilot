@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- BaselineWatch 0.61.1: visitors no longer see the owner's pages in its menus, and Triage, Digest, Branding, The server's network and History ask for your sign-in. The News leaves out CVEs that are only newly critical, and the vulnerability pages take less work to serve. Its dependencies are updated for 16 security alerts.
+
 ## 1.269.0 (2026-12-23)
 
 - Two servers backing up to one cloud folder no longer get each other's data. Every backup now records which server made it; a fetch or a restore uses only the backups of the server that made the snapshot, names any other server it passed over and lets you choose it, and retention never removes another server's. A new cloud destination gets a folder of its own for each server, and Backups says when a folder holds more than one server's copies. Servers already using the shared folder, and backups made before this, keep working.
