@@ -4,6 +4,9 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Search (Ctrl+K or Cmd+K): in a window less than about 700 px tall the box ran past the bottom of the screen, with its last rows out of sight. It ends above the edge now.
+- The public demo: the "Demo world" bar no longer covers the buttons at the bottom of a panel, an approval or the search box, on a phone or a desktop, and its last link no longer runs off a phone's screen. Nothing changes on a server, which has no such bar.
+
 ## 1.270.3 (2026-12-23)
 
 - Settings, People: what you type under "Add a person" while the person before is still being saved stays. The whole form was emptied when that save finished.

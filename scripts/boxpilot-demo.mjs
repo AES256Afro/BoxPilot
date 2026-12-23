@@ -1822,13 +1822,17 @@ export const switcher = (current) => `<script>
   #demo-worlds a[data-current="true"] { background: #34d399; border-color: #34d399; color: #04231a; }
   #demo-worlds span { color: #64748b; margin-left: auto; }
   #demo-worlds a.all-demos { border-color: transparent; text-decoration: underline; }
-  @media (max-width: 620px) { #demo-worlds span { display: none; } #demo-worlds a.guide-link { margin-left: auto; } }
+  @media (max-width: 620px) { #demo-worlds { flex-wrap: wrap; row-gap: .15rem; } #demo-worlds :is(a, b) { white-space: nowrap; } #demo-worlds span { display: none; } #demo-worlds a.guide-link { margin-left: auto; } }
 </style>
 <div id="demo-worlds"><b>Demo world</b>${scenarioNames.map((name) => {
   const description = { default: "a lived-in server", fresh: "nothing set up yet", trouble: "installed but unwell" }[name];
   return `<a href="#" data-world="${name}" data-current="${name === current}" title="${description}">${name}</a>`;
 }).join("")}<span>Fictional data. Nothing here touches a real machine.</span><a class="all-demos guide-link" href="https://getnerp.com/guides/boxpilot/" title="What BoxPilot is and how it works, step by step">Presentation demo</a><a class="all-demos" href="https://getnerp.com/" title="The index this demo is listed on">All demos</a></div>
 <script>
+  // The links take a second row on a phone, so the bar says how tall it is; the 40px above holds until then.
+  new ResizeObserver(([entry]) => {
+    document.documentElement.style.setProperty("--shell-bottom-inset", entry.target.offsetHeight + "px");
+  }).observe(document.getElementById("demo-worlds"));
   document.getElementById("demo-worlds").addEventListener("click", (event) => {
     const chosen = event.target.closest("[data-world]");
     if (!chosen) return;

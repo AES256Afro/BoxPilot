@@ -643,7 +643,7 @@
 }
 :root[data-look="blend"] :is(.ui-sheet--center, .approve-dialog, .command-dialog) { border-radius: var(--blend-radius); }
 @media (min-width: 641px) {
-  :root[data-look="blend"] .ui-sheet--right { height: calc(100% - 24px - var(--shell-bottom-inset, 0px)); margin: 12px 12px calc(12px + var(--shell-bottom-inset, 0px)); border-width: 1px; border-radius: var(--blend-radius); }
+  :root[data-look="blend"] .ui-sheet--right { height: calc(100% - 24px); margin: 12px; border-width: 1px; border-radius: var(--blend-radius); }
 }
 :root[data-look="blend"] .ui-sheet__head,
 :root[data-look="blend"] .approve-foot { border-color: var(--lx-hairline); background: transparent; }
