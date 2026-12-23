@@ -226,6 +226,40 @@ describe("a routine that falls due while its agent's evaluation waits (R2B1-1)",
     expect(active("event")).toEqual([expect.objectContaining({ agentId: keeper.id })]);
   });
 
+  it("does not start the same agent for the same alert twice in a day, and starts it for another", async () => {
+    // Audit 2026-12-23: a container going unhealthy and back started 112 of 121 event runs in two weeks.
+    await setup();
+    const keeper = make("server-keeper");
+    const alert = (...keys) => { h.service.onHealthRound({ active: [] }); h.service.onHealthRound({ active: keys }); };
+    const events = () => h.store.listRuns({ agentId: keeper.id, kind: "event" }).length;
+    alert("container.unhealthy:web");
+    expect(events()).toBe(1);
+    await drain();
+    h.advance(2 * 3600_000);
+    alert("container.unhealthy:web");
+    expect(events()).toBe(1);
+    alert("container.unhealthy:db");
+    expect(events()).toBe(2);
+    await drain();
+    h.advance(23 * 3600_000);
+    alert("container.unhealthy:web");
+    expect(events()).toBe(3);
+  });
+
+  it("keeps the runs its schedule still needs today: events do not take the evening reading", async () => {
+    await setup();
+    const watch = make("resource-watch");
+    const alert = (key) => { h.service.onHealthRound({ active: [] }); h.service.onHealthRound({ active: [key] }); };
+    for (let index = 0; index < 5; index += 1) { alert(`container.unhealthy:app-${index}`); await drain(); h.advance(40 * 60_000); }
+    // Four runs a day: three went to the alerts, and the fourth is the reading at 19:40.
+    const states = h.store.listRuns({ agentId: watch.id, kind: "event" }).map((run) => run.state);
+    expect(states.filter((state) => state !== "refused")).toHaveLength(3);
+    expect(h.store.listRuns({ agentId: watch.id, states: ["refused"] })[0].reason).toBe("Its last run of the day is kept for its schedule");
+    h.setTime(new Date(2026, 8, 29, 19, 41, 0));
+    await h.service.tick();
+    expect(active("schedule")).toEqual([expect.objectContaining({ agentId: watch.id })]);
+  });
+
   it("stays due while the agent's queue is full, and is queued at the next tick with room", async () => {
     await setup();
     const keeper = make("server-keeper");

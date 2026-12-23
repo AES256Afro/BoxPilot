@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { copyRecordName, exclusionFor, parseItemized, parseRsyncErrors, parseTransferStats, planDriveSwap, storageCopyDrive, storageSwapDrive, unreadableListName } from "./drive-copy.mjs";
+import { copyRecordName, exclusionFor, parseItemized, parseRsyncErrors, parseTransferStats, planDriveSwap, setAsideName, storageCopyDrive, storageSwapDrive, unreadableListName } from "./drive-copy.mjs";
 
 const oldUuid = "1A2B-3C4D";
 const newUuid = "5e6f7a8b-0000-4000-8000-000000000001";
@@ -229,6 +229,13 @@ describe("copying a drive onto another", () => {
     ]);
   });
 
+  it("brings along what an earlier swap set aside on the drive, which may be the only copy", async () => {
+    const host = copyHost({ tree: { [`/mnt/media/${setAsideName}`]: "dir" } });
+    await copy(host);
+    expect(host.rsyncCalls.length).toBeGreaterThan(0);
+    for (const args of host.rsyncCalls) expect(args.join(" ")).not.toContain(setAsideName);
+  });
+
   it("lists every file it could not read and goes on, then leaves those out of the comparison", async () => {
     const host = copyHost({ rsync: [
       (_args, options) => {
@@ -289,6 +296,13 @@ describe("copying a drive onto another", () => {
     expect(host.rsyncCalls[0].at(-1)).toBe("/mnt/spare/from-media/2026/");
     expect(recordAt(host, "/mnt/spare/from-media/2026")).toMatchObject({ copyOf: "media", copied: true });
     expect(result).toMatchObject({ destination: "/mnt/spare/from-media/2026", canSwap: false });
+  });
+
+  it("says what a copy onto exFAT cannot hold: owners, permissions and links", async () => {
+    const host = copyHost({ rsync: [(_args, options) => { say(options, [['skipping non-regular file "app/current.db"', "stdout"]]); return { ok: true, code: 0, stdout: "", stderr: "" }; }] });
+    host.mounts.set("/mnt/media", { ...host.mounts.get("/mnt/media"), fstype: "ext4" });
+    host.mounts.set("/mnt/spare", { ...host.mounts.get("/mnt/spare"), fstype: "exfat" });
+    expect((await copy(host)).warnings).toEqual([expect.stringMatching(/\/mnt\/spare is exfat, which keeps no owners, permissions or links: 1 link or special file could not be copied\./)]);
   });
 
   it("stops at its time limit, keeps what it copied and says to run it again", async () => {
@@ -403,8 +417,99 @@ describe("putting the copy in the drive's place", () => {
     const host = swapReady({ deadSource: true });
     const result = await swap(host);
     expect(host.rsyncCalls).toEqual([]);
-    expect(result.warnings).toEqual(["/mnt/media does not read, so the copy went in as it was when it was last compared (2026-12-18T23:00:00.000Z), without a last pass. Anything written to the old drive after that is only on the old drive."]);
+    expect(result.warnings).toEqual(["/mnt/media does not read, so the copy went in as it was when it was last compared (2026-12-18T23:00:00.000Z), without a last pass. Anything written to the old drive after that is only on the old drive, and a file deleted from it while it was being copied may still be on the copy."]);
     expect(host.mounts.get("/mnt/media")).toMatchObject({ source: "/dev/sdc1" });
+  });
+
+  it("takes off the copy what is no longer on the drive, keeping it aside: a database's old log must not stay beside it", async () => {
+    // Audit 2026-12-23: SQLite replayed the first copy's -wal over the newer database, and the swap said "The copy matches".
+    const host = swapReady({ rsync: [(_args, _options, target) => { target.folders.add(`/mnt/spare/${setAsideName}`); return { ok: true, code: 0, stdout: "", stderr: "" }; }] });
+    const result = await swap(host);
+    expect(host.rsyncCalls[0]).toEqual(expect.arrayContaining(["--delete", "--backup", `--backup-dir=${setAsideName}`, `--exclude=/${setAsideName}/`]));
+    expect(host.rsyncCalls[1]).toEqual(expect.arrayContaining(["--delete", "--dry-run"]));
+    expect(host.rsyncCalls[1]).not.toContain("--backup");
+    expect(result.warnings).toEqual([expect.stringContaining(`in /mnt/media/${setAsideName}. Delete that folder once`)]);
+    const left = swapReady({ rsync: [() => ({ ok: true, code: 0, stdout: "", stderr: "" }), (_args, options) => { say(options, [["*deleting   app/app.db-wal", "stdout"]]); return { ok: true, code: 0, stdout: "", stderr: "" }; }] });
+    await expect(swap(left)).rejects.toThrow("1 file still differs between /mnt/media and the copy after the last pass: app/app.db-wal.");
+  });
+
+  it("makes the pass again without the files it could not read, since rsync sets nothing aside after a failed read", async () => {
+    const readError = (_args, options) => { say(options, [['rsync: [sender] read errors mapping "/mnt/media/Movies/bad.mkv": Input/output error (5)']]); return { ok: false, code: 23, stdout: "", stderr: "" }; };
+    const host = swapReady({ rsync: [readError] });
+    const result = await swap(host);
+    expect(host.rsyncCalls).toHaveLength(3);
+    expect(host.rsyncCalls[1]).toEqual(expect.arrayContaining(["--delete", "--exclude-from=/tmp/boxpilot-copy-1/exclude"]));
+    expect(host.scratch.map((entry) => entry.data)).toEqual(["/Movies/bad.mkv\0", "/Movies/bad.mkv\0"]);
+    expect(host.scratch.every((entry) => entry.removed)).toBe(true);
+    expect(result.lastPass.unreadable).toEqual(["Movies/bad.mkv"]);
+    const worse = swapReady({ rsync: [() => ({ ok: true, code: 0, stdout: "", stderr: "" }), readError] });
+    await expect(swap(worse)).rejects.toThrow(/1 more file stopped reading while \/mnt\/media was compared.*Nothing was swapped/);
+  });
+
+  it("puts everything back when the old drive drops off during the last pass, rather than calling the copy a match", async () => {
+    const dropped = (_args, options) => { say(options, [['rsync: [sender] opendir "/mnt/media/." failed: Input/output error (5)']]); return { ok: false, code: 23, stdout: "", stderr: "" }; };
+    for (const rsync of [[dropped], [() => ({ ok: true, code: 0, stdout: "", stderr: "" }), dropped]]) {
+      const host = swapReady({ containers: [{ name: "bp-jellyfin", binds: ["/mnt/media/Movies"] }], rsync });
+      await expect(swap(host)).rejects.toThrow(/^\/mnt\/media stopped answering during the last pass: its drive may have dropped off\. Nothing was swapped/);
+      expect(host.store.get("/etc/fstab")).toBe(fstab);
+      expect(host.running.get("bp-jellyfin").running).toBe(true);
+    }
+  });
+
+  it("never makes a pass from the empty folder a drive that dropped off leaves behind, and starts no app on it", async () => {
+    // systemd unmounts it when the device goes: the folder reads, and holds nothing.
+    const drop = (host) => host.mounts.delete("/mnt/media");
+    const clean = { ok: true, code: 0, stdout: "", stderr: "" };
+    const containers = [{ name: "bp-jellyfin", binds: ["/mnt/media/Movies"] }];
+    const whileStopping = swapReady({ containers });
+    const run = whileStopping.run;
+    const stopping = vi.fn(async (binary, args, options) => { const answer = await run(binary, args, options); if (args[0] === "stop") drop(whileStopping); return answer; });
+    await expect(swap(whileStopping, {}, { run: stopping })).rejects.toThrow(/^\/mnt\/media stopped answering.*Nothing was swapped.*\/mnt\/media \(its drive dropped off\), so bp-jellyfin was left stopped/);
+    expect(whileStopping.rsyncCalls).toEqual([]);
+    for (const rsync of [[(_args, _options, host) => { drop(host); return clean; }], [() => clean, (_args, _options, host) => { drop(host); return clean; }]]) {
+      const host = swapReady({ containers, rsync });
+      await expect(swap(host)).rejects.toThrow(/its drive dropped off/);
+      expect(host.rsyncCalls).toHaveLength(rsync.length);
+      expect(host.running.get("bp-jellyfin").running).toBe(false);
+      expect(host.store.get("/etc/fstab")).toBe(fstab);
+    }
+    // Back under another name between two passes: not the mount the pass was started for.
+    const renamed = swapReady({ rsync: [(_args, _options, host) => { host.mounts.get("/mnt/media").source = "/dev/sdd1"; return clean; }] });
+    await expect(swap(renamed)).rejects.toThrow(/stopped answering during the last pass/);
+  });
+
+  it("does not put in a copy whose files were all set aside, and says where an earlier pass left some", async () => {
+    const emptied = swapReady({ deadSource: true, tree: { [`/mnt/spare/${setAsideName}`]: "dir", "/mnt/spare/lost+found": "dir" }, containers: [{ name: "bp-jellyfin", binds: ["/mnt/media/Movies"] }] });
+    await expect(swap(emptied)).rejects.toThrow(`/mnt/spare holds nothing but what an earlier last pass set aside, in /mnt/spare/${setAsideName}`);
+    expect(emptied.calls.some((call) => call.startsWith("docker stop"))).toBe(false);
+    const some = swapReady({ deadSource: true, tree: { [`/mnt/spare/${setAsideName}`]: "dir", "/mnt/spare/Movies": "dir" } });
+    expect((await swap(some)).warnings.at(-1)).toContain(`in /mnt/media/${setAsideName}`);
+  });
+
+  it("holds all the last passes to one time limit, so the job ends inside its own", async () => {
+    let at = 0;
+    const slow = (name) => (_args, options) => { at += options.timeout; say(options, [[`rsync: [sender] read errors mapping "/mnt/media/${name}": Input/output error (5)`]]); return { ok: false, code: 23, stdout: "", stderr: "" }; };
+    const timeouts = [];
+    const host = swapReady({ rsync: ["a", "b", "c"].map((name) => (args, options) => { timeouts.push(options.timeout); return slow(name)(args, options); }) });
+    await swap(host, {}, { clock: () => at });
+    expect(timeouts.map((ms) => ms / 60_000)).toEqual([60, 20, 1]);
+  });
+
+  it("names the apps that did not start again when Docker stops answering", async () => {
+    const host = swapReady({ containers: [{ name: "bp-jellyfin", binds: ["/mnt/media/Movies"] }] });
+    let hung = false;
+    const run = vi.fn(async (binary, args, options) => {
+      if (hung && binary.endsWith("docker")) return { ok: false, code: null, stdout: "", stderr: "", timedOut: true };
+      const answer = await host.run(binary, args, options);
+      if (args[0] === "stop") hung = true;
+      return answer;
+    });
+    await expect(swap(host, {}, { run })).rejects.toThrow("Docker did not say whether bp-jellyfin stopped, so the drives were left as they were. bp-jellyfin did not start again: start it under Apps.");
+  });
+
+  it("says how many files differed when a copy goes in without a last pass", async () => {
+    const host = swapReady({ deadSource: true, tree: { [`/mnt/spare/${copyRecordName}`]: record({ differing: 37 }) } });
+    expect((await swap(host)).warnings[0]).toMatch(/That comparison found 37 files on the copy that differed from the drive\.$/);
   });
 
   it("puts everything back when files still differ after the last pass", async () => {
@@ -424,7 +529,7 @@ describe("putting the copy in the drive's place", () => {
     // The fake mounts /mnt/media from /dev/sdd1 whatever fstab says: the first mount at the start is
     // the old drive's, so it is made right before the swap.
     host.mounts.set("/mnt/media", { ...devices[`UUID=${oldUuid}`], options: "rw,relatime" });
-    await expect(swap(host)).rejects.toThrow(/^The copy did not mount at \/mnt\/media: \/mnt\/media is mounted from \/dev\/sdd1, not from \/dev\/sdc1\. fstab was put back as it was, but \/mnt\/media/);
+    await expect(swap(host)).rejects.toThrow(/^The copy did not mount at \/mnt\/media: \/mnt\/media is mounted from \/dev\/sdd1, not from \/dev\/sdc1\. Nothing was swapped and fstab is as it was, but not everything is mounted as it was: \/mnt\/media/);
     expect(host.store.get("/etc/fstab")).toBe(fstab);
     expect(host.mounts.get("/mnt/spare")).toMatchObject({ source: "/dev/sdc1" });
   });

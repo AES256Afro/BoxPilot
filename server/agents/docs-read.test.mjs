@@ -62,11 +62,15 @@ describe("a page a person rewrote", () => {
     expect(h.service.docsOf(h.caller("viewer")).pages[0].body).toBe("Restore from the R2 copy first.");
   });
 
-  it("does not count a run's own words for an asker as a person's edit", () => {
+  it("waits for a Trust when a page came from one person's question, and is not counted as that person's edit", () => {
     h.enable();
     const writer = h.service.createAgent(h.caller("owner"), { template: "doc-writer" });
-    h.store.writeNote(writer.id, { title: "Apps", body: "Two apps.", source: { wordsBy: { id: h.accounts.viewer.id, role: "viewer" } }, readRole: "viewer", shared: true });
-    expect(h.service.docsOf(h.caller("viewer")).pages[0].editedBy).toBeNull();
+    const page = h.store.writeNote(writer.id, { title: "Apps", body: "Two apps.", source: { wordsBy: { id: h.accounts.viewer.id, role: "viewer" } }, readRole: "viewer", shared: true });
+    // The Writer's runs read as a viewer whoever asks: what the owner asked for is the owner's.
+    h.store.writeNote(writer.id, { title: "Network", body: "Firewall on.", source: { wordsBy: { id: h.accounts.owner.id, role: "viewer" } }, readRole: "viewer", shared: true });
+    expect(h.service.docsOf(h.caller("viewer"))).toMatchObject({ pages: [{ title: "Network" }], held: 1 });
+    h.service.editMemory(h.caller("owner"), writer.id, page.id, { trusted: true });
+    expect(h.service.docsOf(h.caller("viewer")).pages.find((entry) => entry.title === "Apps").editedBy).toBeNull();
   });
 });
 
@@ -79,7 +83,7 @@ describe("the Writer started by a change (audit A1.2)", () => {
     h.service.onJob({ state: "failed", type: "op:app.install", title: "Install Immich" });
     expect(queued()).toEqual([]);
     h.service.onJob({ state: "completed", type: "op:app.install", title: "Install Immich" });
-    expect(queued().map((run) => [run.kind, run.readRole, run.trigger])).toEqual([["event", "viewer", { event: "server.changed", title: "Install Immich finished: it changes Apps." }]]);
+    expect(queued().map((run) => [run.kind, run.readRole, run.trigger])).toEqual([["event", "viewer", { event: "server.changed", title: "Install Immich finished: it changes Apps.", subject: "Apps" }]]);
   });
 
   it("names the page by the part of the server the operation changes", () => {
@@ -91,8 +95,10 @@ describe("the Writer started by a change (audit A1.2)", () => {
       const run = h.store.activeRuns().find((entry) => entry.agentId === writer.id);
       parts.push(run.trigger.title);
       h.store.finishRun(run.id, { state: "cancelled", reason: "test" });
-      h.store.noteEvent(writer.id, "server.changed", "2000-01-01T00:00:00.000Z");
     }
+    // Within the half hour: another part of the server is another page, the same part is not news again.
+    h.service.onJob({ state: "completed", type: "op:firewall.set", title: "Turn the firewall off" });
+    expect(h.store.activeRuns().filter((entry) => entry.agentId === writer.id)).toEqual([]);
     expect(parts).toEqual(["Turn the firewall on finished: it changes Network.", "Mount the NAS finished: it changes Storage and backups.", "Rename the server finished: it changes Overview."]);
   });
 });

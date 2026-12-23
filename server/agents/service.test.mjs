@@ -3,7 +3,7 @@
  * and a stand-in model. What the model was sent, what the helper was asked and what was kept are
  * all read back, so each guardrail is shown to hold rather than assumed.
  */
-import { readFile, stat } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentsHarness } from "../../test/agents-harness.mjs";
 import { ownerLikeStorage } from "../../test/fixtures/agents-storage.mjs";
@@ -511,6 +511,22 @@ describe("a newer small Qwen", () => {
   });
 });
 
+describe("a dismissed card for a newer model", () => {
+  it("does not come back the next day; a newer one still does", async () => {
+    h.enable();
+    h.state.setSetting(agentsRuntimeKey, defaultRuntimeSettings());
+    h.newerListing.value = [{ id: "unsloth/Qwen3.6-4B-GGUF" }];
+    await h.service.checkForNewerModel();
+    const cards = () => h.service.listProposals(h.caller("owner")).filter((card) => card.source === "runtime" && card.state === "open");
+    h.service.decideProposal(h.caller("owner"), cards()[0].id, { decision: "dismissed" });
+    await h.service.checkForNewerModel();
+    expect(cards()).toEqual([]);
+    h.newerListing.value = [{ id: "unsloth/Qwen3.7-4B-GGUF" }];
+    await h.service.checkForNewerModel();
+    expect(cards()).toHaveLength(1);
+  });
+});
+
 describe("the runtime as the Agents section shows it", () => {
   it("says which Unsloth was installed against the one BoxPilot was measured with, and which models fit the cap", async () => {
     h.enable();
@@ -541,6 +557,18 @@ describe("the runner's key, issued twice at once", () => {
     expect([first.issued, second.issued].sort()).toEqual([false, true]);
     const token = (await readFile(first.path, "utf8")).trim();
     expect(h.service.verifyRunnerToken(token)).toBe(true);
+  });
+});
+
+describe("the runner's key, its file gone", () => {
+  it.skipIf(onWindows)("is made again, and the old one stops working", async () => {
+    const { path: file } = await h.service.ensureRunnerToken();
+    const old = (await readFile(file, "utf8")).trim();
+    await rm(file);
+    expect(await h.service.ensureRunnerToken()).toMatchObject({ issued: true });
+    expect(h.service.verifyRunnerToken((await readFile(file, "utf8")).trim())).toBe(true);
+    expect(h.service.verifyRunnerToken(old)).toBe(false);
+    expect(await h.service.ensureRunnerToken()).toMatchObject({ issued: false });
   });
 });
 

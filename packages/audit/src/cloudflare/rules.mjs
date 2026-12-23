@@ -36,7 +36,8 @@ function daysUntil(iso, now) {
   return Number.isFinite(at) ? Math.floor((at - now.getTime()) / day) : null;
 }
 
-const writePermission = (name) => /\b(edit|write)\b/i.test(name ?? "");
+/** Every permission that only reads is named "... Read"; "Cache Purge" or "Revoke" says neither Edit nor Write. */
+export const writePermission = (name) => !/\bread$/i.test(String(name ?? "").trim());
 
 /** One check over one zone setting part, `unknown` or `unavailable` when it was not read. */
 function settingResult(zone, part, { check, title, problem = "", judge, fix, page, permission }) {
@@ -250,6 +251,8 @@ function workerChecks(account, zones) {
         detail: `${script.name} answers at ${ownDomains.map((domain) => domain.hostname).concat(ownRoutes.map((route) => route.pattern)).slice(0, 3).join(", ")} and also at its workers.dev address, where the zone's WAF, bot and AI-crawler settings do not apply.`,
         fix: { summary: "Turn off the workers.dev route for this Worker.", steps: ["Workers & Pages, the Worker, Settings, Domains & Routes: workers.dev, Disable.", "Or set workers_dev = false in its wrangler config and deploy."], link },
       }));
+    } else if (script.workersDev === true && !(domains && routesKnown)) {
+      out.push(result({ source, check: "workers-dev-open", subject, status: "unknown", title: "A Worker with its own domain is not also on workers.dev", detail: "It is on workers.dev, and its own domains and routes were not all read." }));
     } else if (script.workersDev === false || script.workersDev === true) {
       out.push(result({ source, check: "workers-dev-open", subject, status: "pass", title: "A Worker with its own domain is not also on workers.dev" }));
     }
@@ -337,6 +340,20 @@ function selfChecks(snapshot, now) {
   return out;
 }
 
+/** The lists everything else starts from: one that was not read hides every finding under it, so it says so. */
+function listChecks(snapshot) {
+  const unread = (part, check, title, permission, parent = null) => (!part || part.ok ? [] : [result({
+    source, check, subject: { kind: "account", name: parent?.name ?? parent?.id ?? "Cloudflare", ...(parent ? { id: parent.id } : {}) },
+    status: part.denied ? "unavailable" : "unknown", title, detail: part.denied ? `The audit token needs ${permission}.` : `Not read: ${part.message ?? "no answer"}.`,
+  })]);
+  return [
+    ...unread(snapshot.accountsRead, "accounts-read", "Accounts were read", "Account · Account Settings · Read"),
+    ...unread(snapshot.zonesRead, "zones-read", "Domains were read", "Zone · Zone · Read"),
+    ...(snapshot.token.kind === "user" ? unread(snapshot.userTokens, "tokens-read", "Your API tokens were read", "User · API Tokens · Read") : []),
+    ...snapshot.accounts.flatMap((account) => unread(account.tokens, "tokens-read", "The account's API tokens were read", "Account · API Tokens · Read", account)),
+  ];
+}
+
 /**
  * Every check over one snapshot from collectCloudflare.
  * @param {any} snapshot
@@ -346,7 +363,7 @@ export function cloudflareChecks(snapshot, { now = new Date() } = {}) {
   if (!snapshot?.ok) {
     return [result({ source, check: "audit-token-active", subject: { kind: "audit-token", name: "Audit token" }, status: "fail", severity: "high", title: "The audit token is active", problem: "Cloudflare could not be read with the audit token", detail: snapshot?.message ?? "Cloudflare could not be read.", fix: { summary: "Check the token in Cloudflare and save it again in BoxPilot.", link: cloudflareTokenPage } })];
   }
-  const out = [...selfChecks(snapshot, now)];
+  const out = [...selfChecks(snapshot, now), ...listChecks(snapshot)];
   for (const zone of snapshot.zones) out.push(...zoneChecks(zone));
   for (const account of snapshot.accounts) {
     out.push(...workerChecks(account, snapshot.zones));

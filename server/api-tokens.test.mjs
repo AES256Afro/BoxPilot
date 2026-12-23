@@ -9,13 +9,15 @@ import { createApiTokens } from "./api-tokens.mjs";
 function memoryStore() {
   const settings = new Map();
   const audits = [];
+  const roles = new Map();
   let writes = 0;
   const store = {
     getSetting: (key, fallback) => (settings.has(key) ? structuredClone(settings.get(key)) : fallback),
     setSetting: (key, value) => { writes += 1; settings.set(key, structuredClone(value)); return value; },
     recordAudit: (type, entry) => audits.push({ type, ...entry }),
+    findOwnerById: (id) => ({ id, role: roles.get(id) ?? "owner" }),
   };
-  return { store, settings, audits, writes: () => writes };
+  return { store, settings, audits, roles, writes: () => writes };
 }
 
 const clock = (start = "2026-12-04T10:00:00Z") => {
@@ -29,7 +31,7 @@ describe("making a token", () => {
     const tokens = createApiTokens({ store, now: clock().now });
     const { token, secret } = tokens.create({ name: "grafana", createdBy: "owner-1" });
     expect(secret).toMatch(/^bp_[A-Za-z0-9_-]{43}$/);
-    expect(token).toEqual({ id: expect.any(String), name: "grafana", createdBy: "owner-1", createdAt: "2026-12-04T10:00:00.000Z", lastUsedAt: null });
+    expect(token).toEqual({ id: expect.any(String), name: "grafana", createdBy: "owner-1", createdAt: "2026-12-04T10:00:00.000Z", lastUsedAt: null, works: true });
     const saved = JSON.stringify(settings.get("apiTokens"));
     expect(saved).not.toContain(secret);
     expect(saved).toContain(createHash("sha256").update(secret).digest("hex"));
@@ -102,5 +104,21 @@ describe("revoking a token", () => {
     expect(audits.at(-1)).toEqual({ type: "api-token.revoked", actorId: "owner-1", subjectId: gone.token.id, details: { name: "gone" } });
     for (const id of [gone.token.id, "", null, { id: kept.token.id }]) expect(() => tokens.revoke({ id, actorId: "o" })).toThrow("Token not found");
     expect(tokens.list().map((token) => token.name)).toEqual(["kept"]);
+  });
+});
+
+describe("a token whose maker is no longer an owner", () => {
+  it("reads nothing while the account is off or demoted, and the list says so", () => {
+    const { store, roles } = memoryStore();
+    const tokens = createApiTokens({ store, now: clock().now });
+    const { secret } = tokens.create({ name: "grafana", createdBy: "owner-2" });
+    expect(tokens.verify(secret)).toMatchObject({ name: "grafana" });
+    for (const role of ["disabled", "operator", "viewer"]) {
+      roles.set("owner-2", role);
+      expect(tokens.verify(secret), role).toBeNull();
+      expect(tokens.list()[0].works, role).toBe(false);
+    }
+    roles.set("owner-2", "owner");
+    expect(tokens.verify(secret)).toMatchObject({ name: "grafana" });
   });
 });

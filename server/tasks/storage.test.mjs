@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { registry } from "../ops/index.mjs";
-import { assertNotProtected, bindHolds, parseManagedFstab, parseSmbstatusShares, processesUsing, removeManagedEntry, sharesOnMount, smbConnections, storageClearMark, storageFormat, storageLvmExtend, storageLvmSnapshotCreate, storageLvmSnapshotDelete, storageLvmSnapshotRollback, storageMount, storageUnmount, swapFileSet, storageRemount, storageCheck } from "./storage.mjs";
+import { assertNotProtected, bindHolds, containersBoundTo, parseManagedFstab, parseSmbstatusShares, processesUsing, removeManagedEntry, sharesOnMount, smbConnections, storageClearMark, storageFormat, storageLvmExtend, storageLvmSnapshotCreate, storageLvmSnapshotDelete, storageLvmSnapshotRollback, storageMount, storageUnmount, swapFileSet, storageRemount, storageCheck } from "./storage.mjs";
 
 const BASE_FSTAB = "# /etc/fstab\nUUID=root-uuid / ext4 defaults 0 1\n";
 // Every drive entry is ordered around Docker (M26): mounted before it starts, unmounted after it stops.
@@ -312,6 +312,20 @@ describe("root storage tasks", () => {
     expect(run).toHaveBeenCalledWith("/usr/sbin/lvconvert", ["--merge", created.path], expect.anything());
     expect(() => assertNotProtected(created.path, [])).toThrow("LVM snapshot");
     expect(() => assertNotProtected("/dev/mapper/ubuntu--vg-ubuntu--lv-real", [])).toThrow("LVM snapshot");
+  });
+
+  it("does not take a Docker that did not answer for one with no app on the drive", async () => {
+    const answers = (ps, inspect) => async (_binary, args) => (args[0] === "ps" ? ps : inspect);
+    const two = { ok: true, code: 0, stdout: "a1\nb2", stderr: "" };
+    const line = "/bp-jellyfin\t/mnt/media/library\t";
+    await expect(containersBoundTo(answers({ ok: false, code: null, timedOut: true, stdout: "", stderr: "timed out after 15000 ms" }), "/mnt/media")).rejects.toThrow("Docker did not say which apps use /mnt/media (it did not answer in time), so nothing was changed.");
+    await expect(containersBoundTo(answers(two, { ok: false, code: 1, stdout: line, stderr: "Error response from daemon: no space left" }), "/mnt/media")).rejects.toThrow(/did not say which apps/);
+    // One that ended between the two reads: the rest were printed.
+    expect(await containersBoundTo(answers(two, { ok: false, code: 1, stdout: line, stderr: "Error: No such object: b2" }), "/mnt/media")).toEqual(["bp-jellyfin"]);
+    // No Docker, or its service stopped: nothing runs in it.
+    for (const stderr of ["spawn /usr/bin/docker ENOENT", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", "failed to connect to the docker API at unix:///var/run/docker.sock"]) {
+      expect(await containersBoundTo(answers({ ok: false, code: 1, stdout: "", stderr }), "/mnt/media")).toEqual([]);
+    }
   });
 
   it("leaves a drive an app still has open mounted and in fstab, and names the app", async () => {
@@ -662,6 +676,19 @@ describe("checking a drive without changing it", () => {
     await expect(storageCheck({ name: "the-dump" }, { run, files, log, sleep: async () => {} })).rejects.toThrow("bp-plex did not stop, so /mnt/the-dump was not unmounted and nothing was done to it");
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/^could not stop bp-plex: Error response from daemon/), "stderr");
     expect(calls.some((call) => call.startsWith("umount") || call.startsWith("fsck"))).toBe(false);
+  });
+
+  it("names the apps left stopped when Docker stops answering after it stopped them", async () => {
+    const { run, calls, files } = checkFakes({});
+    let hung = false;
+    const hanging = vi.fn(async (binary, args, options) => {
+      if (hung && binary.endsWith("docker")) return { ok: false, code: null, stdout: "", stderr: "", timedOut: true };
+      const answer = await run(binary, args, options);
+      if (args[0] === "stop") hung = true;
+      return answer;
+    });
+    await expect(storageCheck({ name: "the-dump" }, { run: hanging, files, sleep: async () => {} })).rejects.toThrow(/^Docker did not say whether .* stopped, so \/mnt\/the-dump was not unmounted.*did not start again: start (?:it|them) under Apps\./);
+    expect(calls.some((call) => call.startsWith("umount"))).toBe(false);
   });
 
   it("starts the containers again and says why when the drive cannot be unmounted", async () => {

@@ -399,7 +399,8 @@ export function describeApps(applications, others = [], { stops = {}, descriptio
  * as a list of places (the evaluation's expected answer) and as text (where.runs).
  */
 export function locate(name, { applications = null, containers = null, units = null } = {}) {
-  const wanted = String(name ?? "").toLowerCase().replace(/[\s._-]+/g, "");
+  // An app's container is bp-<id>, and that is the name alerts and docker ps give it.
+  const wanted = String(name ?? "").trim().toLowerCase().replace(/^bp-(?=.)/, "").replace(/\.(service|timer|socket|mount)$/, "").replace(/[\s._-]+/g, "");
   const matches = (value) => Boolean(wanted) && String(value ?? "").toLowerCase().replace(/[\s._-]+/g, "").includes(wanted);
   const places = [];
   for (const app of (applications ?? []).filter((entry) => entry?.installed && (matches(entry.id) || matches(entry.name)))) {
@@ -644,4 +645,23 @@ export function describeForecast({ disks = {}, apps = {}, now, appSizes = false 
     ? `Apps' data that grew most in the last 7 days: ${grew.map((row) => `${row.appId} +${sizeWords(row.grewBytes)} (now ${sizeWords(row.bytes)}, on ${row.mount ?? "an unknown mount"})`).join("; ")}.`
     : "No app's data grew in the last 7 days, or BoxPilot has not measured it twice yet.");
   return lines.join("\n");
+}
+
+/** audit.findings: the last run's open findings, the most serious first, each with what to do about it. */
+export function describeAudit(view) {
+  if (!view?.ran) return "No audit has run yet. The owner saves a read-only Cloudflare or GitHub token on the Audit page.";
+  const when = view.at ? ` of ${String(view.at).slice(0, 16).replace("T", " ")} UTC` : "";
+  const missing = [
+    ...(view.unread ?? []).map((entry) => `${entry.source} was not read${entry.message ? `: ${String(entry.message).replace(/[.\s]+$/, "")}` : ""}.`),
+    ...(view.unchecked ? [`${view.unchecked} ${view.unchecked === 1 ? "check" : "checks"} could not be made, because the token may not read them or there was no answer.`] : []),
+    ...(view.lastAttempt ? [`A later run${view.lastAttempt.at ? ` at ${String(view.lastAttempt.at).slice(0, 16).replace("T", " ")} UTC` : ""} read nothing.`] : []),
+  ];
+  if (!view.findings.length) return missing.length ? `The audit${when} found nothing open in what it read. This is not an all clear: ${missing.join(" ")}` : `The audit${when} found nothing open.`;
+  const counts = Object.entries(view.counts ?? {}).filter(([, count]) => count > 0).map(([severity, count]) => `${count} ${severity}`).join(", ");
+  const lines = view.findings.map((entry) => {
+    const about = [entry.source, entry.subject?.parent, entry.subject?.name].filter(Boolean).join(", ");
+    const fix = typeof entry.fix === "string" ? entry.fix : entry.fix?.summary;
+    return `- ${entry.severity} (${about}): ${entry.problem ?? entry.title}.${entry.detail ? ` ${entry.detail}` : ""}${fix ? ` Fix: ${fix}` : ""}`;
+  });
+  return [`The audit${when} has ${counts || view.findings.length} open:`, ...lines, ...(view.more ? [`and ${view.more} less serious ones, on the Audit page.`] : []), ...missing].join("\n");
 }

@@ -150,7 +150,7 @@ describe("the watch after an update", () => {
     expect(judgeTrial(app({}))).toEqual({ well: true });
     expect(judgeTrial(app({ status: "restarting", restarts: 2 }))).toEqual({ well: false, why: "it kept restarting (1 times since the update)" });
     expect(judgeTrial(app({ restarts: 4 }))).toEqual({ well: false, why: "it kept restarting (3 times since the update)" });
-    expect(judgeTrial(app({ running: false, status: "exited", exitCode: 137 }))).toEqual({ well: false, why: "it stopped by itself (exit code 137)" });
+    expect(judgeTrial(app({ running: false, status: "exited", exitCode: 137 }))).toEqual({ well: false, stopped: true, why: "it is stopped (exit code 137)" });
     expect(judgeTrial(app({ running: false, status: "exited" }), { stoppedOnPurpose: true })).toBeNull();
     expect(judgeTrial(app({ health: "unhealthy" }))).toEqual({ well: false, why: "Docker's health check for it failed" });
     expect(judgeTrial(app({ status: "paused" }))).toBeNull();
@@ -192,13 +192,34 @@ describe("the watch after an update", () => {
     expect(staged).toHaveLength(1);
   });
 
-  it("forgets a bad look once the app is well, and judges nothing while any job runs", async () => {
-    const { trials, entry, staged, later, active } = server({ container: { running: false, status: "exited", exitCode: 1 } });
+  it("says a stopped app is stopped, once, and leaves it: somebody stopped it", async () => {
+    const { trials, staged, told, later } = server({ container: { running: false, status: "exited", exitCode: 143 } });
+    for (let look = 0; look < 4; look += 1) { await trials.tick(); later(5 * 60_000); }
+    expect(staged).toEqual([]);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ title: "Jellyfin is stopped after its update", message: expect.stringMatching(/now stopped \(exit code 143\)\. If you stopped it, there is nothing to do/) });
+  });
+
+  it("still puts back an app that was started again after that notice and will not stay up", async () => {
+    const { trials, entry, staged, told, later } = server({ container: { running: false, status: "exited", exitCode: 143 } });
+    for (let look = 0; look < 3; look += 1) { await trials.tick(); later(5 * 60_000); }
+    expect(told).toHaveLength(1);
+    Object.assign(entry.container, { running: true, status: "running", exitCode: 0 });
     await trials.tick();
-    Object.assign(entry.container, { running: true, status: "running" });
+    later(5 * 60_000);
+    Object.assign(entry.container, { health: "unhealthy" });
+    for (let look = 0; look < 3; look += 1) { await trials.tick(); later(5 * 60_000); }
+    expect(staged.map((job) => job.operationId)).toEqual(["app.rollback"]);
+    expect(told.filter((notice) => /is stopped after its update/.test(notice.title))).toHaveLength(1);
+  });
+
+  it("forgets a bad look once the app is well, and judges nothing while any job runs", async () => {
+    const { trials, entry, staged, later, active } = server({ container: { health: "unhealthy" } });
+    await trials.tick();
+    Object.assign(entry.container, { health: "healthy" });
     later(5 * 60_000);
     await trials.tick();
-    Object.assign(entry.container, { running: false, status: "exited" });
+    Object.assign(entry.container, { health: "unhealthy" });
     later(5 * 60_000);
     await trials.tick();
     expect(staged).toHaveLength(0);

@@ -406,6 +406,9 @@ describe("the toolbox", () => {
   it("checks every input against the tool's schema before it runs", () => {
     expect(checkInput(note.parameters, { text: "hi" })).toBeNull();
     expect(checkInput(note.parameters, {})).toBe("text is missing");
+    // What every object inherits is neither a parameter nor given.
+    expect(checkInput({ type: "object", properties: {}, additionalProperties: false }, { constructor: 1 })).toBe("constructor is not a parameter of this tool");
+    expect(checkInput({ type: "object", properties: {}, required: ["toString"] }, {})).toBe("toString is missing");
     expect(checkInput(note.parameters, { text: 4 })).toBe("text should be string, not integer");
     expect(checkInput(note.parameters, { text: "x", path: "/etc" })).toBe("path is not a parameter of this tool");
     expect(checkInput({ type: "object", properties: { n: { type: "integer", minimum: 1, maximum: 5 } } }, { n: 9 })).toBe("n is above 5");

@@ -104,6 +104,12 @@ describe("what a share may serve, and who may sign in", () => {
 });
 
 describe("samba tasks", () => {
+  it("refuses a comment that would swallow the next line, and a path Samba would rewrite", () => {
+    expect(validateSambaConfig({ shares: [{ name: "Media", path: "/srv/media", comment: "films \\ " }] })).toContain("backslash");
+    expect(validateSambaConfig({ shares: [{ name: "Media", path: "/srv/%h/media" }] })).toContain("Samba replaces");
+    expect(validateSambaConfig({ shares: [{ name: "Media", path: "/srv/50% off", comment: "C:\\films, on %h" }] })).toBeNull();
+  });
+
   it("validates the declarative configuration", () => {
     expect(validateSambaConfig({ shares: [{ name: "Media", path: "/mnt/nas-media", readOnly: true, guest: true }] })).toBeNull();
     expect(validateSambaConfig({ scope: "internet" })).toContain("scope");

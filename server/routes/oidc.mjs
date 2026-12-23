@@ -8,7 +8,7 @@
  * app is configured with, with nothing to set.
  */
 import express, { Router } from "express";
-import { createRateLimit, rateLimited } from "../rate-limit.mjs";
+import { createSourceLimit } from "../rate-limit.mjs";
 import { OidcError } from "../oidc.mjs";
 import { securityInternals } from "../security.mjs";
 
@@ -35,11 +35,23 @@ function allowCrossOrigin(response) {
   response.setHeader("Cache-Control", "no-store");
 }
 
-export function createOidcRouter({ oidc, auth, store, limits = null }) {
-  // The token and userinfo endpoints answer anyone (M50): a cap per address, generous for real clients.
-  const byAddress = { keyOf: (request) => request.ip ?? "unknown", message: "Too many requests; wait a minute" };
-  const tokenLimit = rateLimited(limits?.token ?? createRateLimit({ count: 30, perMs: 60_000 }), "oidc-token", byAddress);
-  const userinfoLimit = rateLimited(limits?.userinfo ?? createRateLimit({ count: 120, perMs: 60_000 }), "oidc-userinfo", byAddress);
+/**
+ * @param {{ oidc: any, auth: any, store: any, clientAddress?: (request: any) => string | null | Promise<string | null> }} dependencies
+ *   `clientAddress` names the tailnet peer behind Tailscale Serve, where every request arrives from
+ *   127.0.0.1: keyed by that address, one client's calls used up every other's (identity.mjs).
+ */
+export function createOidcRouter({ oidc, auth, store, clientAddress = async () => null }) {
+  // The token and userinfo endpoints answer anyone (M50): a cap per caller, generous for real clients.
+  const perCaller = (prefix, count) => {
+    const allowed = createSourceLimit({ prefix, count, perMs: 60_000, clientAddress });
+    return async (request, response, next) => {
+      if (await allowed(request)) return next();
+      response.setHeader("Retry-After", "60");
+      return response.status(429).json({ error: "Too many requests; wait a minute", code: "rate_limited" });
+    };
+  };
+  const tokenLimit = perCaller("oidc-token", 30);
+  const userinfoLimit = perCaller("oidc-userinfo", 120);
   const router = Router();
   // OIDC token and consent bodies are application/x-www-form-urlencoded.
   router.use(express.urlencoded({ extended: false, limit: "16kb" }));

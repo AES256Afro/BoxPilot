@@ -785,6 +785,9 @@ describe("a flow on the clock", () => {
       await until(() => store.getFlow(quick.id).lastResult === "completed");
       expect(jobs.calls.map((call) => call.operationId).sort()).toEqual(["controller.backup.create", "host.snapshot.create"]);
       expect(store.getFlow(slow.id).lastResult).toMatch(/^running step 1 of 1/);
+      // A trigger held back meanwhile leaves that line alone: a restart finds the run by it.
+      expect(service.noteSkip(slow.id, "it ran an hour ago")).toBe(false);
+      expect(store.getFlow(slow.id).lastResult).toMatch(/^running step 1 of 1/);
       // Both clocks moved on when they fired, not when the slow one finally finished.
       for (const flow of [slow, quick]) expect(store.getFlow(flow.id).nextDueAt > "2026-08-30T03:00:30.000Z").toBe(true);
     } finally { jobs.release(); }

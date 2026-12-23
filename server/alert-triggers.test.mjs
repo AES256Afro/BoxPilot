@@ -68,6 +68,22 @@ describe("a flow armed for a health condition", () => {
     expect(fired).toHaveLength(alertTriggerLimits.maxRuns + 1);
   });
 
+  it("runs once the cooldown is over for a condition that came back inside it and still stands", () => {
+    const { triggers, fired, advance } = harness();
+    triggers.round({ active: ["storage.root.full"] });
+    triggers.round({ active: [] });
+    advance(10 * 60_000);
+    triggers.round({ active: ["storage.root.full"] });
+    expect(fired).toHaveLength(1);
+    advance(alertTriggerLimits.cooldownMs);
+    triggers.round({ active: ["storage.root.full"] });
+    expect(fired).toHaveLength(2);
+    // Run for now: standing on is not a reason to run again.
+    advance(2 * alertTriggerLimits.cooldownMs);
+    triggers.round({ active: ["storage.root.full"] });
+    expect(fired).toHaveLength(2);
+  });
+
   it("reads missing evidence as nothing known: no clearing, no return, no run", () => {
     const { triggers, fired, advance } = harness({ flows: [{ id: "smart", triggerAlert: "storage.smart", enabled: true }] });
     triggers.round({ active: ["storage.smart:/dev/sda"] });

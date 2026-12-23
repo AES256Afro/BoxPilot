@@ -95,9 +95,12 @@ export function zoneTrafficFrom(zone) {
  * Worker route show as a placeholder address, so those are said as "on Cloudflare".
  * @param {Array<{ type: string, content: string }>} records
  * @param {string | null} ownTunnelId the tunnel this server's Cloudflare Tunnel app runs
+ * @param {string | null} site the domain itself
  */
-export function hostingOf(records, ownTunnelId = null) {
-  const web = (Array.isArray(records) ? records : []).filter((record) => ["A", "AAAA", "CNAME"].includes(record?.type));
+export function hostingOf(records, ownTunnelId = null, site = null) {
+  // www pointing at the bare name says nothing about where that is served from.
+  const itself = (record) => record.type === "CNAME" && site !== null && String(record.content ?? "").toLowerCase().replace(/\.$/, "") === site.toLowerCase();
+  const web = (Array.isArray(records) ? records : []).filter((record) => ["A", "AAAA", "CNAME"].includes(record?.type) && !itself(record));
   if (!web.length) return { kind: "none", label: "No website at this name" };
   const cname = web.find((record) => record.type === "CNAME");
   const target = String(cname?.content ?? "").toLowerCase();
@@ -145,7 +148,11 @@ export async function siteTrafficCollect({ backfillDays = 35, ownAddresses = [] 
   }
   log(`Reading traffic for ${zones.length} ${zones.length === 1 ? "domain" : "domains"}, ${days} days back`, "stdout");
 
+  // The owner may grant analytics on some domains only: the rest are given up on when the first few
+  // were all refused, not at the first one.
   let refused = null;
+  let refusals = 0;
+  let answered = 0;
   const read = await inBatches(zones, concurrency, async (zone) => {
     const base = { id: zone.id, name: zone.name };
     if (refused) return { ...base, error: refused };
@@ -158,6 +165,7 @@ export async function siteTrafficCollect({ backfillDays = 35, ownAddresses = [] 
         hoursSince: new Date(hourNow - 47 * 3_600_000).toISOString(),
         hoursUntil: new Date(hourNow + 3_600_000).toISOString(),
       }, { what: `reading ${zone.name}'s traffic` });
+      answered += 1;
       const traffic = zoneTrafficFrom(data?.viewer?.zones?.[0] ?? {});
       // Paths come from a sampled dataset with its own limits: a refusal there costs only the paths.
       const paths = await api.graphql(pathsQuery, { zone: zone.id, since: new Date(today - dayMs).toISOString(), until: new Date(today).toISOString() }, { what: `reading ${zone.name}'s busiest pages` })
@@ -166,11 +174,14 @@ export async function siteTrafficCollect({ backfillDays = 35, ownAddresses = [] 
         ? await api.graphql(ownQuery, { zone: zone.id, since: new Date(today - dayMs).toISOString(), until: new Date(today).toISOString(), addresses: ownAddresses }, { what: `reading ${zone.name}'s traffic from your own addresses` })
           .then((answer) => { const groups = Array.isArray(answer?.viewer?.zones?.[0]?.own) ? answer.viewer.zones[0].own : []; return { requests: groups.reduce((total, group) => total + number(group?.count), 0), bytes: groups.reduce((total, group) => total + number(group?.sum?.edgeResponseBytes), 0) }; }, () => null)
         : undefined;
-      const records = (await Promise.all([zone.name, `www.${zone.name}`].map((name) => api.dnsRecords(zone.id, name).catch(() => [])))).flat();
-      return { ...base, hosting: hostingOf(records, ownTunnelId), ...traffic, paths, ...(own === undefined ? {} : { own }) };
+      const records = (await Promise.all([zone.name, `www.${zone.name}`].map((name) => api.dnsRecords(zone.id, name).catch(() => null))));
+      return { ...base, hosting: records.includes(null) ? null : hostingOf(records.flat(), ownTunnelId, zone.name), ...traffic, paths, ...(own === undefined ? {} : { own }) };
     } catch (error) {
       const message = String(error?.message ?? error).slice(0, 300);
-      if (error instanceof CloudflareError && message.includes(analyticsPermission)) refused = message;
+      if (error instanceof CloudflareError && message.includes(analyticsPermission)) {
+        refusals += 1;
+        if (answered === 0 && refusals >= Math.min(concurrency, zones.length)) refused = message;
+      }
       return { ...base, error: message };
     }
   });

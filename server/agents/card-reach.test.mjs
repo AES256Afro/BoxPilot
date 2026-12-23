@@ -53,11 +53,11 @@ describe("a plan proposed again", () => {
     const keeper = h.service.createAgent(owner(), { template: "server-keeper" });
     proposing([{ operationId: "app.action", parameters: { id: "jellyfin", action: "restart" } }]);
     await scheduled(keeper);
-    proposing([{ operationId: "app.action", parameters: { id: "nextcloud", action: "restart" } }]);
+    proposing([{ operationId: "app.action", parameters: { id: "pi-hole", action: "restart" } }]);
     await scheduled(keeper);
     expect(plans()).toHaveLength(2);
     // The owner asking for the same plan has their own card: the scheduled one is nobody's request.
-    h.service.startRun(owner(), keeper.id, { kind: "ask", question: "Should Nextcloud be restarted?" });
+    h.service.startRun(owner(), keeper.id, { kind: "ask", question: "Should Pi-hole be restarted?" });
     await h.runNext();
     expect(plans()).toHaveLength(3);
   });
@@ -82,7 +82,7 @@ describe("a plan a person dismissed (M68)", () => {
     expect(step.flags).toMatchObject({ refused: true, dismissedId: card.id });
     expect(h.state.listAudit(200).filter((event) => event.type === "agents.proposal.withheld")).toHaveLength(1);
     // Another plan is a card as ever.
-    proposing([{ operationId: "app.action", parameters: { id: "nextcloud", action: "restart" } }]);
+    proposing([{ operationId: "app.action", parameters: { id: "pi-hole", action: "restart" } }]);
     await scheduled(keeper);
     expect(plans().filter((proposal) => proposal.state === "open")).toHaveLength(1);
     // Fourteen days after the dismissal, the same plan is a card again.

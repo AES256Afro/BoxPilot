@@ -4,12 +4,11 @@
  * header to its own API through packages/audit's GET-only readers, and returns results with no token
  * in them. Nothing here writes anywhere but the task's own result.
  */
-import { createCloudflareReader, createGithubReader, createGoogleKeyChecker, githubWriteScopes, parseServiceAccount, runAudit } from "../../packages/audit/src/index.mjs";
+import { createCloudflareReader, createGithubReader, createGoogleKeyChecker, githubWriteScopes, parseServiceAccount, runAudit, writePermission } from "../../packages/audit/src/index.mjs";
 import { auditCredentials } from "../audit.mjs";
 import { createCredentialStore } from "../credentials.mjs";
 
 const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
-const writePermission = (name) => /\b(edit|write)\b/i.test(name ?? "");
 
 /**
  * One audit run over every source with a saved token.

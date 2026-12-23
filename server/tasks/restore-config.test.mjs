@@ -1,9 +1,11 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { onWindows } from "../../test/platform.mjs";
-import { readPending, restoreConfigApply, restoreConfigKeep } from "./restore-config.mjs";
+import { readPending, restoreConfigApply, restoreConfigKeep, restoreConfigRevertStale } from "./restore-config.mjs";
 import { registry } from "../ops/index.mjs";
 
 /*
@@ -54,6 +56,80 @@ const at = () => new Date("2026-12-04T03:00:00.000Z");
 const apply = (parameters, { paths }, server) => restoreConfigApply(parameters, { run: server.run, paths, now: at, settle: async () => {} });
 
 describe("applying a restore's network and firewall settings", () => {
+  it("puts back settings nobody kept when a restart took the timer, and leaves a running one alone", async () => {
+    const host = await tree();
+    expect(await restoreConfigRevertStale({}, { run: commands().run, paths: host.paths })).toEqual({ reverted: false });
+    await apply({ name, network: true }, host, commands());
+    const waiting = commands({ timerActive: true });
+    expect(await restoreConfigRevertStale({}, { run: waiting.run, paths: host.paths })).toEqual({ reverted: false });
+    expect(waiting.calls.some(([tool]) => tool === "sh")).toBe(false);
+    const restarted = commands();
+    const applied = new Date("2026-12-04T03:00:05.000Z");
+    await utimes(path.join(host.paths.netplan, "50-cloud-init.yaml"), applied, applied);
+    expect(await restoreConfigRevertStale({}, { run: restarted.run, paths: host.paths, uptime: () => 60 })).toEqual({ reverted: true, name });
+    expect(restarted.calls.at(-1)).toEqual(["sh", path.join(host.paths.rollbackRoot, "20261204T030000Z", "revert.sh")]);
+  });
+
+  // Needs a POSIX shell: the script is run, with stand-ins for the two programs it calls.
+  it.skipIf(onWindows)("writes a way back that a shell runs: the old files return, and the firewall is as they say", async () => {
+    for (const [before, said] of [["ENABLED=no\n", ["disable"]], ["ENABLED=yes\n", ["--force enable", "reload"]], ["ENABLED=\"YES\"\n", ["--force enable", "reload"]], ["ENABLED='yes' \n", ["--force enable", "reload"]]]) {
+      const host = await tree();
+      await writeFile(path.join(host.paths.ufw, "ufw.conf"), before);
+      await apply({ name, network: true, firewall: true }, host, commands());
+      expect(await readFile(path.join(host.paths.ufw, "ufw.conf"), "utf8")).toBe("ENABLED=yes\n");
+      const log = path.join(host.root, "calls");
+      for (const tool of ["ufw", "netplan"]) {
+        await writeFile(path.join(host.root, tool), `#!/bin/sh\necho "${tool} $*" >> '${log}'\n`);
+        await chmod(path.join(host.root, tool), 0o700);
+      }
+      const written = await readFile(path.join(host.paths.rollbackRoot, "20261204T030000Z", "revert.sh"), "utf8");
+      const script = path.join(host.root, "revert.sh");
+      await writeFile(script, written.replaceAll("/usr/sbin/ufw", path.join(host.root, "ufw")).replaceAll("/usr/sbin/netplan", path.join(host.root, "netplan")));
+      expect((await promisify(execFile)("/bin/sh", [script])).stderr).toBe("");
+      expect((await readFile(log, "utf8")).trim().split("\n")).toEqual(["netplan apply", ...said.map((words) => `ufw ${words}`)]);
+      expect(await readdir(host.paths.netplan)).toEqual(["00-installer-config.yaml"]);
+      expect(await readFile(path.join(host.paths.ufw, "ufw.conf"), "utf8")).toBe(before);
+      expect(await readPending(undefined, host.paths)).toBeNull();
+    }
+  });
+
+  it("keeps settings the server has run on since a restart, or that were edited since, and forgets they were waiting", async () => {
+    // A note left by a restart before this was fixed: acted on now, it would undo weeks of later edits.
+    for (const [since, uptime] of [[-60_000, 3 * 86_400], [86_400_000, 60]]) {
+      const host = await tree();
+      await apply({ name, network: true, firewall: true }, host, commands());
+      const at = new Date(Date.parse("2026-12-04T03:03:00.000Z") + since);
+      for (const file of [path.join(host.paths.netplan, "50-cloud-init.yaml"), ...["user.rules", "user6.rules", "ufw.conf"].map((ufw) => path.join(host.paths.ufw, ufw))]) await utimes(file, at, at);
+      const server = commands();
+      expect(await restoreConfigRevertStale({}, { run: server.run, paths: host.paths, uptime: () => uptime })).toEqual({ reverted: false });
+      expect(server.calls.some(([tool]) => tool === "sh")).toBe(false);
+      expect(await readPending(undefined, host.paths)).toBeNull();
+    }
+  });
+
+  it("reads ufw.conf as ufw does, and does not turn the firewall off over one it cannot read", async () => {
+    for (const line of ['ENABLED="yes"', "ENABLED=YES", "enabled=yes "]) {
+      const server = commands();
+      await apply({ name, firewall: true }, await tree({ staged: { ufw: { "user.rules": rules, "ufw.conf": `# on\n${line}\n` } } }), server);
+      expect(server.calls.filter(([tool]) => tool === "ufw").map((call) => call.slice(1).join(" ")), line).toEqual(["--force enable", "reload"]);
+    }
+    const host = await tree({ staged: { ufw: { "user.rules": rules } } });
+    await rm(path.join(host.paths.ufw, "ufw.conf"));
+    const server = commands();
+    await expect(apply({ name, firewall: true }, host, server)).rejects.toThrow(/ufw\.conf could not be read.*were put back/);
+    expect(server.calls.some(([tool]) => tool === "ufw")).toBe(false);
+  });
+
+  it("loads the restored rules into a firewall that is already up, and turns it off when they say off", async () => {
+    const ufwCalls = (server) => server.calls.filter(([tool]) => tool === "ufw").map((call) => call.slice(1).join(" "));
+    const on = commands();
+    await apply({ name, firewall: true }, await tree(), on);
+    expect(ufwCalls(on)).toEqual(["--force enable", "reload"]);
+    const off = commands();
+    await apply({ name, firewall: true }, await tree({ staged: { ufw: { "user.rules": rules, "ufw.conf": "ENABLED=no\n" } } }), off);
+    expect(ufwCalls(off)).toEqual(["disable"]);
+  });
+
   it("saves what is there, schedules the way back, then applies, and says when it comes back", async () => {
     const host = await tree();
     const server = commands();

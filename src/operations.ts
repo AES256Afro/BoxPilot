@@ -410,6 +410,9 @@ function openJobFeed({ onSnapshot, onJob, onStatus = () => {}, pollAfterMs = 250
       const response = await fetch("/api/v1/auth/status", { cache: "no-store" });
       const body = (await response.json().catch(() => null)) as { authenticated?: unknown } | null;
       if (!stopped && (response.status === 401 || response.status === 403 || (response.ok && body?.authenticated === false))) refuse();
+      // The server answers and only the stream does not (a proxy put in front, say): polled for
+      // meanwhile, or the list on screen stood still for as long as the tab was open.
+      else if (response.ok && !source && streamFailures >= 3) startPolling();
     } catch { /* no answer: BoxPilot is restarting, so the stream is tried again */ } finally { askingSession = false; }
   };
   const dropStream = (dropped: EventSource) => {
@@ -419,7 +422,7 @@ function openJobFeed({ onSnapshot, onJob, onStatus = () => {}, pollAfterMs = 250
     streamFailures += 1;
     // Fall back to polling only on a path the stream has never worked on.
     if (!streamed) startPolling();
-    else if (streamFailures >= 3) { onStatus("unavailable"); void checkSession(); }
+    else if (streamFailures >= 3) { if (!polling) onStatus("unavailable"); void checkSession(); }
     if (!refused) streamTimer = setTimeout(openStream, reopenIn());
   };
   function openStream() {

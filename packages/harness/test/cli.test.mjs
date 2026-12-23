@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { onWindows } from "../../../test/platform.mjs";
 import { main, withStandIns } from "../src/cli/main.mjs";
-import { createFolder, publicUrl } from "../src/cli/tools.mjs";
+import { createFolder, folderTools, publicUrl } from "../src/cli/tools.mjs";
 import { createFakeProvider, createStandIns } from "../src/index.mjs";
 
 /*
@@ -276,6 +276,35 @@ describe("the folder's fences", () => {
     expect(run.stderr).toMatch(/Approved \(--yes\): Run: ls -1/);
     expect(run.stderr).toMatch(/failed: shell_run failed: rm is not one of the programs this run may start/);
     expect(await readFile(path.join(folder, "a.txt"), "utf8")).toBe("alpha");
+  });
+
+  // Needs /bin/cat and /usr/bin/find.
+  it.skipIf(onWindows)("holds the default programs to the folder, and to reading", async () => {
+    const folder = await folderWith({ "a.txt": "alpha /api/v1\n" });
+    const outside = await folderWith({ "secret.txt": "s3cret" });
+    await symlink(outside, path.join(folder, "away"));
+    const [shell] = folderTools({ folder: createFolder(folder) }).filter((tool) => tool.name === "shell_run");
+    const run = (program, ...args) => shell.run({ program, args }, { signal: new AbortController().signal });
+    const secret = path.join(outside, "secret.txt");
+    for (const refused of [["cat", secret], ["cat", "away/secret.txt"], ["cat", "../"], ["grep", "-f", secret, "a.txt"], ["grep", `--file=${secret}`, "a.txt"], ["grep", `-f${secret}`, "a.txt"], ["ls", "/"]]) {
+      await expect(run(...refused), refused.join(" ")).rejects.toThrow("outside the working folder");
+    }
+    for (const refused of [["find", ".", "-exec", "sh", "-c", "id", ";"], ["find", ".", "-delete"], ["find", ".", "-fprint", "x"], ["sort", "-o", "a.txt", "a.txt"], ["sort", "-ro", "a.txt"], ["sort", "--compress-program=sh"], ["uniq", "a.txt", "b.txt"], ["date", "-s", "2020-01-01"], ["uniq", "a.txt", "123"], ["uniq", "-f", "1", "a.txt", "123"]]) {
+      await expect(run(...refused), refused.join(" ")).rejects.toThrow(/write/);
+    }
+    // Links inside the folder that lead out of it, and lists of file names, which are not in the arguments.
+    for (const refused of [["grep", "-rS", "s3cret", "."], ["grep", "-R", "s3cret", "."], ["find", "-L", "."], ["ls", "-LR"], ["diff", "-r", "away", "."], ["du", "-L"], ["wc", "--files0-from=a.txt"], ["sort", "--files0-from=a.txt"], ["file", `-bf${secret}`]]) {
+      await expect(run(...refused), refused.join(" ")).rejects.toThrow(/leave the working folder/);
+    }
+    await expect(run("grep", `-if${secret}`, "a.txt")).rejects.toThrow("outside the working folder");
+    // What they are there for: a word that only looks like a path is a word.
+    expect((await run("grep", "/api/v1", "a.txt")).text).toContain("alpha /api/v1");
+    expect((await run("grep", "/", "a.txt")).text).toContain("alpha /api/v1");
+    expect((await run("grep", "-F", "..", "a.txt")).text).toContain("Exit: 1");
+    await expect(run("grep", "-e", "x", "/")).rejects.toThrow("outside the working folder");
+    expect((await run("find", ".", "-name", "a.txt")).text).toContain("./a.txt");
+    expect((await run("sort", "-t", ":", "-k", "1,1", "a.txt")).text).toContain("Exit: 0");
+    expect((await run("uniq", "-f", "1", "a.txt")).text).toContain("Exit: 0");
   });
 
   it("reads public web pages only, and only when the person turned it on", async () => {

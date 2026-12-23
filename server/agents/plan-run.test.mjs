@@ -140,6 +140,21 @@ describe("a plan", () => {
     expect(h.state.getJob(waiting).state).toBe("cancelled");
   });
 
+  it("waits at its step when the agent is paused while that step's job is being made, and goes on once resumed", async () => {
+    const agent = await setUp();
+    const create = jobs.createOperationJob.bind(jobs);
+    let once = true;
+    vi.spyOn(jobs, "createOperationJob").mockImplementation(async (...given) => { const job = await create(...given); if (once) { once = false; h.service.pauseAgent(h.caller("owner"), agent.id); } return job; });
+    script({ steps: [restartBackup[0]] });
+    ask(agent);
+    const origin = await h.runNext();
+    await until(() => expect(h.state.listJobs(5).map((job) => job.state)).toEqual(["cancelled"]));
+    expect(planOf(origin)).toMatchObject({ state: "running", reason: null, cursor: 0 });
+    h.service.resumeAgent(h.caller("owner"), agent.id);
+    await h.service.tick();
+    await until(() => expect(planOf(origin)).toMatchObject({ state: "done" }));
+  });
+
   it("stops when a person says so, or the kill switch does, and nothing reports", async () => {
     const agent = await setUp();
     script({ steps: [{ operationId: "app.backup", parameters: { id: "jellyfin" }, why: "[T1]" }] });

@@ -8,7 +8,7 @@ import { Button, CopyButton, Facts, Field, Notice, Panel, RelativeTime, SecretIn
  * or Prometheus. A token opens the read API (docs/READ-API.md) and nothing else. It is shown once,
  * as it is made: the server keeps only its digest (server/api-tokens.mjs).
  */
-interface ApiToken { id: string; name: string; createdAt: string; lastUsedAt: string | null }
+interface ApiToken { id: string; name: string; createdAt: string; lastUsedAt: string | null; works?: boolean }
 
 async function json<T>(response: Response): Promise<T> {
   const body = (await response.json().catch(() => ({}))) as T & { error?: string };
@@ -75,7 +75,7 @@ export default function ApiTokensPanel({ csrfToken }: { csrfToken: string }) {
             <li key={token.id} className="settings-row">
               <div className="settings-row__main">
                 <strong className="settings-row__title">{token.name}</strong>
-                <Facts as="span">made <RelativeTime at={token.createdAt} now={Date.now()} fallback="some time ago" /> · {token.lastUsedAt ? <>last read <RelativeTime at={token.lastUsedAt} now={Date.now()} fallback="some time ago" /></> : "not used yet"}</Facts>
+                <Facts as="span">made <RelativeTime at={token.createdAt} now={Date.now()} fallback="some time ago" /> · {token.lastUsedAt ? <>last read <RelativeTime at={token.lastUsedAt} now={Date.now()} fallback="some time ago" /></> : "not used yet"}{token.works === false && <> · stopped working: the account that made it is no longer an owner</>}</Facts>
               </div>
               <div className="settings-row__actions">
                 <Button variant="ghost" disabled={busy} onClick={() => void revoke(token)} aria-label={`Revoke ${token.name}`}>Revoke</Button>

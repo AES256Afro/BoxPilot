@@ -16,7 +16,7 @@ import { hostMountAt, managedDrive } from "./storage.mjs";
  * or does not match is taken away again, and only when this task made its folder.
  */
 
-const binaries = { cp: "/usr/bin/cp", find: "/usr/bin/find", df: "/usr/bin/df", rm: "/usr/bin/rm" };
+const binaries = { cp: "/usr/bin/cp", find: "/usr/bin/find", df: "/usr/bin/df", rm: "/usr/bin/rm", findmnt: "/usr/bin/findmnt" };
 const folderPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){0,3}$/;
 // The runner stops a task at its budget and systemd then kills what it started, which would leave a
 // half copy that blocks the next try. So the copy is bounded inside the budget, leaving this much for
@@ -94,6 +94,13 @@ export async function appDataMove({ source, drive, folder, budgetMs } = {}, { ru
   }
   if (!made && (await files.readdir(destination)).length > 0) throw new Error(`${destination} already holds files. Choose a new folder, or empty that one first`);
   if (await files.realpath(target.mountpoint) !== target.mountpoint) throw new Error(`${target.mountpoint} goes through a link, so nothing was copied`);
+
+  // A drive mounted inside the folder is not this folder's: the count leaves it out, so its copy could
+  // only end in "does not match", hours later. Said now instead.
+  const mounts = await run(binaries.findmnt, ["--task", "1", "-rn", "-o", "TARGET"], { timeout: 15_000 });
+  if (!mounts.ok) throw new Error(`Could not read what is mounted inside ${source}, so nothing was copied`);
+  const nested = mounts.stdout.split("\n").map((line) => line.trim().replace(/\\x([0-9a-f]{2})/gi, (_all, hex) => String.fromCharCode(parseInt(hex, 16)))).filter((target) => target !== source && within(target, source));
+  if (nested.length) throw new Error(`${nested.slice(0, 3).join(", ")} ${nested.length === 1 ? "is a drive" : "are drives"} mounted inside ${source}, which this move does not carry, so nothing was copied`);
 
   const before = await inventory(run, source, remaining());
   const space = await run(binaries.df, ["--output=avail", "-B1", target.mountpoint], { timeout: 30_000 });

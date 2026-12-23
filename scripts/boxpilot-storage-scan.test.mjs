@@ -122,6 +122,22 @@ describe("a SATA disk's bad sectors (ATA attributes 5, 187, 197, 198)", () => {
     expect(parseSmartctlEvidence("/dev/sda", await sata({ pending: 4 }), { before: { ...asleep, lastHealth: "healthy" } }).health).toBe("healthy");
   });
 
+  // B1: a disk asleep at every other scan was never "seen twice", so it read healthy for as long as it lived.
+  it("counts a first sight of unreadable sectors across a sleep, and calls the disk failing at the next reading", async () => {
+    const read = async (pending, before) => parseSmartctlEvidence("/dev/sda", await sata(pending ? { pending } : {}), { before });
+    const first = await read(8, undefined);
+    expect(first.health).toBe("healthy");
+    const asleep = { disks: [{ device: "/dev/sda", health: "unavailable", reason: "asleep", ataErrors: null }] };
+    const [slept] = carryLastReadings(asleep, { generatedAt: "2026-09-28T00:00:00.000Z", disks: [first] }).disks;
+    expect(slept).toMatchObject({ lastHealth: "healthy", lastUnreadable: true });
+    const [again] = carryLastReadings(asleep, { generatedAt: "2026-09-28T06:00:00.000Z", disks: [slept] }).disks;
+    expect((await read(8, again)).health).toBe("critical");
+    // One that read clean in between is not held to what it said before that.
+    const [clean] = carryLastReadings(asleep, { generatedAt: "2026-09-28T00:00:00.000Z", disks: [await read(0, undefined)] }).disks;
+    expect(clean).not.toHaveProperty("lastUnreadable");
+    expect((await read(8, clean)).health).toBe("healthy");
+  });
+
   it("leaves a disk with remapped sectors alone until they climb: the trend says that", async () => {
     expect(parseSmartctlEvidence("/dev/sda", await sata({ reallocated: 8 }))).toMatchObject({ health: "healthy", mediaErrors: 8 });
   });

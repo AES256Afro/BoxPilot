@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareRuns, createCloudflareReader, createReadOnlyClient, renderHtml, renderMarkdown, runAudit } from "../src/index.mjs";
+import { compareRuns, createCloudflareReader, createReadOnlyClient, renderHtml, renderMarkdown, runAudit, writePermission } from "../src/index.mjs";
 import { secretFix } from "../src/github/secret-fixes.mjs";
 import { triageSecret } from "../src/github/secret-triage.mjs";
 import { sampleCloudflare, sampleFetch, sampleGithub } from "../src/sample.mjs";
@@ -246,6 +246,87 @@ describe("comparing runs", () => {
   });
 });
 
+describe("what a run could not read", () => {
+  const cloudflareWith = async (refuse) => {
+    const base = sampleFetch({ cloudflare: sampleCloudflare({ now }) });
+    const fetcher = async (url, init) => { const status = refuse(new URL(String(url)).pathname); return status ? new Response(JSON.stringify({ success: false, errors: [{ message: "no" }], result: null }), { status }) : base(url, init); };
+    return runAudit({ cloudflareToken: cfToken, fetcher, now: fixedNow, sleep: async () => {} });
+  };
+
+  it("says the domains or accounts were not read, and does not count a Cloudflare that gave neither as read", async () => {
+    const noZones = await cloudflareWith((path) => (path.endsWith("/v4/zones") ? 500 : null));
+    expect(find(noZones, "zones-read")).toMatchObject({ status: "unknown" });
+    expect(find(noZones, "accounts-read")).toBeUndefined();
+    expect(noZones.sources.cloudflare.ok).toBe(true);
+    const neither = await cloudflareWith((path) => (path.endsWith("/v4/zones") ? 500 : path.endsWith("/v4/accounts") ? 403 : null));
+    expect(find(neither, "accounts-read")).toMatchObject({ status: "unavailable" });
+    expect(neither.sources.cloudflare).toMatchObject({ ok: false, message: expect.stringMatching(/Neither the accounts nor the domains/) });
+  });
+
+  it("does not call a Worker closed on workers.dev when its own domains were not read", async () => {
+    const complete = await cloudflareWith(() => null);
+    const open = complete.results.find((entry) => entry.check === "workers-dev-open" && entry.status === "fail");
+    const partial = await cloudflareWith((path) => (/\/workers\/(domains|routes)$/.test(path) ? 500 : null));
+    expect(find(partial, "workers-dev-open", open.subject.name).status).toBe("unknown");
+    expect(compareRuns(complete.results, partial.results).fixed.filter((entry) => entry.check === "workers-dev-open")).toEqual([]);
+  });
+
+  it("reads a spent rate limit as later, not as a missing permission", async () => {
+    const client = createReadOnlyClient({ origin: "https://api.example", allow: [/^\/x$/], token: "t".repeat(20), sleep: async () => {}, name: "GitHub",
+      fetcher: async () => new Response(JSON.stringify({ message: "API rate limit exceeded for user" }), { status: 403, headers: { "x-ratelimit-remaining": "0" } }) });
+    const interpret = (response, body) => (response.ok ? { ok: true, result: body } : { ok: false, message: body?.message });
+    expect(await client.get("/x", { interpret })).toMatchObject({ ok: false, denied: false, message: expect.stringMatching(/rate limit/) });
+  });
+
+  it("holds every permission that does not end in Read to be able to change something", () => {
+    for (const name of ["Zone Read", "DNS Read", "Access: Audit Logs Read"]) expect(writePermission(name), name).toBe(false);
+    for (const name of ["DNS Write", "Zone Settings Edit", "Cache Purge", "Access: Apps and Policies Revoke", ""]) expect(writePermission(name), name).toBe(true);
+  });
+});
+
+describe("findings across a read that failed, and alerts that were closed", () => {
+  it("does not call a finding new when the read before could not look", async () => {
+    const { run } = await sampleRun();
+    const github = run.results.filter((entry) => entry.source === "github" && entry.status === "fail");
+    const without = run.results.filter((entry) => entry.source !== "github");
+    const missed = compareRuns(run.results, without);
+    expect(missed.unchecked.map((entry) => entry.key).sort()).toEqual(github.map((entry) => entry.key).sort());
+    expect(compareRuns(without, run.results).appeared).toHaveLength(github.length);
+    expect(compareRuns(without, run.results, { carried: missed.unchecked.map((entry) => entry.key) })).toMatchObject({ appeared: [], fixed: [] });
+  });
+
+  it("counts an alert gone from a list that was read as fixed, and from one that was not as unchecked", async () => {
+    const { run } = await sampleRun();
+    const secret = find(run, "secret-alert");
+    const others = run.results.filter((entry) => !(entry.check === "secret-alert" && entry.subject.parent === secret.subject.parent));
+    expect(compareRuns(run.results, others).fixed.map((entry) => entry.key)).toContain(secret.key);
+    const unread = { ...secret, key: "unread", subject: { kind: "repository", name: secret.subject.parent }, status: "unknown" };
+    expect(compareRuns(run.results, [...others, unread]).fixed.map((entry) => entry.key)).not.toContain(secret.key);
+  });
+
+  it("does not call an alert fixed because its scanner was turned off", async () => {
+    const { run } = await sampleRun();
+    const secret = find(run, "secret-alert");
+    const results = run.results.filter((entry) => !(entry.check === "secret-alert" && entry.subject.parent === secret.subject.parent));
+    const later = (secretAlerts) => ({ ...run, results, sources: { ...run.sources, github: { ...run.sources.github, inventory: { ...run.sources.github.inventory, repos: run.sources.github.inventory.repos.map((repo) => (repo.name === secret.subject.parent ? { ...repo, secretAlerts } : repo)) } } } });
+    const off = compareRuns(run.results, results, { run: later(null) });
+    expect(off.unchecked.map((entry) => entry.key)).toContain(secret.key);
+    expect(off.fixed.map((entry) => entry.key)).not.toContain(secret.key);
+    expect(compareRuns(run.results, results, { run: later(0) }).fixed.map((entry) => entry.key)).toContain(secret.key);
+  });
+
+  it("counts a finding whose list was read without it as fixed, and not when that list went unread", async () => {
+    const { run } = await sampleRun();
+    const route = find(run, "origin-exposed");
+    const without = run.results.filter((entry) => entry.key !== route.key);
+    expect(compareRuns(run.results, without, { run: { ...run, results: without } }).fixed.map((entry) => entry.key)).toContain(route.key);
+    const unread = [...without, { ...route, key: "dns", check: "dns-read", subject: { kind: "zone", name: route.subject.parent }, status: "unknown" }];
+    const diff = compareRuns(run.results, unread, { run: { ...run, results: unread } });
+    expect(diff.fixed.map((entry) => entry.key)).not.toContain(route.key);
+    expect(diff.unchecked.map((entry) => entry.key)).toContain(route.key);
+  });
+});
+
 describe("the report", () => {
   it("keeps outside text on one line and escaped", async () => {
     const { run } = await sampleRun();
@@ -323,13 +404,21 @@ describe("a first read of a committed secret from where it was found", () => {
     }
   });
 
-  it("reads a key that came with someone else's commit as theirs, in the owner's own repository only", () => {
+  it("reads a key that came with someone else's commit as theirs in a fork, and only there", () => {
     const alert = { validity: "unknown", locations: at("searx/engines/youtube_noapi.py"), addedBy: "return42" };
-    const triage = triageSecret(alert, { owner: "AES256Afro" });
+    const triage = triageSecret(alert, { owner: "AES256Afro", fork: true });
     expect(triage.verdict).toBe("likely-false-positive");
     expect(triage.reasons[0]).toContain("return42");
-    expect(triageSecret(alert, { owner: null }).verdict).toBe("unknown");
-    expect(triageSecret({ ...alert, addedBy: "aes256afro" }, { owner: "AES256Afro" }).verdict).toBe("unknown");
+    expect(triageSecret(alert, { owner: null, fork: true }).verdict).toBe("unknown");
+    expect(triageSecret({ ...alert, addedBy: "aes256afro" }, { owner: "AES256Afro", fork: true }).verdict).toBe("unknown");
+    // A coding agent or a bot commits the owner's keys to the owner's own repository.
+    expect(triageSecret({ ...alert, addedBy: "Copilot" }, { owner: "AES256Afro" }).verdict).toBe("unknown");
+    expect(triageSecret({ ...alert, locations: at("test/a.test.js"), addedBy: "Copilot" }, { owner: "AES256Afro" }).reasons).toHaveLength(2);
+  });
+
+  it("does not call a key harmless when it is also in an issue, or in more places than were read", () => {
+    expect(triageSecret({ locations: [...at("test/a.test.js"), { path: null, line: null }] }).verdict).toBe("unknown");
+    expect(triageSecret({ locations: at(...Array.from({ length: 100 }, (_, index) => `test/${index}.test.js`)) }).verdict).toBe("unknown");
   });
 
   it("treats a key GitHub found working, or one also in real code, as real", () => {

@@ -170,6 +170,10 @@ describe("the other reads say their facts outright", () => {
     const text = await tools.run("where.runs", { name: "pihole" }, { spec: {}, readRole: "owner" });
     expect(text.split("\n")[0]).toBe("Where \"pihole\" runs: pi-hole runs as a BoxPilot app, in the Docker container bp-pi-hole on this server (not natively on the host).");
     expect(await tools.run("where.runs", { name: "postgres" }, { spec: {}, readRole: "owner" })).toMatch(/^Nothing called "postgres" runs on this server/);
+    // Its container's name, as an alert gives it, and a unit's whole name.
+    expect(locate("bp-pi-hole", { applications: [{ id: "pi-hole", name: "Pi-hole", installed: true, container: { running: true, status: "running", health: "healthy" } }] })[0]).toMatchObject({ kind: "boxpilot-app", id: "pi-hole" });
+    expect(locate("pihole-FTL.service", { units: [{ unit: "pihole-FTL.service", active: "active", sub: "running" }] })).toHaveLength(1);
+    expect(locate("bp-", { applications: [{ id: "pi-hole", name: "Pi-hole", installed: true }] })).toEqual([]);
     expect(locate("pihole", { units: [{ unit: "pihole-FTL.service", active: "active", sub: "running" }] })).toEqual([{ kind: "host", id: "pihole-FTL.service", state: "active (running)" }]);
   });
 });

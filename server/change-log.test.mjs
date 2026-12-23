@@ -44,7 +44,7 @@ describe("the change log", () => {
   it("pages from the oldest entry read, and reads past runs of routine entries", () => {
     const { store, owner, tick } = setup();
     for (let index = 0; index < 5; index += 1) { store.recordAudit("schedule.created", { actorId: owner.id, details: { title: `s${index}` } }); tick(); }
-    for (let index = 0; index < 450; index += 1) { store.recordAudit("session.created", { actorId: owner.id }); tick(); }
+    for (let index = 0; index < 450; index += 1) { store.recordAudit("job.approved", { actorId: owner.id }); tick(); }
     store.recordAudit("schedule.deleted", { actorId: owner.id, details: { title: "newest" } });
 
     const first = readChanges(store, { titleOf, limit: 3 });
@@ -60,6 +60,16 @@ describe("the change log", () => {
     const bounded = readChanges(store, { titleOf, limit: 3, maxRead: 200 });
     expect(bounded.entries.map((entry) => entry.words)).toEqual(["Schedule deleted: newest"]);
     expect(bounded.next).not.toBeNull();
+  });
+
+  it("does not let the agents' own entries use up a read: a thousand of them, and the change under them is still found", () => {
+    const { store, owner, tick } = setup();
+    store.recordAudit("schedule.created", { actorId: owner.id, details: { title: "Nightly backup" } });
+    tick();
+    for (let index = 0; index < 1_200; index += 1) store.recordAudit("agents.run.finished", {});
+    expect(readChanges(store, { titleOf, limit: 1 }).entries.map((entry) => entry.words)).toEqual(["Schedule created: Nightly backup"]);
+    expect(store.listAudit(5, { except: ["agents."] }).map((event) => event.type)).toEqual(["schedule.created", "owner.bootstrapped"]);
+    expect(readChanges(store, { titleOf, limit: 1, everything: true }).entries[0].type).toBe("agents.run.finished");
   });
 
   it("gives an account that is not the owner its own entries only", () => {

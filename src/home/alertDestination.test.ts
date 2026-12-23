@@ -26,6 +26,7 @@ describe("where an alert leads (M88)", () => {
     ["report.weekly", "settings", "notifications", "Open Settings"],
     ["hosted.down", "hosted", undefined, "Open Hosted domains"],
     ["hosted.cert", "hosted", undefined, "Open Hosted domains"],
+    ["tls.renewal", "network", undefined, "Open Network"],
     ["agent.important", "agents", undefined, "Open Agents"],
     ["joblog.unreadable", "repairs", undefined, "Open Repair"],
   ])("%s opens %s", (family, view, tab, label) => {

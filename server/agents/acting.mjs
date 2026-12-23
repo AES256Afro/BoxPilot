@@ -92,19 +92,42 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
   }
 
   /**
+   * Why nothing is carried out now, whatever a run was granted, or null. Looked at as it acts: a run
+   * already going hears of a pause or the switch only at its next heartbeat (audit 2026-12-23).
+   */
+  function stoppedNow(agentId) {
+    const settings = moduleSettings();
+    if (!settings.enabled) return "Agents are switched off";
+    if (modulePaused(settings)) return settings.killedAt ? "The kill switch stopped agents" : "Agents are paused";
+    const agent = store.getAgent(agentId);
+    if (!agent) return "This agent was deleted";
+    return agentPaused(agent) ? `${agent.name} is paused` : null;
+  }
+
+  const levels = ["propose", "ask", "run"];
+  /** The leave a run has for an operation: its version's, and never more than the agent has now, or a grant the owner took away held for every run already queued. */
+  const leaveFor = (agent, spec, operationId) => levels[Math.min(...[spec, agent?.spec].map((each) => Math.max(0, levels.indexOf(grantsOf(each)[operationId] ?? "propose"))))];
+
+  /** Jobs being staged now, by run and by agent: counted with the ones kept, since several calls may be under way at once. */
+  const staging = new Map();
+  const hold = (key, by) => { const held = (staging.get(key) ?? 0) + by; if (held > 0) staging.set(key, held); else staging.delete(key); };
+
+  /**
    * One operation staged in the agent's maker's name, every fence that is about the operation checked
    * again now: granted by the agent's current definition and still allowed that grant, the day's
    * limit, the maker still able to change the server and allowed this operation, and the job's own
    * tier. Run starts it at once; Ask leaves it for a person.
    * `{ job, grant, operation, maker }`, or `{ refused, flags }` with a sentence for the model.
    */
-  async function stageOperation(agent, spec, { runId, operationId, parameters = {} }) {
-    const level = grantsOf(spec)[operationId] ?? "propose";
+  async function stageOperation(agent, spec, { runId, operationId, parameters = {}, alsoStaging = 0 }) {
+    const halted = stoppedNow(agent?.id);
+    if (halted) return { refused: `${halted}, so nothing is carried out.`, halted: true };
+    const level = leaveFor(agent, spec, operationId);
     const operation = registry.get(operationId);
     if (level === "propose") return { refused: `This agent has no leave to carry out ${operationId}. Propose it instead.` };
     const problem = grantProblem(operation, level);
     if (problem) return { refused: `${problem}. Propose it instead.` };
-    if (store.countActionsSince(agent.id, startOfLocalDay(now()).toISOString()) >= actLimits.perDay) return { refused: `${agent.name} has carried out ${actLimits.perDay} operations today, its most. Propose it instead.`, flags: { limit: true } };
+    if (store.countActionsSince(agent.id, startOfLocalDay(now()).toISOString()) + alsoStaging >= actLimits.perDay) return { refused: `${agent.name} has carried out ${actLimits.perDay} operations today, its most. Propose it instead.`, flags: { limit: true } };
     // The job is its maker's, as a schedule's is (ADR-002): someone who may still change the server.
     const maker = agent.createdBy ? state.findOwnerById?.(agent.createdBy) : null;
     if (!maker || !["owner", "operator"].includes(maker.role)) return { refused: "The person who made this agent can no longer change the server, so it changes nothing. Propose it instead." };
@@ -117,6 +140,9 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     }
     const grant = grantNow(level, { risk: job.risk, mode: approvalModeNow(), confirms: Boolean(operation.confirm?.(job.parameters ?? {})) });
     const withdraw = (reason) => { try { jobs.cancelJob(job.id, maker.id, { role: maker.role, reason }); } catch { /* already moved on */ } };
+    // Paused, switched off or stopped while the job was being made.
+    const haltedSince = stoppedNow(agent.id);
+    if (haltedSince) { withdraw(haltedSince); return { refused: `${haltedSince}, so nothing is carried out.`, halted: true }; }
     if (grant === "propose") {
       withdraw("An agent may not carry this out: it is high risk here");
       return { refused: `${operation.title} is high risk here, so it is a card, not something an agent carries out. Propose it instead.` };
@@ -142,9 +168,21 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     const refused = (text, flags = {}) => answer("action", { state: "refused", text, input, flags: { refused: true, ...flags } });
     const fence = actFence(run, spec);
     if (fence) return refused(fence.text, fence.flags);
-    if (store.countSteps(run.id, "action") >= actLimits.perRun * 2 || store.actionSteps(run.id).length >= actLimits.perRun) return refused(`A run carries out at most ${actLimits.perRun} operations, and this one has. Answer with what you have.`, { limit: true });
+    if (store.countSteps(run.id, "action") >= actLimits.perRun * 2 || store.actionSteps(run.id).length + (staging.get(run.id) ?? 0) >= actLimits.perRun) return refused(`A run carries out at most ${actLimits.perRun} operations, and this one has. Answer with what you have.`, { limit: true });
     const agent = store.getAgent(run.agentId);
-    const staged = await stageOperation(agent, spec, { runId: run.id, operationId, parameters });
+    const alsoStaging = staging.get(run.agentId) ?? 0;
+    hold(run.id, 1);
+    hold(run.agentId, 1);
+    try {
+      return keepAct(run, agent, await stageOperation(agent, spec, { runId: run.id, operationId, parameters, alsoStaging }), { operationId, why }, refused, answer);
+    } finally {
+      hold(run.id, -1);
+      hold(run.agentId, -1);
+    }
+  }
+
+  /** What a run is told of the operation it staged, kept as its step. */
+  function keepAct(run, agent, staged, { operationId, why }, refused, answer) {
     if (staged.refused) return refused(staged.refused, staged.flags);
     const { job, grant, operation, maker } = staged;
     store.mergeRunFlags(run.id, { acted: true });
@@ -203,8 +241,10 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     const fence = actFence(run, spec);
     if (fence) return refused(fence.text, fence.flags);
     const agent = store.getAgent(run.agentId);
+    const halted = stoppedNow(run.agentId);
+    if (halted) return refused(`${halted}, so nothing is carried out.`);
     if (store.openPlans(agent.id).length) return refused(`${agent.name} is already carrying out a plan. Answer with what you have; propose anything else.`);
-    const read = readPlanSteps(raw, { grantOf: (id) => grantsOf(spec)[id], operationOf: (id) => registry.get(id), validate: (id, parameters) => registry.validate(id, parameters) });
+    const read = readPlanSteps(raw, { grantOf: (id) => leaveFor(agent, spec, id), operationOf: (id) => registry.get(id), validate: (id, parameters) => registry.validate(id, parameters) });
     if (read.problem) return refused(`${read.problem}. Propose it instead.`);
     const named = clip(redact(String(title ?? "")), 120) || "A plan";
     const plan = store.createPlan({ agentId: agent.id, runId: run.id, title: named, steps: read.steps, deadlineAt: new Date(now().getTime() + planLimits.hours * 3_600_000).toISOString() });
@@ -268,12 +308,18 @@ export function createAgentActing({ store, state, registry, jobs, now, audit, re
     if (step.kind === "operation") {
       if (!step.jobId) {
         const staged = await stageOperation(agent, agent.spec, { runId: plan.runId, operationId: step.operationId, parameters: step.parameters });
+        // Paused while its job was being made: the plan waits at this step, as at any other.
+        if (staged.halted) return false;
         if (staged.refused) return fail(staged.refused.replace(/ Propose it instead\.$/, ""));
         Object.assign(step, { jobId: staged.job.id, grant: staged.grant, risk: staged.job.risk, state: staged.grant === "run" ? "running" : "waiting", startedAt: now().toISOString() });
         // On the run that made the plan, as an act of its own: the day's limit counts it, and its job leads back here.
         store.addStep(plan.runId, { kind: "action", name: "operations.plan", input: { operationId: step.operationId, parameters: staged.job.parameters }, output: `${staged.grant === "run" ? "Started" : "Staged for a person to approve"}: ${staged.operation.title} (${staged.job.risk} risk), ${stepWords(plan, index)}, as job ${staged.job.id}.`, flags: { jobId: staged.job.id, planId: plan.id, operationId: step.operationId, grant: staged.grant, risk: staged.job.risk } });
         audit("agents.run.acted", { actorId: staged.maker.id, subjectId: staged.job.id, details: { agentId: agent.id, agentName: agent.name, runId: plan.runId, planId: plan.id, step: index + 1, operationId: step.operationId, grant: staged.grant, risk: staged.job.risk } });
-        if (!checkpoint({ state: "waiting" })) return false;
+        if (!checkpoint({ state: "waiting" })) {
+          // The plan ended while its job was being staged: what still waits on a person goes with it.
+          try { if (state.getJob?.(staged.job.id)?.state === "awaiting_approval") jobs.cancelJob(staged.job.id, staged.maker.id, { role: staged.maker.role, reason: "The plan ended" }); } catch { /* moved on */ }
+          return false;
+        }
         return true;
       }
       const job = state.getJob?.(step.jobId);

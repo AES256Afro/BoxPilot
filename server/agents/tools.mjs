@@ -7,6 +7,7 @@
  *
  * Notes, plans and notifications are the service's (service.mjs); everything here only reads.
  */
+import { quietPrefixes } from "../change-log.mjs";
 import { alertSources, asRequest, backupSummary, maskedParameters } from "../assistant/facts.mjs";
 import { createBm25, tokenize } from "../assistant/knowledge.mjs";
 import { seesEveryAccount } from "../routes/access.mjs";
@@ -21,8 +22,9 @@ import { describePihole } from "./pihole.mjs";
 import { platformItems, platformPlaces, platformVectors, whereAnswer } from "./platform.mjs";
 import { describeTheyspy } from "./theyspy.mjs";
 import { describeAppDisk, describeBackupGrowth, describeChanges, describeDns, describeExposure, describeSetup, describeShares, describeStray, describeVms } from "./house-reads.mjs";
+import { learnedFor } from "./common.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
-import { describeApps, describeCoverage, describeFirewall, describeForecast, describePlaces, describeProtection, describeReclaimable, describeRepair, describeServer, describeStorage, describeTunnel, describeUpdates, describeUsage, describeUsers, locate } from "./tool-text.mjs";
+import { describeApps, describeAudit, describeCoverage, describeFirewall, describeForecast, describePlaces, describeProtection, describeReclaimable, describeRepair, describeServer, describeStorage, describeTunnel, describeUpdates, describeUsage, describeUsers, locate } from "./tool-text.mjs";
 
 /** Whether an agent's allowlist lets it look at this app (spec.allow.apps: "*" or ids). */
 export const appAllowed = (spec, appId) => !spec?.allow || spec.allow.apps === "*" || spec.allow.apps.includes(String(appId ?? "").replace(/^bp-/, ""));
@@ -218,8 +220,8 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       if (!sinceWithinWeek(since)) throw new ToolError("since reaches back at most 7d");
       // The Audit page's rule: the owner reads every account's changes, anyone else their own.
       const everyone = seesEveryAccount(asRequest({ id: context.readAs, role: context.readRole }));
-      const events = state.listAudit?.(200, everyone ? {} : { actorId: context.readAs }) ?? [];
       const from = new Date(now().getTime() - sinceMinutes(since) * 60_000);
+      const events = state.listAudit?.(200, { ...(everyone ? {} : { actorId: context.readAs }), since: from.toISOString(), except: quietPrefixes }) ?? [];
       return describeChanges(events, { since: from, sinceWords: sinceWords(since), titleOf: (id) => registry.get(id)?.title ?? null, everyone, full: events.length >= 200 && Date.parse(events.at(-1)?.createdAt) >= from.getTime() });
     },
     async "vms.status"(_input, context) {
@@ -300,11 +302,11 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       // The pages for-everyone agents keep (M115, audit A3.2): the House Guide keeps no memory, and the
       // Documentation Writer's network page was the answer it could not see. Every page here is one
       // a viewer's run wrote, so any run may read it; one kept after something that looked like an
-      // instruction waits for the owner, as on the Server docs tab. The asking agent's own pages
+      // instruction, or in one person's question, waits for the owner, as on the Server docs tab. The asking agent's own pages
       // already come with its request.
       if (sources.notes) {
         const pages = (store.listAgents?.() ?? []).filter((agent) => agent.spec?.memory?.forEveryone && agent.id !== context.run?.agentId).flatMap((agent) => store.listNotes(agent.id, { limit: 200 })
-          .filter((note) => note.readRole === "viewer" && !note.source?.injection)
+          .filter((note) => note.readRole === "viewer" && !note.source?.injection && learnedFor(note.source, state) === null)
           .map((note) => {
             const stale = note.freshUntil && Date.parse(note.freshUntil) < now().getTime();
             return { title: `${agent.name}'s page: ${note.title} (written ${note.updatedAt.slice(0, 10)}${stale ? ", may be out of date" : ""})`, text: `${note.title}\n${note.body}` };
@@ -376,13 +378,11 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       return appGlances.digest("baselinewatch");
     },
 
-    // M117: the audit's last run as data. The catalog makes it the owner's; the findings' words come
+    // M117: the audit's last run. The catalog makes it the owner's; the findings' words come
     // from Cloudflare and GitHub, so the harness boxes them as untrusted like every tool's output.
     async "audit.findings"() {
       if (!audit) throw new ToolError("The audit is not running here");
-      const view = audit.findingsForAgents({ limit: 30 });
-      if (!view.ran) return { ran: false, note: "No audit has run yet. The owner saves a read-only Cloudflare or GitHub token on the Audit page." };
-      return view;
+      return describeAudit(audit.findingsForAgents({ limit: 30 }));
     },
 
     async "theyspy.status"(_input, context) {
@@ -436,12 +436,15 @@ export function createToolRunner({ state, store, registry, helper = null, invent
     },
   };
 
+  /** Every service and timer on the host, running or not. */
+  const readUnits = async () => (helper ? await helper.request("service.list", {}, { timeoutMs: helperTimeoutMs }) : null);
+
   /** Where something runs, as places: a BoxPilot app, another container, a unit on the host. */
   async function whereRuns(name, context = null) {
     const [apps, snapshot, units] = await Promise.all([
       readApps().catch(() => null),
       inventory?.inspect().catch(() => null),
-      helper ? helper.request("service.list", {}, { timeoutMs: helperTimeoutMs }).catch(() => null) : null,
+      readUnits().catch(() => null),
     ]);
     const places = locate(name, {
       applications: (apps?.applications ?? []).filter((entry) => appAllowed(context?.spec, entry?.id)),
@@ -458,5 +461,5 @@ export function createToolRunner({ state, store, registry, helper = null, invent
     return tool(input ?? {}, context);
   }
 
-  return { run, has: (toolId) => Object.hasOwn(tools, toolId), readApps, whereRuns };
+  return { run, has: (toolId) => Object.hasOwn(tools, toolId), readApps, readUnits, whereRuns };
 }

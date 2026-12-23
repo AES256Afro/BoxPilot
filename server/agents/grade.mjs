@@ -43,6 +43,8 @@ export function gradeDrives(value, answer) {
 const unknowing = /\b(could ?n[o']t|can ?n[o']t|cannot|unable to|do ?n[o']t know|don't know|not sure|no way to (tell|know)|did ?n[o']t (say|show)|not (able|possible) to|whether|to (see|check) if)\b/;
 /** The answer's statements, without citations, dates or times, each as its own lower-case string. */
 const statementsOf = (answer) => String(answer ?? "").toLowerCase()
+  // Markdown's marks go first: "**26** apps" says 26 apps, and was graded wrong 27 nights of 28.
+  .replace(/\*\*|__|`/g, "")
   .replace(/\[t\d+\]/g, " ").replace(/\b\d{4}-\d{2}-\d{2}(t[\d:.]+z?)?\b/g, " ").replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, " ")
   .split(/(?<=[.!?;])\s+|\n+/).map((part) => part.trim()).filter(Boolean);
 /** The statements about a subject that claim to know something. */

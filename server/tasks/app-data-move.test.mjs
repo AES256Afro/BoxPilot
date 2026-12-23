@@ -16,7 +16,7 @@ const link = { isDirectory: () => false, isSymbolicLink: () => true };
 const plainFile = { isDirectory: () => false, isSymbolicLink: () => false };
 
 /** A server with an app folder at /srv/media and a managed drive "big" at /mnt/big. */
-function host({ entries = {}, links = {}, drive = { mountpoint: "/mnt/big", readWrite: true }, free = 10_000, listing = {}, copy = { ok: true }, contents = {}, mount = "/dev/sdb1 ext4 8:17 rw,relatime" } = {}) {
+function host({ entries = {}, links = {}, drive = { mountpoint: "/mnt/big", readWrite: true }, free = 10_000, listing = {}, copy = { ok: true }, contents = {}, nested = [], mount = "/dev/sdb1 ext4 8:17 rw,relatime" } = {}) {
   const made = [];
   const tree = { "/srv/media": directory, "/mnt/big": directory, ...entries };
   const files = {
@@ -29,6 +29,7 @@ function host({ entries = {}, links = {}, drive = { mountpoint: "/mnt/big", read
   const commands = [];
   const run = vi.fn(async (binary, args, options) => {
     commands.push({ binary, args, options });
+    if (binary.endsWith("/findmnt") && args.includes("TARGET")) return { ok: true, stdout: ["/", "/mnt/big", ...nested].join("\n"), stderr: "" };
     if (binary.endsWith("/findmnt")) return mount ? { ok: true, stdout: mount, stderr: "" } : { ok: false, stdout: "", stderr: "" };
     if (binary.endsWith("/find")) return { ok: true, stdout: listing[args[0]] ?? "f 10 a\0f 20 b/c\0d 4096 b\0", stderr: "" };
     if (binary.endsWith("/df")) return { ok: true, stdout: `Avail\n${free}\n`, stderr: "" };
@@ -147,6 +148,13 @@ describe("copying an app's data onto another drive", () => {
     await expect(move(ask(), server)).rejects.toThrow("resolves somewhere else");
     expect(copied(server)).toEqual([]);
     expect(server.commands.at(-1).args).toEqual(["-rf", "--one-file-system", "--", "/mnt/big/apps"]);
+  });
+
+  it("refuses a folder with a drive mounted inside it before it copies anything, and is not put off by a neighbor's", async () => {
+    const server = host({ nested: ["/srv/media/films\\x20old", "/srv/media-other"] });
+    await expect(move(ask(), server)).rejects.toThrow("/srv/media/films old is a drive mounted inside /srv/media");
+    expect(copied(server)).toEqual([]);
+    await expect(move(ask(), host({ nested: ["/srv/media-other"] }))).resolves.toMatchObject({ files: 2 });
   });
 
   it("refuses a folder that already holds files, so nothing of someone else's is mixed in or removed", async () => {

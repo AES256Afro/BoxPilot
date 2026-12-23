@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createRegistry } from "./registry.mjs";
+import { createRegistry, validateParameters } from "./registry.mjs";
 import { operationModules, registry } from "./index.mjs";
-import { adminAccountRisk, escalationRiskHooks, higherOf, homepageHostRisk, loginHomesFrom, packetFilterUnit, reachesBackupDestination, serveWithdrawRisk } from "./escalation.mjs";
+import { dataMoveRisk, adminAccountRisk, escalationRiskHooks, higherOf, homepageHostRisk, loginHomesFrom, packetFilterUnit, reachesBackupDestination, serveWithdrawRisk } from "./escalation.mjs";
 import { loadCatalog } from "../catalog/index.mjs";
 import { onLinux } from "../../test/platform.mjs";
 import { servesHome } from "../tasks/served-folder.mjs";
@@ -182,6 +182,22 @@ describe("BoxPilot's root tasks are not service.action's to control", () => {
     expect(await hooks.effectiveRisk("homepage.sync", {})).toBe("low");   // no host: the server works out its own
     const unreadable = createRegistry(operationModules).useRiskHooks({ "homepage.sync": homepageHostRisk(async () => { throw new Error("tailscale is not running"); }) });
     expect(await unreadable.effectiveRisk("homepage.sync", { host: "evil.example" })).toBe("high");
+  });
+
+  it("raises moving an app's data when the folder is a home or the backups, which only its settings say", async () => {
+    const held = { data: "/mnt/media/app", home: "/home/alex", backups: "/mnt/boxpilot/backup", system: "/var/lib/other" };
+    const move = dataMoveRisk(async () => ({ applications: [{ id: "files", state: { values: { volumes: held } } }] }));
+    const tier = (volume, id = "files") => move({ id, volume, drive: "media", folder: "copy" });
+    expect(await tier("data")).toBeNull();
+    expect(await tier("home")).toBe("high");
+    expect(await tier("backups")).toBe("high");
+    expect(await tier("system")).toBe("high");
+    expect(await tier("default")).toBeNull();
+    expect(await tier("data", "unknown")).toBe("high");
+    expect(await dataMoveRisk(async () => { throw new Error("helper is away"); })({ id: "files", volume: "data" })).toBe("high");
+    // The read index.mjs hands it takes no parameters: asked for one app, it was refused, and every move was high.
+    expect(validateParameters(registry.get("app.inspect").parameters, {})).toBeNull();
+    expect(validateParameters(registry.get("app.inspect").parameters, { id: "files" })).toContain("accepts no parameters");
   });
 
   it("stages an install at the higher of its manifest's tier and its folders'", async () => {

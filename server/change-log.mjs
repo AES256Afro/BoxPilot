@@ -7,7 +7,7 @@
  */
 
 /** Audit types that say nothing changed on the server: sign-ins, notices, the agents' own runs, jobs queued (their end is counted). */
-const quietPrefixes = ["session.", "notifications.", "agents.", "test.", "health.alert.", "operation.elevated-read", "auth."];
+export const quietPrefixes = Object.freeze(["session.", "notifications.", "agents.", "test.", "health.alert.", "operation.elevated-read", "auth."]);
 const quietTypes = new Set(["job.created", "plan.created", "schedule.run", "schedule.skipped", "flow.skipped", "stored-secrets.masked"]);
 /** Also routine on the page, though the agents' account of a day keeps them: the job's end says it. */
 const stepTypes = new Set(["job.approved", "job.more-time", "job.dismissed", "flow.scheduled-run", "flow.webhook-fired"]);
@@ -84,7 +84,7 @@ export function readChanges(store, { limit = 50, before = null, since = null, ac
   let read = 0;
   let exhausted = false;
   while (entries.length < limit && read < maxRead) {
-    const batch = store.listAudit(200, { actorId, before: cursor, since });
+    const batch = store.listAudit(200, { actorId, before: cursor, since, ...(everything ? {} : { except: quietPrefixes }) });
     read += batch.length;
     for (const event of batch) {
       if (entries.length >= limit) break;

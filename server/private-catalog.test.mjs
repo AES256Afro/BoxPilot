@@ -71,6 +71,7 @@ describe("saving a private app's manifest", () => {
       "Docker's socket": "volumes:\n  - id: docker\n    container: /var/run/docker.sock\n    hostPath: /var/run/docker.sock\n",
       "the host's network": "network: host\n",
       CAP_SYS_ADMIN: "capabilities:\n  - CAP_SYS_ADMIN\n",
+      CAP_BPF: "capabilities:\n  - CAP_BPF\n",
       "writes /root": "volumes:\n  - id: home\n    container: /data\n    hostPath: /root\n",
       "writes /home/someone": "volumes:\n  - id: home\n    container: /data\n    hostPath: /home/someone\n",
       "writes /mnt/boxpilot-backup": "volumes:\n  - id: kept\n    container: /data\n    hostPath: /mnt/boxpilot-backup\n",

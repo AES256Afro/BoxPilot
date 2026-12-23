@@ -22,10 +22,10 @@ export interface LossInputs {
   shares: LossShare[];
   /** Which apps have a backup and how new; null when it could not be read. */
   backups: LossBackup[] | null;
-  /** The copy kept off this server (cloud or SSH): when it was last written, or null for none. */
-  offBoxAt: string | null;
-  /** The backup drive's mount point, when one is mounted, and when the machine snapshot last went to it. */
-  backupDrive: { target: string; syncedAt: string | null } | null;
+  /** The copy kept off this server (cloud or SSH): when it was last written, null for none, undefined when that was not read. */
+  offBoxAt: string | null | undefined;
+  /** The backup drive's mount point, when one is mounted, and when the machine snapshot last went to it (undefined: not read). */
+  backupDrive: { target: string; syncedAt: string | null | undefined } | null;
 }
 export type LossVerdict = "nothing" | "recoverable" | "unknown" | "loses-data";
 export interface DiskLoss {
@@ -60,9 +60,11 @@ export function driveLoss({ disks, apps, shares, backups, offBoxAt, backupDrive 
     // Where the system disk comes back from, apart from this disk.
     const snapshotElsewhere = backupDrive?.syncedAt && backupDriveDisk !== disk ? `the machine snapshot on the backup drive, from ${day(backupDrive.syncedAt)}` : null;
     const offBox = offBoxAt ? `the copy off this server, from ${day(offBoxAt)}` : null;
-    if (disk === systemDisk) {
-      lines.push({ what: "BoxPilot, its database, and every app's settings and containers", from: snapshotElsewhere ?? offBox });
-    }
+    // Neither copy known, and at least one of the two not read: not the same as having none.
+    const elsewhere = snapshotElsewhere ?? offBox;
+    const unread = !elsewhere && (offBoxAt === undefined || Boolean(backupDrive && backupDriveDisk !== disk && backupDrive.syncedAt === undefined));
+    const fromElsewhere = (what: string) => ({ what, from: elsewhere, ...(unread ? { unknown: true, why: "the copies kept off this disk could not be read" } : {}) });
+    if (disk === systemDisk) lines.push(fromElsewhere("BoxPilot, its database, and every app's settings and containers"));
     for (const app of apps) {
       const here = app.paths.filter((path) => diskOfPath(path) === disk);
       if (here.length === 0) continue;
@@ -70,10 +72,11 @@ export function driveLoss({ disks, apps, shares, backups, offBoxAt, backupDrive 
       const kept = backup?.newestAt && backupRootDisk !== disk ? `its backup of ${day(backup.newestAt)}`
         : backup?.newestAt && (snapshotElsewhere || offBox) ? `its backup of ${day(backup.newestAt)}, from ${snapshotElsewhere ? "the backup drive" : "the copy off this server"}`
         : null;
-      lines.push(backups === null ? { what: `${app.name}'s data in ${here.join(", ")}`, from: null, unknown: true } : { what: `${app.name}'s data in ${here.join(", ")}`, from: kept });
+      const what = `${app.name}'s data in ${here.join(", ")}`;
+      lines.push(backups === null ? { what, from: null, unknown: true } : !kept && backup?.newestAt && unread ? fromElsewhere(what) : { what, from: kept });
     }
     if (disk === backupRootDisk && disk !== systemDisk && backups?.some((entry) => entry.newestAt)) {
-      lines.push({ what: "the apps' backups kept on this server", from: snapshotElsewhere ?? offBox });
+      lines.push(fromElsewhere("the apps' backups kept on this server"));
     }
     if (disk === backupDriveDisk) {
       lines.push({ what: "the backup drive and the snapshots on it", from: offBox ? `${offBox}; the apps' own backups stay on the system disk` : "the apps' own backups on the system disk; nothing else holds a second copy" });

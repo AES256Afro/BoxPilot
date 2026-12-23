@@ -65,7 +65,8 @@ describe("claiming a new server", () => {
   it("takes a valid bootstrap token once, and signs the new owner in", async () => {
     const { state, call } = await boot();
     const { token } = state.createBootstrapToken();
-    const made = await call("POST", "/auth/bootstrap", { body: { username: "alex", password: "correct horse battery", bootstrapToken: token } });
+    // As copied from the installer's indented line.
+    const made = await call("POST", "/auth/bootstrap", { body: { username: "alex", password: "correct horse battery", bootstrapToken: `        ${token}\n` } });
     expect(made.status).toBe(201);
     expect(made.body).toMatchObject({ authenticated: true, owner: { username: "alex", role: "owner" } });
     expect(made.cookie).toMatch(/^boxpilot_session=.+/);

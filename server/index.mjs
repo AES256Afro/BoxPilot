@@ -16,7 +16,7 @@ import { productVersion } from "./version.mjs";
 import { webHostOf, webPortOf } from "./env-file.mjs";
 import { createCatalogService, installRiskLookup, privateDeployRiskLookup, privateUpdateAvailableRiskLookup, secretEnvNamesLookup } from "./catalog/index.mjs";
 import { archivedComposeRisk } from "./ops/apps.mjs";
-import { adminAccountRisk, escalationRiskHooks, higherOf, homepageHostRisk, serveWithdrawRisk } from "./ops/escalation.mjs";
+import { adminAccountRisk, dataMoveRisk, escalationRiskHooks, higherOf, homepageHostRisk, serveWithdrawRisk } from "./ops/escalation.mjs";
 import { createJobLogReader } from "./job-log.mjs";
 import { createActionCenterService } from "./action-center.mjs";
 import { createControllerProtectionService } from "./controller-protection.mjs";
@@ -195,7 +195,7 @@ const secretEnvNamesFor = secretEnvNamesLookup(catalogService);
 // identity is made further down; the hook reads it only when a job is staged.
 // The web service cannot read /etc/sudoers; the helper's users.inspect can (M94).
 const adminRiskThroughHelper = adminAccountRisk({ inspect: () => helper.request("users.inspect", {}, { timeoutMs: 60_000 }) });
-const operationRiskHooks = { ...escalationRiskHooks, "app.serve.withdraw": serveWithdrawRisk(() => identity.servedOrigins()), "homepage.sync": homepageHostRisk(() => identity.servedOrigins()), "app.install": higherOf(escalationRiskHooks["app.install"], installRiskLookup(catalogService)), "app.update": privateDeployRiskLookup(catalogService), "app.update.many": privateDeployRiskLookup(catalogService), "app.update.available": privateUpdateAvailableRiskLookup(catalogService, async () => ((await helper.request("app.inspect", {}, { timeoutMs: 30_000 }))?.applications ?? []).filter((app) => app?.installed).map((app) => app.id)), "app.reinstall": privateDeployRiskLookup(catalogService), "app.backup.restore": archivedComposeRisk, "host.snapshot.restore": archivedComposeRisk, "users.lock": adminRiskThroughHelper, "users.unlock": adminRiskThroughHelper };
+const operationRiskHooks = { ...escalationRiskHooks, "app.data.move": dataMoveRisk(() => helper.request("app.inspect", {}, { timeoutMs: 30_000 })), "app.serve.withdraw": serveWithdrawRisk(() => identity.servedOrigins()), "homepage.sync": homepageHostRisk(() => identity.servedOrigins()), "app.install": higherOf(escalationRiskHooks["app.install"], installRiskLookup(catalogService)), "app.update": privateDeployRiskLookup(catalogService), "app.update.many": privateDeployRiskLookup(catalogService), "app.update.available": privateUpdateAvailableRiskLookup(catalogService, async () => ((await helper.request("app.inspect", {}, { timeoutMs: 30_000 }))?.applications ?? []).filter((app) => app?.installed).map((app) => app.id)), "app.reinstall": privateDeployRiskLookup(catalogService), "app.backup.restore": archivedComposeRisk, "host.snapshot.restore": archivedComposeRisk, "users.lock": adminRiskThroughHelper, "users.unlock": adminRiskThroughHelper };
 registry.useRiskHooks(operationRiskHooks);
 // Where alerts go, and the one ledger of what was announced and what could not be (M27.2). A failed
 // scheduled run, an automation's step, or a result that could not be saved is announced through the
@@ -465,7 +465,7 @@ createPowerLossWatch({
   ups: async () => (await inventory.inspect())?.power?.ups?.available === true,
 }).start();
 // Reissue the LAN certificate before it expires, reusing its CA so trusted devices stay trusted (M18.2).
-createTlsRenewal({ helper, store: state }).start();
+createTlsRenewal({ helper, store: state, alerts: healthAlerts }).start();
 // Sample free space daily so the disk-fill forecast (M23.1) has a trend to project.
 createDiskSampler({ inventory, store: state }).start();
 // What is filling each drive, not just that it is filling (M23.1). Walks the data folders, so it
@@ -603,10 +603,11 @@ app.post("/api/v1/hooks/agents/:id/:token", async (request, response) => {
 // many look (family-status.mjs).
 const statusLooks = createSourceLimit({ count: 30, perMs: 60_000, prefix: "status", clientAddress: (request) => identity.clientAddress(request) });
 app.get("/api/v1/family-status", familyStatusDoor({ familyStatus, allowed: statusLooks }));
-// The read API (M64, docs/READ-API.md): a read-only token, never a session, opens it. Thirty tries a
-// minute per source before any key is compared; a known token then reads up to sixty times a minute.
+// The read API (M64, docs/READ-API.md): a read-only token, never a session, opens it. A cap per
+// source before any key is compared, above the sixty reads a minute each known token then gets: it
+// counts good reads too, and at thirty it cut every token to half of what the docs promise.
 const apiTokens = createApiTokens({ store: state });
-const readApiTries = createSourceLimit({ count: 30, perMs: 60_000, prefix: "read-api", clientAddress: (request) => identity.clientAddress(request) });
+const readApiTries = createSourceLimit({ count: 180, perMs: 60_000, prefix: "read-api", clientAddress: (request) => identity.clientAddress(request) });
 app.use(createReadApiRouter({ tokens: apiTokens, inventory, activeAlerts: () => lastActiveAlerts, version: productVersion, allowed: readApiTries, perToken: createRateLimit({ capacity: 60, refillPerSecond: 1 }) }));
 // The agents runner's own door (M37), also before the session wall: one scoped key, loopback only,
 // and its routes can only take work, report it and ask for read-only tools (routes/access.mjs).
@@ -663,7 +664,7 @@ app.use("/api/v1", createAgentsRouter({ agents, state, auth, cloud: agentsCloud 
 
 // OIDC provider endpoints (M19.3) live at the site root, not under /api/v1: discovery, JWKS, token
 // and userinfo are public by design, and /oidc/authorize reads the owner's session itself.
-app.use(createOidcRouter({ oidc, auth, store: state }));
+app.use(createOidcRouter({ oidc, auth, store: state, clientAddress: (request) => identity.clientAddress(request) }));
 
 const assets = path.join(dist, "assets");
 app.use("/assets", precompressedAssets(assets));

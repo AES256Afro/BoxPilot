@@ -706,6 +706,21 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
   }
 
   /**
+   * What `read` makes of an archive: this server's copy, and the backup drive's when that one cannot
+   * be read (B5), as a restore goes on to use it. Throws the first failure when neither can.
+   * @template T @param {string} id @param {string} backupName @param {(artifact: string) => Promise<T>} read @returns {Promise<T>}
+   */
+  async function readingArchive(id, backupName, read) {
+    const found = await archiveLocation(id, backupName);
+    if (!found) throw new Error(`Backup ${backupName} does not exist`);
+    try { return await read(found.artifact); } catch (error) {
+      const onDrive = path.join(mirrorDirFor(id), backupName);
+      if (found.location === "drive" || !(await lstat(onDrive).catch(() => null))?.isFile()) throw error;
+      return read(onDrive).catch(() => { throw error; });
+    }
+  }
+
+  /**
    * Rehearse a restore without performing one (M20.3). A checksum proves the bytes are the bytes
    * that were written; it does not prove the archive can be opened, or that what comes out is the
    * app.
@@ -991,9 +1006,7 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
   /** app.backup.review: what restoring this backup would start, before it is restored. */
   async function reviewAppBackup({ id, backup: backupName }) {
     await ensureManifest(id);
-    const found = await archiveLocation(id, backupName);
-    if (!found) throw new Error(`Backup ${backupName} does not exist`);
-    return { backup: backupName, ...await reviewArchive({ id, archive: found.artifact }) };
+    return { backup: backupName, ...await readingArchive(id, backupName, (artifact) => reviewArchive({ id, archive: artifact })) };
   }
 
   /**
@@ -1053,6 +1066,45 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
     return { rendered, values };
   }
 
+  /**
+   * The archive a restore reads, in this server's store and checked against its record: the one here,
+   * or the backup drive's copy (M91) when there is none here or the one here is damaged (B5: the good
+   * copy of the same name was never tried). `undo` takes away a copy brought in, for a restore that
+   * then refuses: one said "Nothing was changed" and left the archive on a disk without room (B4).
+   */
+  async function archiveForRestore(id, backupName, progress) {
+    const { backupDirectory, artifact } = backupArtifactFor(id, backupName);
+    const recordPath = path.join(backupDirectory, backupName.replace(/\.tar\.gz$/, ".json"));
+    const onDrive = path.join(mirrorDirFor(id), backupName);
+    const isFile = async (file) => Boolean((await lstat(file).catch(() => null))?.isFile());
+    const bring = async () => {
+      const { size } = await lstat(onDrive);
+      const free = await freeBytesOf(path.resolve(backupRoot)).catch(() => null);
+      if (free !== null && free < size + restoreReserveBytes) throw new Error(`${backupName} is on the backup drive, and this server has no room to copy it here: it is ${Math.ceil(size / 1024 ** 2)} MiB and ${Math.floor(free / 1024 ** 2)} MiB are free. Nothing was changed.`);
+      progress?.(`Copying ${backupName} from the backup drive...`, "stdout");
+      await copyArchiveIn(mirrorDirFor(id), path.resolve(backupRoot), id, backupName);
+    };
+    const damaged = async () => {
+      let meta = null;
+      try { meta = JSON.parse(await readFile(recordPath, "utf8")); } catch { meta = null; }
+      if (!meta?.checksumSha256) return false;
+      progress?.("Verifying the backup checksum...", "stdout");
+      return (await sha256File(artifact)) !== meta.checksumSha256;
+    };
+    const here = await isFile(artifact);
+    if (!here && await isFile(onDrive)) await bring();
+    await stat(artifact).catch(() => { throw new Error(`Backup ${backupName} does not exist`); });
+    if (await damaged()) {
+      const refusal = `Backup ${backupName} failed its checksum; it may be damaged. Nothing was changed.`;
+      if (!here || !(await isFile(onDrive))) throw new Error(refusal);
+      progress?.(`${backupName} on this server failed its checksum; the backup drive has a copy of it`, "stderr");
+      // Copied beside it, checked against the drive's own record, and only then put in its place.
+      await bring().catch((error) => { throw new Error(`${refusal} The copy on the backup drive could not be used either: ${error.message}`); });
+      if (await damaged()) throw new Error(refusal);
+    }
+    return { artifact, undo: async () => { if (!here) for (const file of [artifact, recordPath]) await rm(file, { force: true }); } };
+  }
+
   /** Restore a backup over the app directory: checksum check, extract, port check, safety backup, stop, swap, start. */
   async function restoreAppBackup({ id, backup: backupName, allowCompose = null }, { progress = null } = {}) {
     const manifest = await ensureManifest(id);
@@ -1065,33 +1117,19 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
       const existing = await lstat(candidate).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
       if (existing) throw new Error(`An earlier restore left ${path.basename(candidate)}. Preserve it and review the restore job before trying again; it may contain the only original data.`);
     }
-    const backupDirectory = backupDirFor(id);
-    const artifact = path.join(backupDirectory, backupName);
-    // One only on the backup drive (M91) is copied into this server's store first, checked against
-    // its record, as a machine snapshot restore copies one in.
-    if ((await archiveLocation(id, backupName))?.location === "drive") {
-      progress?.(`Copying ${backupName} from the backup drive...`, "stdout");
-      await copyArchiveIn(mirrorDirFor(id), path.resolve(backupRoot), id, backupName);
-    }
-    await stat(artifact).catch(() => { throw new Error(`Backup ${backupName} does not exist`); });
-    let meta = null;
-    try { meta = JSON.parse(await readFile(path.join(backupDirectory, backupName.replace(/\.tar\.gz$/, ".json")), "utf8")); } catch { meta = null; }
-    if (meta?.checksumSha256) {
-      progress?.("Verifying the backup checksum...", "stdout");
-      const actual = await sha256File(artifact);
-      if (actual !== meta.checksumSha256) throw new Error(`Backup ${backupName} failed its checksum; it may be damaged. Nothing was changed.`);
-    }
+    const { artifact, undo } = await archiveForRestore(id, backupName, progress);
     // Extract beside the app and swap, so the result is the backup and nothing else. Unpacking over
     // the live directory would leave every file written since — for a database that means old control
     // files next to newer WAL segments, which is neither the backup nor the present state.
     // A data archive can have come from a drive or a mirror (a machine snapshot copies it in).
-    await assertArchiveFits({ run: runCommand, tarBinary, artifactPath: artifact, directory: path.dirname(staged), reserveBytes: restoreReserveBytes, free: freeBytesOf, what: `Backup ${backupName}` });
+    await assertArchiveFits({ run: runCommand, tarBinary, artifactPath: artifact, directory: path.dirname(staged), reserveBytes: restoreReserveBytes, free: freeBytesOf, what: `Backup ${backupName}` }).catch(async (error) => { await undo(); throw error; });
     await mkdir(staged, { mode: 0o700 });
     progress?.(`$ tar -xzf ${backupName}`, "stdout");
     // Everything inside keeps the archive's owners and modes, which container users need.
     const extract = await runCommand(tarBinary, ["-xzf", artifact, "-C", staged], { timeout: 60 * 60_000, maxBuffer: 4 * 1024 * 1024 });
     if (!extract.ok) {
       await rm(staged, { recursive: true, force: true });
+      await undo();
       throw new Error(`tar extraction failed: ${extract.stderr.split("\n").slice(-2).join(" ")}. The live application directory was not replaced.`);
     }
     // An archive's "./" entry gives the folder it is unpacked into its own mode and owner (0777, say),
@@ -1152,6 +1190,7 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
       ports = await assertPortsFree(manifest, project, { progress, refused: `${manifest.name} was not restored; nothing was changed.` });
     } catch (error) {
       await rm(staged, { recursive: true, force: true });
+      await undo();
       throw error;
     }
     // Taken only now, with nothing left to refuse: it stops and starts the app and counts toward the
@@ -1298,10 +1337,13 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
   async function listAppBackupFiles({ id, backup: backupName, limit = 5000, filter = null, path: exactPath = null }) {
     await ensureManifest(id);
     backupArtifactFor(id, backupName);   // the name is checked first
-    const found = await archiveLocation(id, backupName);
-    if (!found) throw new Error(`Backup ${backupName} does not exist`);
-    const { artifact } = found;
     const needle = typeof filter === "string" && filter.trim() ? filter.trim().toLowerCase() : null;
+    const { files, matched } = await readingArchive(id, backupName, (artifact) => archiveFiles(artifact, { limit, needle, exactPath }));
+    return { id, backup: backupName, files, truncated: matched > files.length, matched, ...(needle !== null ? { filter: needle } : {}) };
+  }
+
+  /** The files of an archive that match, at most `limit` of them, and how many match in all. */
+  async function archiveFiles(artifact, { limit, needle, exactPath }) {
     const files = [];
     let matched = 0;
     // GNU tar: "mode owner/group size YYYY-MM-DD HH:MM name"; bsdtar: "mode links owner group size Mon DD HH:MM|YYYY name".
@@ -1321,7 +1363,7 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
       },
     });
     if (!listing.ok) throw new Error(`Could not read the archive: ${listing.stderr.split("\n").slice(-2).join(" ")}`);
-    return { id, backup: backupName, files, truncated: matched > files.length, matched, ...(needle !== null ? { filter: needle } : {}) };
+    return { files, matched };
   }
 
   /**
@@ -1354,23 +1396,14 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
   /** Restore one path (file or directory) from a backup after a checkpoint; everything else stays as it is. */
   async function restoreAppBackupPath({ id, backup: backupName, path: relativePath }, { progress = null } = {}) {
     const manifest = await ensureManifest(id);
-    const { backupDirectory, artifact } = backupArtifactFor(id, backupName);
+    backupArtifactFor(id, backupName);
     if (typeof relativePath !== "string" || !relativePath || relativePath.startsWith("/") || relativePath.split("/").some((part) => part === "" || part === "." || part === "..")) throw new Error("Path must be a relative path inside the backup");
+    // Looked for before an archive only the backup drive has is copied here.
     const listing = await listAppBackupFiles({ id, backup: backupName, path: relativePath, limit: 1 });
     const member = listing.files.find((entry) => entry.path === relativePath);
     if (!member) throw new Error(`${relativePath} is not in ${backupName}`);
-    // One only on the backup drive is copied into this server's store first, as a whole restore does.
-    if ((await archiveLocation(id, backupName))?.location === "drive") {
-      progress?.(`Copying ${backupName} from the backup drive...`, "stdout");
-      await copyArchiveIn(mirrorDirFor(id), path.resolve(backupRoot), id, backupName);
-    }
-    let meta = null;
-    try { meta = JSON.parse(await readFile(path.join(backupDirectory, backupName.replace(/\.tar\.gz$/, ".json")), "utf8")); } catch { meta = null; }
-    if (meta?.checksumSha256) {
-      progress?.("Verifying the backup checksum...", "stdout");
-      if ((await sha256File(artifact)) !== meta.checksumSha256) throw new Error(`Backup ${backupName} failed its checksum; it may be damaged. Nothing was changed.`);
-    }
-    await assertArchiveFits({ run: runCommand, tarBinary, artifactPath: artifact, directory: path.dirname(dirFor(id)), members: [relativePath], reserveBytes: restoreReserveBytes, free: freeBytesOf, what: `${relativePath} in ${backupName}` });
+    const { artifact, undo } = await archiveForRestore(id, backupName, progress);
+    await assertArchiveFits({ run: runCommand, tarBinary, artifactPath: artifact, directory: path.dirname(dirFor(id)), members: [relativePath], reserveBytes: restoreReserveBytes, free: freeBytesOf, what: `${relativePath} in ${backupName}` }).catch(async (error) => { await undo(); throw error; });
     const saved = await checkpoint({ id, reason: "file restore", preserve: backupName }, { progress });
     const status = await containerStatus(id);
     if (status.running) {

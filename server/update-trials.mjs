@@ -1,9 +1,11 @@
 /**
  * The watch after an update (M59). An app that moved to a new version is on trial for a day: the
  * helper keeps `trial` in its record from the update that passed its health check until the day is
- * out. This looks at every app on trial every few minutes, and one that keeps restarting, has
- * stopped by itself, or fails Docker's health check, on two looks at least four minutes apart with
- * no job running on the server, is put back on the version it ran before. Going back skips the
+ * out. This looks at every app on trial every few minutes, and one that keeps restarting or fails
+ * Docker's health check, on two looks at least four minutes apart with no job running on the server,
+ * is put back on the version it ran before. One that is stopped is only mentioned: Docker starts a
+ * crashed app again by itself (`restart: unless-stopped`), so a stopped one was stopped by somebody,
+ * in a terminal or another tool, and going back would start it against their wish. Going back skips the
  * version it left (app-helper.mjs), so the nightly run does not move it forward onto it again, and
  * the owner is told.
  *
@@ -21,7 +23,7 @@ const strikesSetting = "updateTrialStrikes";
  * an uninstall or a rebuild under way, which a job covers.
  * @param {any} app an entry of app.inspect's applications
  * @param {{ stoppedOnPurpose?: boolean }} [context]
- * @returns {{ well: boolean, why?: string } | null}
+ * @returns {{ well: boolean, why?: string, stopped?: boolean } | null}
  */
 export function judgeTrial(app, { stoppedOnPurpose = false } = {}) {
   if (!app?.installed || !app.trial || !app.container?.exists) return null;
@@ -31,7 +33,7 @@ export function judgeTrial(app, { stoppedOnPurpose = false } = {}) {
   if (container.status === "restarting" || restarts - since >= 3) return { well: false, why: `it kept restarting (${Math.max(restarts - since, 1)} times since the update)` };
   if (["exited", "dead"].includes(container.status)) {
     if (stoppedOnPurpose) return null;
-    return { well: false, why: `it stopped by itself${Number.isInteger(container.exitCode) ? ` (exit code ${container.exitCode})` : ""}` };
+    return { well: false, stopped: true, why: `it is stopped${Number.isInteger(container.exitCode) ? ` (exit code ${container.exitCode})` : ""}` };
   }
   if (container.running && container.health === "unhealthy") return { well: false, why: "Docker's health check for it failed" };
   if (container.status === "paused") return null;
@@ -89,9 +91,16 @@ export function createUpdateTrials({ readApps, store, jobs, alerts, now = () => 
       // Tried once for this trial already: the go-back job says how that went, and is not repeated.
       if (earlier?.triedAt) { next[app.id] = earlier; continue; }
       const verdict = judgeTrial(app, { stoppedOnPurpose: Boolean(stops?.[app.id]) });
-      if (!verdict || verdict.well) continue;
-      if (!earlier?.firstAt) { next[app.id] = { trial: app.trial.since, firstAt: at.toISOString(), why: verdict.why }; continue; }
+      // Said once that it is stopped; still watched, for it is started again and may fall over.
+      const told = earlier?.toldStoppedAt ? { trial: app.trial.since, toldStoppedAt: earlier.toldStoppedAt } : null;
+      if (!verdict || verdict.well || (told && verdict.stopped)) { if (told) next[app.id] = told; continue; }
+      if (!earlier?.firstAt) { next[app.id] = { ...told, trial: app.trial.since, firstAt: at.toISOString(), why: verdict.why }; continue; }
       if (at.getTime() - Date.parse(earlier.firstAt) < secondLookMs) { next[app.id] = earlier; continue; }
+      if (verdict.stopped) {
+        await alerts.tell({ key: `app.update.reverted:${app.id}`, title: `${app.name} is stopped after its update`, message: `${app.name} was updated to ${app.trial.version ?? "a new version"} in the last day and is now stopped${Number.isInteger(app.container.exitCode) ? ` (exit code ${app.container.exitCode})` : ""}. If you stopped it, there is nothing to do. If not, start it from its page; you can also go back to the version it ran before there.` });
+        next[app.id] = { trial: app.trial.since, toldStoppedAt: at.toISOString() };
+        continue;
+      }
       const result = await putBack(app, verdict.why);
       next[app.id] = { ...earlier, triedAt: at.toISOString(), why: verdict.why, ...(result.jobId ? { jobId: result.jobId } : {}) };
       backs.push(app.id);

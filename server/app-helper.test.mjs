@@ -3997,6 +3997,79 @@ describe.skipIf(onWindows)("an app's backups after a rebuild or Delete data", ()
     }
   });
 
+  it("takes the archive it fetched from the backup drive away again when the restore is refused", async () => {
+    const mount = await mkdtemp(path.join(os.tmpdir(), "boxpilot-backup-drive-")); directories.push(mount);
+    process.env.BOXPILOT_BACKUP_SYNC_MOUNT = mount;
+    try {
+      const { apps, backupRoot } = await setup();
+      await apps.install({ id: "demo" });
+      const drive = path.join(mount, "boxpilot-local-mirror", "application-backups", "demo");
+      await mkdir(drive, { recursive: true });
+      await writeFile(path.join(drive, "20260816T030000Z.tar.gz"), "not an archive");
+      await expect(apps.restoreAppBackup({ id: "demo", backup: "20260816T030000Z.tar.gz" })).rejects.toThrow();
+      expect(await readdir(path.join(backupRoot, "demo")).catch(() => [])).not.toContain("20260816T030000Z.tar.gz");
+    } finally {
+      delete process.env.BOXPILOT_BACKUP_SYNC_MOUNT;
+    }
+  });
+
+  describe("a restore and the backup drive's copy of the same archive", () => {
+    /** An app with one backup, on this server and on the drive. */
+    async function mirrored(options) {
+      const mount = await mkdtemp(path.join(os.tmpdir(), "boxpilot-backup-drive-")); directories.push(mount);
+      vi.stubEnv("BOXPILOT_BACKUP_SYNC_MOUNT", mount);
+      const made = await setup(options);
+      await made.apps.install({ id: "demo" });
+      const file = path.join(made.catalogRoot, "demo", "data", "file.txt");
+      await writeFile(file, "thursday's data");
+      const { artifact } = await made.apps.backup({ id: "demo" });
+      const here = path.join(made.backupRoot, "demo");
+      const drive = path.join(mount, "boxpilot-local-mirror", "application-backups", "demo");
+      await mkdir(drive, { recursive: true });
+      const names = [artifact, artifact.replace(/\.tar\.gz$/, ".json")];
+      for (const name of names) await writeFile(path.join(drive, name), await readFile(path.join(here, name)));
+      await writeFile(file, "today's data");
+      made.advance(60_000);
+      return { ...made, artifact, names, here, drive, file };
+    }
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    it("uses the drive's when this server's is damaged, for a whole restore and for one file", async () => {
+      for (const restore of ["restoreAppBackup", "restoreAppBackupPath"]) {
+        const { apps, artifact, here, drive, file } = await mirrored();
+        await writeFile(path.join(here, artifact), "damaged");
+        await expect(apps.reviewAppBackup({ id: "demo", backup: artifact })).resolves.toMatchObject({ backup: artifact });
+        await apps[restore]({ id: "demo", backup: artifact, path: "data/file.txt" });
+        expect(await readFile(file, "utf8")).toBe("thursday's data");
+        expect(await readFile(path.join(here, artifact))).toEqual(await readFile(path.join(drive, artifact)));
+      }
+    });
+
+    it("refuses when both are damaged, and leaves the app and both files as they were", async () => {
+      const { apps, artifact, here, drive, file } = await mirrored();
+      await writeFile(path.join(here, artifact), "damaged");
+      await writeFile(path.join(drive, artifact), "damaged too");
+      await expect(apps.restoreAppBackup({ id: "demo", backup: artifact })).rejects.toThrow(/failed its checksum.*The copy on the backup drive could not be used either/);
+      expect(await readFile(file, "utf8")).toBe("today's data");
+      expect(await readFile(path.join(here, artifact), "utf8")).toBe("damaged");
+    });
+
+    // B4: the refusal said "Nothing was changed" with the archive left on the full disk.
+    it("leaves nothing behind when there is no room for the copy, or for what it unpacks to", async () => {
+      const { apps, artifact, names, here } = await mirrored({ freeBytesOf: async () => 0 });
+      for (const name of names) await rm(path.join(here, name));
+      await expect(apps.restoreAppBackup({ id: "demo", backup: artifact })).rejects.toThrow("no room to copy it here");
+      expect((await readdir(here)).filter((name) => names.includes(name))).toEqual([]);
+      // Room for the archive, not for what is in it.
+      let asked = 0;
+      const second = await mirrored({ freeBytesOf: async () => { asked += 1; return asked === 1 ? 1e12 : 0; }});
+      for (const name of second.names) await rm(path.join(second.here, name));
+      asked = 0;
+      await expect(second.apps.restoreAppBackup({ id: "demo", backup: second.artifact })).rejects.toThrow("more than this server can take");
+      expect((await readdir(second.here)).filter((name) => second.names.includes(name))).toEqual([]);
+    });
+  });
+
   it("says which apps that are not installed still have backups, after Delete data", async () => {
     const { apps } = await setup();
     await apps.install({ id: "demo" });

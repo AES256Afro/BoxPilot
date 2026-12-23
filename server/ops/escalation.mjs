@@ -159,6 +159,26 @@ export function homepageHostRisk(servedOrigins) {
 }
 
 /**
+ * Moving an app's folder copies whatever that folder holds onto a data drive, where a share or
+ * another app's folder choice (both one approval) can reach the copy. The owner may have given an
+ * app a login's home or the backups with a password; copying those out is the owner's too. The
+ * request names only the app and the volume, so the folder is read from the app's own settings; an
+ * app that cannot be read counts as holding one.
+ * @param {() => Promise<any>} readApps the helper's app.inspect, which takes no parameters and lists every app
+ */
+export function dataMoveRisk(readApps) {
+  return async (parameters) => {
+    const read = await Promise.resolve().then(() => readApps()).catch(() => null);
+    const app = (read?.applications ?? []).find((entry) => entry?.id === parameters?.id);
+    if (!app?.state) return "high";
+    const folder = app.state.values?.volumes?.[String(parameters?.volume ?? "")];
+    // None chosen: the manifest's own folder, which its review covers.
+    if (folder === undefined || folder === null) return null;
+    return high(foldersOutsideDataRoots({ volumes: { folder } }).length > 0 || reachesBackupDestination(folder));
+  };
+}
+
+/**
  * Withdrawing the tailnet address BoxPilot itself is served at cuts off every tailnet browser and
  * Tailscale sign-in. `servedOrigins` lists those addresses (identity.mjs); a port Serve answers on
  * there is the owner's to withdraw.

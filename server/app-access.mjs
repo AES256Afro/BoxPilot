@@ -109,10 +109,13 @@ export function createAppAccess({ store }) {
     const problem = appAccessProblem(change, known);
     if (problem) throw Object.assign(new Error(problem), { status: 400 });
     const appId = /** @type {string} */ (change.appId);
-    const people = Array.isArray(change.people) ? [...new Set(/** @type {string[]} */ (change.people))] : null;
+    const chosen = Array.isArray(change.people) ? [...new Set(/** @type {string[]} */ (change.people))] : null;
+    let people = chosen;
     const clients = Array.isArray(change.clients) ? [...new Set(/** @type {string[]} */ (change.clients))] : null;
     const next = store.updateSetting(appAccessKey, {}, (saved) => {
       const current = accessRulesOf(saved);
+      // Left out of the change is left as it is: only null opens the app to everyone.
+      people = change.people === undefined && Object.hasOwn(current, appId) ? current[appId].people : chosen;
       const keptClients = clients ?? (Object.hasOwn(current, appId) ? current[appId].clients : []);
       for (const [otherId, rule] of Object.entries(current)) if (otherId !== appId) rule.clients = rule.clients.filter((id) => !keptClients.includes(id));
       current[appId] = { people, clients: keptClients };

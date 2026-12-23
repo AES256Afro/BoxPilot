@@ -4,6 +4,18 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- **Replacing a drive**: a second copy onto the new drive used to keep files deleted from the old one since the first copy, and the swap brought them back, so an app's database could return to an earlier state. The copy now sets those files aside, compares both sides before the swap, and stops when the old drive drops off, when files no longer match, or when Docker cannot say which apps use the drive. A copy onto exFAT, FAT or NTFS says that links, owners and permissions are lost there. If you swapped a drive with 1.267.1 or earlier after copying it more than once, look for files you had deleted.
+- **Agents and Claude**: what an agent kept on the local model says no longer reaches Claude through another agent's follow-up, conversation, notes or cards. A run that is given such words stays on the local model and says why.
+- **Agents' cards**: a card is checked before it is shown. A step for an app or service that is not on the server is left out, with everything after it, and a step that erases a disk is proposed only when a person asked for it and is named in the card's title. Taking a permission away from an agent now also stops its queued and running work, only the owner can start the agents again after the kill switch, and a pause no longer fails a plan.
+- **Audit and Site traffic** say what they could not read instead of "nothing to fix". A service that fails is tried again after one hour, then two, then four. The Audit tells you once when a service fails three times in a row, tells you again when a problem that was fixed comes back, and never grades a key that still works as harmless.
+- **Restoring settings**: restored firewall rules take effect during the three minutes in which you can still go back, and a restart in that time puts the old network and firewall settings back.
+- **Restoring apps**: a restore uses the backup drive's copy when the local one is damaged, and a restore that is refused starts the app again. Archives that cannot be used no longer hide good ones in the cloud folder.
+- **Read tokens** (Settings) work only while the person who made them is an owner here. A token made by an account that was turned off or is no longer an owner stops working, and the list says so.
+- **Sign-in limits** count each device on your tailnet by itself, so one device can no longer use up everyone's tries, and guesses sent all at once count one by one.
+- **Moving an app's data** that now sits in a home folder, the backups or another guarded place needs the owner's approval. An operator could approve it alone before.
+- **New alerts**: BoxPilot's own HTTPS certificate could not be renewed, and a failing SATA disk that is asleep between checks. A disk that sits right at its limit is announced once, not each time it crosses.
+- An automation started by an alert runs when the problem returns during its waiting time, and an app you stop yourself after an update is no longer rolled back and started.
+
 ## 1.267.1 (2026-12-21)
 
 - Build and test tools updated (Vite 8.4, TypeScript 7.1, Vitest 5.1, ESLint 10.17, cross-spawn 7.1.2), which closes BoxPilot's six Dependabot alerts. All six were in tools used only to build and test; nothing on the server or the page changes.

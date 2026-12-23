@@ -263,7 +263,8 @@ export async function aptUnattendedSet({ enabled } = {}, { run: baseRun = fixedR
     installedNow = true;
   }
   const value = enabled ? "1" : "0";
-  await files.writeFile(autoUpgradesPath, `APT::Periodic::Update-Package-Lists "${value}";\nAPT::Periodic::Unattended-Upgrade "${value}";\n`);
+  // The lists are refreshed either way: without that, "up to date" is read from an old list.
+  await files.writeFile(autoUpgradesPath, `APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "${value}";\n`);
   log?.(`Wrote ${autoUpgradesPath} with Unattended-Upgrade "${value}"`, "stdout");
   return { enabled, installedNow, configPath: autoUpgradesPath };
 }

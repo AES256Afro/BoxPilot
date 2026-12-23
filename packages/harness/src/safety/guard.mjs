@@ -245,7 +245,8 @@ export function stripWrapperBlocks(text) {
   for (const tag of tags) if (tag.close && !inside(tag.start)) cuts.push([tag.start, tag.end]);
   // Blanks before a line end, looked for from the first blank of a run only (sweep 5: from every one,
   // a long run of spaces with no line end after it was read again from each of its spaces).
-  const tidy = (words) => words.replace(/(?<![ \t])[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  // A box's id written as a citation, which means nothing to the person reading, goes too.
+  const tidy = (words) => words.replace(/[ \t]?\[tool_output_id=[^\]\n]{0,80}\]/gi, "").replace(/(?<![ \t])[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   let value = tidy(original(read, cuts));
   if (!value && kept.length) value = tidy(replaceAsRead(kept.join("\n\n"), new RegExp(`<\\s*(?:\\/\\s*)?(${names})\\b[^<>]*>`, "gi"), () => ""));
   return { text: value, removed };

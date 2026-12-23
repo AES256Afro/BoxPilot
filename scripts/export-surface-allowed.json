@@ -132,7 +132,6 @@
     "server/drive-checks.mjs: driveToolPaths": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/firewall-profiles.mjs: tailscalePort": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/flow-library.mjs: defaultLibraryDirectory": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
-    "server/health-alerts.mjs: isReported": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/heartbeat.mjs: pingTimeoutMs": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/helper-lanes.mjs: chatLane": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",
     "server/helper-lanes.mjs: cloudflareLane": "2026-11-04 (M52.5): exported before this check existed. Drop the export, or say here who needs it.",

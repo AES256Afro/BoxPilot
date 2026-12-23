@@ -126,7 +126,7 @@ export function hostBackupOperations() {
     defineOperation({
       // operator (ADR-003): a listing of root-only folders (the controller backups, what restores staged).
       id: "host.database.sources", title: "List the database backups that can be put back", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: 60_000,
-      description: "Every verified backup of BoxPilot's database on this server, and the database copy each snapshot restore staged, newest first: what Restore the database copy can put back.",
+      description: "Every verified backup of BoxPilot's database on this server or the backup drive, and the database copy each snapshot restore staged, newest first: what Restore the database copy can put back.",
       run: (_parameters, { machineSnapshot }) => machineSnapshot.databaseSources(),
     }),
     defineOperation({
@@ -195,7 +195,7 @@ export function hostBackupOperations() {
       // runs in the helper; the two SSH and cloud mirrors run in a root task a restart does not
       // stop, which is why they are not marked.
       rerunAfterInterrupt: true,
-      description: "Copies the local backups (database backups, application backups, machine snapshots) onto the backup drive with hash verification. Nothing is ever deleted from the destination.",
+      description: "Copies BoxPilot's own backups kept on this server (database backups, app backups, machine snapshots) onto the backup drive with hash verification. It copies no other files: storage.copy-drive copies a whole drive. Nothing is ever deleted from the destination.",
       run: (_parameters, { machineSnapshot }) => machineSnapshot.sync(),
     }),
   ];

@@ -74,11 +74,16 @@ export function createRebootNight({ store, readApps, alerts, bootedAt, now = () 
     return true;
   }
 
-  /** Once, after the apps have had their time to start. */
-  function start({ afterMs = 10 * 60_000 } = {}) {
-    const timer = setTimeout(() => { report().catch(logged("reboot night report")); }, afterMs);
-    timer.unref?.();
-    return () => clearTimeout(timer);
+  /**
+   * After the apps have had their time to start, and every half hour from then on: a restart that
+   * never happened leaves this very process running, and only a later look can say so.
+   */
+  function start({ afterMs = 10 * 60_000, everyMs = 30 * 60_000 } = {}) {
+    const look = () => { report().catch(logged("reboot night report")); };
+    const first = setTimeout(look, afterMs);
+    const timer = setInterval(look, everyMs);
+    first.unref?.(); timer.unref?.();
+    return () => { clearTimeout(first); clearInterval(timer); };
   }
 
   return { report, start };

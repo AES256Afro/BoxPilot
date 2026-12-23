@@ -11,6 +11,7 @@
  */
 import { mapLimited } from "../cloudflare/collect.mjs";
 import { isRepoName } from "./client.mjs";
+import { locationLimit } from "./secret-triage.mjs";
 
 const str = (value, max = 300) => (typeof value === "string" ? value.slice(0, max) : null);
 const part = (answer, map = (value) => value) => (answer.ok ? { ok: true, value: map(answer.result), ...(answer.truncated ? { truncated: true } : {}) } : { ok: false, denied: Boolean(answer.denied), missing: Boolean(answer.missing), message: answer.message ?? "could not be read" });
@@ -88,12 +89,12 @@ async function secretContext(reader, name, alerts, checkers) {
   };
   const read = await mapLimited(alerts.slice(0, secretContextLimit), 4, async (alert) => {
     if (!Number.isInteger(alert.number)) return alert;
-    const answer = await reader.get(`/repos/${name}/secret-scanning/alerts/${alert.number}/locations`, { per_page: "5" });
+    const answer = await reader.get(`/repos/${name}/secret-scanning/alerts/${alert.number}/locations`, { per_page: String(locationLimit) });
     if (!answer.ok || !Array.isArray(answer.result)) {
       const issuer = await issuerVerdict(reader, name, alert, checkers);
       return { ...alert, locations: null, addedBy: null, ...(issuer ? { issuer } : {}) };
     }
-    const locations = answer.result.slice(0, 5).map(secretLocation);
+    const locations = answer.result.slice(0, locationLimit).map(secretLocation);
     const commit = locations.find((location) => location.commit)?.commit;
     const issuer = await issuerVerdict(reader, name, alert, checkers);
     return { ...alert, locations, addedBy: commit ? await authorOf(commit) : null, ...(issuer ? { issuer } : {}) };

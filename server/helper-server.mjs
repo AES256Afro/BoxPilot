@@ -28,6 +28,7 @@ import { createVmMediaHelper } from "./vm-media-helper.mjs";
 import { createVmHelper } from "./vm-helper.mjs";
 import { createVmProtectionHelper } from "./vm-protection-helper.mjs";
 import { createMachineSnapshotHelper } from "./machine-snapshot-helper.mjs";
+import { readPending } from "./tasks/restore-config.mjs";
 import { createHousekeepingService } from "./housekeeping.mjs";
 import { createPerformanceService } from "./performance.mjs";
 import { createLocalDnsService } from "./local-dns.mjs";
@@ -114,6 +115,13 @@ if (swept.removed > 0) console.log(`Removed ${swept.removed} stale root-task fil
 // and half an archive. Both are put right here: Docker may still be starting, so it is waited for
 // outside any lane, and each app's lane is held only for its start (interrupted-backups.mjs).
 void resumeInterruptedBackups(await apps.interruptedBackups().catch(() => []), { apps, lanes });
+
+// Network or firewall settings from a restore, applied and not kept before the server restarted: the
+// timer that would have put the old ones back went with the restart (tasks/restore-config.mjs).
+void readPending().then((pending) => (pending ? runUnit.runTask("host.restore-config-revert-stale", {}, { timeoutMs: 180_000 }) : null)).then(
+  (result) => { if (result?.reverted) console.log(`Put back the network and firewall settings from before the restore of ${result.name}: nobody kept the restored ones`); },
+  (error) => console.error(`Putting back settings a restore changed failed: ${error.message}`),
+);
 
 // A machine snapshot or a restore of one that a power cut or a restart cut off left its half-written
 // archive and the folder it worked in, which hold the database and every app's .env in the clear;

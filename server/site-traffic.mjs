@@ -12,6 +12,7 @@
  */
 import { isIP } from "node:net";
 import { analyticsPermission } from "./cloudflare-api.mjs";
+import { retryDueAt } from "./audit.mjs";
 
 const siteTrafficSettingKey = "siteTraffic";
 export const siteTrafficLatestKey = "siteTrafficLatest";
@@ -68,6 +69,23 @@ export function mergeDays(kept, fresh) {
   return [...byDate.values()].sort((a, b) => a[0].localeCompare(b[0])).slice(-keepDays);
 }
 
+const dateBefore = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * Pure, for tests: the rows with a row of zeros for each whole day a good read covered and gave no
+ * row for, from the first day known: Cloudflare may leave out a day with no requests at all, and
+ * "yesterday" must not then be the last busy one. Days before the read's range stay as they are.
+ */
+export function withQuietDays(rows, today, backfillDays) {
+  const reach = Number.isInteger(backfillDays) && backfillDays > 0 ? Math.min(backfillDays, keepDays) : 0;
+  if (!rows.length || !reach) return rows;
+  const known = new Set(rows.map((row) => row[0]));
+  const from = [rows[0][0], dateBefore(today, reach)].sort().at(-1) ?? today;
+  const quiet = [];
+  for (let date = from; date < today; date = dateBefore(date, -1)) if (!known.has(date)) quiet.push([date, 0, 0, 0, 0, 0, 0, 0]);
+  return quiet.length ? mergeDays(rows, quiet) : rows;
+}
+
 const median = (values) => {
   if (!values.length) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -95,15 +113,18 @@ function totalOf(rows) {
 }
 
 /**
- * Pure, for tests: one site's figures as the page shows them. "Yesterday" is the last whole day
- * (UTC, as Cloudflare counts), and the baseline is the median day of the 28 before it.
+ * Pure, for tests: one site's figures as the page shows them. "Yesterday" is the day before today
+ * (UTC, as Cloudflare counts), null when it was not read, and the baseline is the median day of the
+ * 28 before it. All by date: a domain whose reads keep failing had last month's rows called
+ * yesterday and "busier than usual" (audit 2026-12-23).
  * @param {any[]} rows kept daily rows, oldest first
  * @param {string} today the current UTC date
  */
 export function siteFigures(rows, today) {
   const whole = rows.filter((row) => row[0] < today);
-  const yesterdayRow = whole.at(-1) ?? null;
-  const before = whole.slice(0, -1).slice(-baselineDays);
+  const yesterday = dateBefore(today, 1);
+  const yesterdayRow = whole.at(-1)?.[0] === yesterday ? whole.at(-1) : null;
+  const before = whole.filter((row) => row[0] < yesterday && row[0] >= dateBefore(yesterday, baselineDays));
   const baseline = before.length >= 7 ? {
     days: before.length,
     requests: Math.round(median(before.map((row) => row[1]))),
@@ -118,7 +139,7 @@ export function siteFigures(rows, today) {
     if (yesterdayRow[6] >= meaningfulVisitors && yesterdayRow[6] >= baseline.visitors * busierRatio) trend = "busier";
     else if (baseline.visitors >= meaningfulVisitors && yesterdayRow[6] <= baseline.visitors * quieterRatio) trend = "quieter";
   }
-  const last = (count) => whole.slice(-count);
+  const last = (count) => whole.filter((row) => row[0] >= dateBefore(today, count));
   return {
     yesterday: yesterdayRow ? dayOf(yesterdayRow) : null,
     today: rows.at(-1)?.[0] === today ? dayOf(rows.at(-1)) : null,
@@ -137,9 +158,10 @@ export function siteFigures(rows, today) {
   };
 }
 
-/** The last 24 whole hours and the one under way, from a run's hourly rows. */
-function lastDayOf(hours) {
-  const rows = (Array.isArray(hours) ? hours : []).filter((row) => Array.isArray(row) && typeof row[0] === "string").slice(-24);
+/** The last 24 whole hours and the one under way, from a run's hourly rows; none from a run older than `cutoff`. */
+function lastDayOf(hours, cutoff) {
+  const all = (Array.isArray(hours) ? hours : []).filter((row) => Array.isArray(row) && typeof row[0] === "string");
+  const rows = Date.parse(all.at(-1)?.[0] ?? "") >= cutoff ? all.slice(-24) : [];
   const sum = (index) => rows.reduce((total, row) => total + number(row[index]), 0);
   const requests = sum(1);
   return {
@@ -172,8 +194,7 @@ export function createSiteTrafficService({ store, helper = null, now = () => new
   }
 
   function dueAt() {
-    const at = Date.parse(latest()?.startedAt ?? "");
-    return Number.isFinite(at) ? at + settings().everyHours * 3600_000 : now().getTime();
+    return retryDueAt(latest(), settings().everyHours) ?? now().getTime();
   }
 
   async function runOnce(by) {
@@ -190,14 +211,14 @@ export function createSiteTrafficService({ store, helper = null, now = () => new
     }
     const read = answer.zones.filter((zone) => isObject(zone) && typeof zone.id === "string" && typeof zone.name === "string");
     const days = { ...kept };
-    for (const zone of read) if (Array.isArray(zone.days) && zone.days.length) days[zone.id] = mergeDays(kept[zone.id], zone.days);
+    for (const zone of read) if (Array.isArray(zone.days) && !zone.error) days[zone.id] = withQuietDays(mergeDays(kept[zone.id], zone.days), startedAt.slice(0, 10), answer.backfillDays);
     store.setSetting(siteTrafficDaysKey, days, { updatedBy: by });
     const before = latest();
     const readSomething = read.some((zone) => !zone.error);
     // A run that read nothing keeps the last good detail, with this attempt's error beside it.
     const detail = readSomething || !before
       ? { startedAt: answer.startedAt ?? startedAt, finishedAt: answer.finishedAt ?? now().toISOString(), by, error: answer.error ?? null, needsPermission: answer.needsPermission ?? null, zones: read.map(({ days: _days, ...zone }) => zone) }
-      : { ...before, lastAttempt: { startedAt, by, error: answer.error ?? null, needsPermission: answer.needsPermission ?? null } };
+      : { ...before, lastAttempt: { startedAt, by, failures: (before.lastAttempt?.failures ?? 0) + 1, error: answer.error ?? null, needsPermission: answer.needsPermission ?? null } };
     store.setSetting(siteTrafficLatestKey, detail, { updatedBy: by });
     return { startedAt, error: answer.error ?? null, zones: read.length };
   }
@@ -228,7 +249,7 @@ export function createSiteTrafficService({ store, helper = null, now = () => new
         name: zone.name,
         hosting: isObject(zone.hosting) ? zone.hosting : null,
         error: zone.error ?? null,
-        lastDay: lastDayOf(zone.hours),
+        lastDay: lastDayOf(zone.hours, now().getTime() - (settings().everyHours + 2) * 3600_000),
         own: ownShareOf(zone.own),
         ...figures,
         countries: Array.isArray(zone.countries) ? zone.countries : [],

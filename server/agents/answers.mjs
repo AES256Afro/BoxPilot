@@ -7,7 +7,7 @@
  * model's: a card's title and reason are written here, and what a question is about reaches the model
  * as data, boxed, with the flag of the run it came from.
  */
-import { sanitizeUntrusted } from "../../packages/harness/src/index.mjs";
+import { detectInjection, sanitizeUntrusted } from "../../packages/harness/src/index.mjs";
 import { clip, refuse } from "./common.mjs";
 import { withoutToolCitations } from "./findings.mjs";
 import { finishedStates } from "./store.mjs";
@@ -44,9 +44,10 @@ export function createAgentAnswers({ store, state, now, audit, redact, limits, p
     if (named.length !== 1) refuse(400, "Say which run, card or job the question is about", "invalid_about");
     const [key] = named;
     const id = String(about[key]);
-    const made = (kind, title, text, sourceFlag) => {
+    // The title holds words of its own: another person's question, a card's title. The person's own question is theirs.
+    const made = (kind, title, text, sourceFlag, { own = false } = {}) => {
       const clean = sanitizeUntrusted(String(text ?? ""), { maxChars: aboutChars, redact });
-      const taint = sourceFlag ?? (clean.flags.injection ? { hop: 0, from: null, detail: "What it was asked about reads like an instruction." } : null);
+      const taint = sourceFlag ?? (clean.flags.injection || (!own && detectInjection(title).suspected) ? { hop: 0, from: null, detail: "What it was asked about reads like an instruction." } : null);
       return { about: { kind, id, title: clip(redact(title), 200), text: clean.text }, taint };
     };
     if (key === "runId") {
@@ -54,10 +55,11 @@ export function createAgentAnswers({ store, state, now, audit, redact, limits, p
       if (!run || !canSeeRun(person, run)) refuse(404, "There is no run with that id", "run_not_found");
       if (!finishedStates.has(run.state)) refuse(409, "Ask about a run once it has finished", "run_not_finished");
       const name = agentNameOf(run.agentId);
+      const own = run.requestedBy === person.id;
       // A run that asked back (M108): the question is the reply's subject, and the original request its context.
-      if (run.outputKind === "question") return made("question", `${name}'s question back, when asked ${quoted(run.question ?? "", 120)}`, run.answer || "", flaggedRun(run, "question"));
+      if (run.outputKind === "question") return made("question", `${name}'s question back, when asked ${quoted(run.question ?? "", 120)}`, run.answer || "", flaggedRun(run, "question"), { own });
       const title = run.question ? `${name}'s answer to ${quoted(run.question, 120)}` : run.outputKind === "digest" ? `${name}'s digest` : `${name}'s ${run.kind} run`;
-      return made("run", title, withoutToolCitations(run.answer || run.reason || "It gave no answer."), flaggedRun(run, "answer"));
+      return made("run", title, withoutToolCitations(run.answer || run.reason || "It gave no answer."), flaggedRun(run, "answer"), { own });
     }
     if (key === "proposalId") {
       const proposal = store.getProposal(id);

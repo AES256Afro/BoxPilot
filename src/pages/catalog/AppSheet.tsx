@@ -264,7 +264,7 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
       <KeyValue layout="rows" className="catalog-facts" items={facts} />
 
       {/* A manifest's note is written with **bold** for what to look for: drawn, not printed with its stars. */}
-      {manifest.notes && installed && manifest.notes.split(/\n\s*\n/).filter((paragraph) => paragraph.trim()).map((paragraph, index) => <p className="catalog-note" key={index}>{inline(paragraph.trim(), `note${index}`)}</p>)}
+      {manifest.notes && manifest.notes.split(/\n\s*\n/).filter((paragraph) => paragraph.trim()).map((paragraph, index) => <p className="catalog-note" key={index}>{inline(paragraph.trim(), `note${index}`)}</p>)}
 
       {/* The update that succeeded and turned out wrong. Every version comes from this app's own
           recorded history, so this can only put back something it already ran. */}

@@ -187,9 +187,12 @@ export function createNotificationService({ store, fetcher = fetch, lookup = dns
    */
   const known = (target) => (target && notificationKinds.includes(target.kind) ? target : null);
 
-  /** The first target: set whenever any is, because turning it off moves the second up. */
+  /** The target in the first slot, or null: turning it off moves the second up, but one of a kind no longer sent to still holds it. */
+  const firstSlot = () => known(store.getSetting(settingKey, null));
+
+  /** A target anything can be sent to, or null when there is none in either slot. */
   function getTarget() {
-    return known(store.getSetting(settingKey, null));
+    return targets()[0]?.target ?? null;
   }
 
   /** Every target, the first and then the second, each with its slot. */
@@ -214,7 +217,7 @@ export function createNotificationService({ store, fetcher = fetch, lookup = dns
       store.recordAudit("notifications.cleared", { actorId: updatedBy, ...(slot === "second" ? { details: { slot } } : {}) });
       return null;
     }
-    if (slot === "second" && !getTarget()) throw new Error("Set where alerts go first; a second target goes beside it");
+    if (slot === "second" && !firstSlot()) throw new Error("Set where alerts go first; a second target goes beside it");
     // Settings never shows the saved token, so changing the address cannot send it back: a change
     // that sends none keeps it, as long as it is still for the same service.
     const stored = store.getSetting(key, null);
@@ -253,7 +256,7 @@ export function createNotificationService({ store, fetcher = fetch, lookup = dns
 
   /** Redacted view for the UI: never returns a token. The first target, with the second beside it. */
   function describe() {
-    return { ...describeOne(getTarget()), second: describeOne(known(store.getSetting(secondKey, null))) };
+    return { ...describeOne(firstSlot()), second: describeOne(known(store.getSetting(secondKey, null))) };
   }
 
   /**

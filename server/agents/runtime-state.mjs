@@ -72,7 +72,8 @@ export function createAgentRuntime({ state, store, now, audit, personOf, helper,
     state.setSetting?.(runtimeCheckKey, { checkedAt: now().toISOString(), newer }, { updatedBy: null });
     if (!newer) return null;
     const title = `Switch agents to ${newer.repo.replace(/^unsloth\//, "")}`;
-    if (store.findOpenProposal("runtime", title)) return newer;
+    // Dismissed is an answer: a newer model has another title (audit 2026-12-23: the card came back every day).
+    if (store.findOpenProposal("runtime", title) || store.listProposals({ states: ["dismissed"], limit: 200 }).some((card) => card.source === "runtime" && card.title === title)) return newer;
     const parameters = { repo: newer.repo, file: newer.file, projector: newer.projector ?? null };
     const checked = await validatePlan([
       { operationId: "agents.model.download", parameters, why: "Download the newer model and check every byte." },

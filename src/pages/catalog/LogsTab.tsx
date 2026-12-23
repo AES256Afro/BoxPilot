@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, CodeBlock, EmptyState, Notice, SearchField, Segmented, Switch } from "../../ui";
 import { runRead } from "./appState";
 import { findLines, marked } from "./logFind";
@@ -29,17 +29,21 @@ export function LogsTab({ entry, ctx }: { entry: Entry; ctx: CatalogContext }) {
   const [around, setAround] = useState(false);
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
 
+  // Only the newest read is shown: a slower one for another container came in after it and put its
+  // lines under this one's name.
+  const latest = useRef(0);
   const read = useCallback(async (which: string, size: string) => {
+    const mine = ++latest.current;
     setReading(true);
     setError(null);
     try {
       const { response, body } = await runRead<{ lines?: string[] }>(ctx.csrfToken, "app.logs", { id: manifest.id, lines: Number(size), ...(which !== manifest.id ? { container: which } : {}) });
       if (!response.ok) throw new Error(body.error ?? "Could not read logs");
-      setLines(body.result?.lines ?? []);
+      if (mine === latest.current) setLines(body.result?.lines ?? []);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Could not read logs");
+      if (mine === latest.current) setError(requestError instanceof Error ? requestError.message : "Could not read logs");
     } finally {
-      setReading(false);
+      if (mine === latest.current) setReading(false);
     }
   }, [ctx.csrfToken, manifest.id]);
   // An app whose container is gone (the nightly clean-up removes stopped ones) has no logs to read:

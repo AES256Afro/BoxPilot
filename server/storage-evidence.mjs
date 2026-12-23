@@ -47,10 +47,13 @@ function mountOptionNames(value) {
   return [...new Set(String(value ?? "").split(",").map((item) => item.split("=", 1)[0]).filter((item) => fixedMountOptionNames.has(item)))].sort();
 }
 
+/** The used share a mount is called nearly full at. */
+export const mountWarningPercent = 85;
+
 function capacityState(usedPercent) {
   if (usedPercent === null) return "unavailable";
   if (usedPercent >= 95) return "critical";
-  if (usedPercent >= 85) return "warning";
+  if (usedPercent >= mountWarningPercent) return "warning";
   return "healthy";
 }
 

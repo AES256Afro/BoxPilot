@@ -587,7 +587,7 @@ export function validateManifest(raw) {
   return { manifest, errors: [] };
 }
 
-const strongCapabilities = Object.freeze(["CAP_SYS_ADMIN", "CAP_SYS_MODULE", "CAP_SYS_RAWIO", "CAP_SYS_PTRACE", "CAP_NET_ADMIN", "CAP_DAC_READ_SEARCH"]);
+const strongCapabilities = Object.freeze(["CAP_SYS_ADMIN", "CAP_SYS_MODULE", "CAP_SYS_RAWIO", "CAP_SYS_PTRACE", "CAP_NET_ADMIN", "CAP_DAC_READ_SEARCH", "CAP_BPF", "CAP_PERFMON", "CAP_SYS_BOOT"]);
 // hostReachOf reads raw manifests too, so every path is normalised before a prefix test.
 const normalizedHostPath = (hostPath) => posix.normalize(hostPath).replace(/\/+$/, "") || "/";
 // A read-only bind of /run, /var/run or anything holding them still lets the container connect()

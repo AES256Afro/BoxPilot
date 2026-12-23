@@ -5,12 +5,12 @@
  * which hands it what it uses (M70: moved out of service.mjs).
  */
 import { sanitizeUntrusted } from "../../packages/harness/src/index.mjs";
-import { refuse } from "./common.mjs";
+import { learnedFor, refuse } from "./common.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
 
 /**
  * @param {{
- *   store: any, now: BoxPilot.Agents.Now, audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
+ *   store: any, state: any, now: BoxPilot.Agents.Now, audit: BoxPilot.Agents.Audit, redact: BoxPilot.Agents.Redact,
  *   personOf: BoxPilot.Agents.PersonOf, agentFor: (person: any, agentId: string, options?: { edit?: boolean }) => any,
  *   canEdit: (person: any, agent: any) => boolean, moduleSettings: () => any, runtimeSettings: () => any,
  *   embedModelName: () => string | null, ownNotes: (agentId: string, readRole: string, options: { limit: number }) => any[],
@@ -23,7 +23,7 @@ import { roleAtLeast } from "./tool-catalog.mjs";
  *   unwarn: (key: string) => void, wordsHeld: (note: any, reader: any, readRole: string, readAs: any, agents?: any) => boolean,
  * }} deps
  */
-export function createAgentMemoryTab({ store, now, audit, redact, personOf, agentFor, canEdit, moduleSettings, runtimeSettings, embedModelName, ownNotes, stale, readableItem, sharingFor, presentFinding, usableFindings, pendingEmbeddings, itemReach, noteHopFor, noteItem, unwarn, wordsHeld }) {
+export function createAgentMemoryTab({ store, state, now, audit, redact, personOf, agentFor, canEdit, moduleSettings, runtimeSettings, embedModelName, ownNotes, stale, readableItem, sharingFor, presentFinding, usableFindings, pendingEmbeddings, itemReach, noteHopFor, noteItem, unwarn, wordsHeld }) {
   /**
    * What an agent remembers, by tier: the notes it keeps (pinned first), what other agents share
    * with it, what its past runs found, and the conversation with the person asking. For the owner
@@ -61,7 +61,7 @@ export function createAgentMemoryTab({ store, now, audit, redact, personOf, agen
   /**
    * The pages for-everyone agents keep (M115): their own notes that a viewer's run could have
    * written, for any signed-in person. A page learned by a run that read something like an
-   * instruction waits for the owner's Trust on the Memory tab before anyone else reads it here.
+   * instruction, or in one person's question, waits for a Trust on the Memory tab before anyone else reads it here.
    */
   function docsOf(caller) {
     personOf(caller);
@@ -71,7 +71,7 @@ export function createAgentMemoryTab({ store, now, audit, redact, personOf, agen
       if (!agent.spec?.memory?.forEveryone) continue;
       for (const note of store.listNotes(agent.id, { limit: 200 })) {
         if (note.readRole !== "viewer") continue;
-        if (noteHopFor(note.source, "viewer") !== null) { held += 1; continue; }
+        if (noteHopFor(note.source, "viewer") !== null || learnedFor(note.source, state) !== null) { held += 1; continue; }
         pages.push({
           id: note.id, agentId: agent.id, agentName: agent.name, title: note.title, body: note.body, updatedAt: note.updatedAt,
           freshUntil: note.freshUntil, stale: stale(note), tools: Array.isArray(note.source?.tools) ? note.source.tools : [], editedBy: note.source?.editedBy?.role ?? null,

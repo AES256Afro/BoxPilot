@@ -4,7 +4,7 @@
  * runner makes. Part of the agents service (service.mjs), which hands it what it uses.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { digestToken } from "./store.mjs";
@@ -36,7 +36,9 @@ export function createRunnerKey({ state, now, audit, tokenPath }) {
 
   async function issueRunnerToken({ rotate }) {
     const saved = state.getSetting?.(runnerTokenKey, null);
-    if (saved?.hash && !rotate) return { issued: false, path: tokenFile() };
+    // The digest without the file, as after a restore of the database alone: the runner has no key to give, so it gets a new one.
+    const there = await stat(tokenFile()).then(() => true, (error) => error?.code !== "ENOENT");
+    if (saved?.hash && there && !rotate) return { issued: false, path: tokenFile() };
     const token = randomBytes(32).toString("base64url");
     const file = tokenFile();
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });

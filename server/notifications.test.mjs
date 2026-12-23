@@ -311,6 +311,18 @@ describe("Discord and Matrix, and a second target (M63)", () => {
     store.close();
   });
 
+  it("still sends to the second target when the first is a leftover Telegram one", async () => {
+    const { store, owner, service, requests } = await setup();
+    service.setTarget({ kind: "ntfy", url: "http://127.0.0.1:8093", topic: "boxpilot" }, { updatedBy: owner.id });
+    service.setTarget(discord, { updatedBy: owner.id, slot: "second" });
+    store.setSetting("notifications", { kind: "telegram", url: "https://api.telegram.org", topic: null, token: "1:old-bot-token", chatId: "-1" });
+    await expect(service.send({ title: "T", message: "M" })).resolves.toMatchObject({ sent: true, kind: "discord" });
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(requests)).not.toContain("old-bot-token");
+    expect(service.describe()).toMatchObject({ configured: false, second: { configured: true, kind: "discord" } });
+    store.close();
+  });
+
   it("treats a Telegram target saved before Telegram was removed as no target, and never sends to it", async () => {
     const { store, service, requests } = await setup();
     const telegram = { kind: "telegram", url: "https://api.telegram.org", topic: null, token: "1:old-bot-token", chatId: "-1" };

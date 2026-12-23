@@ -432,7 +432,9 @@ export function createAuthService(store, { sessionTtlMs = 12 * 60 * 60 * 1000, s
       response.status(429).json({ error: "Too many set-up attempts; wait a minute", code: "too_many_attempts" });
       return;
     }
-    const { username, password, bootstrapToken } = request.body ?? {};
+    const { username, password } = request.body ?? {};
+    // The installer prints the code indented, and a copied line brings its spaces along.
+    const bootstrapToken = typeof request.body?.bootstrapToken === "string" ? request.body.bootstrapToken.trim() : null;
     const errors = validateCredentials(username, password);
     if (typeof bootstrapToken !== "string" || bootstrapToken.length < 20) errors.push("Enter the one-time setup code the server printed");
     if (errors.length) {
@@ -509,11 +511,14 @@ export function createAuthService(store, { sessionTtlMs = 12 * 60 * 60 * 1000, s
     // made-up usernames free for an attacker.
     // At most 256 characters (M50), the cap a password change already holds: scrypt over a megabyte
     // of input is work an anonymous caller should not be able to order.
+    // Counted as wrong before the hash is worked out and cleared when it was right: counted after,
+    // a hundred guesses sent at once all passed the check above before the first was counted.
+    throttle.record(keys, false);
+    if (owner) sprayThrottle.record(account, false);
     const ok = typeof password === "string" && password.length <= passwordRule.max
       ? await verifyPassword(password, owner ? owner.passwordHash : await decoyHash())
       : false;
-    throttle.record(keys, ok);
-    if (owner) sprayThrottle.record(account, ok);
+    if (ok) { throttle.record(keys, true); sprayThrottle.record(account, true); }
     if (!ok) store.recordAudit("auth.failed", { actorId: owner?.id ?? null, subjectId: owner?.id ?? null, details: { client: caller.slice(3) } });
     return { ok, blocked: false, retryAfterMs: 0 };
   }
@@ -615,6 +620,8 @@ export function createAuthService(store, { sessionTtlMs = 12 * 60 * 60 * 1000, s
       const second = await checkAuthenticatorCode(request, owner, factor, authenticatorCode);
       if (second.blocked) return rejectThrottled(response, second, "authenticator codes");
       if (!second.ok) {
+        // Someone had the password and went no further than the code: the only trace of it.
+        if (second.asked) store.recordAudit("auth.code-asked", { actorId: owner.id, subjectId: owner.id, details: { client: (await clientKeyFor(request)).slice(3) } });
         response.status(401).json(second.asked
           ? { error: "Enter the six-digit code from your authenticator app", code: "authenticator_required" }
           : { error: "That code is not right. Codes change every 30 seconds; enter the one showing now", code: "authenticator_rejected" });

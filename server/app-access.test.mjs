@@ -117,6 +117,14 @@ describe("sign in with BoxPilot, held to the rule", () => {
     expect(store.getSetting(appAccessKey, null)).toEqual({ emby: { people: [samAccount.id], clients: [jellyfin.id] } });
   });
 
+  it("keeps who may use an app when a change does not name the people, and opens it to everyone only on null", () => {
+    access.set({ appId: "jellyfin", people: [samAccount.id] }, alex.id);
+    access.set({ appId: "jellyfin", clients: [jellyfin.id] }, alex.id);
+    expect(access.rules().jellyfin).toEqual({ people: [samAccount.id], clients: [jellyfin.id] });
+    access.set({ appId: "jellyfin", people: null }, alex.id);
+    expect(access.rules().jellyfin).toEqual({ people: null, clients: [jellyfin.id] });
+  });
+
   it("tells the person on the consent screen rather than offering an Approve that would fail", async () => {
     access.set({ appId: "jellyfin", people: [], clients: [jellyfin.id] }, alex.id);
     let who = samAccount;

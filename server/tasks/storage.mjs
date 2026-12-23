@@ -820,20 +820,24 @@ async function withDriveUnmounted(name, { verb, purpose, prepare, work }, { run,
       if (result.ok) started.push(container); else { restartFailed.push(container); log?.(`could not start ${container}: ${tail(result.stderr)}`, "stderr"); }
     }
   };
+  const notStarted = () => (restartFailed.length ? ` ${listOf(restartFailed)} did not start again: start ${restartFailed.length === 1 ? "it" : "them"} under Apps.` : "");
   // An app that did not stop - one stuck on I/O from the drive that dropped is the usual one - keeps
   // the filesystem mounted in its own namespace after the host's umount succeeds. A check then reads
   // a live filesystem, and clearing the mark writes to one. Asked of Docker, not of the stop's exit.
   // Docker's own list can say "running" for a moment after a stop returns, so it is asked again for
   // up to ten seconds before a container counts as not stopped.
   if (bound.length) {
-    let stillRunning = await containersBoundTo(run, mountpoint);
+    // No answer counts as still running: the apps are started again below, not left stopped by a throw.
+    let silent = false;
+    const ask = () => containersBoundTo(run, mountpoint).then((names) => { silent = false; return names; }, () => { silent = true; return bound; });
+    let stillRunning = await ask();
     for (let tries = 0; stillRunning.length && tries < 20; tries += 1) {
       await sleep(500);
-      stillRunning = await containersBoundTo(run, mountpoint);
+      stillRunning = await ask();
     }
     if (stillRunning.length) {
       await restart();
-      throw new Error(`${listOf(stillRunning)} did not stop, so ${mountpoint} was not unmounted and nothing was done to it. An app stuck on the drive may need its container stopped by hand, or a reboot.`);
+      throw new Error(`${silent ? `Docker did not say whether ${listOf(bound)} stopped` : `${listOf(stillRunning)} did not stop`}, so ${mountpoint} was not unmounted and nothing was done to it.${notStarted()} An app stuck on the drive may need its container stopped by hand, or a reboot.`);
     }
   }
   const unmounted = await unmountFromHost(mountpoint, { run, log, files, sleep });
@@ -855,6 +859,7 @@ async function withDriveUnmounted(name, { verb, purpose, prepare, work }, { run,
   const notBack = back.ok ? "" : `${mountpoint} did not mount again after it was unmounted ${purpose}: ${String(back.reason).replace(/[.\s]+$/, "")}.${bound.length
     ? ` ${listOf(bound)} ${bound.length === 1 ? "was" : "were"} left stopped, so nothing writes into the empty folder under it; reconnect the drive from Repair, then start ${bound.length === 1 ? "it" : "them"} again.`
     : " Reconnect the drive from Repair."}`;
+  if (failure && back.ok && restartFailed.length) throw new Error(`${String(failure.message).replace(/[.\s]+$/, "")}.${notStarted()}`);
   if (failure) throw back.ok ? failure : new Error(`${String(failure.message).replace(/[.\s]+$/, "")}. ${notBack}`);
   if (!back.ok) throw new Error(notBack);
   return { ...drive, outcome, restarted: started, restartFailed, sharingClosedFor: unmounted.clients ?? [] };
@@ -1076,11 +1081,22 @@ export function bindHolds(source, mountpoint) {
 /**
  * Running containers with a bind that holds the mountpoint (bindHolds): at, under, or above it.
  * `holds` narrows that, for a caller that cares only about binds inside the drive.
+ *
+ * Throws when Docker did not answer: taken as "no app uses it", a slow `docker ps` had a drive
+ * unmounted under a running app and called safe to unplug (audit 2026-12-23). No Docker here, or its
+ * service stopped, is an answer: nothing runs in it.
  */
 export async function containersBoundTo(run, mountpoint, holds = bindHolds) {
+  const unknown = (result) => new Error(`Docker did not say which apps use ${mountpoint} (${result.timedOut ? "it did not answer in time" : tail(result.stderr) || `exit ${result.code ?? "?"}`}), so nothing was changed. Try again in a minute.`);
   const ids = await run(binaries.docker, ["ps", "-q"], { timeout: 15_000 });
-  if (!ids.ok || !ids.stdout.trim()) return [];
+  if (!ids.ok) {
+    if (!ids.timedOut && /ENOENT|connect to the docker (?:daemon|api)|docker daemon running/i.test(ids.stderr ?? "")) return [];
+    throw unknown(ids);
+  }
+  if (!ids.stdout.trim()) return [];
   const listed = await run(binaries.docker, ["inspect", "--format", "{{.Name}}\t{{range .Mounts}}{{.Source}}\t{{end}}", ...ids.stdout.trim().split(/\s+/)], { timeout: 30_000 });
-  if (!listed.ok) return [];
+  // One that ended since `ps` fails the whole command, with the others printed all the same.
+  const onlyGone = !listed.timedOut && String(listed.stderr ?? "").trim() !== "" && String(listed.stderr).trim().split("\n").every((line) => /no such (?:object|container)/i.test(line));
+  if (!listed.ok && !onlyGone) throw unknown(listed);
   return listed.stdout.split("\n").filter(Boolean).map((line) => line.split("\t")).filter(([, ...sources]) => sources.some((source) => holds(source, mountpoint))).map(([name]) => name.replace(/^\//, ""));
 }

@@ -170,6 +170,24 @@ describe("health alerts", () => {
     expect(store.recordAudit).toHaveBeenCalledWith("health.alert.resolved", expect.objectContaining({ subjectId: "storage.root.full" }));
   });
 
+  it("says a disk is full once while it hovers at the line, and resolved only once it is clearly below it", async () => {
+    const settings = new Map();
+    const store = { getSetting: (key, fallback) => settings.get(key) ?? fallback, setSetting: (key, value) => settings.set(key, value), recordAudit: vi.fn() };
+    const send = vi.fn(async () => ({ sent: true }));
+    let root = 0; let films = 0;
+    const inventory = { inspect: async () => ({ ...healthy, storage: { ...healthy.storage, root: { usedPercent: root }, filesystems: { available: true, mounts: [{ target: "/mnt/films", usedPercent: films, capacityState: films >= 85 ? "warning" : "healthy" }] } } }) };
+    const alerts = createHealthAlerts({ inventory, notifications: { getTarget: () => ({ kind: "ntfy" }), send }, store, now: () => new Date("2026-08-21T21:00:00Z") });
+    // Below the line and never raised: nothing.
+    root = 89; films = 84;
+    expect((await alerts.check()).sent).toEqual([]);
+    root = 90; films = 85;
+    expect((await alerts.check()).sent).toEqual(["storage.root.full", "storage.mount.full:/mnt/films"]);
+    for (const [first, second] of [[89, 84], [90, 85], [87, 82]]) { root = first; films = second; expect((await alerts.check()).sent).toEqual([]); }
+    root = 86; films = 81;
+    expect((await alerts.check()).sent).toEqual(["resolved:storage.root.full", "resolved:storage.mount.full:/mnt/films"]);
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
   it("tracks conditions without a target and retries a failed send next round", async () => {
     const settings = new Map();
     const store = { getSetting: (key, fallback) => settings.get(key) ?? fallback, setSetting: (key, value) => settings.set(key, value), recordAudit: vi.fn() };
