@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { inspections, scenarios, scenarioNames, freshRest, troubleRest, app } from "./boxpilot-demo.mjs";
+import { inspections, scenarios, scenarioNames, freshRest, troubleRest, app, switcher } from "./boxpilot-demo.mjs";
 import { operationModules } from "../server/ops/index.mjs";
 import { portConflicts } from "../server/remediations.mjs";
 import { bindingFor } from "../server/catalog/compose.mjs";
@@ -286,6 +286,18 @@ describe("the demo draws no app in Dockge's trap", () => {
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+});
+
+describe("the bar that names the world", () => {
+  it("tells the page how tall it is, since its links wrap on a phone", () => {
+    const script = switcher("default").match(/<div id="demo-worlds">[\s\S]*<script>([\s\S]*?)<\/script>/)[1];
+    const set = {};
+    const bar = { offsetHeight: 57, addEventListener: () => {} };
+    const document = { getElementById: (id) => (id === "demo-worlds" ? bar : null), documentElement: { style: { setProperty: (name, value) => { set[name] = value; } } } };
+    class ResizeObserver { constructor(seen) { this.seen = seen; } observe(target) { this.seen([{ target }]); } }
+    new Function("document", "ResizeObserver", script)(document, ResizeObserver);
+    expect(set).toEqual({ "--shell-bottom-inset": "57px" });
   });
 });
 

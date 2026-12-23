@@ -8,6 +8,11 @@ One section per release, newest first. Changes merged since the last release go 
 - BoxPilot's own Node.js can be updated there. Until now it stayed at the release of the first install. The new one is checked and put beside the old one with your global npm packages, BoxPilot restarts on it once nothing else is running, and it goes back to the old one by itself if it is not well. You are told when that happened.
 - Another Node.js line can be installed beside BoxPilot's, as node26, npm26 and npx26, updated and removed again.
 
+## 1.270.4 (2026-12-23)
+
+- Search (Ctrl+K or Cmd+K): in a window less than about 700 px tall the box ran past the bottom of the screen, with its last rows out of sight. It ends above the edge now.
+- The public demo: the "Demo world" bar no longer covers the buttons at the bottom of a panel, an approval or the search box, on a phone or a desktop, and its last link no longer runs off a phone's screen. Nothing changes on a server, which has no such bar.
+
 ## 1.270.3 (2026-12-23)
 
 - Settings, People: what you type under "Add a person" while the person before is still being saved stays. The whole form was emptied when that save finished.
