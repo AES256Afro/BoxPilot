@@ -104,3 +104,50 @@ describe("restoring from anywhere", () => {
     expect(within(panel).getByRole("button", { name: "Restore Paperless-ngx: open its backups" })).toBeTruthy();
   });
 });
+
+describe("restoring where two servers' backups are (U6)", () => {
+  const homebox = { id: "a".repeat(32), name: "homebox" };
+  const attic = { id: "b".repeat(32), name: "attic" };
+  const world = (server: typeof homebox | null) => serve((url, init) => {
+    if (url.includes("/api/v1/catalog")) return json({ applications: [] });
+    if (url.endsWith("/operations/host.snapshot.sources/inspect")) return json({ result: { ...sources, server: attic, sources: [{ ...sources.sources[0], snapshots: [{ ...snapshot, server }] }] } });
+    if (url.endsWith("/operations/host.snapshot.discover/inspect")) return json({ result: { locations: [], unanswered: [] } });
+    if (url.endsWith("/operations/host.snapshot.describe/run")) {
+      const chosen = String(init?.body).includes(attic.id);
+      const [app] = described(true).apps;
+      return json({ result: { ...described(true), server, otherServers: chosen ? [homebox] : [attic], apps: [chosen ? app : { ...app, dataArchive: "20261118T030000Z.tar.gz", dataNewer: false, dataUnsure: true, dataOthers: [{ ...attic, count: 3, newest: "20261124T030000Z.tar.gz" }] }] } });
+    }
+    return null;
+  });
+  const openSheet = async () => {
+    render(<RestoreTab csrfToken="csrf-token" role="owner" restores={[]} onChanged={() => {}} onOpenApps={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Restore from the snapshot of/ }));
+    return screen.findByRole("dialog", { name: /^Snapshot of/ });
+  };
+
+  it("names the server that made the snapshot and the one passed over, and restores without asking", async () => {
+    const bodies = world(homebox);
+    const sheet = await openSheet();
+    expect(await within(sheet).findByText(/^Not used: 3 backups made by attic \(bbbbbbbb\), the newest of /)).toBeTruthy();
+    expect(within(sheet).getByText("Its record does not say which server made it.")).toBeTruthy();
+    expect(screen.getByText("made by homebox (aaaaaaaa)")).toBeTruthy();
+    expect(within(sheet).queryByText("This snapshot does not say which server made it")).toBeNull();
+    expect(within(sheet).getByRole("option", { name: "homebox (aaaaaaaa), which made this snapshot" })).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Restore 1 app" }));
+    await waitFor(() => expect(JSON.parse(bodies["host.snapshot.restore"]?.[0] ?? "{}")).toEqual({ parameters: { source: "local", artifact: snapshot.artifact, apps: ["immich"], restoreData: true } }));
+  });
+
+  it("asks when the snapshot names no server, and restores from the server chosen", async () => {
+    const bodies = world(null);
+    const sheet = await openSheet();
+    expect(await within(sheet).findByText("This snapshot does not say which server made it")).toBeTruthy();
+    fireEvent.change(within(sheet).getByLabelText("Restore data from the backups of"), { target: { value: attic.id } });
+    await waitFor(() => expect(JSON.parse(bodies["host.snapshot.describe"][1] ?? "{}")).toEqual({ parameters: { source: "local", artifact: snapshot.artifact, dataServer: attic.id } }));
+    expect(await within(sheet).findByText(/^newer, /)).toBeTruthy();
+    // Still there to go back from, though this reading no longer passed it over.
+    expect((within(sheet).getByLabelText("Restore data from the backups of") as HTMLSelectElement).value).toBe(attic.id);
+    fireEvent.click(within(sheet).getByRole("button", { name: "Restore 1 app" }));
+    await waitFor(() => expect(JSON.parse(bodies["host.snapshot.restore"]?.[0] ?? "{}")).toEqual({ parameters: { source: "local", artifact: snapshot.artifact, apps: ["immich"], restoreData: true, dataServer: attic.id } }));
+    expect((await screen.findByRole("dialog", { name: /^Restore 1 app from snapshot/ })).textContent).toContain("The data comes from the backups attic (bbbbbbbb) made.");
+  });
+});

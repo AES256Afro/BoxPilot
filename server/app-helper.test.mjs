@@ -15,7 +15,7 @@ import { composeSha256 } from "./catalog/compose-review.mjs";
 const directories = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map((d) => rm(d, { recursive: true, force: true }))); });
 
-async function setup({ healthKind = "running", exitOnUp = false, failUp = false, crashLoop = false, networkGone_ = false, listDevices = undefined, chownDirectory = undefined, statPath = undefined, lstatPath = undefined, runCommand = undefined, vpnProfile = undefined, nvidiaReady = undefined, execTable = { vpn: "running", leaks: false, noCurl: false }, hostListeners = undefined, lanAddress = "192.168.1.10", dockerPs = [], machineSnapshotRoot = undefined, realpathOf = undefined, freeBytesOf = undefined, httpWait = undefined, soakMs = undefined } = {}) {
+async function setup({ healthKind = "running", exitOnUp = false, failUp = false, crashLoop = false, networkGone_ = false, listDevices = undefined, chownDirectory = undefined, statPath = undefined, lstatPath = undefined, runCommand = undefined, vpnProfile = undefined, nvidiaReady = undefined, execTable = { vpn: "running", leaks: false, noCurl: false }, hostListeners = undefined, lanAddress = "192.168.1.10", dockerPs = [], machineSnapshotRoot = undefined, realpathOf = undefined, freeBytesOf = undefined, httpWait = undefined, soakMs = undefined, identity = undefined } = {}) {
   const catalogDirectory = await mkdtemp(path.join(os.tmpdir(), "boxpilot-cat-")); directories.push(catalogDirectory);
   const catalogRoot = await mkdtemp(path.join(os.tmpdir(), "boxpilot-approot-")); directories.push(catalogRoot);
   await writeFile(path.join(catalogDirectory, "demo.yaml"), `schemaVersion: 2\nid: demo\nname: Demo\ncategory: T\ndescription: d\nimage:\n  reference: nginx:1.27\nports:\n  - id: web\n    container: 80\n    host: 8080\nvolumes:\n  - id: data\n    container: /data\n    path: data\n  - id: docker\n    container: /var/run/docker.sock\n    hostPath: /var/run/docker.sock\nenv:\n  - name: ADMIN_PASSWORD\n    type: password\n    generate: true\n  - name: TZ\n    default: Etc/UTC\nhealth:\n  kind: ${healthKind}\n  stableSeconds: 4\n  timeoutSeconds: 30\n`);
@@ -100,7 +100,7 @@ async function setup({ healthKind = "running", exitOnUp = false, failUp = false,
   const backupRoot = await mkdtemp(path.join(os.tmpdir(), "boxpilot-appbk-")); directories.push(backupRoot);
   // Machine snapshots a backup's pruning must not take the archives of: none, unless a test makes some.
   const snapshots = machineSnapshotRoot ?? path.join(catalogDirectory, "no-machine-snapshots");
-  const apps = createAppHelper({ catalogRoot, backupRoot, machineSnapshotRoot: snapshots, runDocker, catalog, wait, clock, scanCommand: async (folder) => ({ binary: "du", args: ["-sbx", folder], priority: "fixture" }), lanAddress, ...(hostListeners ? { hostListeners } : {}), ...(listDevices ? { listDevices } : {}), ...(chownDirectory ? { chownDirectory } : {}), ...(statPath ? { statPath } : {}), ...(lstatPath ? { lstatPath } : {}), ...(realpathOf ? { realpathOf } : {}), ...(freeBytesOf ? { freeBytesOf } : {}), ...(runCommand ? { runCommand } : {}), ...(vpnProfile ? { vpnProfile } : {}), ...(nvidiaReady ? { nvidiaReady } : {}), ...(httpWait ? { httpWait } : {}), ...(soakMs ? { soakMs } : {}) });
+  const apps = createAppHelper({ catalogRoot, backupRoot, machineSnapshotRoot: snapshots, runDocker, catalog, wait, clock, scanCommand: async (folder) => ({ binary: "du", args: ["-sbx", folder], priority: "fixture" }), lanAddress, ...(hostListeners ? { hostListeners } : {}), ...(listDevices ? { listDevices } : {}), ...(chownDirectory ? { chownDirectory } : {}), ...(statPath ? { statPath } : {}), ...(lstatPath ? { lstatPath } : {}), ...(realpathOf ? { realpathOf } : {}), ...(freeBytesOf ? { freeBytesOf } : {}), ...(runCommand ? { runCommand } : {}), ...(vpnProfile ? { vpnProfile } : {}), ...(nvidiaReady ? { nvidiaReady } : {}), ...(httpWait ? { httpWait } : {}), ...(soakMs ? { soakMs } : {}), ...(identity ? { identity } : {}) });
   const advance = (ms) => { nowMs += ms; };
   return { apps, calls, containers, catalogRoot, catalogDirectory, backupRoot, advance, runDocker };
 }
@@ -1327,6 +1327,30 @@ sidecars:
     expect(next.pruned).toEqual([nightlies[0]]);
     kept = (await apps.listAppBackups({ id: "demo" })).backups.map((item) => item.artifact);
     expect(kept).toEqual(expect.arrayContaining([...nightlies.slice(1), next.artifact, ...checkpoints.slice(1)]));
+  });
+
+  // Linux only: needs /usr/bin/tar.
+  it.skipIf(onWindows)("records the server in each backup, and its keep-N never prunes another server's (U6)", async () => {
+    const homebox = { id: "a".repeat(32), name: "homebox" };
+    const attic = { id: "b".repeat(32), name: "attic" };
+    const { apps, advance, backupRoot } = await setup({ identity: async () => homebox });
+    await apps.install({ id: "demo" });
+    const folder = path.join(backupRoot, "demo");
+    await mkdir(folder, { recursive: true });
+    // Fetched from a folder both mirror to, and one of this server's own from before servers were recorded.
+    for (const [stamp, record] of [["20260801T000000Z", { server: attic }], ["20260802T000000Z", {}], ["20260803T000000Z", { server: attic }]]) {
+      await writeFile(path.join(folder, `${stamp}.tar.gz`), "archive");
+      await writeFile(path.join(folder, `${stamp}.json`), JSON.stringify(record));
+    }
+    advance(60_000);
+    const first = await apps.backup({ id: "demo", keep: 2 });
+    expect(first).toMatchObject({ server: homebox, pruned: [] });
+    advance(60_000);
+    expect((await apps.backup({ id: "demo", keep: 2 })).pruned).toEqual(["20260802T000000Z.tar.gz"]);
+    const { backups } = await apps.listAppBackups({ id: "demo" });
+    expect(backups.map((entry) => entry.otherServer)).toEqual([null, null, attic, attic]);
+    // Nor does another server's count as this app being protected.
+    expect((await apps.backupProtection()).apps).toEqual([expect.objectContaining({ id: "demo", backups: 2 })]);
   });
 
   it("pulls before reading the image's USER, so a first install can hand over its data folder", async () => {
@@ -4050,6 +4074,21 @@ describe.skipIf(onWindows)("an app's backups after a rebuild or Delete data", ()
       await writeFile(path.join(here, artifact), "damaged");
       await writeFile(path.join(drive, artifact), "damaged too");
       await expect(apps.restoreAppBackup({ id: "demo", backup: artifact })).rejects.toThrow(/failed its checksum.*The copy on the backup drive could not be used either/);
+      expect(await readFile(file, "utf8")).toBe("today's data");
+      expect(await readFile(path.join(here, artifact), "utf8")).toBe("damaged");
+    });
+
+    it("does not take another server's archive of the same name for a copy of the damaged one (U6)", async () => {
+      const homebox = { id: "a".repeat(32), name: "homebox" };
+      const { apps, artifact, names, here, drive, file } = await mirrored({ identity: async () => homebox });
+      const record = JSON.parse(await readFile(path.join(drive, names[1]), "utf8"));
+      expect(record.server).toEqual(homebox);
+      await writeFile(path.join(drive, names[1]), JSON.stringify({ ...record, server: { id: "b".repeat(32), name: "attic" } }));
+      await writeFile(path.join(here, artifact), "damaged");
+      for (const restore of ["restoreAppBackup", "restoreAppBackupPath"]) {
+        await expect(apps[restore]({ id: "demo", backup: artifact, path: "data/file.txt" })).rejects.toThrow("The backup drive's archive of that name was made by attic (bbbbbbbb)");
+      }
+      await expect(apps.reviewAppBackup({ id: "demo", backup: artifact })).rejects.toThrow();
       expect(await readFile(file, "utf8")).toBe("today's data");
       expect(await readFile(path.join(here, artifact), "utf8")).toBe("damaged");
     });

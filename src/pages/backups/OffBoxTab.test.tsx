@@ -139,3 +139,71 @@ describe("reading the cloud copy back (M91)", () => {
     expect(screen.getByText(/AccessDenied/)).toBeTruthy();
   });
 });
+
+describe("a cloud folder two servers mirror to (U6)", () => {
+  const homebox = { id: "a".repeat(32), name: "homebox" };
+  const attic = { id: "b".repeat(32), name: "attic" };
+  const cloud = { rcloneInstalled: true, configured: true, sealed: true, provider: "b2", providers, server: homebox, ownFolder: "boxpilot/homebox-aaaaaaaa" };
+  const both = [{ ...homebox, self: true, lastMirroredAt: "2026-12-22T04:15:00.000Z", snapshots: 2 }, { ...attic, self: false, lastMirroredAt: "2026-12-22T04:15:00.000Z", snapshots: 1 }];
+  const listing = (result: object) => mockFetch((url) => (url.endsWith("/operations/backup.cloud.snapshots/inspect") ? json({ result }) : null));
+  const find = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Find snapshots in the cloud" }));
+    const table = await screen.findByRole("table", { name: "Snapshots in the cloud" });
+    await waitFor(() => expect(within(table).getAllByRole("button").length).toBeGreaterThan(0));
+    return table;
+  };
+
+  it("says the folder holds copies from more than one server, and names them", () => {
+    mockFetch();
+    renderTab({ cloud, cloudSettings: { destination: saved, lastSync: null, servers: both } });
+    expect(screen.getByText("This folder holds copies from more than one server")).toBeTruthy();
+    expect(screen.getByText(/^This server, homebox \(aaaaaaaa\), last mirrored/)).toBeTruthy();
+    expect(screen.getByText(/^attic \(bbbbbbbb\), last mirrored/)).toBeTruthy();
+    cleanup();
+    renderTab({ cloud, cloudSettings: { destination: saved, lastSync: null, servers: [both[0]] } });
+    expect(screen.queryByText(/This folder holds copies/)).toBeNull();
+    cleanup();
+    // The list came with the old server's database, which called itself "self": this one is another server.
+    renderTab({ cloud: { ...cloud, server: { id: "c".repeat(32), name: "homebox" } }, cloudSettings: { destination: saved, lastSync: null, servers: [both[0]] } });
+    expect(screen.getByText("This folder holds copies homebox (aaaaaaaa) made")).toBeTruthy();
+  });
+
+  it("asks whose app backups to fetch when the snapshot names no server, and fetches the one chosen", async () => {
+    const { bodies } = listing({ total: 2, servers: both, otherFolders: [], snapshots: [
+      { artifact, sizeBytes: 1, modifiedAt: null, hasMeta: true, local: false, server: null },
+      { artifact: older, sizeBytes: 1, modifiedAt: null, hasMeta: true, local: false, server: attic },
+    ] });
+    renderTab({ cloud });
+    const table = await find();
+    expect(within(table).getByText("not recorded")).toBeTruthy();
+    expect(within(table).getByText("attic (bbbbbbbb)")).toBeTruthy();
+    fireEvent.click(within(table).getByRole("button", { name: `Fetch ${artifact}` }));
+    const sheet = screen.getByRole("dialog", { name: "Whose app backups to fetch" });
+    expect(bodies["backup.cloud.fetch"]).toBeUndefined();
+    fireEvent.change(within(sheet).getByLabelText("Take app backups from"), { target: { value: attic.id } });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Continue" }));
+    const approval = await screen.findByRole("dialog", { name: "Fetch a machine snapshot from the cloud" });
+    expect(approval.textContent).toContain("The app backups are those attic (bbbbbbbb) made.");
+    expect(JSON.parse(bodies["backup.cloud.fetch"] ?? "{}")).toEqual({ parameters: { artifact, dataServer: attic.id } });
+  });
+
+  it("fetches a snapshot that names its server without asking, and says whose backups come with it", async () => {
+    const { bodies } = listing({ total: 1, servers: both, snapshots: [{ artifact, sizeBytes: 1, modifiedAt: null, hasMeta: true, local: false, server: attic }] });
+    renderTab({ cloud });
+    fireEvent.click(within(await find()).getByRole("button", { name: `Fetch ${artifact}` }));
+    const approval = await screen.findByRole("dialog", { name: "Fetch a machine snapshot from the cloud" });
+    expect(approval.textContent).toContain("Only app backups made by attic (bbbbbbbb), which made this snapshot, are fetched.");
+    expect(JSON.parse(bodies["backup.cloud.fetch"] ?? "{}")).toEqual({ parameters: { artifact } });
+  });
+
+  it("offers the bucket's other BoxPilot folders, and says which folder an empty box means", async () => {
+    listing({ total: 1, servers: [], otherFolders: ["boxpilot/attic-bbbbbbbb"], snapshots: [{ artifact, sizeBytes: 1, modifiedAt: null, hasMeta: true, local: false, server: homebox }] });
+    renderTab({ cloud });
+    await find();
+    fireEvent.click(screen.getByRole("button", { name: "Change the destination to boxpilot/attic-bbbbbbbb" }));
+    const folder = within(screen.getByRole("dialog", { name: "Change the cloud destination" })).getByLabelText("Folder in the bucket", { exact: false }) as HTMLInputElement;
+    expect(folder.value).toBe("boxpilot/attic-bbbbbbbb");
+    expect(folder.placeholder).toBe("boxpilot/homebox-aaaaaaaa");
+    expect(screen.getByText(/Left empty, the copies go to a folder of this server's own, boxpilot\/homebox-aaaaaaaa/)).toBeTruthy();
+  });
+});

@@ -15,7 +15,7 @@ import { housekeepingRemoveTrees } from "./tasks/housekeeping.mjs";
 const directories = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))); });
 
-async function fixture({ runUnitFails = false, treeScanLimits = {}, snapshotArchives = {} } = {}) {
+async function fixture({ runUnitFails = false, treeScanLimits = {}, snapshotArchives = {}, identity = undefined } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "boxpilot-housekeeping-"));
   directories.push(root);
   const installRoot = path.join(root, "opt");
@@ -93,7 +93,7 @@ async function fixture({ runUnitFails = false, treeScanLimits = {}, snapshotArch
     run, runUnit, treeScanLimits, installRoot, currentTree: path.join(installRoot, "boxpilot"),
     catalogRoot, applicationBackupRoot, jobLogDirectory, machineSnapshotRoot, tarBinary: "/fixture/tar",
     apps: { inspect: async () => ({ applications: [{ id: "jellyfin", installed: true, installedImage: "jellyfin/jellyfin:10.11.11" }] }) },
-    now: () => new Date(now),
+    now: () => new Date(now), ...(identity ? { identity } : {}),
   });
   return { service, root, installRoot, catalogRoot, applicationBackupRoot, jobLogDirectory, run };
 }
@@ -185,6 +185,20 @@ describe("finding what can be reclaimed", () => {
     const result = await service.reclaim({ targets: ["app-backups"] });
     expect(result.removed.map((entry) => entry.what)).toEqual(["jellyfin/20260801T000000Z.tar.gz"]);
     await expect(stat(path.join(applicationBackupRoot, "jellyfin", "20260810T000000Z.tar.gz"))).resolves.toBeTruthy();
+  });
+
+  it("neither counts nor removes another server's backups, fetched from a folder both mirror to", async () => {
+    const homebox = { id: "a".repeat(32), name: "homebox" };
+    const { service, applicationBackupRoot } = await fixture({ identity: async () => homebox });
+    const folder = path.join(applicationBackupRoot, "jellyfin");
+    for (const stamp of ["20260801T000000Z", "20260822T000000Z"]) await writeFile(path.join(folder, `${stamp}.json`), JSON.stringify({ server: { id: "b".repeat(32), name: "attic" } }));
+    await writeFile(path.join(folder, "20260820T000000Z.json"), JSON.stringify({ server: homebox }));
+    // Three of this server's are left, two of them from before servers were recorded: all kept.
+    expect((await service.reclaim({ targets: ["app-backups"] })).removed).toEqual([]);
+    await writeFile(path.join(folder, "20260821T000000Z.tar.gz"), "archive");
+    const result = await service.reclaim({ targets: ["app-backups"] });
+    expect(result.removed.map((entry) => entry.what)).toEqual(["jellyfin/20260810T000000Z.tar.gz"]);
+    await expect(stat(path.join(folder, "20260801T000000Z.tar.gz"))).resolves.toBeTruthy();
   });
 
   it("offers no application backup when a machine snapshot's references cannot be read", async () => {

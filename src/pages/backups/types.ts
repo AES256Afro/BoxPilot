@@ -13,9 +13,10 @@ export interface ProtectionState { destination: { ready?: boolean; encrypted?: b
 export interface RetentionStatus { policy?: { minimumCopies?: number; minimumAgeDays?: number }; candidates?: unknown[]; beforeCount?: number }
 
 export interface SnapshotApp { id: string; installed?: boolean; projectFiles?: number; backups?: number }
-export interface MachineSnapshot { artifact: string; sizeBytes: number | null; checksumSha256: string | null; createdAt: string | null; contents: { apps?: SnapshotApp[]; vms?: { domains?: string[] } } | null }
+export interface MachineSnapshot { artifact: string; sizeBytes: number | null; checksumSha256: string | null; createdAt: string | null; contents: { apps?: SnapshotApp[]; vms?: { domains?: string[] } } | null; server?: MadeBy | null }
 export interface MachineSnapshotState {
   snapshots: MachineSnapshot[];
+  server?: MadeBy | null;
   keep: number;
   /** `skippedCount`/`skipped`: what the last sync left out, and why (the first few); absent from a record written before it said so. */
   sync: { destination: string; mount: { mounted: boolean; blocker?: string | null; freeBytes?: number | null }; lastSync: { completedAt: string; copiedCount: number; skippedCount?: number; skipped?: string[] } | null };
@@ -26,13 +27,22 @@ export interface RemoteDestination { host: string; port: number; user: string; p
 /** A viewer is told only that a destination is set (`hidden`), not where. */
 export interface RemoteSettings { destination: RemoteDestination | { hidden: true } | null; lastSync: { completedAt: string; filesTransferred: number; bytesTransferred: number; destination: string } | null }
 
+/** The server that made a backup, from its record (server/server-identity.mjs). */
+export interface MadeBy { id: string; name: string | null }
+/** A server with copies in the cloud folder. */
+export interface FolderServer extends MadeBy { self: boolean; lastMirroredAt: string | null; snapshots: number }
+/** `homebox (1a2b3c4d)`, as the server writes it: two fresh installs share a name, so the start of the id goes with it. */
+export const serverName = (server: MadeBy) => (server.name ? `${server.name} (${server.id.slice(0, 8)})` : `the server ${server.id.slice(0, 8)}`);
+/** "made by attic (1a2b3c4d)" for a backup another server made; null for this server's, or one whose record names none. */
+export const madeElsewhere = (made: MadeBy | null | undefined, self: MadeBy | null | undefined) => (made && made.id !== self?.id ? `made by ${serverName(made)}` : null);
+
 export interface CloudProvider { label: string; fields: string[]; secrets: string[]; help: string }
-export interface CloudState { rcloneInstalled: boolean; configured: boolean; sealed?: boolean; provider: string | null; providers: Record<string, CloudProvider> }
-export interface CloudSettings { destination: (Record<string, string | null> & { provider: string }) | null; lastSync: { completedAt: string; filesTransferred: number; bytesTransferred: string | null; destination: string; errors?: number } | null }
+export interface CloudState { rcloneInstalled: boolean; configured: boolean; sealed?: boolean; provider: string | null; providers: Record<string, CloudProvider>; server?: MadeBy | null; ownFolder?: string | null }
+export interface CloudSettings { destination: (Record<string, string | null> & { provider: string }) | null; lastSync: { completedAt: string; filesTransferred: number; bytesTransferred: string | null; destination: string; errors?: number } | null; servers?: FolderServer[] }
 
 /** One place a machine snapshot can be restored from. */
-export interface SnapshotEntry { artifact: string; sizeBytes: number | null; createdAt: string | null; checksumSha256: string | null; apps: number | null }
-export interface SnapshotSources { sources: Array<{ source: "local" | "mirror"; root: string; available: boolean; snapshots: SnapshotEntry[] }>; mount: { mounted: boolean; blocker: string | null } }
+export interface SnapshotEntry { artifact: string; sizeBytes: number | null; createdAt: string | null; checksumSha256: string | null; apps: number | null; server?: MadeBy | null }
+export interface SnapshotSources { sources: Array<{ source: "local" | "mirror"; root: string; available: boolean; snapshots: SnapshotEntry[] }>; mount: { mounted: boolean; blocker: string | null }; server?: MadeBy | null }
 /** Snapshots on drives BoxPilot did not write to: how a rebuilt server finds the old one's. */
 export interface DiscoveredSnapshots { locations: Array<{ root: string; mount: { target: string; source: string; filesystem: string }; snapshots: SnapshotEntry[] }>; unanswered?: Array<{ target: string; source: string; error: string }> }
 export interface DescribedSnapshot {
@@ -41,8 +51,12 @@ export interface DescribedSnapshot {
    * `newestBackup`: the data archive the snapshot names. `dataArchive`: the one a restore would use,
    * that one or, when it is gone, an older one the snapshot lists (null when none is left).
    * `compose`: what restoring the app's data archive would start (sweep 4), when there is one to restore.
+   * `dataOthers`: the backups passed over because another server made them; `dataUnsure`: the one used names no
+   * server, though the snapshot does.
    */
-  apps: Array<{ id: string; installed: boolean; newestBackup: string | null; dataAvailable: boolean; dataLocation: string | null; dataArchive?: string | null; compose?: ComposeReview }>;
+  apps: Array<{ id: string; installed: boolean; newestBackup: string | null; dataAvailable: boolean; dataLocation: string | null; dataArchive?: string | null; dataOthers?: Array<MadeBy & { count: number; newest: string }>; dataUnsure?: boolean; compose?: ComposeReview }>;
+  /** The server that made it, null when it does not say; and every other one whose backups of its apps were found. */
+  server?: MadeBy | null; otherServers?: MadeBy[];
   system: { netplanFiles?: number; ufwFiles?: number; fstab?: boolean } | null;
   vms: { domains: string[]; disksIncluded?: boolean; diskRepositoryReachable?: boolean } | null;
 }

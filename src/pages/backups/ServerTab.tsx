@@ -2,7 +2,7 @@ import { useOperation } from "../../shell/ApproveDialog";
 import { formatBytes } from "../../formatBytes";
 import { Button, CodeBlock, CopyButton, EmptyState, Notice, Panel, StatusChip, Table, mayStart, type KnownOperation, riskOf, type TableColumn } from "../../ui";
 import RestoreDatabase from "./RestoreDatabase";
-import { plainBlocker, when, withData, type BackupRecord, type MachineSnapshot, type MachineSnapshotState, type ProtectionState, type RetentionStatus } from "./types";
+import { madeElsewhere, plainBlocker, when, withData, type BackupRecord, type MachineSnapshot, type MachineSnapshotState, type ProtectionState, type RetentionStatus } from "./types";
 
 /*
  * This server (M33.9): BoxPilot's own database, backed up with no downtime and restore-drilled
@@ -67,7 +67,7 @@ export default function ServerTab({ csrfToken, role, loading, backups, protectio
   ];
 
   const snapshotColumns: Array<TableColumn<MachineSnapshot>> = [
-    { id: "created", header: "Created", sortValue: (snapshot) => snapshot.createdAt ?? snapshot.artifact, cell: (snapshot) => (snapshot.createdAt ? when(snapshot.createdAt) : <code>{snapshot.artifact}</code>) },
+    { id: "created", header: "Created", sortValue: (snapshot) => snapshot.createdAt ?? snapshot.artifact, cell: (snapshot) => { const taken = snapshot.createdAt ? when(snapshot.createdAt) : <code>{snapshot.artifact}</code>; const elsewhere = madeElsewhere(snapshot.server, machine?.server); return elsewhere ? <span className="backups-cell"><span>{taken}</span><span className="backups-dim">{elsewhere}</span></span> : taken; } },
     { id: "size", header: "Size", numeric: true, cell: (snapshot) => (snapshot.sizeBytes ? formatBytes(snapshot.sizeBytes) : "—") },
     { id: "apps", header: "Apps", numeric: true, cell: (snapshot) => snapshot.contents?.apps?.length ?? "—" },
     {

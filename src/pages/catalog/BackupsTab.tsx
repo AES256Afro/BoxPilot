@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes } from "../../formatBytes";
 import { Button, EmptyState, Notice, Panel, SearchField, StatusChip, mayStart, type KnownOperation, riskOf } from "../../ui";
 import { ComposeAllowance, ComposeRefusal, type ComposeReview } from "../backups/ComposeReview";
+import { serverName, type MadeBy } from "../backups/types";
 import { offlineFor, runRead } from "./appState";
 import type { CatalogContext, Entry } from "./types";
 
@@ -20,9 +21,10 @@ import type { CatalogContext, Entry } from "./types";
 /**
  * `location`: "drive" for one only on the backup drive (M91), restored by copying it in first; it is
  * rehearsed and deleted from this server only. `skippedFolders`: the folders the owner chose that the
- * backup leaves out, by label (absent from a record written before it said so).
+ * backup leaves out, by label (absent from a record written before it said so). `otherServer`: the server that made it,
+ * when that is not this one (fetched from a cloud folder or found on a drive two servers share).
  */
-interface Backup { artifact: string; location?: "local" | "drive"; createdAt: string | null; sizeBytes: number | null; downtimeMs: number | null; skippedHostPaths: string[]; skippedFolders?: Array<{ label: string; path: string }>; skippedVolumes?: string[]; image: string | null }
+interface Backup { artifact: string; location?: "local" | "drive"; createdAt: string | null; sizeBytes: number | null; downtimeMs: number | null; skippedHostPaths: string[]; skippedFolders?: Array<{ label: string; path: string }>; skippedVolumes?: string[]; image: string | null; otherServer?: MadeBy | null }
 type BackupFile = { path: string; sizeBytes: number; type: string };
 interface FileListing { files?: BackupFile[]; truncated?: boolean; matched?: number }
 /** A backup's files as the server listed them: `filter` is what it filtered by ("" for none), `matched` how many there were. */
@@ -129,7 +131,7 @@ export function BackupsTab({ entry, ctx }: { entry: Entry; ctx: CatalogContext }
       title: `Restore ${name} from ${when(backup)}`,
       parameters: { id: manifest.id, backup: backup.artifact, ...(allow ? { allowCompose: allow } : {}) },
       preview: <>
-        <span>{backup.location === "drive" ? "Copies this backup in from the backup drive, then saves" : "Saves"} the current state as a safety copy first, then replaces {name}'s data and configuration with this backup and starts it.</span>
+        <span>{backup.location === "drive" ? "Copies this backup in from the backup drive, then saves" : "Saves"} the current state as a safety copy first, then replaces {name}'s data and configuration with this backup and starts it.{backup.otherServer ? ` This backup was made by ${serverName(backup.otherServer)}, not by this server.` : ""}</span>
         {allow && review ? <ComposeAllowance name={name} review={review} /> : null}
       </>,
     });
@@ -221,7 +223,7 @@ export function BackupsTab({ entry, ctx }: { entry: Entry; ctx: CatalogContext }
                 {archives.map((backup) => (
                   <li key={backup.artifact} className="catalog-row">
                     <span className="catalog-row__main">
-                      <span className="catalog-archive__when">{when(backup)}{backup.location === "drive" && <> <StatusChip status="neutral">on the backup drive</StatusChip></>}</span>
+                      <span className="catalog-archive__when">{when(backup)}{backup.location === "drive" && <> <StatusChip status="neutral">on the backup drive</StatusChip></>}{backup.otherServer && <> <StatusChip status="neutral">made by {serverName(backup.otherServer)}</StatusChip></>}</span>
                       <span className="catalog-archive__facts"><span>{formatBytes(backup.sizeBytes)}</span><span>offline for <span className="catalog-archive__offline">{offlineFor(backup.downtimeMs)}</span></span></span>
                     </span>
                     <span className="catalog-actions catalog-actions--wrap">

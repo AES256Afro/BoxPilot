@@ -29,6 +29,7 @@ import { catalogImagePin, createAppBackups } from "./app-backups.mjs";
 import { imageRepository } from "./catalog/compose-review.mjs";
 export { catalogImagePin };
 import { createAppHomepage } from "./app-homepage.mjs";
+import { serverIdentity } from "./server-identity.mjs";
 import { createAppModels } from "./app-models.mjs";
 import { createForeignProjects } from "./app-foreign-projects.mjs";
 
@@ -201,6 +202,8 @@ export function createAppHelper({
   // How long an updated app is watched afterwards (M59): the update-trials watcher in the web
   // process puts it back if it keeps restarting or stops by itself before then.
   soakMs = 24 * 60 * 60_000,
+  // Which server this is, for each backup's record (server-identity.mjs).
+  identity = serverIdentity,
 } = {}) {
   const root = path.resolve(catalogRoot);
   const dirFor = (id) => path.join(root, id);
@@ -1927,7 +1930,7 @@ export function createAppHelper({
     reviewAppBackup, reviewArchive, dataFoldersRefused, restoreAppBackup, listAppBackupFiles, restoreAppBackupPath, deleteAppBackup,
   } = createAppBackups({
     root, backupRoot, machineSnapshotRoot, tarBinary, runCommand, catalog, wait, clock, realpathOf, freeBytesOf, restoreReserveBytes, idPattern, dirFor, presentIds, readState, ensureManifest,
-    containerStatus, compose, waitHealthy, assertPortsFree, renderProject, readProjectFiles, withSavedSecrets, redact, parseEnvFile, resolveExisting,
+    containerStatus, compose, waitHealthy, assertPortsFree, renderProject, readProjectFiles, withSavedSecrets, redact, parseEnvFile, resolveExisting, identity,
   });
 
   /** Generated/secret settings for an installed app, read from its .env. Only exposed to an elevated session; never stored in a job. */

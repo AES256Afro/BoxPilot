@@ -30,7 +30,8 @@ Each item comes with the next action, and a link to the page where you would tak
    on this server or the backup drive (or beside the snapshot), even one taken after the snapshot, and
    falls back to the archive the snapshot lists when none checks out; the restore says which newer
    backups it passed over and why. Untick *Use each app's newest backup* on the Restore tab to use only
-   the snapshot's own. Network, firewall, fstab, VM definitions and BoxPilot's database copy are
+   the snapshot's own. Only backups the snapshot's own server made are used; another server's in the
+   same place are named, and you can choose them instead. Network, firewall, fstab, VM definitions and BoxPilot's database copy are
    unpacked beside the snapshot for you to look at and apply yourself.
 5. **Put BoxPilot's database back.** *Backups → This server → Restore the database copy*: choose the
    copy the snapshot restore staged, or a newer verified database backup from the drive. BoxPilot then

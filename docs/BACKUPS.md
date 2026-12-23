@@ -38,9 +38,44 @@ use more than one:
   Dropbox, through `rclone`. A passphrase is required: every copy is encrypted with it before it
   leaves. Credentials live in `/etc/boxpilot/secrets/rclone.conf` (root, 0600) and never in
   BoxPilot's database. **Write the passphrase down with your recovery kit**, somewhere other than
-  this server: without it nobody, you included, can read the cloud copy.
+  this server: without it nobody, you included, can read the cloud copy. Left without a folder
+  name, the copies go to a folder of this server's own, `boxpilot/<hostname>-<start of its id>`.
 
 All three mirrors can run on a schedule (*System → Schedules*).
+
+## When two servers share a folder
+
+Every backup's record names the server that made it: a random id BoxPilot makes once and keeps in
+`/var/lib/boxpilot-managed/server-identity.json`, and the hostname at the time. The id is in no
+backup, so a rebuilt server is a new server. Do not copy that file to another machine.
+
+Up to 1.268.0 every server used the cloud folder `boxpilot` unless you named another, and records
+named no server. A server set up then keeps using the folder it has. Where a folder, or a backup
+drive, holds more than one server's backups:
+
+- *Backups → Off this server* lists the servers with copies in the cloud folder.
+- Fetching or restoring a machine snapshot takes the app backups of the server that made the
+  snapshot, on whatever machine you do it. Another server's are not used, and are named.
+- When the snapshot's record names no server and the app backups do, you choose whose to use. Until
+  you do, those are not used.
+- An app backup whose record names no server is used when the snapshot names none either. When the
+  snapshot does name its server, it is used only if there is nothing better and it is no newer than
+  the snapshot, and the restore says so.
+- Two servers' backups made before records named a server look the same, and BoxPilot cannot tell them
+  apart. Check the restored apps' data if two servers shared the folder then.
+- Retention and housekeeping remove only this server's backups, and those whose record names no
+  server. Another server's that you fetched here stay until you delete them, from the app's Backups
+  tab in Apps.
+- Two backups of one app taken in the same second have the same name. The one already in the cloud
+  folder stays, and the mirror warns that this server's was not copied. On a backup drive, a restore
+  does not take another server's archive for a copy of a damaged one here.
+
+To give a server a folder of its own, use *Change destination* and name a new one (or empty the box).
+The next mirror copies everything still on the server there; what is in the old folder stays.
+
+To bring back a server whose copies are in its own folder, set the cloud destination on the new
+machine with the same account and passphrase, press *Find snapshots in the cloud*, and change to the
+old server's folder, which is listed under *Other BoxPilot folders in this bucket*.
 
 ## Opening the cloud copy without BoxPilot
 
@@ -63,13 +98,16 @@ password = <the output of: rclone obscure 'your passphrase'>
 
 - `remote` is the destination's folder with `/sealed` after it. Backblaze B2 and S3 put the bucket
   first (`boxpilot:<bucket>/<folder>/sealed`); WebDAV, Google Drive, OneDrive and Dropbox have no
-  bucket (`boxpilot:<folder>/sealed`). The folder is `boxpilot` unless you named another.
+  bucket (`boxpilot:<folder>/sealed`). The folder is the one *Backups → Off this
+  server* shows: `boxpilot` for a server set up on 1.268.0 or earlier without naming one,
+  `boxpilot/<hostname>-<start of its id>` for one set up later.
 - Leave `password2` out: the copies were sealed with no salt password.
 - In the bucket each file's name ends in `.bin`; read through `boxpilot-sealed:` it has its own name again.
 
-Then `rclone lsf boxpilot-sealed:` lists `controller-backups/`, `application-backups/` and
-`machine-snapshots/`. To rebuild from the cloud, copy them back into the folders a new server
-restores from (see [Where the files are](#where-the-files-are)), then restore the machine snapshot:
+Then `rclone lsf boxpilot-sealed:` lists `controller-backups/`, `application-backups/`,
+`machine-snapshots/` and `servers/` (which servers mirror there). To rebuild from the cloud, copy the
+first three back into the folders a new server restores from (see [Where the files are](#where-the-files-are)),
+then restore the machine snapshot:
 
 ```sh
 sudo rclone --config ./rclone.conf copy boxpilot-sealed:machine-snapshots /var/lib/boxpilot-managed/machine-snapshots

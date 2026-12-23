@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Two servers backing up to one cloud folder no longer get each other's data. Every backup now records which server made it; a fetch or a restore uses only the backups of the server that made the snapshot, names any other server it passed over and lets you choose it, and retention never removes another server's. A new cloud destination gets a folder of its own for each server, and Backups says when a folder holds more than one server's copies. Servers already using the shared folder, and backups made before this, keep working.
+
 ## 1.268.0 (2026-12-23)
 
 - **Replacing a drive**: a second copy onto the new drive used to keep files deleted from the old one since the first copy, and the swap brought them back, so an app's database could return to an earlier state. The copy now sets those files aside, compares both sides before the swap, and stops when the old drive drops off, when files no longer match, or when Docker cannot say which apps use the drive. A copy onto exFAT, FAT or NTFS says that links, owners and permissions are lost there. If you swapped a drive with 1.267.1 or earlier after copying it more than once, look for files you had deleted.

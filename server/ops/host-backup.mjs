@@ -4,6 +4,7 @@ import { defineOperation } from "./registry.mjs";
 import { destinationPatterns } from "../backup-destination.mjs";
 import { serveTailnetOnly } from "./apps.mjs";
 import { stageDatabaseBackup } from "../db-restore.mjs";
+import { serverIdPattern } from "../server-identity.mjs";
 
 const appIdPattern = /^[a-z0-9][a-z0-9-]{1,62}$/;
 /**
@@ -45,6 +46,8 @@ const allowComposeByAppField = {
  * default), or only the one the snapshot names.
  */
 const dataFromField = { type: "string", enum: ["newest", "snapshot"], optional: true };
+/** The server whose app backups are used, by its id, when it is not the one the snapshot names (server-identity.mjs). */
+const dataServerField = { type: "string", pattern: serverIdPattern, optional: true };
 /** A database copy the browser can name: a controller backup by its id, a snapshot restore's copy by the restore's name. */
 const databaseCopyIdPatterns = { backup: /^[a-f0-9-]{36}$/, snapshot: /^\d{8}T\d{6}Z$/ };
 
@@ -80,7 +83,7 @@ export function hostBackupOperations() {
       // operator, like app.backup.files: reading inside a machine snapshot says what the server
       // holds, and inflating one to answer is minutes of work per call.
       id: "host.snapshot.describe", title: "Inspect a machine snapshot", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: 10 * 60_000,
-      parameters: { fields: { source: { type: "string", enum: ["local", "mirror", "discovered"] }, artifact: { type: "string", pattern: /^machine-snapshot-\d{8}T\d{6}Z-[a-f0-9]{8}\.tar\.gz$/ }, root: { type: "string", maxLength: 4096, optional: true }, dataFrom: dataFromField } },
+      parameters: { fields: { source: { type: "string", enum: ["local", "mirror", "discovered"] }, artifact: { type: "string", pattern: /^machine-snapshot-\d{8}T\d{6}Z-[a-f0-9]{8}\.tar\.gz$/ }, root: { type: "string", maxLength: 4096, optional: true }, dataFrom: dataFromField, dataServer: dataServerField } },
       // With the deployer, each app's data archive says what restoring it would start (sweep 4).
       run: (parameters, { machineSnapshot, apps }) => machineSnapshot.describe(parameters, { apps }),
     }),
@@ -118,10 +121,10 @@ export function hostBackupOperations() {
     defineOperation({
       // Allowing data archives' own compose files is typed out, naming each app (sweep 4).
       id: "host.snapshot.restore", title: "Restore from a machine snapshot", risk: "high", confirm: (parameters) => (allowedApps(parameters).length ? `allow ${allowedApps(parameters).join(" ")}` : "restore"), timeoutMs: 6 * 60 * 60_000,
-      description: "Reinstalls the selected apps with the settings and secrets in the snapshot, then restores each app's newest data archive, from this server, the backup drive or the drive the snapshot is on, whether it was taken before the snapshot or after, and falls back to the one the snapshot names when none checks out (dataFrom: snapshot restores only the one the snapshot names). One taken after the snapshot is used only when its record, written by this release, names the app and its checksum matches; a restore's own safety copies, and backups of an app a snapshot restore installed without its data, are never used. Each newer archive passed over is said, with why. Network, firewall, fstab, VM definitions, and the database copy are staged for review, never applied automatically. A data archive whose compose file would be started exactly as it was backed up, giving the app more than the catalog does, is restored only when allowCompose names that file's sha256 for the app; otherwise nothing is restored.",
-      parameters: { fields: { source: { type: "string", enum: ["local", "mirror", "discovered"] }, artifact: { type: "string", pattern: /^machine-snapshot-\d{8}T\d{6}Z-[a-f0-9]{8}\.tar\.gz$/ }, root: { type: "string", maxLength: 4096, optional: true }, apps: { type: "array", optional: true, validate: (value) => (value.every((id) => typeof id === "string" && appIdPattern.test(id)) ? null : "must list app ids") }, restoreData: { type: "boolean", optional: true }, dataFrom: dataFromField, devicesByApp: devicesByAppField, allowCompose: allowComposeByAppField } },
+      description: "Reinstalls the selected apps with the settings and secrets in the snapshot, then restores each app's newest data archive, from this server, the backup drive or the drive the snapshot is on, whether it was taken before the snapshot or after, and falls back to the one the snapshot names when none checks out (dataFrom: snapshot restores only the one the snapshot names). One taken after the snapshot is used only when its record, written by this release, names the app and its checksum matches; a restore's own safety copies, and backups of an app a snapshot restore installed without its data, are never used. Another server's backups are never used unless dataServer names it. Each newer archive passed over is said, with why. Network, firewall, fstab, VM definitions, and the database copy are staged for review, never applied automatically. A data archive whose compose file would be started exactly as it was backed up, giving the app more than the catalog does, is restored only when allowCompose names that file's sha256 for the app; otherwise nothing is restored.",
+      parameters: { fields: { source: { type: "string", enum: ["local", "mirror", "discovered"] }, artifact: { type: "string", pattern: /^machine-snapshot-\d{8}T\d{6}Z-[a-f0-9]{8}\.tar\.gz$/ }, root: { type: "string", maxLength: 4096, optional: true }, apps: { type: "array", optional: true, validate: (value) => (value.every((id) => typeof id === "string" && appIdPattern.test(id)) ? null : "must list app ids") }, restoreData: { type: "boolean", optional: true }, dataFrom: dataFromField, dataServer: dataServerField, devicesByApp: devicesByAppField, allowCompose: allowComposeByAppField } },
       // A tailnet-only app it brings back is published with Tailscale Serve, as app.install does.
-      run: (parameters, { machineSnapshot, apps, run, progress }) => machineSnapshot.restore({ ...parameters, apps: parameters.apps ?? "all", restoreData: parameters.restoreData ?? true, dataFrom: parameters.dataFrom ?? "newest" }, { apps, progress, serve: run ? (deployed) => serveTailnetOnly(deployed, { run, progress }) : null }),
+      run: (parameters, { machineSnapshot, apps, run, progress }) => machineSnapshot.restore({ ...parameters, apps: parameters.apps ?? "all", restoreData: parameters.restoreData ?? true, dataFrom: parameters.dataFrom ?? "newest", dataServer: parameters.dataServer ?? null }, { apps, progress, serve: run ? (deployed) => serveTailnetOnly(deployed, { run, progress }) : null }),
     }),
     defineOperation({
       // operator (ADR-003): a listing of root-only folders (the controller backups, what restores staged).

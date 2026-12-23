@@ -230,17 +230,23 @@ describe("where the copies go", () => {
     settings.set("backupDestinationLastSync", { completedAt: "2026-10-18T02:00:00.000Z", filesTransferred: 3, destination: "boxpilot@backup.example:/srv/copies" });
     settings.set("cloudDestination", { provider: "b2", account: "0012abc", bucket: "home-copies", path: "box" });
     settings.set("cloudDestinationLastSync", { completedAt: "2026-10-18T03:00:00.000Z", filesTransferred: 2, destination: "boxpilot:home-copies/box" });
+    const servers = [{ id: "b".repeat(32), name: "attic", self: false, lastMirroredAt: null, snapshots: 1 }];
+    settings.set("cloudDestinationServers", { target: "boxpilot:home-copies/box", checkedAt: "2026-10-18T03:00:00.000Z", servers });
     const read = async (path, role) => (await fetch(`${base}/api/v1/settings/${path}`, { headers: { "x-test-role": role } })).json();
     for (const role of ["owner", "operator"]) {
+      expect((await read("cloud-destination", role)).servers).toEqual(servers);
       expect((await read("backup-destination", role)).destination).toMatchObject({ host: "backup.example", user: "boxpilot" });
       expect((await read("cloud-destination", role)).destination).toMatchObject({ account: "0012abc", bucket: "home-copies" });
     }
     const ssh = await read("backup-destination", "viewer");
     expect(ssh).toEqual({ destination: { hidden: true }, lastSync: { completedAt: "2026-10-18T02:00:00.000Z", filesTransferred: 3, destination: null } });
     const cloud = await read("cloud-destination", "viewer");
-    expect(cloud).toEqual({ destination: { provider: "b2" }, lastSync: { completedAt: "2026-10-18T03:00:00.000Z", filesTransferred: 2, destination: null } });
-    expect(JSON.stringify([ssh, cloud])).not.toMatch(/backup\.example|0012abc|home-copies/);
-    for (const key of ["backupDestination", "backupDestinationLastSync", "cloudDestination", "cloudDestinationLastSync"]) settings.delete(key);
+    expect(cloud).toEqual({ destination: { provider: "b2" }, lastSync: { completedAt: "2026-10-18T03:00:00.000Z", filesTransferred: 2, destination: null }, servers: [] });
+    expect(JSON.stringify([ssh, cloud])).not.toMatch(/backup\.example|0012abc|home-copies|attic/);
+    // Found in a folder the copies no longer go to: not said of the one they go to now.
+    settings.set("cloudDestination", { provider: "b2", account: "0012abc", bucket: "home-copies", path: "another" });
+    expect((await read("cloud-destination", "owner")).servers).toEqual([]);
+    for (const key of ["backupDestination", "backupDestinationLastSync", "cloudDestination", "cloudDestinationLastSync", "cloudDestinationServers"]) settings.delete(key);
     expect(await read("backup-destination", "viewer")).toEqual({ destination: null, lastSync: null });
   });
 });

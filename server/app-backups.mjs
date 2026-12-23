@@ -19,6 +19,7 @@ import { backupMountpoint } from "./backup-mount.mjs";
 import { appFolderMounts, composeFindingsText, composeSha256, imageRepository, powerfulComposeSettings, sameCompose } from "./catalog/compose-review.mjs";
 import { readArchiveMembers } from "./archive-members.mjs";
 import { homepageSyncFile } from "./app-homepage.mjs";
+import { isAnotherServers, recordedServer, serverForRecord, serverIdentity, serverWords } from "./server-identity.mjs";
 
 /**
  * The limits one app backup runs within, and so a checkpoint's: stopping the app, writing the
@@ -100,6 +101,7 @@ function composeDevices(composeText) {
  *   redact: (value: unknown) => string,
  *   parseEnvFile: (text: unknown) => Record<string, string>,
  *   resolveExisting: (target: string, options?: { realpath?: (target: string) => Promise<string> }) => Promise<string>,
+ *   identity?: () => Promise<{ id: string, name: string }>,
  * }} dependencies `root` is the resolved catalog root; the rest are createAppHelper's own options and steps.
  */
 /**
@@ -124,7 +126,7 @@ export function catalogImagePin(candidate, catalogReference, formerRepositories 
   return accepted.has(imageRepository(candidate)) ? candidate : null;
 }
 
-export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBinary, runCommand, catalog, wait, clock, realpathOf, freeBytesOf, restoreReserveBytes, idPattern, dirFor, presentIds, readState, ensureManifest, containerStatus, compose, waitHealthy, assertPortsFree, renderProject, readProjectFiles, withSavedSecrets, redact, parseEnvFile, resolveExisting }) {
+export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBinary, runCommand, catalog, wait, clock, realpathOf, freeBytesOf, restoreReserveBytes, idPattern, dirFor, presentIds, readState, ensureManifest, containerStatus, compose, waitHealthy, assertPortsFree, renderProject, readProjectFiles, withSavedSecrets, redact, parseEnvFile, resolveExisting, identity = serverIdentity }) {
   const backupDirFor = (id) => path.join(path.resolve(backupRoot), id);
   /**
    * Where the backup drive's mirror keeps an app's archives (machine-snapshot-helper sync): what the
@@ -339,6 +341,7 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
     if (typeof cutOff?.partial === "string" && /^\d{8}T\d{6}Z\.tar\.gz\.partial$/.test(cutOff.partial)) await rm(path.join(backupDirectory, cutOff.partial), { force: true }).catch(() => {});
     await replaceFileWithoutFollowing(interruptedBackupMarker(id), JSON.stringify({ startedAt: clock().toISOString(), partial: path.basename(partial), restart: restartAfter }), { mode: 0o600 });
     const started = clock().getTime();
+    const server = await serverForRecord(identity, progress);
     let downtimeMs = null;
     let restartError = null;
     let meta = null;
@@ -375,9 +378,9 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
       // `dataFrom`), so a restore taking each app's newest data can tell either from the app's data.
       // An earlier release's record says neither (machine-snapshot-helper unusableBecause).
       const snapshotRestore = typeof state.restoredFrom === "string"
-        ? { snapshotRestore: { snapshot: state.restoredFrom, installedAt: state.restoredInstalledAt ?? state.installedAt ?? null, dataFrom: typeof state.restoredDataFrom === "string" ? state.restoredDataFrom : null } }
+        ? { snapshotRestore: { snapshot: state.restoredFrom, installedAt: state.restoredInstalledAt ?? state.installedAt ?? null, dataFrom: typeof state.restoredDataFrom === "string" ? state.restoredDataFrom : null, ...(recordedServer({ server: state.restoredServer }) ? { server: recordedServer({ server: state.restoredServer }) } : {}) } }
         : {};
-      meta = { recordVersion: appBackupRecordVersion, id, createdAt: clock().toISOString(), artifact: path.basename(artifact), checksumSha256, sizeBytes: artifactStat.size, downtimeMs, contents, skippedVolumes, skippedHostPaths, skippedFolders, image: state.image?.reference ?? null, ...(checkpointReason ? { checkpoint: { reason: checkpointReason } } : {}), ...(safetyCopy ? { safetyCopy } : {}), ...snapshotRestore };
+      meta = { recordVersion: appBackupRecordVersion, id, ...(server ? { server } : {}), createdAt: clock().toISOString(), artifact: path.basename(artifact), checksumSha256, sizeBytes: artifactStat.size, downtimeMs, contents, skippedVolumes, skippedHostPaths, skippedFolders, image: state.image?.reference ?? null, ...(checkpointReason ? { checkpoint: { reason: checkpointReason } } : {}), ...(safetyCopy ? { safetyCopy } : {}), ...snapshotRestore };
       await writeFileDurably(path.join(backupDirectory, `${stamp}.json`), JSON.stringify(meta, null, 2), { mode: 0o600 });
       await rename(partial, artifact);
       if (restartError) throw new Error(`The backup succeeded (${path.basename(artifact)}), but ${manifest.name} did not start again: ${restartError}`);
@@ -407,6 +410,8 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
       for (const name of names) {
         let entryMeta = null;
         try { entryMeta = JSON.parse(await readFile(path.join(backupDirectory, name.replace(/\.tar\.gz$/, ".json")), "utf8")); } catch { entryMeta = null; }
+        // Another server's, fetched from a folder both mirror to, is neither counted nor removed (U6).
+        if (isAnotherServers(entryMeta, server)) continue;
         if (Boolean(entryMeta?.checkpoint) === Boolean(checkpointReason)) sameKind.push(name);
       }
       // Never the copy just written: with the clock behind the copies already here (a dead clock
@@ -623,6 +628,7 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
   async function backupProtection() {
     const { manifests } = await catalog.all();
     const backupRootPath = path.resolve(backupRoot);
+    const self = await serverForRecord(identity);
     const apps = [];
     let readable = true;
     for (const manifest of manifests) {
@@ -634,12 +640,17 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
       try { names = (await readdir(directory)).filter((name) => backupNamePattern.test(name)); }
       catch (error) { if (error.code !== "ENOENT") readable = false; names = []; }
       let newestAt = null;
-      for (const name of names.sort().reverse().slice(0, 1)) {
+      let backups = 0;
+      for (const name of names.sort().reverse()) {
         const meta = await readFile(path.join(directory, name.replace(/\.tar\.gz$/, ".json")), "utf8").then(JSON.parse).catch(() => null);
+        // Another server's protects nothing here (U6), except the one a restore gave this app its data from.
+        if (isAnotherServers(meta, self) && state.restoredDataFrom !== name) continue;
+        backups += 1;
+        if (backups > 1) continue;
         const artifact = await stat(path.join(directory, name)).catch(() => null);
         newestAt = meta?.createdAt ?? artifact?.mtime?.toISOString() ?? null;
       }
-      apps.push({ id: manifest.id, name: manifest.name, protectable, backups: names.length, newestAt });
+      apps.push({ id: manifest.id, name: manifest.name, protectable, backups, newestAt });
     }
     // A root that cannot be read is unknown, not empty: reporting zero would tell the owner every
     // app is unprotected and invite them to "fix" something that may be fine.
@@ -653,13 +664,14 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
   async function archivesIn(directory, location) {
     const names = (await readdir(directory).catch(() => [])).filter((name) => backupNamePattern.test(name)).sort().reverse();
     const backups = [];
+    const self = await serverForRecord(identity);
     for (const name of names) {
       const artifactStat = await lstat(path.join(directory, name)).catch(() => null);
       if (!artifactStat?.isFile()) continue;
       let meta = null;
       try { meta = JSON.parse(await readFileWithoutFollowing(path.join(directory, name.replace(/\.tar\.gz$/, ".json")))); } catch { meta = null; }
       const skippedFolders = Array.isArray(meta?.skippedFolders) ? meta.skippedFolders.filter((folder) => typeof folder?.label === "string" && typeof folder?.path === "string") : [];
-      backups.push({ artifact: name, location, createdAt: meta?.createdAt ?? artifactStat.mtime?.toISOString() ?? null, sizeBytes: meta?.sizeBytes ?? artifactStat.size ?? null, checksumSha256: meta?.checksumSha256 ?? null, downtimeMs: meta?.downtimeMs ?? null, skippedHostPaths: meta?.skippedHostPaths ?? [], skippedFolders, skippedVolumes: meta?.skippedVolumes ?? [], image: meta?.image ?? null, safetyCopy: Boolean(meta?.safetyCopy) });
+      backups.push({ artifact: name, location, createdAt: meta?.createdAt ?? artifactStat.mtime?.toISOString() ?? null, sizeBytes: meta?.sizeBytes ?? artifactStat.size ?? null, checksumSha256: meta?.checksumSha256 ?? null, downtimeMs: meta?.downtimeMs ?? null, skippedHostPaths: meta?.skippedHostPaths ?? [], skippedFolders, skippedVolumes: meta?.skippedVolumes ?? [], image: meta?.image ?? null, safetyCopy: Boolean(meta?.safetyCopy), otherServer: isAnotherServers(meta, self) ? recordedServer(meta) : null });
     }
     return backups;
   }
@@ -706,6 +718,18 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
   }
 
   /**
+   * Why the backup drive's archive of this name is not a copy of the one here: its record names another server, and
+   * two servers' nightly backups of one app can share a name (U6). Null when it may be a copy.
+   * @param {string} id @param {string} backupName @returns {Promise<string | null>}
+   */
+  async function notACopyOnDrive(id, backupName) {
+    const recordIn = (directory) => readFile(path.join(directory, backupName.replace(/\.tar\.gz$/, ".json")), "utf8").then(JSON.parse).catch(() => null);
+    const here = recordedServer(await recordIn(backupDirFor(id))) ?? await serverForRecord(identity);
+    const drive = await recordIn(mirrorDirFor(id));
+    return isAnotherServers(drive, here) ? `The backup drive's archive of that name was made by ${serverWords(recordedServer(drive))}, so it is not a copy of this one.` : null;
+  }
+
+  /**
    * What `read` makes of an archive: this server's copy, and the backup drive's when that one cannot
    * be read (B5), as a restore goes on to use it. Throws the first failure when neither can.
    * @template T @param {string} id @param {string} backupName @param {(artifact: string) => Promise<T>} read @returns {Promise<T>}
@@ -716,6 +740,8 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
     try { return await read(found.artifact); } catch (error) {
       const onDrive = path.join(mirrorDirFor(id), backupName);
       if (found.location === "drive" || !(await lstat(onDrive).catch(() => null))?.isFile()) throw error;
+      const other = await notACopyOnDrive(id, backupName);
+      if (other) throw new Error(`${error.message} ${other}`);
       return read(onDrive).catch(() => { throw error; });
     }
   }
@@ -1097,6 +1123,8 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
     if (await damaged()) {
       const refusal = `Backup ${backupName} failed its checksum; it may be damaged. Nothing was changed.`;
       if (!here || !(await isFile(onDrive))) throw new Error(refusal);
+      const other = await notACopyOnDrive(id, backupName);
+      if (other) throw new Error(`${refusal} ${other}`);
       progress?.(`${backupName} on this server failed its checksum; the backup drive has a copy of it`, "stderr");
       // Copied beside it, checked against the drive's own record, and only then put in its place.
       await bring().catch((error) => { throw new Error(`${refusal} The copy on the backup drive could not be used either: ${error.message}`); });
