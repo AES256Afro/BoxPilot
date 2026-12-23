@@ -4,6 +4,7 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- The public demo: an approval shows the operation's real risk, with the password and typed confirmation a server asks for. Every one said medium, so "Delete data" looked like a single click. Nothing changes on a server.
 - Updates has a Runtimes tab: the Node.js, PHP and Python on this server, each beside the newest release of its line, with how long that line is supported. The newest releases are read every hour, and what could not be read says so instead of looking up to date.
 - BoxPilot's own Node.js can be updated there. Until now it stayed at the release of the first install. The new one is checked and put beside the old one with your global npm packages, BoxPilot restarts on it once nothing else is running, and it goes back to the old one by itself if it is not well. You are told when that happened.
 - Another Node.js line can be installed beside BoxPilot's, as node26, npm26 and npx26, updated and removed again.
