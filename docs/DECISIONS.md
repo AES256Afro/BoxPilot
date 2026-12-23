@@ -1307,7 +1307,8 @@ is the remaining half: which bytes inside that repository.
   that, and would have waited for the weekly `--refresh` instead of stopping every catalog branch.
 - Digests are per index, so multi-arch images keep working: Docker picks the platform under the
   pinned index, and the check reads that index to tell a rebuild this project runs from one it does
-  not. It costs two manifest GETs for an image that drifted, and nothing for one that did not.
+  not. It costs two manifest GETs for an image that drifted. (Since the addendum below it also reads
+  the index of one that did not, except on Docker Hub, where that read is counted.)
 - A `RESTACK` leaves the pin stale until the next `--refresh`, and an install in between pulls the
   index that was pinned: still served, still the same amd64 and arm64 bytes. If a publisher ever
   collects that index, installs fail and the check says the registry no longer serves the pinned
@@ -1318,6 +1319,36 @@ is the remaining half: which bytes inside that repository.
 ### Decision needed
 
 Accept 1–4 as one change, or take 3 alone (rollback by digest, no catalog churn).
+
+**Addendum, 2026-12-23: the check also asks for the images under the pin.** The three
+platform images of `forgejo:16.0.2` were gone from Codeberg while the index was still there. The tag
+answered 200 with the pinned digest, so the check said `ok`, and the image a new install has to pull
+answered `MANIFEST_UNKNOWN`. So:
+
+- For a pin that has not moved, and for a `RESTACK`, the check sends a HEAD for each `linux/amd64` and
+  `linux/arm64` manifest under the pinned index. One that answers 404 is `NOIMAGE` and fails the run.
+  `--refresh` cannot repair it, because the tag still names the pin: the manifest needs another tag.
+- Anything else that is not a 200 is `UNREAD`, which fails as well. A limit or an outage is not
+  evidence of a deletion, and it is not a pass. A 429 is waited out once for each host in a run.
+- Docker Hub allows 100 anonymous manifest GETs an hour for each address. HEADs are not counted, but
+  reading the 120 indexes the catalog pins there would be. Docker Hub's web API
+  (`hub.docker.com/v2/namespaces/…/tags/…`) lists the same platform digests under a limit of its own,
+  180 a minute, so they are read there. Its answer is used only while it names the pinned digest;
+  otherwise that one index is read from the registry. Every other registry is asked for the index.
+  The first full run (214 references, 191 different) took 13 seconds, made no counted read and found
+  no image in Forgejo's state but Forgejo's.
+
+Not covered:
+
+- The layers and the config behind a platform's manifest. A registry that deletes those and keeps the
+  manifest still reads as `ok`. Asking would take a GET of each platform's manifest, which Docker Hub
+  counts.
+- An image that is not there for one platform from the start. Fifteen of the catalog's images are for
+  amd64 alone; the check confirms what the index lists and does not say that arm64 is missing.
+- The time between two runs. The check runs on Mondays and on a pull request that touches the catalog,
+  so an image deleted on a Tuesday can fail installs for six days before anything says so.
+- The images a server already runs, and the digest its rollback goes back to (point 3). A deleted
+  image keeps running; pulling it again fails.
 
 ## ADR-017: Tailscale Serve reaches BoxPilot over a socket only it and root can open
 

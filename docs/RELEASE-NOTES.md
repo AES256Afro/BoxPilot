@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Forgejo can be installed again. The 16.0.2 image had been deleted from its registry, so a new install stopped with "manifest unknown". It is 16.0.7 now, which also closes two critical holes: a crafted template repository or a crafted patch could run commands where Forgejo runs. If you have Forgejo, update it from Apps.
+
 ## 1.270.4 (2026-12-23)
 
 - Search (Ctrl+K or Cmd+K): in a window less than about 700 px tall the box ran past the bottom of the screen, with its last rows out of sight. It ends above the edge now.
