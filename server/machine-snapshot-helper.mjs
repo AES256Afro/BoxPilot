@@ -20,6 +20,7 @@ import { copyFileExclusively, mkdirWithoutFollowing, readFileWithoutFollowing, r
 import { fixedRun } from "./exec.mjs";
 import { createControllerBackupHelper } from "./controller-backup-helper.mjs";
 import { backupMountpoint } from "./backup-mount.mjs";
+import { isAnotherServers, madeBy, otherServersSeen, otherServersWords, recordedServer, serverForRecord, serverIdentity, serverWords } from "./server-identity.mjs";
 
 export const snapshotNamePattern = /^machine-snapshot-\d{8}T\d{6}Z-[a-f0-9]{8}\.tar\.gz$/;
 /**
@@ -63,14 +64,16 @@ async function syncFile(file) {
 /** An app data archive's record (`<stamp>.json` beside it) as written, or null. Never read through a link. */
 const recordText = (directory, name) => readFileWithoutFollowing(path.join(directory, name.replace(/\.tar\.gz$/, ".json"))).catch(() => null);
 
+/** The same as an object, or null when there is none or it is not one. */
+async function archiveRecord(directory, name) {
+  const text = await recordText(directory, name);
+  try { const record = JSON.parse(text ?? "null"); return record && typeof record === "object" ? record : null; } catch { return null; }
+}
+
 /** The checksum an app data archive's record says it was written with, or null. */
 async function recordedChecksum(directory, name) {
-  const text = await recordText(directory, name);
-  if (text === null) return null;
-  try {
-    const checksum = JSON.parse(text)?.checksumSha256;
-    return typeof checksum === "string" && /^[a-f0-9]{64}$/.test(checksum) ? checksum : null;
-  } catch { return null; }
+  const checksum = (await archiveRecord(directory, name))?.checksumSha256;
+  return typeof checksum === "string" && /^[a-f0-9]{64}$/.test(checksum) ? checksum : null;
 }
 
 /**
@@ -273,6 +276,8 @@ export function createMachineSnapshotHelper({
   freeBytesOf = freeBytesOnDisk,
   // Restored settings applied and not yet kept (tasks/restore-config.mjs), for the Restore tab.
   pendingChange = () => readPending(),
+  // Which server this is, for each snapshot's record and for telling another's backups from its own.
+  identity = serverIdentity,
 } = {}) {
   const resolvedSnapshotRoot = path.resolve(snapshotRoot);
   const resolvedMountRoot = path.resolve(mountRoot);
@@ -285,7 +290,7 @@ export function createMachineSnapshotHelper({
     for (const name of entries.filter((entry) => snapshotNamePattern.test(entry)).sort().reverse()) {
       const meta = await readFile(path.join(resolvedSnapshotRoot, `${name}.meta.json`), "utf8").then(JSON.parse).catch(() => null);
       const info = await stat(path.join(resolvedSnapshotRoot, name)).catch(() => null);
-      snapshots.push({ artifact: name, sizeBytes: meta?.sizeBytes ?? info?.size ?? null, checksumSha256: meta?.checksumSha256 ?? null, createdAt: meta?.createdAt ?? info?.mtime?.toISOString() ?? null, contents: meta?.contents ?? null, containsSecrets: true });
+      snapshots.push({ artifact: name, sizeBytes: meta?.sizeBytes ?? info?.size ?? null, checksumSha256: meta?.checksumSha256 ?? null, createdAt: meta?.createdAt ?? info?.mtime?.toISOString() ?? null, contents: meta?.contents ?? null, server: recordedServer(meta), containsSecrets: true });
     }
     return snapshots;
   }
@@ -318,6 +323,7 @@ export function createMachineSnapshotHelper({
     return {
       snapshotRoot: resolvedSnapshotRoot,
       snapshots: await listSnapshots(),
+      server: await serverForRecord(identity),
       keep,
       // A share that did not mount is not asked again for its sync record: behind an automount,
       // every read of that path is another mount attempt waited out, and the page is waiting too.
@@ -326,7 +332,13 @@ export function createMachineSnapshotHelper({
     };
   }
 
-  async function collectApps(staging) {
+  /**
+   * Each app's project files and the archives its data can be restored from. Another server's archive,
+   * fetched from a folder both mirror to, is not one of them, except the one this app's data came from
+   * when a snapshot restore set this server up: until its first backup here, that is its data. It is
+   * listed with the server that made it, so a restore knows the snapshot meant that one.
+   */
+  async function collectApps(staging, self) {
     const entries = await readdir(catalogRoot, { withFileTypes: true }).catch(() => []);
     const apps = [];
     // Only app folders. A restore that could not finish leaves `<id>.replaced` or `<id>.restoring`
@@ -344,7 +356,10 @@ export function createMachineSnapshotHelper({
       const backups = [];
       for (const backupName of (await readdir(path.join(applicationBackupRoot, id)).catch(() => [])).filter((name) => name.endsWith(".tar.gz")).sort().reverse()) {
         const info = await stat(path.join(applicationBackupRoot, id, backupName)).catch(() => null);
-        backups.push({ artifact: backupName, sizeBytes: info?.size ?? null });
+        const record = await archiveRecord(path.join(applicationBackupRoot, id), backupName);
+        const others = isAnotherServers(record, self);
+        if (others && appState.restoredDataFrom !== backupName) continue;
+        backups.push({ artifact: backupName, sizeBytes: info?.size ?? null, ...(others ? { server: recordedServer(record) } : {}) });
       }
       await mkdir(path.join(staging, "apps", id), { recursive: true, mode: 0o700 });
       await writeFile(path.join(staging, "apps", id, "backups.json"), `${JSON.stringify({ id, backupDirectory: path.join(applicationBackupRoot, id), backups }, null, 2)}\n`, { mode: 0o600 });
@@ -383,10 +398,16 @@ export function createMachineSnapshotHelper({
    * Remove the snapshots past the newest `keep`, by the stamp in their names, but never `justCreated`
    * (M73): with the clock behind the stamps already on disk (a dead clock battery before the time is
    * set), the snapshot just written sorted oldest and was removed while the job still said created.
+   * One another server made, fetched here to restore from, is neither counted nor removed (U6).
    * @param {string} justCreated the artifact name create() just wrote
+   * @param {{ id: string } | null} self this server
    */
-  async function applyRetention(justCreated) {
-    const names = (await readdir(resolvedSnapshotRoot).catch(() => [])).filter((entry) => snapshotNamePattern.test(entry)).sort().reverse();
+  async function applyRetention(justCreated, self) {
+    const names = [];
+    for (const name of (await readdir(resolvedSnapshotRoot).catch(() => [])).filter((entry) => snapshotNamePattern.test(entry)).sort().reverse()) {
+      const meta = await readFile(path.join(resolvedSnapshotRoot, `${name}.meta.json`), "utf8").then(JSON.parse).catch(() => null);
+      if (!isAnotherServers(meta, self)) names.push(name);
+    }
     const removed = [];
     for (const name of names.slice(keep).filter((entry) => entry !== justCreated)) {
       await rm(path.join(resolvedSnapshotRoot, name), { force: true });
@@ -418,7 +439,8 @@ export function createMachineSnapshotHelper({
       await copyIfExists(controllerBackup.artifactPath, path.join(staging, "controller", "boxpilot.sqlite3"), { followSource: true });
       await copyIfExists(controllerBackup.manifestPath, path.join(staging, "controller", "manifest.json"), { followSource: true });
 
-      const apps = await collectApps(staging);
+      const server = await serverForRecord(identity);
+      const apps = await collectApps(staging, server);
       const system = await collectSystem(staging);
       const vms = await collectVms(staging);
 
@@ -428,6 +450,7 @@ export function createMachineSnapshotHelper({
       const manifest = {
         schemaVersion: 1,
         snapshotId,
+        ...(server ? { server } : {}),
         createdAt: startedAt.toISOString(),
         containsSecrets: true,
         note: "This archive contains application secrets (.env files) and the controller database. Store copies only on encrypted or physically controlled media.",
@@ -441,10 +464,10 @@ export function createMachineSnapshotHelper({
       await chmod(partial, 0o600);
       const artifactInfo = await stat(partial);
       const checksumSha256 = await sha256File(partial);
-      await writeFile(metaPath, `${JSON.stringify({ schemaVersion: 1, snapshotId, artifact: artifactName, createdAt: startedAt.toISOString(), sizeBytes: artifactInfo.size, checksumSha256, containsSecrets: true, contents: manifest.contents }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+      await writeFile(metaPath, `${JSON.stringify({ schemaVersion: 1, snapshotId, ...(server ? { server } : {}), artifact: artifactName, createdAt: startedAt.toISOString(), sizeBytes: artifactInfo.size, checksumSha256, containsSecrets: true, contents: manifest.contents }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
       metaWritten = true;
       await rename(partial, artifactPath);
-      const removedByRetention = await applyRetention(artifactName);
+      const removedByRetention = await applyRetention(artifactName, server);
 
       return {
         created: true,
@@ -583,7 +606,7 @@ export function createMachineSnapshotHelper({
   async function sources() {
     const roots = sourceRoots();
     const mount = await mountState();
-    const result = { sources: [], mount };
+    const result = { sources: [], mount, server: await serverForRecord(identity) };
     for (const [source, root] of Object.entries(roots)) {
       if (source === "mirror" && !mount.mounted) { result.sources.push({ source, root, available: false, snapshots: [] }); continue; }
       const entries = (await readdir(root).catch(() => [])).filter((entry) => snapshotNamePattern.test(entry)).sort().reverse();
@@ -591,7 +614,7 @@ export function createMachineSnapshotHelper({
       for (const name of entries) {
         const meta = await readFile(path.join(root, `${name}.meta.json`), "utf8").then(JSON.parse).catch(() => null);
         const info = await stat(path.join(root, name)).catch(() => null);
-        snapshots.push({ artifact: name, sizeBytes: meta?.sizeBytes ?? info?.size ?? null, createdAt: meta?.createdAt ?? info?.mtime?.toISOString() ?? null, checksumSha256: meta?.checksumSha256 ?? null, apps: meta?.contents?.apps?.length ?? null, withData: appsWithData(meta) });
+        snapshots.push({ artifact: name, sizeBytes: meta?.sizeBytes ?? info?.size ?? null, createdAt: meta?.createdAt ?? info?.mtime?.toISOString() ?? null, checksumSha256: meta?.checksumSha256 ?? null, apps: meta?.contents?.apps?.length ?? null, withData: appsWithData(meta), server: recordedServer(meta) });
       }
       result.sources.push({ source, root, available: true, snapshots });
     }
@@ -704,6 +727,7 @@ export function createMachineSnapshotHelper({
         checksumSha256: meta?.checksumSha256 ?? null,
         apps: meta?.contents?.apps?.length ?? null,
         withData: appsWithData(meta),
+        server: recordedServer(meta),
       });
     }
     return { snapshots, unreadable };
@@ -763,13 +787,23 @@ export function createMachineSnapshotHelper({
     return candidates;
   }
 
-  /** Where an app data archive referenced by the snapshot can be found right now (archiveDirectories). */
-  async function locateAppArchive(id, name, place = null) {
+  /**
+   * Where an app data archive referenced by the snapshot can be found right now (archiveDirectories).
+   * Names are the second a backup was taken, and two servers' nightlies run on one schedule: an archive
+   * of that name whose record says another server made it is not the one the snapshot means (U6), unless
+   * the snapshot's listing says that server's (`vouched`: archive name to server id, collectApps).
+   */
+  async function locateAppArchive(id, name, place = null, vouched = null) {
     for (const candidate of archiveDirectories(id, place)) {
-      if (await stat(path.join(candidate.directory, name)).then(() => true).catch(() => false)) return { ...candidate, name };
+      if (!(await stat(path.join(candidate.directory, name)).then(() => true).catch(() => false))) continue;
+      const record = place ? await archiveRecord(candidate.directory, name) : null;
+      if (madeBy(record, place?.owner ?? null, place?.self ?? null) !== "other" || recordedServer(record)?.id === vouched?.get(name)) return { ...candidate, name };
     }
     return null;
   }
+
+  /** The archives in a snapshot's `backups.json` that another server made, by name, with that server's id. */
+  const vouchedArchives = (listing) => new Map((Array.isArray(listing?.backups) ? listing.backups : []).filter((entry) => recordedServer(entry)).map((entry) => [entry.artifact, recordedServer(entry).id]));
 
   /** The data archives a snapshot's `backups.json` lists for one app, newest first, as plain archive names. */
   const listedArchives = (listing) => (Array.isArray(listing?.backups) ? listing.backups : [])
@@ -786,10 +820,10 @@ export function createMachineSnapshotHelper({
    * the safety copy a failed attempt took of the app installed empty, and was restored as its data.
    * @returns {Promise<{ location: string, directory: string, name: string, fallback?: boolean } | null>}
    */
-  async function dataArchiveFor(id, listed, place = null) {
+  async function dataArchiveFor(id, listed, place = null, vouched = null) {
     const before = listed.filter((name) => !place?.takenAt || name.slice(0, 16) <= place.takenAt);
     for (const name of before) {
-      const located = await locateAppArchive(id, name, place);
+      const located = await locateAppArchive(id, name, place, vouched);
       if (located) return name === listed[0] ? located : { ...located, fallback: true };
     }
     return null;
@@ -798,8 +832,9 @@ export function createMachineSnapshotHelper({
   /**
    * Every data archive of an app anywhere a restore looks (archiveDirectories): this server's store,
    * the backup drive's mirror, the drive a found snapshot is on. Newest first; where one name is in
-   * several places, only the first place it is tried (this server's own). Only a regular file counts.
-   * @returns {Promise<Array<{ location: string, directory: string, name: string }>>}
+   * several places, only the first place it is tried (this server's own), unless that one is another
+   * server's archive taken in the same second. Only a regular file counts.
+   * @returns {Promise<Array<{ location: string, directory: string, name: string, record: any }>>}
    */
   async function archivesAnywhere(id, place = null) {
     const found = [];
@@ -808,8 +843,9 @@ export function createMachineSnapshotHelper({
       for (const name of (await readdir(candidate.directory).catch(() => [])).sort().reverse()) {
         if (!appBackupNamePattern.test(name) || seen.has(name)) continue;
         if (!(await lstat(path.join(candidate.directory, name)).catch(() => null))?.isFile()) continue;
-        seen.add(name);
-        found.push({ ...candidate, name });
+        const record = await archiveRecord(candidate.directory, name);
+        if (madeBy(record, place?.owner ?? null, place?.self ?? null) !== "other") seen.add(name);
+        found.push({ ...candidate, name, record });
       }
     }
     return found.sort((left, right) => right.name.localeCompare(left.name));
@@ -874,27 +910,39 @@ export function createMachineSnapshotHelper({
    * drive. `snapshot`: only the snapshot's own, as it was taken.
    * `live` is the app's state on this server; `verify` checks each candidate's checksum, remembered in
    * `verified` (path → whether it matched) so a restore hashes each one once.
+   *
+   * Only backups of the server whose data is being restored (`place.owner`, madeBy) are taken: a drive or
+   * a cloud folder two servers share holds both, and the newest was whichever server ran last (U6). Those
+   * passed over for it come back in `others`. One whose record names no server, where the snapshot does
+   * name one, is the last resort, marked `unsure` for the restore to say so, and never one taken after
+   * the snapshot: the server that took this snapshot records itself in every backup since.
    * @param {string} id
    * @param {string[]} listed
    * @param {{ takenAt?: string | null } & Record<string, any> | null} place
    * @param {"newest" | "snapshot"} dataFrom
-   * @param {{ live?: any, verify?: boolean, verified?: Map<string, boolean> }} [options]
-   * @returns {Promise<{ archive: { location: string, directory: string, name: string, fallback?: boolean, newer?: boolean } | null, skipped: string[] }>}
+   * @param {{ live?: any, verify?: boolean, verified?: Map<string, boolean>, vouched?: Map<string, string> | null }} [options]
+   * @returns {Promise<{ archive: { location: string, directory: string, name: string, fallback?: boolean, newer?: boolean, unsure?: boolean } | null, skipped: string[], others: Array<{ id: string, name: string | null, count: number, newest: string }> }>}
    */
-  async function chooseArchive(id, listed, place, dataFrom = "newest", { live = null, verify = false, verified = new Map() } = {}) {
-    const own = listed.length ? await dataArchiveFor(id, listed, place) : null;
-    if (dataFrom === "snapshot") return { archive: own, skipped: [] };
+  async function chooseArchive(id, listed, place, dataFrom = "newest", { live = null, verify = false, verified = new Map(), vouched = null } = {}) {
+    const own = listed.length ? await dataArchiveFor(id, listed, place, vouched) : null;
+    if (dataFrom === "snapshot") return { archive: own, skipped: [], others: [] };
     const skipped = [];
+    const others = otherServersSeen();
     const emptySince = installedEmptyAt(live);
+    let unsure = null;
     for (const entry of await archivesAnywhere(id, place)) {
       if (own && entry.name <= own.name) break;
+      const whose = madeBy(entry.record, place?.owner ?? null, place?.self ?? null);
+      if (whose === "other") { others.add(entry.record, entry.name); continue; }
       // A snapshot whose name gives no date: every candidate is held to what one taken after it must show.
       const after = !place?.takenAt || entry.name.slice(0, 16) > place.takenAt;
       const unusable = await unusableBecause(entry, id, { after, emptySince, verify, verified });
-      if (!unusable) return { archive: { ...entry, newer: Boolean(place?.takenAt) && after }, skipped };
-      if (!unusable.safety) skipped.push(unusable.reason);
+      if (unusable) { if (!unusable.safety) skipped.push(unusable.reason); continue; }
+      if (whose === "owner" || !place?.owner) return { archive: { ...entry, newer: Boolean(place?.takenAt) && after }, skipped, others: others.list() };
+      if (after) skipped.push(`${entry.name}, taken after the snapshot, has a record that does not say which server made it, so it was not used.`);
+      else unsure ??= { ...entry, unsure: true };
     }
-    return { archive: own, skipped };
+    return { archive: own ?? unsure, skipped, others: others.list() };
   }
 
   /**
@@ -932,7 +980,14 @@ export function createMachineSnapshotHelper({
   /** When newer archives were passed over (chooseArchive): which, why, and what was used instead. */
   const skippedWords = (skipped, used) => `${skipped.join(" ")} ${used ? `Its data came from ${used} instead.` : "No other backup of it was found."} To use one that was passed over, restore it from the app's Backups tab.`;
 
-  /** Manifest summary plus, per app, whether its newest data archive is reachable. */
+  /** When the archive used names no server and the snapshot does. */
+  const unsureWords = (used) => `Its data came from ${used}, whose record does not say which server made it.`;
+  /** What was passed over because another server made it, and how to have it after all. */
+  const othersWords = (others, owner) => `Not used: ${otherServersWords(others)}. ${owner ? `This restore takes the backups of ${serverWords(owner)}` : "The snapshot does not say which server made it"}. To use another server's, choose it in the restore dialog.`;
+
+  /** Whose backups a restore takes: the server the owner chose, else the one that made the snapshot; null when neither says. */
+  const dataOwner = (made, chosen) => (chosen && chosen !== made?.id ? { id: chosen, name: null } : made);
+
   /** Local store, configured mirror, or a drive discovery just found. */
   async function locate(source, artifact, root) {
     return source === "discovered" ? resolveDiscovered(root, artifact) : resolveArtifact(source, artifact);
@@ -962,41 +1017,47 @@ export function createMachineSnapshotHelper({
   /**
    * What a snapshot holds and, per app, which data archive a restore would use (`dataFrom`, as
    * restore takes it): `dataArchive`, with `dataNewer` when it was taken after the snapshot, and
-   * `snapshotArchive`, the one the snapshot's own listing would give.
-   * @param {{ source: string, artifact: string, root?: string | null, dataFrom?: "newest" | "snapshot" }} request
+   * `snapshotArchive`, the one the snapshot's own listing would give. `server` is the one that made the
+   * snapshot, and `otherServers` those whose backups of its apps were passed over: with `dataServer` (an
+   * id) the backups of that server are looked at instead.
+   * @param {{ source: string, artifact: string, root?: string | null, dataFrom?: "newest" | "snapshot", dataServer?: string | null }} request
    * @param {{ apps?: any }} [deps]
    */
-  async function describe({ source, artifact, root = null, dataFrom = "newest" }, { apps: appHelper = null } = {}) {
+  async function describe({ source, artifact, root = null, dataFrom = "newest", dataServer = null }, { apps: appHelper = null } = {}) {
     const { artifactPath, metaPath, root: snapshotDirectory, mount = null } = await locate(source, artifact, root);
-    const place = { source, root: snapshotDirectory, mount, takenAt: takenAt(artifact) };
     await stat(artifactPath).catch(() => { throw new Error(`Snapshot ${artifact} was not found in the ${source} source`); });
     const meta = await readFile(metaPath, "utf8").then(JSON.parse).catch(() => null);
     const manifest = await readManifestFromArchive(artifactPath);
+    const server = recordedServer(manifest) ?? recordedServer(meta);
+    const place = { source, root: snapshotDirectory, mount, takenAt: takenAt(artifact), owner: dataOwner(server, dataServer), self: await serverForRecord(identity) };
+    const otherServers = new Map();
     const apps = [];
     // A snapshot taken before collectApps kept to app ids can list a restore's leftover folder as an
     // installed app; offered, it was ticked with the rest and the whole restore refused for it.
     for (const app of (manifest.contents?.apps ?? []).filter((entry) => typeof entry?.id === "string" && appIdPattern.test(entry.id))) {
       const listing = await run(tarBinary, ["-xzf", artifactPath, "--no-same-owner", "--no-same-permissions", "-O", `./apps/${app.id}/backups.json`], { timeout: 5 * 60_000, maxBuffer: 4 * 1024 * 1024 }).catch(() => ({ ok: false }));
       let listed = [];
-      if (listing.ok) { try { listed = listedArchives(JSON.parse(listing.stdout)); } catch { listed = []; } }
+      let vouched = null;
+      if (listing.ok) { try { listed = listedArchives(JSON.parse(listing.stdout)); vouched = vouchedArchives(JSON.parse(listing.stdout)); } catch { listed = []; } }
       const newest = listed[0] ?? null;
-      const own = listed.length ? await dataArchiveFor(app.id, listed, place) : null;
+      const own = listed.length ? await dataArchiveFor(app.id, listed, place, vouched) : null;
       const live = typeof appHelper?.internals?.readState === "function" ? await Promise.resolve().then(() => appHelper.internals.readState(app.id)).catch(() => null) : null;
       // Not hashed here (a description is read while the owner waits): the restore checks each
       // candidate's checksum, and says so where it passes over one that does not match.
-      const { archive: located, skipped } = await chooseArchive(app.id, listed, place, dataFrom, { live });
+      const { archive: located, skipped, others } = await chooseArchive(app.id, listed, place, dataFrom, { live, vouched });
+      for (const other of others) otherServers.set(other.id, { id: other.id, name: other.name });
       // `dataArchive` is the one a restore would use: the newest there is, or the snapshot's own (or
       // an older one it lists). `dataSkipped` is each newer one passed over, and why. `compose` is
       // what restoring it would start, when its compose file is started as archived.
       const compose = await composeReviewFor(appHelper, app.id, located);
-      apps.push({ id: app.id, installed: app.installed, projectFiles: app.projectFiles, newestBackup: newest, dataAvailable: Boolean(located), dataLocation: located?.location ?? null, dataArchive: located?.name ?? null, dataNewer: Boolean(located?.newer), snapshotArchive: own?.name ?? null, dataSkipped: skipped, ...(compose ? { compose } : {}) });
+      apps.push({ id: app.id, installed: app.installed, projectFiles: app.projectFiles, newestBackup: newest, dataAvailable: Boolean(located), dataLocation: located?.location ?? null, dataArchive: located?.name ?? null, dataNewer: Boolean(located?.newer), snapshotArchive: own?.name ?? null, dataSkipped: skipped, dataOthers: others, dataUnsure: Boolean(located?.unsure), ...(compose ? { compose } : {}) });
     }
     // A snapshot carries VM definitions, never their disks: those live in the encrypted VM
     // repository, so say whether it is reachable rather than implying the VMs are inside.
     const archivedVms = manifest.contents?.vms ?? null;
     const diskRepository = path.join(resolvedMountRoot, "restic-vm");
     const vms = archivedVms && { ...archivedVms, disksIncluded: false, diskRepository, diskRepositoryReachable: await stat(diskRepository).then((info) => info.isDirectory()).catch(() => false) };
-    return { source, artifact, dataFrom, createdAt: manifest.createdAt ?? meta?.createdAt ?? null, checksumSha256: meta?.checksumSha256 ?? null, apps, system: manifest.contents?.system ?? null, vms: vms ?? null, containsSecrets: true };
+    return { source, artifact, dataFrom, server, dataServer: place.owner?.id ?? null, otherServers: [...otherServers.values()], createdAt: manifest.createdAt ?? meta?.createdAt ?? null, checksumSha256: meta?.checksumSha256 ?? null, apps, system: manifest.contents?.system ?? null, vms: vms ?? null, containsSecrets: true };
   }
 
 
@@ -1012,14 +1073,15 @@ export function createMachineSnapshotHelper({
    * with a warning that nothing can open it yet.
    * `allowCompose` is, per app id, the sha256 of a data archive's compose file the owner allowed to
    * be started exactly as archived although it gives the app more than the catalog does (sweep 4).
-   * @param {{ source: string, artifact: string, root?: string | null, apps?: string | string[], restoreData?: boolean, dataFrom?: "newest" | "snapshot", devicesByApp?: object | null, allowCompose?: object | null }} request
+   * `dataServer` is the id of the server whose backups are restored, for a snapshot that names none, or
+   * when the owner wants another's than the one that made it (U6).
+   * @param {{ source: string, artifact: string, root?: string | null, apps?: string | string[], restoreData?: boolean, dataFrom?: "newest" | "snapshot", dataServer?: string | null, devicesByApp?: object | null, allowCompose?: object | null }} request
    * @param {{ apps?: any, progress?: ((line: string, stream: string) => void) | null, serve?: ((deployed: object) => Promise<unknown>) | null }} [deps]
    */
 
-  async function restore({ source, artifact, root = null, apps: selected = "all", restoreData = true, dataFrom = "newest", devicesByApp = null, allowCompose = null }, { apps: appHelper, progress = null, serve = null } = {}) {
+  async function restore({ source, artifact, root = null, apps: selected = "all", restoreData = true, dataFrom = "newest", dataServer = null, devicesByApp = null, allowCompose = null }, { apps: appHelper, progress = null, serve = null } = {}) {
     if (!appHelper) throw new Error("Application deployer is unavailable");
     const { artifactPath, metaPath, root: snapshotDirectory, mount = null } = await locate(source, artifact, root);
-    const place = { source, root: snapshotDirectory, mount, takenAt: takenAt(artifact) };
     await stat(artifactPath).catch(() => { throw new Error(`Snapshot ${artifact} was not found in the ${source} source`); });
     const meta = await readFile(metaPath, "utf8").then(JSON.parse).catch(() => null);
     if (!meta?.checksumSha256) throw new Error(`${artifact}.meta.json is missing its checksum, so this archive cannot be verified. Copy the .meta.json file next to the archive and try again. Nothing was changed.`);
@@ -1052,6 +1114,9 @@ export function createMachineSnapshotHelper({
         const actual = inside?.startsWith(`${staging}${path.sep}`) ? await sha256File(inside).catch(() => null) : null;
         if (actual !== file.sha256) throw new Error(`Snapshot content ${file.path} failed verification. Nothing was changed.`);
       }
+      const owner = dataOwner(recordedServer(manifest) ?? recordedServer(meta), dataServer);
+      const place = { source, root: snapshotDirectory, mount, takenAt: takenAt(artifact), owner, self: await serverForRecord(identity) };
+      if (owner) progress?.(`App data comes from the backups of ${serverWords(owner)}`, "stdout");
       const wanted = (manifest.contents?.apps ?? []).filter((app) => selected === "all" ? app.installed : Array.isArray(selected) && selected.includes(app.id));
       // Each id becomes a directory created and written as root, so one that is not a plain app id
       // (or resolves anywhere but directly inside the catalog) refuses the whole restore up front.
@@ -1078,7 +1143,7 @@ export function createMachineSnapshotHelper({
         if (!restoreData || live?.restoredDataFrom) continue;
         const listing = await readFileWithoutFollowing(path.join(staging, "apps", app.id, "backups.json")).then(JSON.parse).catch(() => null);
         const listed = listedArchives(listing);
-        const review = await composeReviewFor(appHelper, app.id, (await chooseArchive(app.id, listed, place, dataFrom, { live, verify: true, verified })).archive);
+        const review = await composeReviewFor(appHelper, app.id, (await chooseArchive(app.id, listed, place, dataFrom, { live, verify: true, verified, vouched: vouchedArchives(listing) })).archive);
         if (!review || review.error) continue;
         if (review.refusals?.length) blocked.push(`${app.id}: ${review.refusals.join("; ")}`);
         else if (review.needsAllow && allowCompose?.[app.id] !== review.sha256) blocked.push(`${app.id}: its data archive's compose file would be started exactly as it was backed up, and gives it more than the catalog does: ${findingsText(review.findings)} (compose sha256 ${review.sha256}). Allow these settings in the restore dialog, which lists them, or leave ${app.id} out`);
@@ -1107,7 +1172,7 @@ export function createMachineSnapshotHelper({
             progress?.(`[${app.id}] restoring project files`, "stdout");
             await mkdir(target, { recursive: true, mode: 0o700 });
             for (const file of [".env"]) await copyIfExists(path.join(staging, "apps", app.id, file), path.join(target, file));
-            await replaceFileWithoutFollowing(path.join(target, "boxpilot.json"), JSON.stringify({ ...(archivedState ?? { id: app.id }), installed: false, restoredFrom: artifact }, null, 2), { mode: 0o600 });
+            await replaceFileWithoutFollowing(path.join(target, "boxpilot.json"), JSON.stringify({ ...(archivedState ?? { id: app.id }), installed: false, restoredFrom: artifact, restoredServer: owner }, null, 2), { mode: 0o600 });
             progress?.(`[${app.id}] installing with the archived settings`, "stdout");
             // Saved settings, not an owner's entry: a snapshot from an older release can name a setting
             // the catalog has since dropped, and never holds a secret, which comes from the .env above.
@@ -1115,7 +1180,7 @@ export function createMachineSnapshotHelper({
             deployed = await appHelper.install({ id: app.id, values: archivedState?.values ?? {}, ...(devices ? { devices } : {}) }, { progress, storedValues: true });
             // When, as well as from what: until its data is restored (restoredDataFrom), every backup of
             // the app from now on is of it empty, and a later restore's "newest" must pass them over.
-            await stamp(target, { restoredFrom: artifact, restoredInstalledAt: now().toISOString() });
+            await stamp(target, { restoredFrom: artifact, restoredServer: owner, restoredInstalledAt: now().toISOString() });
             entry.installed = true;
           }
           if (live?.restoredDataFrom && alreadyInstalled) {
@@ -1129,7 +1194,14 @@ export function createMachineSnapshotHelper({
             // archive names are followed.
             const listed = listedArchives(listing);
             const newest = listed[0] ?? null;
-            const { archive: located, skipped } = await chooseArchive(app.id, listed, place, dataFrom, { live, verify: true, verified });
+            const { archive: located, skipped, others } = await chooseArchive(app.id, listed, place, dataFrom, { live, verify: true, verified, vouched: vouchedArchives(listing) });
+            // The owner's to act on when the app comes back without data for it, or when the snapshot
+            // does not say whose it is; otherwise it is only how the restore is meant to work.
+            if (others.length) {
+              const words = othersWords(others, owner);
+              if (!located || !owner) entry.warnings.push(words);
+              progress?.(`[${app.id}] ${words}`, !located || !owner ? "stderr" : "stdout");
+            }
             if (skipped.length) {
               const warning = skippedWords(skipped, located?.name ?? null);
               entry.warnings.push(warning);
@@ -1146,12 +1218,19 @@ export function createMachineSnapshotHelper({
                 entry.warnings.push(warning);
                 progress?.(`[${app.id}] ${warning}`, "stderr");
               }
+              if (located.unsure) {
+                const warning = unsureWords(located.name);
+                entry.warnings.push(warning);
+                progress?.(`[${app.id}] ${warning}`, "stderr");
+              }
               // Said on the app's line, not as a warning: the newest data is what a restore is for.
               if (located.newer) {
                 entry.dataNewer = true;
                 progress?.(`[${app.id}] ${newerWords(located.name, artifact)}`, "stdout");
               }
               if (located.location !== "local") {
+                // Only ever another server's archive of the same second (locateAppArchive): the one here stays.
+                if (await lstat(path.join(path.resolve(applicationBackupRoot), app.id, located.name)).then(() => true, () => false)) throw new Error(`${located.name} is also the name of a different backup on this server, which copying it in would replace, so the app was installed without its data. Delete that backup from the app's Backups tab, then restore again.`);
                 progress?.(`[${app.id}] copying ${located.name} from ${located.location === "mirror" ? "the mirror" : "the drive the snapshot is on"}`, "stdout");
                 await copyArchiveIn(located.directory, path.resolve(applicationBackupRoot), app.id, located.name);
               }
@@ -1160,7 +1239,7 @@ export function createMachineSnapshotHelper({
               const restored = await appHelper.restoreAppBackup({ id: app.id, backup: located.name, ...allowed }, { progress });
               if (restored?.hostPorts) deployed = restored;
               for (const warning of restored?.warnings ?? []) entry.warnings.push(warning);
-              await stamp(target, { restoredFrom: artifact, restoredDataFrom: located.name });
+              await stamp(target, { restoredFrom: artifact, restoredServer: owner, restoredDataFrom: located.name });
               entry.dataRestored = true;
             }
           }
@@ -1274,7 +1353,7 @@ export function createMachineSnapshotHelper({
     if (!checksumSha256 || manifest?.restoreDrill?.passed !== true) return null;
     // The release that took it, recorded since M91: a restore refuses one newer than this release.
     const productVersion = typeof manifest.productVersion === "string" && /^\d+\.\d+\.\d+[A-Za-z0-9.+-]{0,40}$/.test(manifest.productVersion) ? manifest.productVersion : null;
-    return { file, checksumSha256, sizeBytes: artifact.size, createdAt: typeof manifest.createdAt === "string" ? manifest.createdAt : null, productVersion };
+    return { file, checksumSha256, sizeBytes: artifact.size, createdAt: typeof manifest.createdAt === "string" ? manifest.createdAt : null, productVersion, server: recordedServer(manifest) };
   }
 
   /** Where controller backups are: this server's own, then the backup drive's mirror while it is mounted. */
@@ -1298,16 +1377,16 @@ export function createMachineSnapshotHelper({
       if (!controllerBackupIdPattern.test(name) || ids.has(name)) continue;
       const found = await databaseBackupIn(path.join(folder, name));
       if (found) ids.add(name);
-      if (found) copies.push({ kind: "backup", id: name, createdAt: found.createdAt, sizeBytes: found.sizeBytes, checksumSha256: found.checksumSha256, productVersion: found.productVersion });
+      if (found) copies.push({ kind: "backup", id: name, createdAt: found.createdAt, sizeBytes: found.sizeBytes, checksumSha256: found.checksumSha256, productVersion: found.productVersion, server: found.server });
     }
     const reviews = path.join(resolvedSnapshotRoot, "restored");
     for (const name of await readdir(reviews).catch(() => [])) {
       if (!reviewNamePattern.test(name)) continue;
       const found = await databaseBackupIn(path.join(reviews, name, "controller"));
-      if (found) copies.push({ kind: "snapshot", id: name, createdAt: found.createdAt, sizeBytes: found.sizeBytes, checksumSha256: found.checksumSha256, productVersion: found.productVersion });
+      if (found) copies.push({ kind: "snapshot", id: name, createdAt: found.createdAt, sizeBytes: found.sizeBytes, checksumSha256: found.checksumSha256, productVersion: found.productVersion, server: found.server });
     }
     copies.sort((left, right) => String(right.createdAt ?? "").localeCompare(String(left.createdAt ?? "")));
-    return { copies };
+    return { copies, server: await serverForRecord(identity) };
   }
 
   /**

@@ -21,6 +21,7 @@ import { createTreeScanBudget, listTreeEntries, measureTreeBytes } from "./tree-
 import { snapshotBackupReferences, snapshotLeftoverKind, snapshotNamePattern } from "./machine-snapshot-helper.mjs";
 import { readRestoreResult, restoreResultPath } from "./db-restore.mjs";
 import { readFileWithoutFollowing, replaceFileWithoutFollowing } from "./durable-file.mjs";
+import { isAnotherServers, serverForRecord, serverIdentity } from "./server-identity.mjs";
 
 /**
  * Directories in /opt left behind by past upgrades, under every naming scheme BoxPilot has used.
@@ -199,6 +200,7 @@ export function createHousekeepingService({
   now = () => new Date(),
   treeScanLimits = {},
   restoreResultFile = restoreResultPath,
+  identity = serverIdentity,
 } = {}) {
   const docker = (args, options = {}) => run(dockerBinary, args, { timeout: 60_000, maxBuffer: 8 * 1024 * 1024, ...options });
   const copyDirectory = path.dirname(path.resolve(liveDatabase));
@@ -456,6 +458,7 @@ export function createHousekeepingService({
   async function oldApplicationBackups({ budget = createTreeScanBudget(treeScanLimits) } = {}) {
     const references = await machineSnapshotReferences({ budget });
     const entries = await listTreeEntries(applicationBackupRoot, { budget });
+    const self = await serverForRecord(identity);
     const stale = [];
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
@@ -464,6 +467,8 @@ export function createHousekeepingService({
       const byKind = { checkpoint: [], backup: [] };
       for (const name of names) {
         const meta = await readFile(path.join(directory, name.replace(/\.tar\.gz$/, ".json")), "utf8").then(JSON.parse).catch(() => null);
+        // Another server's, fetched from a folder both mirror to, is neither counted nor offered (U6).
+        if (isAnotherServers(meta, self)) continue;
         byKind[meta?.checkpoint ? "checkpoint" : "backup"].push(name);
       }
       const referenced = references.get(entry.name) ?? new Set();

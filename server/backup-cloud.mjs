@@ -12,6 +12,8 @@ export const cloudProviders = Object.freeze({
   dropbox: { label: "Dropbox", fields: ["path"], secrets: ["token", "passphrase"], help: "On any computer with rclone, run: rclone authorize \"dropbox\". Sign in, then paste the token it prints." },
 });
 export const cloudProviderIds = Object.freeze(Object.keys(cloudProviders));
+/** The folder every server used when its owner named none, before each had its own (server-identity.mjs, ownCloudFolder). */
+export const sharedFolder = "boxpilot";
 
 /**
  * The mirror is encrypted before it leaves the server. Application backups carry each app's .env (its generated
@@ -59,13 +61,17 @@ export function validateCloudDestination(value) {
   return errors;
 }
 
-export function normalizeCloudDestination(value) {
+/**
+ * A destination as the rest reads it. A folder left empty is `emptyFolder`: the one every server shared
+ * until U6, which is what a destination saved without one still means. Setup passes the server's own.
+ */
+export function normalizeCloudDestination(value, { emptyFolder = sharedFolder } = {}) {
   const errors = validateCloudDestination(value);
   if (errors.length) throw new Error(errors.join("; "));
   const provider = cloudProviders[value.provider];
   const out = { provider: value.provider };
   for (const field of provider.fields) out[field] = typeof value[field] === "string" && value[field] !== "" ? value[field].replace(/\/+$/, "") || value[field] : null;
-  if (out.path === null) out.path = "boxpilot";
+  if (out.path === null) out.path = emptyFolder;
   return out;
 }
 
@@ -114,6 +120,13 @@ export function parseRcloneStats(output) {
 
 /** Where the machine snapshots go inside the sealed remote: the sync copies the local folder under this name. */
 export const sealedSnapshotFolder = "machine-snapshots";
+/** One small record per server that mirrors here, `<id>.json`: who shares the folder, and when each last did. */
+export const sealedServersFolder = "servers";
+
+/** A folder's servers as setup, test and mirror find them, kept for the Backups page with the folder they were found in. */
+export function cloudFolderServers(result, now = new Date()) {
+  return { target: result?.target ?? null, checkedAt: now.toISOString(), servers: Array.isArray(result?.servers) ? result.servers : [] };
+}
 
 /**
  * What the settings keep of a mirror (`cloudDestinationLastSync`), from the sync's result and the

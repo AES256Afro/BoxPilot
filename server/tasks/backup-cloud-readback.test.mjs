@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { backupCloudFetch, backupCloudSetup, backupCloudSnapshots, backupCloudSync, backupCloudTest, configPath, revealObscured } from "./backup-cloud.mjs";
-import { cloudSyncRecord, evaluateCloudReadBack, renderRcloneConfig, normalizeCloudDestination } from "../backup-cloud.mjs";
+import { cloudFolderServers, cloudSyncRecord, evaluateCloudReadBack, renderRcloneConfig, normalizeCloudDestination } from "../backup-cloud.mjs";
 import { createHealthAlerts } from "../health-alerts.mjs";
 
 /*
@@ -62,11 +62,19 @@ function fakeRclone({ bucket = {}, wrongPassphrase = false, hashOverride = null,
     }
     if (verb === "lsjson" && last.startsWith("boxpilot-sealed:")) {
       const prefix = `${last.replace(/^boxpilot-sealed:/, "")}/`;
-      const rows = Object.keys(bucket).filter((key) => key.startsWith(prefix)).map((key) => ({ Name: key.slice(prefix.length), Size: Buffer.byteLength(bucket[key]), ModTime: "2026-11-24T02:05:00Z" }));
+      const rows = Object.keys(bucket).filter((key) => key.startsWith(prefix)).map((key) => ({ Path: key.slice(prefix.length), Name: args.includes("-R") ? path.basename(key) : key.slice(prefix.length), Size: Buffer.byteLength(bucket[key]), ModTime: "2026-11-24T02:05:00Z" }));
       return rows.length ? { ok: true, stdout: JSON.stringify(rows), stderr: "" } : { ok: false, stdout: "", stderr: "error listing: directory not found" };
     }
     if (verb === "lsjson") return { ok: true, stdout: "[]", stderr: "" };
     if (verb === "about") return { ok: true, stdout: JSON.stringify({ free: 10 * 1024 ** 3 }), stderr: "" };
+    // Records brought down by name (`copy --files-from`): what does not open, or is not there, is left out, as rclone does.
+    if (verb === "copy" && args.includes("--files-from")) {
+      const from = args[args.length - 2].replace(/^boxpilot-sealed:/, "");
+      const opens = !wrongPassphrase && (!sealedWith || (await passphraseIn(args)) === sealedWith);
+      await mkdir(last, { recursive: true });
+      for (const name of (await readFile(args[args.indexOf("--files-from") + 1], "utf8")).split("\n").filter(Boolean)) if (opens && `${from}/${name}` in bucket) await writeFile(path.join(last, name), bucket[`${from}/${name}`]);
+      return opens ? { ok: true, stdout: "", stderr: "" } : { ok: false, stdout: "", stderr: "ERROR : failed to authenticate decrypted block - bad password?" };
+    }
     if (verb === "copy") return { ok: true, stdout: "", stderr: "Errors:                 0\nTransferred:            1 / 1, 100%\n" };
     if (verb === "hashsum") {
       const key = last.replace(/^boxpilot-sealed:/, "");
@@ -134,7 +142,7 @@ describe("saving the cloud destination again with a secret left empty (M91)", ()
     await expect(backupCloudSetup({ ...b2, account: "0099xyz" }, { run, secretsDirectory, rclone: "/" })).rejects.toThrow("The application key is required (the saved one belongs to the account you changed)");
     await expect(backupCloudSetup({ provider: "s3", bucket: "bkt", region: "us-east-1", accessKeyId: "AK" }, { run, secretsDirectory, rclone: "/" })).rejects.toThrow("The secret access key is required");
     // The passphrase is the owner's, not the provider's: a new provider with its own key keeps it.
-    const s3 = await backupCloudSetup({ provider: "s3", bucket: "bkt", region: "us-east-1", accessKeyId: "AK", secretAccessKey: "SK" }, { run, secretsDirectory, rclone: "/" });
+    const s3 = await backupCloudSetup({ provider: "s3", bucket: "bkt", path: "homebox", region: "us-east-1", accessKeyId: "AK", secretAccessKey: "SK" }, { run, secretsDirectory, rclone: "/" });
     expect(s3.kept).toEqual(["passphrase"]);
   });
 
@@ -278,13 +286,13 @@ describe("the machine snapshots in the cloud, and fetching one (M91)", () => {
     const snapshotRoot = await tempDir();
     await writeFile(path.join(snapshotRoot, older), "old");
     const listed = await backupCloudSnapshots({}, { run, secretsDirectory, rclone: "/", snapshotRoot });
-    expect(listed).toEqual({ total: 2, snapshots: [
-      { artifact, sizeBytes: Buffer.byteLength(bytes), modifiedAt: "2026-11-24T02:05:00Z", hasMeta: true, local: false },
-      { artifact: older, sizeBytes: 3, modifiedAt: "2026-11-24T02:05:00Z", hasMeta: false, local: true },
+    expect(listed).toEqual({ total: 2, servers: [], otherFolders: [], snapshots: [
+      { artifact, sizeBytes: Buffer.byteLength(bytes), modifiedAt: "2026-11-24T02:05:00Z", hasMeta: true, local: false, server: null },
+      { artifact: older, sizeBytes: 3, modifiedAt: "2026-11-24T02:05:00Z", hasMeta: false, local: true, server: null },
     ] });
     expect(run.mock.calls.find(([, args]) => args.includes("lsjson"))[1]).toEqual(expect.arrayContaining(["lsjson", "--files-only", "boxpilot-sealed:machine-snapshots"]));
     // Nothing mirrored yet is an empty list, not a failure.
-    expect(await backupCloudSnapshots({}, { run: fakeRclone(), secretsDirectory, rclone: "/", snapshotRoot })).toEqual({ total: 0, snapshots: [] });
+    expect(await backupCloudSnapshots({}, { run: fakeRclone(), secretsDirectory, rclone: "/", snapshotRoot })).toEqual({ total: 0, snapshots: [], servers: [], otherFolders: [] });
     const refused = vi.fn(async () => ({ ok: false, stdout: "", stderr: "AccessDenied: 403" }));
     await expect(backupCloudSnapshots({}, { run: refused, secretsDirectory, rclone: "/", snapshotRoot })).rejects.toThrow("Could not list the encrypted copies: AccessDenied");
   });
@@ -517,5 +525,171 @@ describe("fetching a snapshot brings each app's newest backup with it (M91, outs
     await expect(backupCloudFetch({ artifact }, { run, secretsDirectory, rclone: "/", snapshotRoot, applicationBackupRoot, freeBytesOf })).rejects.toThrow(`${artifact} and the newest backup of 3 app(s) need`);
     expect(run.mock.calls.some(([, args]) => args.includes("copyto"))).toBe(false);
     await expect(stat(path.join(snapshotRoot, artifact))).rejects.toThrow();
+  });
+});
+
+describe("two servers mirroring into one cloud folder (U6)", () => {
+  // Before: the folder defaulted to `boxpilot` on every server and no record said which one wrote it, so rebuilding
+  // server A fetched each app's newest archive in the folder, server B's when B had backed up last.
+  const homebox = { id: "a".repeat(32), name: "homebox" };
+  const attic = { id: "b".repeat(32), name: "attic" };
+  const rebuilt = { id: "c".repeat(32), name: "homebox" };
+  const as = (server) => async () => server;
+  const beforeSnapshot = "20261123T020000Z";
+  const afterSnapshot = "20261125T020000Z";
+  const newest = "20261126T020000Z";
+
+  /** A snapshot in the bucket with vaultwarden in it, made by `server` (null: before servers were recorded). */
+  const snapshotBy = (server, name = artifact) => {
+    const bytes = `snapshot ${name}`;
+    return { [`machine-snapshots/${name}`]: bytes, [`machine-snapshots/${name}.meta.json`]: JSON.stringify({ ...JSON.parse(metaFor(name, bytes)), ...(server ? { server } : {}), contents: { apps: [{ id: "vaultwarden", installed: true }] } }) };
+  };
+  const appBackup = (stamp, server, bytes = `${server?.name ?? "unrecorded"} ${stamp}`, extra = {}) => ({
+    [`application-backups/vaultwarden/${stamp}.tar.gz`]: bytes,
+    [`application-backups/vaultwarden/${stamp}.json`]: JSON.stringify({ recordVersion: 2, id: "vaultwarden", ...(server ? { server } : {}), artifact: `${stamp}.tar.gz`, sizeBytes: Buffer.byteLength(bytes), checksumSha256: sha256(bytes), ...extra }),
+  });
+  async function fetchInto(bucket, { self = rebuilt, parameters = {}, applicationBackupRoot = null } = {}) {
+    const run = fakeRclone({ bucket });
+    const secretsDirectory = await sealedSecrets(run);
+    const appRoot = applicationBackupRoot ?? path.join(await tempDir(), "catalog");
+    const result = await backupCloudFetch({ artifact, ...parameters }, { run, secretsDirectory, rclone: "/", snapshotRoot: path.join(await tempDir(), "machine-snapshots"), applicationBackupRoot: appRoot, identity: as(self) });
+    return { result, appRoot, vaultwarden: await readdir(path.join(appRoot, "vaultwarden")).catch(() => []) };
+  }
+
+  it("rebuilds server A on a new machine from A's own backups, though B's in the same folder are newer", async () => {
+    const { result, vaultwarden } = await fetchInto({ ...snapshotBy(homebox), ...appBackup(beforeSnapshot, homebox), ...appBackup(afterSnapshot, homebox), ...appBackup(newest, attic) });
+    expect(result.server).toEqual(homebox);
+    expect(result.apps).toEqual([expect.objectContaining({ id: "vaultwarden", status: "fetched", archive: `${afterSnapshot}.tar.gz` })]);
+    expect(vaultwarden.sort()).toEqual([`${afterSnapshot}.json`, `${afterSnapshot}.tar.gz`]);
+    expect(result.otherServers).toEqual([attic]);
+    expect(result.warnings).toBeUndefined();
+  });
+
+  it("finds A's backup behind more of B's than are looked at for one app", async () => {
+    const many = Object.assign({}, ...Array.from({ length: 112 }, (_unused, index) => appBackup(`202612${String(Math.floor(index / 4) + 1).padStart(2, "0")}T0${index % 4}0000Z`, attic)));
+    const { result } = await fetchInto({ ...snapshotBy(homebox), ...appBackup(beforeSnapshot, homebox), ...many });
+    expect(result.apps).toEqual([expect.objectContaining({ status: "fetched", archive: `${beforeSnapshot}.tar.gz` })]);
+  });
+
+  it("fetches none, and names the server, when only another one's backups of the app are there", async () => {
+    const { result, vaultwarden } = await fetchInto({ ...snapshotBy(homebox), ...appBackup(newest, attic) });
+    expect(result.apps).toEqual([expect.objectContaining({ id: "vaultwarden", status: "none", reason: expect.stringContaining("homebox (aaaaaaaa)") })]);
+    expect(vaultwarden).toEqual([]);
+    expect(result.warnings).toEqual([expect.stringContaining("made by attic (bbbbbbbb)")]);
+  });
+
+  it("names the other server beside its own backups that cannot be used, and counts only its own as looked at", async () => {
+    const empty = { snapshotRestore: { snapshot: artifact, dataFrom: null } };
+    const { result, vaultwarden } = await fetchInto({ ...snapshotBy(homebox), ...appBackup(newest, attic), ...appBackup(beforeSnapshot, homebox, "empty", empty) });
+    expect(vaultwarden).toEqual([]);
+    expect(result.apps).toEqual([expect.objectContaining({ status: "none", passedOver: 1 })]);
+    expect(result.warnings).toEqual([
+      expect.stringMatching(/^vaultwarden: None of its newest 1 backup\(s\).*A restore brings vaultwarden back without its data\.$/),
+      expect.stringMatching(/^vaultwarden: not used, 1 backup made by attic \(bbbbbbbb\)/),
+    ]);
+    expect(result.warnings.join(" ")).not.toContain("were not looked at");
+  });
+
+  it("asks when the snapshot names no server, and takes the server the owner then chooses", async () => {
+    const bucket = { ...snapshotBy(null), ...appBackup(newest, attic), ...appBackup(afterSnapshot, homebox) };
+    const asked = await fetchInto(bucket);
+    expect(asked.vaultwarden).toEqual([]);
+    expect(asked.result.server).toBeNull();
+    expect(asked.result.otherServers).toEqual(expect.arrayContaining([attic, homebox]));
+    expect(asked.result.warnings).toEqual([expect.stringMatching(/attic \(bbbbbbbb\).*homebox \(aaaaaaaa\).*does not say which server made it/)]);
+    const chosen = await fetchInto(bucket, { parameters: { dataServer: homebox.id } });
+    expect(chosen.result.apps).toEqual([expect.objectContaining({ status: "fetched", archive: `${afterSnapshot}.tar.gz` })]);
+    expect(chosen.result.dataServer).toBe(homebox.id);
+    await expect(fetchInto(bucket, { parameters: { dataServer: "../attic" } })).rejects.toThrow("by its id");
+  });
+
+  it("still fetches records written before servers were recorded, and says so where the snapshot does name one", async () => {
+    const old = await fetchInto({ ...snapshotBy(null), ...appBackup(beforeSnapshot, null), ...appBackup(afterSnapshot, null) });
+    expect(old.result.apps).toEqual([expect.objectContaining({ status: "fetched", archive: `${afterSnapshot}.tar.gz` })]);
+    expect(old.result.warnings).toBeUndefined();
+    // The first snapshot after an upgrade, with only older backups there: used, as the last resort, and said.
+    const upgraded = await fetchInto({ ...snapshotBy(homebox), ...appBackup(beforeSnapshot, null), ...appBackup(afterSnapshot, null) });
+    expect(upgraded.result.apps).toEqual([expect.objectContaining({ status: "fetched", archive: `${beforeSnapshot}.tar.gz` })]);
+    expect(upgraded.result.warnings).toEqual([expect.stringContaining("does not say which server made it")]);
+    // One of its own is taken over a newer one that names nobody.
+    const own = await fetchInto({ ...snapshotBy(homebox), ...appBackup("20261122T020000Z", homebox), ...appBackup(beforeSnapshot, null) });
+    expect(own.result.apps).toEqual([expect.objectContaining({ archive: "20261122T020000Z.tar.gz" })]);
+  });
+
+  it("does not take a different backup already here under the same name for the one in the bucket", async () => {
+    const applicationBackupRoot = path.join(await tempDir(), "catalog");
+    await mkdir(path.join(applicationBackupRoot, "vaultwarden"), { recursive: true });
+    await writeFile(path.join(applicationBackupRoot, "vaultwarden", `${afterSnapshot}.tar.gz`), "attic's own");
+    await writeFile(path.join(applicationBackupRoot, "vaultwarden", `${afterSnapshot}.json`), JSON.stringify({ server: attic, checksumSha256: sha256("attic's own") }));
+    const { result } = await fetchInto({ ...snapshotBy(homebox), ...appBackup(afterSnapshot, homebox) }, { self: attic, applicationBackupRoot });
+    expect(result.apps).toEqual([expect.objectContaining({ status: "failed", reason: expect.stringContaining("never replaced") })]);
+    expect(await readFile(path.join(applicationBackupRoot, "vaultwarden", `${afterSnapshot}.tar.gz`), "utf8")).toBe("attic's own");
+  });
+
+  it("gives a new setup a folder of its own, and keeps the shared one for a server already using it", async () => {
+    const run = fakeRclone();
+    const secretsDirectory = await tempDir();
+    const account = { provider: "b2", account: "0012abc", bucket: "home-backups" };
+    const fresh = await backupCloudSetup({ ...account, key: "K123", passphrase: PASS }, { run, secretsDirectory, rclone: "/", identity: as(homebox) });
+    expect(fresh.destination.path).toBe("boxpilot/homebox-aaaaaaaa");
+    expect(await readFile(configPath(secretsDirectory), "utf8")).toContain("remote = boxpilot:home-backups/boxpilot/homebox-aaaaaaaa/sealed");
+    const other = await backupCloudSetup({ ...account, key: "K123", passphrase: PASS }, { run, secretsDirectory: await tempDir(), rclone: "/", identity: as(attic) });
+    expect(other.destination.path).not.toBe(fresh.destination.path);
+    await expect(backupCloudSetup({ ...account, key: "K123", passphrase: PASS }, { run, secretsDirectory: await tempDir(), rclone: "/", identity: async () => { throw new Error("EACCES"); } })).rejects.toThrow("Name a folder for the copies");
+    // Saved before: the destination names the shared folder, and it goes on being mirrored to.
+    const shared = await tempDir();
+    await backupCloudSetup({ ...account, path: "boxpilot", key: "K123", passphrase: PASS }, { run, secretsDirectory: shared, rclone: "/", identity: as(homebox) });
+    const synced = await backupCloudSync({ ...account, path: "boxpilot" }, { run, secretsDirectory: shared, rclone: "/", sources: [{ name: "controller-backups", root: await tempDir() }], identity: as(homebox) });
+    expect(synced.target).toBe("boxpilot:home-backups/boxpilot");
+  });
+
+  it("says who else has copies in the folder, at setup, on a mirror and in the list", async () => {
+    const bucket = { ...snapshotBy(attic), ...snapshotBy(null, older), [`servers/${attic.id}.json`]: JSON.stringify({ schemaVersion: 1, server: attic, lastMirroredAt: "2026-11-24T03:00:00.000Z" }) };
+    const run = fakeRclone({ bucket });
+    const secretsDirectory = await tempDir();
+    const setup = await backupCloudSetup({ ...b2, key: "K123", passphrase: PASS }, { run, secretsDirectory, rclone: "/", identity: as(homebox) });
+    expect(setup.servers).toEqual([{ ...attic, self: false, lastMirroredAt: "2026-11-24T03:00:00.000Z", snapshots: 1 }]);
+    expect(setup.warnings).toEqual([expect.stringContaining("copies made by attic (bbbbbbbb)")]);
+    const synced = await backupCloudSync(b2, { run, secretsDirectory, rclone: "/", sources: [{ name: "controller-backups", root: await tempDir() }], identity: as(homebox), now: () => new Date("2026-11-25T03:00:00Z") });
+    expect(synced.servers).toEqual([{ ...homebox, self: true, lastMirroredAt: "2026-11-25T03:00:00.000Z", snapshots: 0 }, expect.objectContaining({ ...attic, self: false })]);
+    expect(cloudFolderServers(synced, new Date("2026-11-25T03:01:00Z"))).toEqual({ target: "boxpilot:home-backups/homebox", checkedAt: "2026-11-25T03:01:00.000Z", servers: synced.servers });
+    const listed = await backupCloudSnapshots({}, { run, secretsDirectory, rclone: "/", snapshotRoot: await tempDir(), identity: as(homebox) });
+    expect(listed.snapshots.map((entry) => [entry.artifact, entry.server])).toEqual([[artifact, attic], [older, null]]);
+    expect(listed.servers.map((server) => server.name)).toEqual(["homebox", "attic"]);
+  });
+
+  it("lists the bucket's other BoxPilot folders, where a replaced server's copies are", async () => {
+    const sealed = fakeRclone();
+    const secretsDirectory = await tempDir();
+    await backupCloudSetup({ provider: "b2", account: "0012abc", bucket: "home-backups", key: "K123", passphrase: PASS }, { run: sealed, secretsDirectory, rclone: "/", identity: as(rebuilt) });
+    const run = vi.fn(async (binary, args, options) => (args.includes("--dirs-only")
+      ? { ok: true, stdout: JSON.stringify(["sealed", "homebox-aaaaaaaa", "homebox-cccccccc", "holiday photos"].map((Name) => ({ Name, IsDir: true }))), stderr: "" }
+      : sealed(binary, args, options)));
+    const listed = await backupCloudSnapshots({}, { run, secretsDirectory, rclone: "/", snapshotRoot: await tempDir(), identity: as(rebuilt) });
+    expect(listed.otherFolders).toEqual(["boxpilot", "boxpilot/homebox-aaaaaaaa"]);
+    expect(run.mock.calls.find(([, args]) => args.includes("--dirs-only"))[1].at(-1)).toBe("boxpilot:home-backups/boxpilot");
+  });
+
+  it("does not copy over another server's archive taken in the same second", async () => {
+    const root = await tempDir();
+    const local = async (stamp, bytes, server) => {
+      await mkdir(path.join(root, "vaultwarden"), { recursive: true });
+      await writeFile(path.join(root, "vaultwarden", `${stamp}.tar.gz`), bytes);
+      await writeFile(path.join(root, "vaultwarden", `${stamp}.json`), JSON.stringify({ ...(server ? { server } : {}), checksumSha256: sha256(bytes) }));
+    };
+    await local(beforeSnapshot, "homebox's nightly, longer", homebox);
+    await local(afterSnapshot, "homebox's upload, whole", homebox);
+    await local(newest, "only here", homebox);
+    // The first is attic's. The second is homebox's own, cut short in the bucket, which is copied again as before.
+    const bucket = { ...appBackup(beforeSnapshot, attic, "attic's nightly"), ...appBackup(afterSnapshot, homebox, "homebox's upl") };
+    const run = fakeRclone({ bucket });
+    const secretsDirectory = await sealedSecrets(run);
+    const synced = await backupCloudSync(b2, { run, secretsDirectory, rclone: "/", sources: [{ name: "application-backups", root }], identity: as(homebox) });
+    const copy = run.mock.calls.map(([, args]) => args).find((args) => args.includes("copy") && args.includes("--size-only"));
+    expect(copy.filter((arg) => arg.startsWith("/vaultwarden/"))).toEqual([`/vaultwarden/${beforeSnapshot}.tar.gz`, `/vaultwarden/${beforeSnapshot}.json`]);
+    expect(synced.warnings).toEqual([expect.stringMatching(/1 app backup\(s\) were not copied.*made by attic \(bbbbbbbb\)/)]);
+    const refused = vi.fn(async (binary, args, options) => (args.includes("-R") ? { ok: false, stdout: "", stderr: "AccessDenied: 403" } : run(binary, args, options)));
+    await expect(backupCloudSync(b2, { run: refused, secretsDirectory, rclone: "/", sources: [{ name: "application-backups", root }], identity: as(homebox) })).rejects.toThrow("Nothing was copied");
+    expect(refused.mock.calls.some(([, args]) => args.includes("--size-only"))).toBe(false);
   });
 });

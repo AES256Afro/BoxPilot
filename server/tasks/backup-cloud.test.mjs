@@ -132,7 +132,7 @@ describe("cloud backup tasks", () => {
     });
     await backupCloudSetup({ provider: "b2", account: "a", bucket: "home-backups", path: "homebox", key: "k", passphrase: PASS }, { run, secretsDirectory, rclone: "/" });
     const tested = await backupCloudTest({ provider: "b2", account: "a", bucket: "home-backups", path: "homebox" }, { run, secretsDirectory, rclone: "/" });
-    expect(tested).toEqual({ reachable: true, writable: true, target: "boxpilot:home-backups/homebox", entries: 1, freeBytes: 50 * 1024 ** 3, sealed: true, sealedRoundTrip: true, existingCopiesReadable: null, newestSnapshot: null });
+    expect(tested).toEqual({ reachable: true, writable: true, target: "boxpilot:home-backups/homebox", entries: 1, freeBytes: 50 * 1024 ** 3, sealed: true, sealedRoundTrip: true, existingCopiesReadable: null, newestSnapshot: null, servers: [] });
     expect(run).toHaveBeenCalledWith("/", expect.arrayContaining(["--config", configPath(secretsDirectory), "mkdir", "boxpilot:home-backups/homebox"]), expect.anything());
 
     const sources = [{ name: "controller-backups", root: secretsDirectory }, { name: "missing", root: "/nonexistent/root" }];

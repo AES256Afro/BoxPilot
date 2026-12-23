@@ -4,10 +4,10 @@ import { useOperation } from "../../shell/ApproveDialog";
 import { countOf } from "../../data";
 import { formatBytes } from "../../formatBytes";
 import { inspectOperation } from "../../operations";
-import { Button, Checkbox, CodeBlock, EmptyState, Notice, Panel, Sheet, StatusChip, Table, mayStart, riskOf, type TableColumn } from "../../ui";
+import { Button, Checkbox, CodeBlock, EmptyState, Field, Notice, Panel, Select, Sheet, StatusChip, Table, mayStart, riskOf, type TableColumn } from "../../ui";
 import { ComposeAllowance, ComposeRefusal } from "./ComposeReview";
 import { alsoOnWords, restoreOptions, type RestoreOption } from "./restoreRows";
-import { when, type DescribedSnapshot, type DiscoveredSnapshots, type PendingSettings, type RestoreReview, type SnapshotSources } from "./types";
+import { madeElsewhere, serverName, when, type DescribedSnapshot, type DiscoveredSnapshots, type MadeBy, type PendingSettings, type RestoreReview, type SnapshotSources } from "./types";
 
 /*
  * Restore (M33.9): every machine snapshot this server can restore from, this server's own, the
@@ -58,12 +58,14 @@ type DescribedApp = DescribedSnapshot["apps"][number] & { dataNewer?: boolean; s
  */
 function DataArchive({ app }: { app: DescribedApp }) {
   const skipped = Array.isArray(app.dataSkipped) ? app.dataSkipped.filter((reason) => typeof reason === "string") : [];
-  if (!skipped.length) return <DataArchiveChoice app={app} />;
+  const others = Array.isArray(app.dataOthers) ? app.dataOthers : [];
+  if (!skipped.length && !others.length) return <DataArchiveChoice app={app} />;
   return (
     <span className="backups-cell">
       <DataArchiveChoice app={app} />
-      <StatusChip status="warning" title={skipped.join(" ")}>{skipped.length === 1 ? "1 newer backup not used" : `${skipped.length} newer backups not used`}</StatusChip>
-      <span className="backups-dim">{skipped.join(" ")}</span>
+      {skipped.length > 0 && <StatusChip status="warning" title={skipped.join(" ")}>{skipped.length === 1 ? "1 newer backup not used" : `${skipped.length} newer backups not used`}</StatusChip>}
+      {skipped.length > 0 && <span className="backups-dim">{skipped.join(" ")}</span>}
+      {others.map((other) => <span key={other.id} className="backups-dim">Not used: {countOf(other.count, "backup")} made by {serverName(other)}, the newest of {archiveDate(other.newest)}.</span>)}
     </span>
   );
 }
@@ -79,6 +81,14 @@ function DataArchiveChoice({ app }: { app: DescribedApp }) {
       <span className="backups-cell">
         <StatusChip status="good" title={`${app.dataArchive}, taken after the snapshot${app.snapshotArchive ? `; the snapshot names ${app.snapshotArchive}` : ""}.`}>newer, {archiveDate(app.dataArchive)} · {dataPlace(app.dataLocation)}</StatusChip>
         <span className="backups-dim">Taken after the snapshot{app.snapshotArchive ? `, which names one of ${archiveDate(app.snapshotArchive)}` : ""}.</span>
+      </span>
+    );
+  }
+  if (app.dataUnsure && app.dataArchive) {
+    return (
+      <span className="backups-cell">
+        <StatusChip status="warning" title={app.dataArchive}>{archiveDate(app.dataArchive)} · {dataPlace(app.dataLocation)}</StatusChip>
+        <span className="backups-dim">Its record does not say which server made it.</span>
       </span>
     );
   }
@@ -165,6 +175,10 @@ export default function RestoreTab({ csrfToken, role, restores, pending = null, 
   const [restoreData, setRestoreData] = useState(true);
   // Each app's newest data (the default, M91), or only what the snapshot names.
   const [newestData, setNewestData] = useState(true);
+  // Whose app backups to restore: "" for the server that made the snapshot, else the id of the one chosen. The servers
+  // to choose from are gathered as the snapshot is read again, since each reading names only those it passed over.
+  const [dataServer, setDataServer] = useState("");
+  const [choices, setChoices] = useState<MadeBy[]>([]);
   // Apps whose data archive's compose file the owner allowed to start as it was backed up.
   const [allowed, setAllowed] = useState<Set<string>>(new Set());
 
@@ -173,7 +187,7 @@ export default function RestoreTab({ csrfToken, role, restores, pending = null, 
     setReading(true);
     try {
       const { result } = await inspectOperation<SnapshotSources>("host.snapshot.sources");
-      setSources({ sources: (Array.isArray(result?.sources) ? result.sources : []).map((entry) => ({ ...entry, snapshots: Array.isArray(entry.snapshots) ? entry.snapshots : [] })), mount: result?.mount ?? { mounted: false, blocker: null } });
+      setSources({ sources: (Array.isArray(result?.sources) ? result.sources : []).map((entry) => ({ ...entry, snapshots: Array.isArray(entry.snapshots) ? entry.snapshots : [] })), mount: result?.mount ?? { mounted: false, blocker: null }, server: result?.server ?? null });
       setError(null);
     } catch (requestError) { setError(requestError instanceof Error ? requestError.message : "The snapshots could not be listed"); }
     // Scanning mounted drives is slower and less important than listing our own, so it does not hold
@@ -193,19 +207,21 @@ export default function RestoreTab({ csrfToken, role, restores, pending = null, 
   // Which opening of the sheet an answer belongs to: a slow answer for a snapshot opened earlier
   // filled the sheet of the one opened since, and its restore staged that artifact with these apps.
   const opening = useRef(0);
-  const open = async (option: Option, newest = true) => {
+  const open = async (option: Option, newest = true, whose = "") => {
     const ticket = ++opening.current;
     const again = chosen?.key === option.key;
-    setChosen(option); setDescribed(null); setDescribeError(null); setNewestData(newest); setAllowed(new Set());
-    if (!again) { setSelected(new Set()); setRestoreData(true); }
+    setChosen(option); setDescribed(null); setDescribeError(null); setNewestData(newest); setDataServer(whose); setAllowed(new Set());
+    if (!again) { setSelected(new Set()); setRestoreData(true); setChoices([]); }
     try {
       // The server's default is each app's newest data; only the other choice is sent.
-      const parameters = { source: option.source, artifact: option.snapshot.artifact, ...(option.root ? { root: option.root } : {}), ...(newest ? {} : { dataFrom: "snapshot" }) };
+      const parameters = { source: option.source, artifact: option.snapshot.artifact, ...(option.root ? { root: option.root } : {}), ...(newest ? {} : { dataFrom: "snapshot" }), ...(whose ? { dataServer: whose } : {}) };
       const response = await fetch("/api/v1/operations/host.snapshot.describe/run", { method: "POST", headers: { "Content-Type": "application/json", "X-BoxPilot-CSRF": csrfToken }, body: JSON.stringify({ parameters }) });
       const body = (await response.json()) as { result?: DescribedSnapshot; error?: string };
       if (ticket !== opening.current) return;
       if (!response.ok || !body.result) throw new Error(body.error ?? "The snapshot could not be read");
+      const { server = null, otherServers = [] } = body.result;
       setDescribed(body.result);
+      setChoices((current) => [...new Map([...(again ? current : []), ...otherServers].filter((entry) => entry.id !== server?.id).map((entry) => [entry.id, entry])).values()]);
       if (!again) setSelected(new Set(body.result.apps.filter((app) => app.installed).map((app) => app.id)));
     } catch (requestError) {
       if (ticket !== opening.current) return;
@@ -217,6 +233,7 @@ export default function RestoreTab({ csrfToken, role, restores, pending = null, 
   const refusedApps = reviewed.filter((app) => app.compose!.refusals.length > 0);
   const toAllow = reviewed.filter((app) => app.compose!.refusals.length === 0 && app.compose!.needsAllow && app.compose!.sha256);
   const unresolved = refusedApps.length > 0 || toAllow.some((app) => !allowed.has(app.id));
+  const chosenServer = choices.find((server) => server.id === dataServer) ?? null;
   const restore = () => {
     if (!chosen || selected.size === 0 || unresolved) return;
     const option = chosen;
@@ -226,9 +243,9 @@ export default function RestoreTab({ csrfToken, role, restores, pending = null, 
     start({
       operationId: "host.snapshot.restore",
       title: `Restore ${countOf(apps.length, "app")} from snapshot`,
-      parameters: { source: option.source, artifact: option.snapshot.artifact, ...(option.root ? { root: option.root } : {}), apps, restoreData, ...(restoreData && !newestData ? { dataFrom: "snapshot" } : {}), ...(toAllow.length ? { allowCompose } : {}) },
+      parameters: { source: option.source, artifact: option.snapshot.artifact, ...(option.root ? { root: option.root } : {}), apps, restoreData, ...(restoreData && !newestData ? { dataFrom: "snapshot" } : {}), ...(restoreData && chosenServer ? { dataServer: chosenServer.id } : {}), ...(toAllow.length ? { allowCompose } : {}) },
       preview: <>
-        <span>Reinstalls {apps.map(nameOf).join(", ")} from {option.snapshot.createdAt ? `the snapshot of ${when(option.snapshot.createdAt)}` : <code>{option.snapshot.artifact}</code>}{option.root ? <> on <code>{option.where}</code></> : null}{!restoreData ? " without touching data" : newestData ? " and restores each one's newest data backup that checks out, on this server, the backup drive or beside the snapshot, even one taken after the snapshot, or else the one the snapshot names (a safety copy of any existing data is taken first)" : " and restores each one's data from the archive the snapshot names, or an older one it lists where that one is gone (a safety copy of any existing data is taken first)"}. Apps already installed on this box are skipped.</span>
+        <span>Reinstalls {apps.map(nameOf).join(", ")} from {option.snapshot.createdAt ? `the snapshot of ${when(option.snapshot.createdAt)}` : <code>{option.snapshot.artifact}</code>}{option.root ? <> on <code>{option.where}</code></> : null}{!restoreData ? " without touching data" : newestData ? " and restores each one's newest data backup that checks out, on this server, the backup drive or beside the snapshot, even one taken after the snapshot, or else the one the snapshot names (a safety copy of any existing data is taken first)" : " and restores each one's data from the archive the snapshot names, or an older one it lists where that one is gone (a safety copy of any existing data is taken first)"}. Apps already installed on this box are skipped.{restoreData && chosenServer ? ` The data comes from the backups ${serverName(chosenServer)} made.` : ""}</span>
         {toAllow.map((app) => <ComposeAllowance key={app.id} name={nameOf(app.id)} review={app.compose!} />)}
       </>,
       // The sheet closes for the approval, and comes back with the same apps ticked unless the job completed.
@@ -237,7 +254,7 @@ export default function RestoreTab({ csrfToken, role, restores, pending = null, 
   };
 
   const columns: Array<TableColumn<Option>> = [
-    { id: "where", header: "Where", sortValue: (option) => option.where, cell: (option) => <span className="backups-cell backups-wrap"><span>{option.source === "discovered" ? <code>{option.where}</code> : option.where}</span>{alsoOnWords(option) && <span className="backups-dim">{alsoOnWords(option)}</span>}</span> },
+    { id: "where", header: "Where", sortValue: (option) => option.where, cell: (option) => <span className="backups-cell backups-wrap"><span>{option.source === "discovered" ? <code>{option.where}</code> : option.where}</span>{alsoOnWords(option) && <span className="backups-dim">{alsoOnWords(option)}</span>}{madeElsewhere(option.snapshot.server, sources?.server) && <span className="backups-dim">{madeElsewhere(option.snapshot.server, sources?.server)}</span>}</span> },
     { id: "taken", header: "Taken", sortValue: (option) => option.snapshot.createdAt ?? "", cell: (option) => (option.snapshot.createdAt ? when(option.snapshot.createdAt) : <code className="backups-wrap">{option.snapshot.artifact}</code>) },
     { id: "size", header: "Size", numeric: true, cell: (option) => formatBytes(option.snapshot.sizeBytes || null) },
     { id: "apps", header: "Apps", numeric: true, cell: (option) => option.snapshot.apps ?? "—" },
@@ -395,7 +412,15 @@ export default function RestoreTab({ csrfToken, role, restores, pending = null, 
                 empty={<EmptyState title="This snapshot has no apps">There is nothing in it to pick. Close this and choose another snapshot from the list.</EmptyState>}
               />
               <Checkbox label="Restore each app's data after installing it" description="A safety copy of any data already there is taken first." checked={restoreData} disabled={!canRestore} onChange={setRestoreData} />
-              {restoreData && <Checkbox label="Use each app's newest backup" description={newestData ? "The latest backup of each app on this server, the backup drive or beside the snapshot, even one taken after the snapshot, once it matches its checksum and its record shows it is the app's data; otherwise the archive the snapshot names. Untick to use only the archive the snapshot names." : "Only the archive the snapshot names, or an older one it lists where that one is gone."} checked={newestData} disabled={!canRestore} onChange={(on) => { if (chosen) void open(chosen, on); }} />}
+              {restoreData && <Checkbox label="Use each app's newest backup" description={newestData ? "The latest backup of each app on this server, the backup drive or beside the snapshot, even one taken after the snapshot, once it matches its checksum and its record shows it is the app's data; otherwise the archive the snapshot names. Untick to use only the archive the snapshot names." : "Only the archive the snapshot names, or an older one it lists where that one is gone."} checked={newestData} disabled={!canRestore} onChange={(on) => { if (chosen) void open(chosen, on, dataServer); }} />}
+              {restoreData && choices.length > 0 && (
+                <>
+                  {!described.server && !chosenServer && <Notice tone="warning" title="This snapshot does not say which server made it">Backups of its apps made by {choices.map(serverName).join(" and ")} were found and are not used. If one of them is the server you are bringing back, choose it here.</Notice>}
+                  <Field label="Restore data from the backups of">
+                    <Select value={dataServer} disabled={!canRestore} onValueChange={(whose) => { if (chosen) void open(chosen, newestData, whose); }} options={[{ value: "", label: described.server ? `${serverName(described.server)}, which made this snapshot` : "This server, and backups that name no server" }, ...choices.map((server) => ({ value: server.id, label: serverName(server) }))]} />
+                  </Field>
+                </>
+              )}
               {refusedApps.map((app) => <ComposeRefusal key={app.id} title={`${nameOf(app.id)} cannot be restored from this snapshot's data; leave it out`} review={app.compose!} />)}
               {toAllow.map((app) => (
                 <ComposeAllowance key={app.id} name={nameOf(app.id)} review={app.compose!}>

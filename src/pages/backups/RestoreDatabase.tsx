@@ -3,7 +3,7 @@ import { useOperation } from "../../shell/ApproveDialog";
 import { formatBytes } from "../../formatBytes";
 import { inspectOperation } from "../../operations";
 import { Button, EmptyState, Notice, Panel, Table, mayStart, riskOf, type TableColumn } from "../../ui";
-import { when } from "./types";
+import { madeElsewhere, when, type MadeBy } from "./types";
 
 /*
  * Restore the database copy (M91): put back a verified backup of BoxPilot's own database, or the copy
@@ -16,7 +16,7 @@ import { when } from "./types";
  */
 
 /** One copy the server can put back: a controller backup by its id, or a snapshot restore's copy by the restore's name. */
-interface DatabaseCopySource { kind: "backup" | "snapshot"; id: string; createdAt: string | null; sizeBytes: number; checksumSha256: string }
+interface DatabaseCopySource { kind: "backup" | "snapshot"; id: string; createdAt: string | null; sizeBytes: number; checksumSha256: string; server?: MadeBy | null }
 
 /** When a snapshot restore ran, from its review folder's name (`20261125T100000Z`). */
 function restoredOn(name: string): string {
@@ -30,13 +30,15 @@ export default function RestoreDatabase({ csrfToken, role, onChanged }: { csrfTo
   const canRead = role === "owner" || role === "operator";
   const canRestore = mayStart(role, "host.database.restore");
   const [copies, setCopies] = useState<DatabaseCopySource[] | null>(null);
+  const [self, setSelf] = useState<MadeBy | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!canRead) return;
     try {
-      const { result } = await inspectOperation<{ copies?: DatabaseCopySource[] }>("host.database.sources");
+      const { result } = await inspectOperation<{ copies?: DatabaseCopySource[]; server?: MadeBy | null }>("host.database.sources");
       setCopies(Array.isArray(result?.copies) ? result.copies : []);
+      setSelf(result?.server ?? null);
       setProblem(null);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "The database backups could not be listed");
@@ -54,6 +56,7 @@ export default function RestoreDatabase({ csrfToken, role, onChanged }: { csrfTo
     confirmText: copy.id,
     preview: (
       <div className="backups-preview">
+        {madeElsewhere(copy.server, self) && <p>This copy was {madeElsewhere(copy.server, self)}, not by this server.</p>}
         <p>Checks this copy against the checksum recorded when it was taken and SQLite's integrity check, and refuses one taken by a newer BoxPilot than this, then stops BoxPilot, saves the database as it is now as a copy of its own, puts this one in its place and starts BoxPilot again. If BoxPilot does not answer on it, the database it had is put back.</p>
         <p>Everything recorded since {when(copy.createdAt)} (jobs, settings, schedules, accounts) is not in it. Accounts, passwords and passkeys go back to what they were then. Everyone is signed out, you included; sign in again once BoxPilot is back. The System page says how it ended.</p>
       </div>
@@ -61,7 +64,7 @@ export default function RestoreDatabase({ csrfToken, role, onChanged }: { csrfTo
   });
 
   const columns: Array<TableColumn<DatabaseCopySource>> = [
-    { id: "what", header: "Copy", cell: (copy) => whatItIs(copy) },
+    { id: "what", header: "Copy", cell: (copy) => (madeElsewhere(copy.server, self) ? <span className="backups-cell"><span>{whatItIs(copy)}</span><span className="backups-dim">{madeElsewhere(copy.server, self)}</span></span> : whatItIs(copy)) },
     { id: "taken", header: "Taken", sortValue: (copy) => copy.createdAt ?? "", cell: (copy) => when(copy.createdAt) },
     { id: "size", header: "Size", numeric: true, hideOnPhone: true, cell: (copy) => formatBytes(copy.sizeBytes) },
     ...(canRestore ? [{

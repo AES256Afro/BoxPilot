@@ -7,7 +7,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const copies = [
   { kind: "backup", id: "10000000-0000-4000-8000-000000000001", createdAt: "2026-11-24T02:00:00.000Z", sizeBytes: 4 * 1024 ** 2, checksumSha256: "a".repeat(64) },
-  { kind: "snapshot", id: "20261125T100000Z", createdAt: "2026-11-20T02:00:00.000Z", sizeBytes: 3 * 1024 ** 2, checksumSha256: "b".repeat(64) },
+  { kind: "snapshot", id: "20261125T100000Z", createdAt: "2026-11-20T02:00:00.000Z", sizeBytes: 3 * 1024 ** 2, checksumSha256: "b".repeat(64), server: { id: "b".repeat(32), name: "attic" } },
 ];
 
 function mockFetch() {
@@ -32,6 +32,7 @@ describe("Restore the database copy", () => {
     render(<RestoreDatabase csrfToken="csrf-token" role="owner" />);
     expect(await screen.findByText("Database backup")).toBeTruthy();
     expect(screen.getByText(/^From the snapshot restored /)).toBeTruthy();
+    expect(screen.getAllByText(/^made by /).map((words) => words.textContent)).toEqual(["made by attic (bbbbbbbb)"]);
     const buttons = screen.getAllByRole("button", { name: /^Restore the database copy of / });
     expect(buttons).toHaveLength(2);
     expect(buttons[0].getAttribute("data-risk")).toBe("high");

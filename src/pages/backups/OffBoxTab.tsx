@@ -6,7 +6,7 @@ import { formatBytes } from "../../formatBytes";
 import type { OffBoxVerdict } from "../../offBox";
 import { Button, CodeBlock, EmptyState, Field, KeyValue, Notice, Panel, SecretInput, Select, Sheet, Table, TextInput, Textarea, mayStart, type KnownOperation, riskOf, type Status } from "../../ui";
 import { passwordAsked, passwordAskedWords, useOwnerPassword } from "../../ownerPassword";
-import { ago, syncedAt, when, type CloudSettings, type CloudState, type MachineSnapshotState, type RemoteDestination, type RemoteMirrorState, type RemoteSettings } from "./types";
+import { ago, serverName, syncedAt, when, type CloudSettings, type CloudState, type FolderServer, type MachineSnapshotState, type MadeBy, type RemoteDestination, type RemoteMirrorState, type RemoteSettings } from "./types";
 
 /*
  * Off-box (M33.9): a copy somewhere other than this server, because backups beside the data they
@@ -59,7 +59,7 @@ const secretAccountFields: Record<string, string[]> = { b2: ["account"], s3: ["a
 /** What the last mirror read back from the bucket (server/backup-cloud.mjs, cloudSyncRecord). */
 interface CloudReadBack { ok: boolean | null; at: string | null; artifact: string | null; error: string | null; reason: string | null; lastVerifiedAt: string | null }
 /** A machine snapshot in the bucket (backup.cloud.snapshots). */
-interface CloudSnapshot { artifact: string; sizeBytes: number | null; modifiedAt: string | null; hasMeta: boolean; local: boolean }
+interface CloudSnapshot { artifact: string; sizeBytes: number | null; modifiedAt: string | null; hasMeta: boolean; local: boolean; server?: MadeBy | null }
 
 /** When a snapshot was taken, read from its name (machine-snapshot-YYYYMMDDTHHMMSSZ-…). */
 function takenAt(artifact: string): string | null {
@@ -103,26 +103,34 @@ export default function OffBoxTab({ csrfToken, role, tailnetHosts, machine, remo
   // Why the last save of the cloud destination did not complete, said in its sheet when it comes back.
   const [cloudRefusal, setCloudRefusal] = useState<string | null>(null);
   // The machine snapshots in the bucket (M91), read when asked: each read is a round trip to the provider.
-  const [cloudSnapshots, setCloudSnapshots] = useState<{ busy: boolean; error: string | null; snapshots: CloudSnapshot[] | null; total: number }>({ busy: false, error: null, snapshots: null, total: 0 });
+  const [cloudSnapshots, setCloudSnapshots] = useState<{ busy: boolean; error: string | null; snapshots: CloudSnapshot[] | null; total: number; servers: FolderServer[] | null; otherFolders: string[] }>({ busy: false, error: null, snapshots: null, total: 0, servers: null, otherFolders: [] });
+  // A snapshot from before records named their server, while its folder holds a named one's copies: whose app backups to fetch.
+  const [choosing, setChoosing] = useState<{ snapshot: CloudSnapshot; server: string } | null>(null);
   const findCloudSnapshots = async () => {
     setCloudSnapshots((current) => ({ ...current, busy: true, error: null }));
     try {
-      const { result } = await inspectOperation<{ snapshots?: CloudSnapshot[]; total?: number }>("backup.cloud.snapshots");
+      const { result } = await inspectOperation<{ snapshots?: CloudSnapshot[]; total?: number; servers?: FolderServer[]; otherFolders?: string[] }>("backup.cloud.snapshots");
       const snapshots = Array.isArray(result?.snapshots) ? result.snapshots : [];
-      setCloudSnapshots({ busy: false, error: null, snapshots, total: typeof result?.total === "number" ? result.total : snapshots.length });
+      setCloudSnapshots({ busy: false, error: null, snapshots, total: typeof result?.total === "number" ? result.total : snapshots.length, servers: Array.isArray(result?.servers) ? result.servers : null, otherFolders: Array.isArray(result?.otherFolders) ? result.otherFolders : [] });
     } catch (requestError) {
-      setCloudSnapshots({ busy: false, error: requestError instanceof Error ? requestError.message : "The bucket could not be listed", snapshots: null, total: 0 });
+      setCloudSnapshots({ busy: false, error: requestError instanceof Error ? requestError.message : "The bucket could not be listed", snapshots: null, total: 0, servers: null, otherFolders: [] });
     }
   };
-  const fetchSnapshot = (snapshot: CloudSnapshot) => start({
+  const folderServers = cloudSnapshots.servers ?? cloudSettings?.servers ?? [];
+  // By the id this server has now: a database restored here brings the old server's list, which called that one "self".
+  const isSelf = (server: FolderServer) => (cloud?.server ? server.id === cloud.server.id : server.self);
+  const otherServers = folderServers.filter((server) => !isSelf(server));
+  const fetchSnapshot = (snapshot: CloudSnapshot, dataServer: FolderServer | null = null) => start({
     operationId: "backup.cloud.fetch",
     title: "Fetch a machine snapshot from the cloud",
-    parameters: { artifact: snapshot.artifact },
-    preview: snapshot.local
+    parameters: { artifact: snapshot.artifact, ...(dataServer ? { dataServer: dataServer.id } : {}) },
+    preview: <>{snapshot.local
       ? <span>Downloads the newest backup of each app in <code>{snapshot.artifact}</code> that is not on this server yet, decrypts it with the saved passphrase and checks it against the checksum recorded when it was taken, so the Restore tab brings the apps back with their data. Nothing on this server is replaced, and nothing is fetched unless all of it fits.</span>
-      : <span>Downloads <code>{snapshot.artifact}</code>{snapshot.sizeBytes ? ` (${formatBytes(snapshot.sizeBytes)})` : ""} and each of its apps' newest backup from the bucket, decrypts them with the saved passphrase and checks each against the checksum recorded when it was taken. They then sit in this server's snapshot and app backup stores, where the Restore tab restores the apps with their data. Nothing on this server is replaced, and nothing is fetched unless all of it fits.</span>,
+      : <span>Downloads <code>{snapshot.artifact}</code>{snapshot.sizeBytes ? ` (${formatBytes(snapshot.sizeBytes)})` : ""} and each of its apps' newest backup from the bucket, decrypts them with the saved passphrase and checks each against the checksum recorded when it was taken. They then sit in this server's snapshot and app backup stores, where the Restore tab restores the apps with their data. Nothing on this server is replaced, and nothing is fetched unless all of it fits.</span>}{dataServer ? <span>The app backups are those {serverName(dataServer)} made.</span> : snapshot.server && otherServers.length > 0 ? <span>Only app backups made by {serverName(snapshot.server)}, which made this snapshot, are fetched.</span> : null}</>,
     onClosed: (job) => { if (job?.state === "completed") void findCloudSnapshots(); },
   });
+
+  const askWhose = (snapshot: CloudSnapshot) => { if (!snapshot.server && otherServers.length > 0) setChoosing({ snapshot, server: "" }); else fetchSnapshot(snapshot); };
 
   const mounted = Boolean(machine?.sync.mount.mounted);
   // What the last sync to the drive left out (R5B4-7): recent, and still not every backup.
@@ -188,12 +196,13 @@ export default function OffBoxTab({ csrfToken, role, tailnetHosts, machine, remo
     ...(passphraseDiffers ? ["the same passphrase both times"] : []),
   ];
   const complete = Boolean(cloudForm) && missing.length === 0;
-  const openCloud = () => {
+  /** `folder`: one to change to, filled in for the owner. */
+  const openCloud = (folder?: string) => {
     const saved = cloudSettings?.destination;
     const values = saved ? Object.fromEntries(Object.entries(saved).filter(([key, value]) => key !== "provider" && typeof value === "string").map(([key, value]) => [key, value as string])) : {};
     const first = Object.keys(cloud?.providers ?? {})[0] ?? "b2";
     setCloudRefusal(null);
-    setCloudForm({ provider: saved?.provider ?? (cloud?.providers?.b2 ? "b2" : first), values });
+    setCloudForm({ provider: saved?.provider ?? (cloud?.providers?.b2 ? "b2" : first), values: folder ? { ...values, path: folder } : values });
   };
   const saveCloud = () => {
     if (!cloudForm || !complete || !cloud?.rcloneInstalled) return;
@@ -302,7 +311,7 @@ export default function OffBoxTab({ csrfToken, role, tailnetHosts, machine, remo
         padded
         actions={<>
           {cloud && !cloud.rcloneInstalled && may("apt.install") && <Button risk={riskOf("apt.install")} onClick={() => start({ operationId: "apt.install", title: "Install rclone", parameters: { packages: ["rclone"] }, preview: <span>Installs rclone from Ubuntu's repositories: the program that copies backups to a cloud bucket. Nothing is copied until a destination is set.</span> })}>Install rclone</Button>}
-          {cloud && may("backup.cloud.setup") && <Button risk={riskOf("backup.cloud.setup")} disabled={!cloud.rcloneInstalled} title={cloud.rcloneInstalled ? undefined : "Install rclone first"} onClick={openCloud}>{savedCloud ? "Change destination" : "Set destination"}</Button>}
+          {cloud && may("backup.cloud.setup") && <Button risk={riskOf("backup.cloud.setup")} disabled={!cloud.rcloneInstalled} title={cloud.rcloneInstalled ? undefined : "Install rclone first"} onClick={() => openCloud()}>{savedCloud ? "Change destination" : "Set destination"}</Button>}
           {savedCloud && may("backup.cloud.test") && <Button risk={riskOf("backup.cloud.test")} onClick={() => start({ operationId: "backup.cloud.test", title: "Test the cloud destination", parameters: {}, preview: <span>Creates the destination folder with the saved credentials and lists it, writes a small marker through the encryption and reads it back, and opens the newest snapshot already in the bucket with the saved passphrase. No backup is copied.</span> })}>Test connection</Button>}
           {savedCloud && may("backup.cloud.sync") && <Button variant="primary" risk={riskOf("backup.cloud.sync")} onClick={() => start({ operationId: "backup.cloud.sync", title: "Copy backups to the cloud", parameters: {}, preview: <span>Copies the database backups, app backups and machine snapshots to the bucket, sealed with your passphrase. Files already there are not sent again; nothing there is ever deleted. Afterwards the newest machine snapshot is downloaded back and checked against the one here.</span> })}>Copy now</Button>}
         </>}
@@ -322,6 +331,12 @@ export default function OffBoxTab({ csrfToken, role, tailnetHosts, machine, remo
             After the last mirror, {lastReadBack.artifact ?? "the newest machine snapshot"} could not be downloaded and decrypted to match the one here: {lastReadBack.error ?? "unknown error"}. Test the connection, which opens the copies with the saved passphrase.
           </Notice>
         )}
+        {otherServers.length > 0 && (
+          <Notice tone="info" className="backups-inset" title={otherServers.length < folderServers.length || otherServers.length > 1 ? "This folder holds copies from more than one server" : `This folder holds copies ${serverName(otherServers[0])} made`}>
+            <ul>{folderServers.map((server) => <li key={server.id}>{isSelf(server) ? `This server, ${serverName(server)}` : serverName(server)}{server.lastMirroredAt ? `, last mirrored ${when(server.lastMirroredAt)}` : ""}</li>)}</ul>
+            <p>Fetching or restoring a snapshot uses the app backups of the server that made it. If another one still runs, give each a folder of its own with Change destination; the copies already here stay.</p>
+          </Notice>
+        )}
         {cloud?.sealed && role !== "viewer" && (
           <div className="backups-inset">
             <Table
@@ -330,14 +345,15 @@ export default function OffBoxTab({ csrfToken, role, tailnetHosts, machine, remo
               columns={[
                 { id: "taken", header: "Taken", cell: (snapshot: CloudSnapshot) => { const at = takenAt(snapshot.artifact); return at ? when(at) : <code className="backups-wrap">{snapshot.artifact}</code>; } },
                 { id: "size", header: "Size", numeric: true, cell: (snapshot: CloudSnapshot) => formatBytes(snapshot.sizeBytes) },
+                { id: "server", header: "Made by", cell: (snapshot: CloudSnapshot) => (snapshot.server ? (snapshot.server.id === cloud.server?.id ? "this server" : serverName(snapshot.server)) : <span className="backups-dim">not recorded</span>) },
                 { id: "here", header: "On this server", cell: (snapshot: CloudSnapshot) => (snapshot.local ? "yes" : "no") },
                 // Here already: its app backups can still be fetched, which finishes a fetch an app's download failed in.
                 { id: "fetch", header: <span className="ui-visually-hidden">Fetch</span>, label: "Fetch", cell: (snapshot: CloudSnapshot) => (snapshot.local
                   ? may("backup.cloud.fetch") && snapshot.hasMeta
-                    ? <Button risk={riskOf("backup.cloud.fetch")} aria-label={`Fetch the app backups of ${snapshot.artifact}`} onClick={() => fetchSnapshot(snapshot)}>Fetch app backups</Button>
+                    ? <Button risk={riskOf("backup.cloud.fetch")} aria-label={`Fetch the app backups of ${snapshot.artifact}`} onClick={() => askWhose(snapshot)}>Fetch app backups</Button>
                     : <span className="backups-dim">on the Restore tab</span>
                   : may("backup.cloud.fetch")
-                    ? <Button risk={riskOf("backup.cloud.fetch")} disabled={!snapshot.hasMeta} title={snapshot.hasMeta ? undefined : "Its record is not in the bucket, so it cannot be checked"} aria-label={`Fetch ${snapshot.artifact}`} onClick={() => fetchSnapshot(snapshot)}>Fetch</Button>
+                    ? <Button risk={riskOf("backup.cloud.fetch")} disabled={!snapshot.hasMeta} title={snapshot.hasMeta ? undefined : "Its record is not in the bucket, so it cannot be checked"} aria-label={`Fetch ${snapshot.artifact}`} onClick={() => askWhose(snapshot)}>Fetch</Button>
                     : null) },
               ]}
               rows={cloudSnapshots.snapshots ?? []}
@@ -350,6 +366,12 @@ export default function OffBoxTab({ csrfToken, role, tailnetHosts, machine, remo
             />
             {cloudSnapshots.snapshots !== null && <Button onClick={() => void findCloudSnapshots()} busy={cloudSnapshots.busy}>Read the bucket again</Button>}
             {cloudSnapshots.total > (cloudSnapshots.snapshots?.length ?? 0) && <p className="backups-note">The newest {cloudSnapshots.snapshots?.length} of {cloudSnapshots.total} are listed.</p>}
+            {cloudSnapshots.otherFolders.length > 0 && (
+              <Notice tone="info" title="Other BoxPilot folders in this bucket">
+                <p>Each server's copies are in a folder of its own. To fetch those of a server this one replaces, change the destination to its folder, with the passphrase they were sealed with.</p>
+                <ul>{cloudSnapshots.otherFolders.map((folder) => <li key={folder}><code>{folder}</code>{may("backup.cloud.setup") && <> <Button variant="ghost" className="backups-inline" aria-label={`Change the destination to ${folder}`} onClick={() => openCloud(folder)}>Change to this folder</Button></>}</li>)}</ul>
+              </Notice>
+            )}
             {cloudSnapshots.error && <Notice tone="warning" live title="The bucket could not be listed" action={<Button onClick={() => void findCloudSnapshots()}>Try again</Button>}>{cloudSnapshots.error}</Notice>}
           </div>
         )}
@@ -393,6 +415,24 @@ export default function OffBoxTab({ csrfToken, role, tailnetHosts, machine, remo
         </Sheet>
       )}
 
+      {choosing && (
+        <Sheet
+          className="backups-sheet"
+          kicker="Cloud bucket"
+          title="Whose app backups to fetch"
+          onClose={() => setChoosing(null)}
+          footer={<>
+            <Button variant="ghost" onClick={() => setChoosing(null)}>Cancel</Button>
+            <Button variant="primary" risk={riskOf("backup.cloud.fetch")} onClick={() => { const { snapshot, server } = choosing; setChoosing(null); fetchSnapshot(snapshot, folderServers.find((entry) => entry.id === server) ?? null); }}>Continue</Button>
+          </>}
+        >
+          <p>This snapshot does not say which server made it, and the folder holds copies from {folderServers.map(serverName).join(" and ")}. Choose the server you are bringing back.</p>
+          <Field label="Take app backups from">
+            <Select value={choosing.server} onValueChange={(server) => setChoosing({ ...choosing, server })} options={[{ value: "", label: "This server, and backups that name no server" }, ...otherServers.map((server) => ({ value: server.id, label: serverName(server) }))]} />
+          </Field>
+        </Sheet>
+      )}
+
       {cloudForm && cloud && (
         <Sheet
           className="backups-sheet"
@@ -411,8 +451,8 @@ export default function OffBoxTab({ csrfToken, role, tailnetHosts, machine, remo
             <Select value={cloudForm.provider} onValueChange={(value) => setCloudForm({ ...cloudForm, provider: value })} options={Object.entries(cloud.providers ?? {}).map(([id, entry]) => ({ value: id, label: entry.label }))} />
           </Field>
           {fields.map((field) => (
-            <Field key={field} label={fieldLabels[field] ?? field} optional={!required.includes(field)}>
-              <TextInput mono autoComplete="off" placeholder={placeholders[field] ?? ""} value={cloudForm.values[field] ?? ""} onValueChange={(value) => setCloudForm({ ...cloudForm, values: { ...cloudForm.values, [field]: value } })} />
+            <Field key={field} label={fieldLabels[field] ?? field} optional={!required.includes(field)} hint={field === "path" && cloud.ownFolder ? `Left empty, the copies go to a folder of this server's own, ${cloud.ownFolder}. To fetch the copies of a server this one replaces, name its folder.` : undefined}>
+              <TextInput mono autoComplete="off" placeholder={(field === "path" ? cloud.ownFolder : null) ?? placeholders[field] ?? ""} value={cloudForm.values[field] ?? ""} onValueChange={(value) => setCloudForm({ ...cloudForm, values: { ...cloudForm.values, [field]: value } })} />
             </Field>
           ))}
           {secrets.map((field) => (

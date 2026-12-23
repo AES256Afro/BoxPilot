@@ -7,6 +7,7 @@ import { Router } from "express";
 import { createRateLimit, rateLimited } from "../rate-limit.mjs";
 import { approvalModeOf, approvalModes, elevationTtlMs } from "../ops/risk.mjs";
 import { normalizeDestination } from "../backup-destination.mjs";
+import { cloudTarget } from "../backup-cloud.mjs";
 import { healthCheckedAtKey, healthConditions, isNotice, noticeKinds } from "../health-alerts.mjs";
 import { vpnProviders, vpnProtocols } from "../vpn-profile.mjs";
 import { watchEntryFor } from "./access.mjs";
@@ -381,7 +382,10 @@ export function createSettingsRouter({ state, notifications, notificationHistory
   router.get("/settings/cloud-destination", (request, response) => {
     const destination = state.getSetting("cloudDestination", null);
     const shown = destination && !seesDestinations(request) ? { provider: destination.provider ?? null } : destination;
-    response.json({ destination: shown, lastSync: lastSyncFor(request, state.getSetting("cloudDestinationLastSync", null)) });
+    // The servers found in the folder, while it is still the one saved: names of other machines, so not for a viewer.
+    const found = state.getSetting("cloudDestinationServers", null);
+    const servers = destination && seesDestinations(request) && found?.target === cloudTarget(destination) ? found.servers : [];
+    response.json({ destination: shown, lastSync: lastSyncFor(request, state.getSetting("cloudDestinationLastSync", null)), servers });
   });
 
   // Off-box SSH backup destination (M6.2). The key stays root-only on the server.

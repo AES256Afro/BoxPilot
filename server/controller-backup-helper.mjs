@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createTreeScanBudget, listTreeEntries } from "./tree-scan.mjs";
 import { productVersion } from "./version.mjs";
+import { isAnotherServers, serverForRecord, serverIdentity } from "./server-identity.mjs";
 
 const uuidPattern = /^[a-f0-9-]{36}$/;
 const requiredTables = Object.freeze([
@@ -100,6 +101,7 @@ export function createControllerBackupHelper({
   keepLocal = 10,
   now = () => new Date(),
   removeLocal = rm,
+  identity = serverIdentity,
 } = {}) {
   if (!Number.isInteger(keepLocal) || keepLocal < 1 || keepLocal > 1000) throw new Error("Local backup retention must keep between 1 and 1000 copies");
   /**
@@ -108,9 +110,10 @@ export function createControllerBackupHelper({
    * This is only about the disk the database lives on, which on a single-disk install is the same
    * one — every backup and every machine snapshot wrote a full copy here and nothing removed them.
    * A copy that has been protected has an encrypted copy off the box, which is the durable one and
-   * is governed separately by retention; the local artifact is a convenience.
+   * is governed separately by retention; the local artifact is a convenience. One another server made,
+   * copied in from a shared folder, is neither counted nor removed (U6).
    */
-  async function pruneLocalBackups(justCreated) {
+  async function pruneLocalBackups(justCreated, self = null) {
     const removed = [];
     const failures = [];
     let failureCount = 0;
@@ -128,6 +131,8 @@ export function createControllerBackupHelper({
         budget.check();
         const info = await lstat(path.join(backupRoot, entry.name));
         if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Backup inventory changed");
+        const manifest = await readFile(path.join(backupRoot, entry.name, "manifest.json"), "utf8").then(JSON.parse).catch(() => null);
+        if (isAnotherServers(manifest, self)) continue;
         directories.push({ id: entry.name, at: info.mtimeMs });
       }
     } catch (error) {
@@ -226,12 +231,14 @@ export function createControllerBackupHelper({
       drillDirectoryCreated = false;
 
       const completedAt = now();
+      const server = await serverForRecord(identity);
       const manifest = {
         schemaVersion: 1,
         backupId: input.backupId,
         applicationId: "boxpilot-controller",
         // The release that took it (M91): putting it back on an older one is refused (db-restore.mjs).
         productVersion,
+        ...(server ? { server } : {}),
         artifact: "boxpilot.sqlite3",
         checksumSha256,
         sizeBytes: artifact.size,
@@ -261,7 +268,7 @@ export function createControllerBackupHelper({
       const directoryHandle = await open(backupDirectory, "r").catch(() => null);
       if (directoryHandle) { try { await directoryHandle.sync(); } catch { /* not every filesystem allows this */ } finally { await directoryHandle.close(); } }
 
-      const localRetention = await pruneLocalBackups(input.backupId);
+      const localRetention = await pruneLocalBackups(input.backupId, server);
       return {
         removedLocal: localRetention.removed,
         localRetention,

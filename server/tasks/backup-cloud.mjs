@@ -1,11 +1,13 @@
 import { createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { access, chmod, mkdir, readdir, readFile, rename, rm, stat, statfs } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, statfs } from "node:fs/promises";
 import { writeFileDurably as writeFile } from "../durable-file.mjs";
+import os from "node:os";
 import path from "node:path";
 import { fixedRun } from "../exec.mjs";
-import { cloudTarget, isSealedConfig, minimumPassphraseLength, normalizeCloudDestination, parseRcloneStats, renderRcloneConfig, sealedFolder, sealedRemote, sealedSnapshotFolder, sealedTarget } from "../backup-cloud.mjs";
+import { cloudTarget, isSealedConfig, minimumPassphraseLength, normalizeCloudDestination, parseRcloneStats, renderRcloneConfig, sealedFolder, sealedRemote, sealedServersFolder, sealedSnapshotFolder, sealedTarget, sharedFolder } from "../backup-cloud.mjs";
 import { snapshotNamePattern } from "../machine-snapshot-helper.mjs";
+import { madeBy, otherServersSeen, otherServersWords, ownCloudFolder, ownCloudFolderPattern, recordedServer, serverForRecord, serverIdentity, serverIdPattern, serverWords } from "../server-identity.mjs";
 
 /**
  * Cloud backup mirror with rclone (root side, runs in boxpilot-run@ with network).
@@ -90,9 +92,12 @@ function sameAccount(saved, destination) {
  * Write the rclone remote. Secrets arrive as parameters (kept in memory by the job service) and go straight into the 0600 file.
  * A secret left empty keeps the one already saved for the same provider and account (M91); the passphrase left empty keeps the
  * saved one whatever else changes, and a different one is still refused for a folder that already holds sealed copies.
+ * With no folder named, this server gets one of its own (U6). A folder another server mirrored to is taken when it is
+ * named, since that is how a rebuilt server reaches the old one's copies, and the job says whose copies it holds.
  */
-export async function backupCloudSetup(parameters = {}, { run = fixedRun, log = null, secretsDirectory = defaults.secretsDirectory, rclone = defaults.rclone } = {}) {
-  const destination = normalizeCloudDestination(parameters);
+export async function backupCloudSetup(parameters = {}, { run = fixedRun, log = null, secretsDirectory = defaults.secretsDirectory, rclone = defaults.rclone, identity = serverIdentity } = {}) {
+  const self = await serverForRecord(identity);
+  const destination = normalizeCloudDestination(parameters, self ? { emptyFolder: ownCloudFolder(self) } : {});
   await requireRclone(rclone);
   const secrets = {};
   const kept = [];
@@ -140,6 +145,7 @@ export async function backupCloudSetup(parameters = {}, { run = fixedRun, log = 
   const keepPassphrase = typedPassphrase === null && Boolean(before?.passphrase) && Boolean(before?.passphraseObscured);
   const passphrase = keepPassphrase ? before.passphrase : typedPassphrase;
   if (typeof passphrase !== "string" || passphrase.length < minimumPassphraseLength) throw new Error(`An encryption passphrase of at least ${minimumPassphraseLength} characters is required: app backups hold each app's secrets, so nothing leaves this server unencrypted`);
+  if (!self && !parameters.path) throw new Error("Name a folder for the copies: this server's own could not be worked out, because its id could not be read");
   // The copy compares sizes (a sealed remote offers no hashes), so archives already sealed under another passphrase
   // look up to date and stay: the mirror would report success while the folder held copies only the old passphrase opens.
   const folder = `${cloudTarget(destination)}/${sealedFolder}`;
@@ -160,6 +166,7 @@ export async function backupCloudSetup(parameters = {}, { run = fixedRun, log = 
   // server's folder): it would seal new copies beside old ones under a passphrase that does not open them, and the
   // read-back would prove only what it had just written. So unless this is the folder and passphrase already saved,
   // the configuration is written aside and the copies already in the folder are opened with it first (M91).
+  let found = null;
   const unchanged = before && before.type === destination.provider && before.remote === folder && before.passphrase === passphrase;
   const rendered = renderRcloneConfig(destination, secrets);
   if (!unchanged) {
@@ -169,6 +176,7 @@ export async function backupCloudSetup(parameters = {}, { run = fixedRun, log = 
       log?.(`$ rclone lsjson ${sealedTarget()}${sealedSnapshotFolder}, then open the newest record there with this passphrase`, "stdout");
       const seal = await existingSeal(run, rclone, flagsFor(pending));
       if (seal.error) throw new Error(`${seal.error} Nothing was saved.`);
+      found = (await folderServers(run, rclone, flagsFor(pending), seal.entries, self)).servers;
       log?.(seal.artifact ? `Opened ${seal.artifact}.meta.json with this passphrase: it is the one the copies there were sealed with` : "No machine snapshot is in this folder yet, so there was nothing to open", "stdout");
     } catch (error) {
       await rm(pending, { force: true });
@@ -177,7 +185,9 @@ export async function backupCloudSetup(parameters = {}, { run = fixedRun, log = 
     await rename(pending, configPath(secretsDirectory));
   } else await writeFile(configPath(secretsDirectory), rendered, { mode: 0o600 });
   log?.(`Wrote ${configPath(secretsDirectory)} for ${destination.provider} (${cloudTarget(destination)}); copies go through ${sealedTarget()}, encrypted with your passphrase; secrets never leave this file${kept.length ? `; kept the saved ${kept.join(" and ")}` : ""}`, "stdout");
-  return { configured: true, destination: { ...destination, sealed: true }, target: cloudTarget(destination), kept };
+  const others = (found ?? []).filter((server) => !server.self);
+  const warnings = others.length ? [`This folder already holds copies made by ${others.map(serverWords).join(" and ")}. That is right when this server replaces ${others.length === 1 ? "it" : "one of them"}. If ${others.length === 1 ? "it still runs" : "they still run"}, give each server a folder of its own.`] : [];
+  return { configured: true, destination: { ...destination, sealed: true }, target: cloudTarget(destination), kept, ...(found ? { servers: found } : {}), ...(warnings.length ? { warnings } : {}) };
 }
 
 /** A file's sha256, streamed. */
@@ -224,31 +234,106 @@ async function readSealedMeta(run, rclone, common, artifact) {
   return meta ? { meta, error: null } : { meta: null, error: `${artifact}.meta.json did not decrypt to a snapshot record` };
 }
 
+/**
+ * Several small records read through the sealed remote in one rclone call. One call each was a process and a sign-in per
+ * record, and a folder two servers share can hold the other's every nightly above the one wanted. They come down into a
+ * private folder that is removed again. A name missing from `texts` did not open; `error` is what rclone said.
+ * @param {string[]} names plain file names, already checked against the pattern of their kind
+ */
+async function readSealedRecords(run, rclone, common, folder, names) {
+  const texts = new Map();
+  if (!names.length) return { texts, error: null };
+  const directory = await mkdtemp(path.join(os.tmpdir(), "boxpilot-cloud-records-"));
+  try {
+    const list = path.join(directory, "names");
+    const target = path.join(directory, "records");
+    await writeFile(list, `${names.join("\n")}\n`, { mode: 0o600 });
+    const copied = await run(rclone, [...common, "copy", "--files-from", list, "--no-traverse", "--transfers", "16", "--checkers", "16", `${sealedTarget()}${folder}`, target], { timeout: 5 * 60_000, maxBuffer: 8 * 1024 * 1024 });
+    for (const name of names) {
+      const text = await readFile(path.join(target, name), "utf8").catch(() => null);
+      if (text !== null) texts.set(name, text);
+    }
+    return { texts, error: copied.ok ? null : tail(copied.stderr) || "rclone failed" };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+/** Records read a batch at a time as they are asked for, in the order given: the wanted one is usually among the newest. */
+function sealedRecordReader(run, rclone, common, folder, names, batch = 50) {
+  const texts = new Map();
+  let next = 0;
+  let error = null;
+  return async (name) => {
+    while (!texts.has(name) && next < names.length && names.indexOf(name) >= next) {
+      const read = await readSealedRecords(run, rclone, common, folder, names.slice(next, next + batch));
+      for (const [key, text] of read.texts) texts.set(key, text);
+      error = read.error ?? error;
+      next += batch;
+    }
+    return { text: texts.get(name) ?? null, error };
+  };
+}
+
+const jsonOf = (text) => { try { const value = JSON.parse(String(text ?? "null")); return value && typeof value === "object" ? value : null; } catch { return null; } };
+
+/** How many of the newest snapshots in the bucket are listed on the page and read for the server that made them. */
+const snapshotsRead = 50;
+
+/**
+ * The servers whose copies are in the folder: those with a record of their own there (written by each mirror since U6)
+ * and those the newest machine snapshots name. `made` says which server each of those snapshots names. Never throws: a
+ * record that does not open is left out, and the callers that must know the copies open check that themselves.
+ */
+async function folderServers(run, rclone, common, entries, self) {
+  const found = new Map();
+  const note = (server, fields = {}) => found.set(server.id, { lastMirroredAt: null, snapshots: 0, ...found.get(server.id), ...server, self: server.id === self?.id, ...fields });
+  const made = new Map();
+  const recorded = entries.filter((entry) => entry.hasMeta).slice(0, snapshotsRead);
+  const metas = await readSealedRecords(run, rclone, common, sealedSnapshotFolder, recorded.map((entry) => `${entry.artifact}.meta.json`));
+  for (const { artifact } of [...recorded].reverse()) {
+    const server = recordedServer(jsonOf(metas.texts.get(`${artifact}.meta.json`)));
+    if (!server) continue;
+    made.set(artifact, server);
+    note(server, { snapshots: (found.get(server.id)?.snapshots ?? 0) + 1 });
+  }
+  const listed = await run(rclone, [...common, "lsjson", "--files-only", `${sealedTarget()}${sealedServersFolder}`], { timeout: 120_000 });
+  const rows = listed.ok ? jsonOf(listed.stdout) : null;
+  const names = (Array.isArray(rows) ? rows : []).map((row) => row?.Name).filter((name) => typeof name === "string" && serverIdPattern.test(name.replace(/\.json$/, "")) && name.endsWith(".json"));
+  const markers = await readSealedRecords(run, rclone, common, sealedServersFolder, names);
+  for (const text of markers.texts.values()) {
+    const marker = jsonOf(text);
+    const server = recordedServer(marker);
+    if (server) note(server, { lastMirroredAt: typeof marker.lastMirroredAt === "string" ? marker.lastMirroredAt : null });
+  }
+  return { servers: [...found.values()].sort((left, right) => Number(right.self) - Number(left.self) || String(left.name).localeCompare(String(right.name))), made };
+}
+
 const flagsFor = (configFile, timeout = "2m") => ["--config", configFile, "--contimeout", "30s", "--timeout", timeout, "--low-level-retries", "2", "--retries", "1"];
 const commonFlags = (secretsDirectory, timeout = "2m") => flagsFor(configPath(secretsDirectory), timeout);
 
 /**
  * Whether the passphrase in a configuration opens the copies already in its folder (M91): the newest machine snapshot
  * record there, decrypted. `error` says why not; an empty folder, or one with no snapshot record yet, is fine
- * (`artifact` null). Every snapshot the folder lists comes back as `listed`, so a read-back can say whether the copy it
+ * (`artifact` null). Every snapshot the folder lists comes back as `entries`, so a read-back can say whether the copy it
  * proved was one already there. Which rclone message means a wrong passphrase is PLAUSIBLE (crypt's "failed to
  * authenticate decrypted block"); any failure to open refuses, the wording only picks the likelier cause.
  */
 async function existingSeal(run, rclone, common) {
   const snapshots = await sealedSnapshots(run, rclone, common);
-  if (snapshots.entries === null) return { error: `Could not list the copies already in the folder to check the passphrase: ${snapshots.error}.`, artifact: null, listed: [] };
-  const listed = snapshots.entries.map((entry) => entry.artifact);
+  if (snapshots.entries === null) return { error: `Could not list the copies already in the folder to check the passphrase: ${snapshots.error}.`, artifact: null, entries: [] };
+  const { entries } = snapshots;
   const newest = snapshots.entries.find((entry) => entry.hasMeta) ?? null;
-  if (!newest) return { error: null, artifact: null, listed };
+  if (!newest) return { error: null, artifact: null, entries };
   const opened = await readSealedMeta(run, rclone, common, newest.artifact);
-  if (opened.meta) return { error: null, artifact: newest.artifact, listed };
+  if (opened.meta) return { error: null, artifact: newest.artifact, entries };
   const wrong = /authenticate|bad password|decrypt|not a snapshot record/i.test(opened.error ?? "");
   return {
     error: wrong
       ? `This folder holds copies sealed with a different passphrase: ${newest.artifact}.meta.json does not open with it. Use the passphrase they were sealed with, or choose a new folder.`
       : `The copies already in the folder could not be opened to check the passphrase (${newest.artifact}.meta.json: ${opened.error}).`,
     artifact: newest.artifact,
-    listed,
+    entries,
   };
 }
 const readSealedConfig = async (secretsDirectory) => {
@@ -263,7 +348,7 @@ const readSealedConfig = async (secretsDirectory) => {
  * snapshot's record decrypted with the saved passphrase. A rebuilt server given a passphrase that differs by a letter
  * passes the round trip (it seals and opens with the same wrong one); only reading an existing copy catches it.
  */
-export async function backupCloudTest(parameters = {}, { run = fixedRun, log = null, secretsDirectory = defaults.secretsDirectory, rclone = defaults.rclone, randomToken = () => randomBytes(16).toString("hex") } = {}) {
+export async function backupCloudTest(parameters = {}, { run = fixedRun, log = null, secretsDirectory = defaults.secretsDirectory, rclone = defaults.rclone, randomToken = () => randomBytes(16).toString("hex"), identity = serverIdentity } = {}) {
   const destination = normalizeCloudDestination(parameters);
   await requireRclone(rclone);
   const config = await readFile(configPath(secretsDirectory), "utf8").catch(() => { throw new Error("Save the cloud destination first"); });
@@ -301,7 +386,8 @@ export async function backupCloudTest(parameters = {}, { run = fixedRun, log = n
     if (!opened.meta) throw new Error(`The copies already in the bucket do not open with the saved passphrase (${newest.artifact}: ${opened.error}). If this server was rebuilt, set the destination again with the passphrase you used before.`);
     log?.(`Read ${newest.artifact}.meta.json back through the encrypted remote: the saved passphrase opens the copies there`, "stdout");
   } else log?.("No machine snapshot is in the bucket yet, so only the round trip was checked", "stdout");
-  return { reachable: true, writable: true, target, entries, freeBytes, sealed: true, sealedRoundTrip: true, existingCopiesReadable: newest ? true : null, newestSnapshot: newest?.artifact ?? null };
+  const { servers } = await folderServers(run, rclone, common, snapshots.entries, await serverForRecord(identity));
+  return { reachable: true, writable: true, target, entries, freeBytes, sealed: true, sealedRoundTrip: true, existingCopiesReadable: newest ? true : null, newestSnapshot: newest?.artifact ?? null, servers };
 }
 
 /**
@@ -317,8 +403,43 @@ const machineSnapshotExcludes = ["--exclude", "/.staging-*/**", "--exclude", "/.
  */
 const inProgressExcludes = ["--exclude", "*.partial"];
 
+/**
+ * This server's app backups whose name in the bucket is another server's archive (U6). A backup is named for the second
+ * it was taken, and two servers on one nightly schedule meet there; a copy of another size is replaced, so this
+ * server's would have gone over the other's. The record there settles it: the same checksum, or the same server, is this
+ * server's own upload that was cut short, and is replaced as before.
+ */
+async function namesTakenByOthers(run, rclone, common, root) {
+  const listed = await run(rclone, [...common, "lsjson", "-R", "--files-only", "--no-modtime", "--no-mimetype", `${sealedTarget()}application-backups`], { timeout: 10 * 60_000, maxBuffer: 64 * 1024 * 1024 });
+  if (!listed.ok && !/directory not found/i.test(listed.stderr)) throw new Error(`Could not list the app backups already in the folder: ${tail(listed.stderr) || "rclone failed"}. Nothing was copied.`);
+  const rows = listed.ok ? jsonOf(listed.stdout || "[]") : [];
+  if (!Array.isArray(rows)) throw new Error("Could not list the app backups already in the folder: rclone answered with something that is not a listing. Nothing was copied.");
+  const there = new Map(rows.map((row) => [row?.Path, row?.Size]));
+  const taken = [];
+  for (const app of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+    if (!app.isDirectory() || !appIdPattern.test(app.name)) continue;
+    const differing = [];
+    for (const name of (await readdir(path.join(root, app.name)).catch(() => [])).filter((entry) => appBackupNamePattern.test(entry))) {
+      const size = there.get(`${app.name}/${name}`);
+      const info = size === undefined ? null : await stat(path.join(root, app.name, name)).catch(() => null);
+      if (info && info.size !== size) differing.push(name);
+    }
+    const recordOf = (name) => name.replace(/\.tar\.gz$/, ".json");
+    const { texts } = await readSealedRecords(run, rclone, common, `application-backups/${app.name}`, differing.map(recordOf));
+    for (const name of differing) {
+      const remote = jsonOf(texts.get(recordOf(name)));
+      if (!remote) continue;
+      const local = jsonOf(await readFile(path.join(root, app.name, recordOf(name)), "utf8").catch(() => null));
+      const maker = recordedServer(remote);
+      if (remote.checksumSha256 === local?.checksumSha256 || (maker && maker.id === recordedServer(local)?.id)) continue;
+      taken.push({ file: `${app.name}/${name}`, record: `${app.name}/${recordOf(name)}`, server: maker });
+    }
+  }
+  return taken;
+}
+
 /** Copy every local backup root to the destination. rclone copy never deletes remotely. */
-export async function backupCloudSync(parameters = {}, { run = fixedRun, log = null, secretsDirectory = defaults.secretsDirectory, rclone = defaults.rclone, sources = defaults.sources, now = () => new Date() } = {}) {
+export async function backupCloudSync(parameters = {}, { run = fixedRun, log = null, secretsDirectory = defaults.secretsDirectory, rclone = defaults.rclone, sources = defaults.sources, now = () => new Date(), identity = serverIdentity } = {}) {
   const destination = normalizeCloudDestination(parameters);
   await requireRclone(rclone);
   const config = await readFile(configPath(secretsDirectory), "utf8").catch(() => { throw new Error("Save the cloud destination first"); });
@@ -334,6 +455,9 @@ export async function backupCloudSync(parameters = {}, { run = fixedRun, log = n
   const seal = await existingSeal(run, rclone, commonFlags(secretsDirectory));
   if (seal.error) throw new Error(`${seal.error} Nothing was copied.`);
   if (seal.artifact) log?.(`Opened ${seal.artifact}.meta.json, already in the bucket, with the saved passphrase`, "stdout");
+  const self = await serverForRecord(identity);
+  const appBackups = sources.find((source) => source.name === "application-backups");
+  const taken = appBackups ? await namesTakenByOthers(run, rclone, commonFlags(secretsDirectory), appBackups.root) : [];
   const common = ["--config", configPath(secretsDirectory), "--contimeout", "30s", "--timeout", "10m", "--transfers", "4", "--checkers", "8", "--stats", "1h", "--stats-one-line", "-v"];
   const mirrored = [];
   let filesTransferred = 0; let errors = 0;
@@ -342,7 +466,7 @@ export async function backupCloudSync(parameters = {}, { run = fixedRun, log = n
     const exists = await stat(source.root).then((info) => info.isDirectory(), () => false);
     if (!exists) continue;
     log?.(`$ rclone copy --size-only ${source.root} ${target}${source.name}`, "stdout");
-    const excludes = source.name === "machine-snapshots" ? machineSnapshotExcludes : [];
+    const excludes = source.name === "machine-snapshots" ? machineSnapshotExcludes : source === appBackups ? taken.flatMap((entry) => ["--exclude", `/${entry.file}`, "--exclude", `/${entry.record}`]) : [];
     const result = await run(rclone, [...common, "copy", "--size-only", ...inProgressExcludes, ...excludes, source.root, `${target}${source.name}`], { timeout: 6 * 60 * 60_000, maxBuffer: 8 * 1024 * 1024 });
     const stats = parseRcloneStats(`${result.stdout}\n${result.stderr}`);
     if (!result.ok) throw new Error(`rclone copy failed for ${source.name}: ${tail(result.stderr)}`);
@@ -354,10 +478,17 @@ export async function backupCloudSync(parameters = {}, { run = fixedRun, log = n
   if (errors > 0) throw new Error(`rclone reported ${errors} error(s) while copying, so this mirror is not complete. Check the log and run it again.`);
   const completedAt = now().toISOString();
   log?.(`Mirrored ${mirrored.length} backup root(s) to ${target} (encrypted, in ${cloudTarget(destination)}/sealed): ${filesTransferred} file(s) transferred`, "stdout");
-  const readBack = await readBackNewestSnapshot({ run, log, rclone, secretsDirectory, sources, mirrored, now, alreadyThere: new Set(seal.listed) });
+  const readBack = await readBackNewestSnapshot({ run, log, rclone, secretsDirectory, sources, mirrored, now, alreadyThere: new Set(seal.entries.map((entry) => entry.artifact)) });
   const warnings = readBack.ok === false ? [`The newest machine snapshot could not be read back from the bucket: ${readBack.error}`] : [];
+  if (taken.length) warnings.push(`${taken.length} app backup(s) were not copied, because the folder already holds another server's under the same name: ${taken.slice(0, 5).map((entry) => `${entry.file}${entry.server ? ` (made by ${serverWords(entry.server)})` : ""}`).join(", ")}${taken.length > 5 ? ` and ${taken.length - 5} more` : ""}. Give this server a folder of its own.`);
+  // Who mirrors here, for the other servers that do and for the page. The copies are up either way.
+  if (self) {
+    const marked = await run(rclone, [...commonFlags(secretsDirectory), "rcat", `${sealedTarget()}${sealedServersFolder}/${self.id}.json`], { timeout: 120_000, input: `${JSON.stringify({ schemaVersion: 1, server: self, lastMirroredAt: completedAt }, null, 2)}\n` });
+    if (!marked.ok) log?.(`Could not record in the folder that this server mirrors here: ${tail(marked.stderr) || "rclone failed"}`, "stderr");
+  }
+  const { servers } = await folderServers(run, rclone, commonFlags(secretsDirectory), seal.entries, self);
   // existingCopy: the copy already in the bucket that was opened before copying, the one proof here of a copy this run did not write.
-  return { synced: true, encrypted: true, destination: `${cloudTarget(destination)}/sealed`, completedAt, mirrored, filesTransferred, bytesTransferred: mirrored.map((entry) => entry.bytesTransferred).filter(Boolean).join(" + ") || null, errors, existingCopy: seal.artifact ? { artifact: seal.artifact, opened: true } : null, readBack, ...(warnings.length ? { warnings } : {}), boundary: { deletesPerformed: false, checksumVerified: false, readBackVerified: readBack.ok === true } };
+  return { synced: true, encrypted: true, target: cloudTarget(destination), servers, destination: `${cloudTarget(destination)}/sealed`, completedAt, mirrored, filesTransferred, bytesTransferred: mirrored.map((entry) => entry.bytesTransferred).filter(Boolean).join(" + ") || null, errors, existingCopy: seal.artifact ? { artifact: seal.artifact, opened: true } : null, readBack, ...(warnings.length ? { warnings } : {}), boundary: { deletesPerformed: false, checksumVerified: false, readBackVerified: readBack.ok === true } };
 }
 
 /** The newest machine snapshot in a local folder that has its record beside it, with that record; null when there is none. */
@@ -406,20 +537,40 @@ async function readBackNewestSnapshot({ run, log, rclone, secretsDirectory, sour
 }
 
 /**
- * The machine snapshots in the bucket (M91), newest first: what a rebuilt server can fetch. Read through the sealed
- * remote, so the names are the archives' own; `local` says one is already in the snapshot store here.
+ * The other folders in this bucket that a BoxPilot server without a folder name of its owner's choosing mirrors to: the
+ * one all of them used to share, and the ones named for a server (ownCloudFolder). A rebuilt server gets a new folder,
+ * which is empty, and the copies it is there for are in the old server's. Empty when the bucket will not list them.
  */
-export async function backupCloudSnapshots(_parameters = {}, { run = fixedRun, secretsDirectory = defaults.secretsDirectory, rclone = defaults.rclone, snapshotRoot = defaults.snapshotRoot, limit = 50 } = {}) {
+async function otherBackupFolders(run, rclone, common, config) {
+  const seal = savedSeal(config);
+  const place = /^boxpilot:(.+)\/sealed$/.exec(seal?.remote ?? "")?.[1];
+  if (!place) return [];
+  const bucket = seal.type === "b2" || seal.type === "s3" ? `${place.split("/")[0]}/` : "";
+  const listed = await run(rclone, [...common, "lsjson", "--dirs-only", `boxpilot:${bucket}${sharedFolder}`], { timeout: 60_000 });
+  const rows = listed.ok ? jsonOf(listed.stdout) : null;
+  const names = (Array.isArray(rows) ? rows : []).map((row) => row?.Name).filter((name) => typeof name === "string");
+  const folders = [...(names.includes(sealedFolder) ? [sharedFolder] : []), ...names.filter((name) => ownCloudFolderPattern.test(name)).sort().map((name) => `${sharedFolder}/${name}`)];
+  return folders.filter((folder) => folder !== place.slice(bucket.length));
+}
+
+/**
+ * The machine snapshots in the bucket (M91), newest first: what a rebuilt server can fetch. Read through the sealed
+ * remote, so the names are the archives' own; `local` says one is already in the snapshot store here, `server` which
+ * server made it (null when its record does not say), `servers` every one with copies in the folder.
+ */
+export async function backupCloudSnapshots(_parameters = {}, { run = fixedRun, secretsDirectory = defaults.secretsDirectory, rclone = defaults.rclone, snapshotRoot = defaults.snapshotRoot, limit = snapshotsRead, identity = serverIdentity } = {}) {
   await requireRclone(rclone);
-  await readSealedConfig(secretsDirectory);
-  const listed = await sealedSnapshots(run, rclone, commonFlags(secretsDirectory));
+  const config = await readSealedConfig(secretsDirectory);
+  const common = commonFlags(secretsDirectory);
+  const listed = await sealedSnapshots(run, rclone, common);
   if (listed.entries === null) throw new Error(`Could not list the encrypted copies: ${listed.error}`);
+  const { servers, made } = await folderServers(run, rclone, common, listed.entries, await serverForRecord(identity));
   const snapshots = [];
   for (const entry of listed.entries.slice(0, limit)) {
     const here = await stat(path.join(snapshotRoot, entry.artifact)).then(() => true, () => false);
-    snapshots.push({ ...entry, local: here });
+    snapshots.push({ ...entry, local: here, server: made.get(entry.artifact) ?? null });
   }
-  return { snapshots, total: listed.entries.length };
+  return { snapshots, total: listed.entries.length, servers, otherFolders: await otherBackupFolders(run, rclone, common, config) };
 }
 
 /** An app id as the catalog names its folder, and an app backup's archive name (app-backups.mjs). */
@@ -458,8 +609,12 @@ function notTheAppsData(record, name, takenAt) {
  * Which of an app's archives in the bucket to fetch: the newest that has a record naming its checksum (the restore
  * trusts no archive without one) and that a restore would take as the app's data (notTheAppsData). `here` when that one
  * is already in the store here. `takenAt` is the snapshot's stamp. Never throws.
+ *
+ * Only a backup of `owner`, the server whose data is wanted (madeBy): the newest in a folder two servers share was
+ * whichever ran last (U6). The other servers' come back counted in `others`, and are read past however many there are.
+ * One whose record names no server, where the owner is known, is the last resort, marked `unsure`.
  */
-async function planAppArchive(run, rclone, common, id, appRoot, takenAt) {
+async function planAppArchive(run, rclone, common, id, appRoot, takenAt, { owner = null, self = null } = {}) {
   const folder = `${sealedTarget()}application-backups/${id}`;
   const listed = await run(rclone, [...common, "lsjson", "--files-only", folder], { timeout: 120_000, maxBuffer: 8 * 1024 * 1024 });
   if (!listed.ok) {
@@ -475,21 +630,44 @@ async function planAppArchive(run, rclone, common, id, appRoot, takenAt) {
   if (!recorded.length) return { id, status: "none", reason: archives.length ? "Its backups in the bucket have no record with a checksum, so none could be checked." : "No backup of it is in the bucket." };
   let lastProblem = null;
   const passedOver = [];
-  for (const name of recorded.slice(0, appCandidatesRead)) {
-    const read = await run(rclone, [...common, "cat", `${folder}/${name.replace(/\.tar\.gz$/, ".json")}`], { timeout: 120_000 });
-    const record = read.ok ? parseAppRecord(read.stdout, id, name) : null;
-    if (!record) { lastProblem = `the record of ${name} ${read.ok ? "does not name a checksum for it" : `did not open: ${tail(read.stderr) || "rclone failed"}`}`; continue; }
-    const not = notTheAppsData(record, name, takenAt);
-    if (not) { passedOver.push(`${name} (${not})`); continue; }
-    if (await stat(path.join(appRoot, id, name)).then(() => true, () => false)) return { id, status: "here", archive: name, reason: "Its newest backup in the bucket is already here." };
+  const seen = otherServersSeen();
+  const recordOf = (name) => name.replace(/\.tar\.gz$/, ".json");
+  const readRecord = sealedRecordReader(run, rclone, common, `application-backups/${id}`, recorded.map(recordOf));
+  const use = async (name, record, unsure = false) => {
+    const more = { others: seen.list(), unsure };
+    if (await stat(path.join(appRoot, id, name)).then(() => true, () => false)) {
+      const here = jsonOf(await readFile(path.join(appRoot, id, recordOf(name)), "utf8").catch(() => null));
+      if (here && here.checksumSha256 !== record.checksumSha256) return { id, status: "failed", archive: name, reason: `${name} is the name of a different backup already on this server, which is never replaced.`, ...more };
+      return { id, status: "here", archive: name, reason: "Its newest backup in the bucket is already here.", ...more };
+    }
     const row = rows.find((entry) => entry?.Name === name);
     const sizeBytes = Number.isFinite(record.sizeBytes) && record.sizeBytes >= 0 ? record.sizeBytes : Number.isFinite(row?.Size) && row.Size >= 0 ? row.Size : null;
-    return { id, status: "planned", archive: name, record, sizeBytes, folder };
+    return { id, status: "planned", archive: name, record, sizeBytes, folder, ...more };
+  };
+  let looked = 0;
+  let unsure = null;
+  for (const name of recorded) {
+    if (looked >= appCandidatesRead) break;
+    const read = await readRecord(recordOf(name));
+    const record = read.text !== null ? parseAppRecord(read.text, id, name) : null;
+    const whose = madeBy(record, owner, self);
+    if (whose === "other") { seen.add(record, name); continue; }
+    looked += 1;
+    if (!record) { lastProblem = `the record of ${name} ${read.text !== null ? "does not name a checksum for it" : `did not open: ${read.error ?? "rclone did not bring it"}`}`; continue; }
+    const not = notTheAppsData(record, name, takenAt);
+    if (not) { passedOver.push(`${name} (${not})`); continue; }
+    if (whose === "owner" || !owner) return use(name, record);
+    // The server that took the snapshot names itself in every backup since, so a later one without a name is not its.
+    if (takenAt && name.slice(0, 16) > takenAt) passedOver.push(`${name} (taken after the snapshot, and its record does not say which server made it)`);
+    else unsure ??= { name, record };
   }
-  if (lastProblem) return { id, status: "failed", reason: `No backup of it could be checked: ${lastProblem}.` };
-  const older = recorded.length - passedOver.length;
+  if (unsure) return use(unsure.name, unsure.record, true);
+  const others = seen.list();
+  if (others.length && !lastProblem && !passedOver.length) return { id, status: "none", reason: `None of its backups in the bucket was made by ${owner ? serverWords(owner) : "a server this restore can be sure of"}.`, others };
+  if (lastProblem) return { id, status: "failed", reason: `No backup of it could be checked: ${lastProblem}.`, others };
+  const older = recorded.length - looked - others.reduce((sum, other) => sum + other.count, 0);
   const named = `${passedOver.slice(0, 5).join("; ")}${passedOver.length > 5 ? `; and ${passedOver.length - 5} more` : ""}`;
-  return { id, status: "none", passedOver: passedOver.length, reason: `None of its newest ${passedOver.length} backup(s) in the bucket is one a restore would take as its data: ${named}.${older ? ` ${older} older one(s) were not looked at.` : ""}` };
+  return { id, status: "none", passedOver: passedOver.length, others, reason: `None of its newest ${passedOver.length} backup(s) in the bucket is one a restore would take as its data: ${named}.${older ? ` ${older} older one(s) were not looked at.` : ""}` };
 }
 
 /**
@@ -530,9 +708,14 @@ const deviceOf = (directory) => stat(directory).then((info) => info.dev, () => d
  * its record. Never replaces a file already here: a snapshot already here is kept and only the app backups missing
  * here are fetched, so running it again finishes a fetch an app's download failed in. One app failing does not undo
  * the rest; the result says per app what came down, or why not.
+ *
+ * App backups come from the server that made the snapshot (U6). `dataServer` is the id of the one to take them from
+ * instead: the owner's answer when the snapshot's record names no server and the folder holds a named one's backups.
  */
-export async function backupCloudFetch(parameters = {}, { run = fixedRun, log = null, secretsDirectory = defaults.secretsDirectory, rclone = defaults.rclone, snapshotRoot = defaults.snapshotRoot, applicationBackupRoot = defaults.applicationBackupRoot, freeBytesOf = freeBytesAt } = {}) {
+export async function backupCloudFetch(parameters = {}, { run = fixedRun, log = null, secretsDirectory = defaults.secretsDirectory, rclone = defaults.rclone, snapshotRoot = defaults.snapshotRoot, applicationBackupRoot = defaults.applicationBackupRoot, freeBytesOf = freeBytesAt, identity = serverIdentity } = {}) {
   const artifact = parameters?.artifact;
+  const dataServer = parameters?.dataServer ?? null;
+  if (dataServer !== null && !serverIdPattern.test(String(dataServer))) throw new Error("Name the server whose app backups to fetch by its id");
   if (typeof artifact !== "string" || !snapshotNamePattern.test(artifact)) throw new Error("Name a machine snapshot (machine-snapshot-<time>-<id>.tar.gz)");
   await requireRclone(rclone);
   await readSealedConfig(secretsDirectory);
@@ -546,6 +729,10 @@ export async function backupCloudFetch(parameters = {}, { run = fixedRun, log = 
   const opened = await readSealedMeta(run, rclone, common, artifact);
   if (!opened.meta) throw new Error(`The record of ${artifact} could not be read from the bucket (${opened.error}), so the archive could not be checked. Nothing was fetched.`);
   const { meta } = opened;
+  const madeOn = recordedServer(meta);
+  const owner = dataServer && dataServer !== madeOn?.id ? { id: dataServer, name: null } : madeOn;
+  const self = await serverForRecord(identity);
+  log?.(madeOn ? `${artifact} was made by ${serverWords(madeOn)}` : `${artifact} does not say which server made it`, "stdout");
   const expectedBytes = Number.isFinite(meta.sizeBytes) && meta.sizeBytes >= 0 ? meta.sizeBytes : null;
 
   // What the snapshot's apps need, read before anything is downloaded.
@@ -554,7 +741,7 @@ export async function backupCloudFetch(parameters = {}, { run = fixedRun, log = 
   const plans = [];
   for (const id of ids) {
     log?.(`$ rclone lsjson ${sealedTarget()}application-backups/${id}`, "stdout");
-    plans.push(await planAppArchive(run, rclone, common, id, appRoot, takenAt));
+    plans.push(await planAppArchive(run, rclone, common, id, appRoot, takenAt, { owner, self }));
   }
   const planned = plans.filter((plan) => plan.status === "planned");
 
@@ -604,11 +791,23 @@ export async function backupCloudFetch(parameters = {}, { run = fixedRun, log = 
       apps.push({ id: plan.id, status: "failed", archive: plan.archive, reason: `${plan.archive}: ${reason}` });
     }
   }
+  // Another server's newer backups are named: a problem when the app has none of its own or nothing says whose the
+  // snapshot is, and otherwise only what sharing a folder looks like.
+  const fromOthers = [];
+  for (const plan of plans) {
+    if (plan.unsure) fromOthers.push(`${plan.id}: its data comes from ${plan.archive}, whose record does not say which server made it.`);
+    if (!plan.others?.length) continue;
+    const words = `${plan.id}: not used, ${otherServersWords(plan.others)}.`;
+    if (!owner) fromOthers.push(`${words} The snapshot does not say which server made it. If it was that one, fetch it again and choose its app backups.`);
+    else if (plan.status === "none") fromOthers.push(plan.passedOver ? words : `${words} ${plan.reason}`);
+    else log?.(words, "stdout");
+  }
   const failed = apps.filter((app) => app.status === "failed");
   const warnings = [
     ...failed.map((app) => `${app.id}: ${app.reason} Run the fetch again to retry it; a restore brings ${app.id} back without its data until then.`),
     // It has backups and none was usable: not the same as an app that never had one.
     ...apps.filter((app) => app.passedOver).map((app) => `${app.id}: ${app.reason} A restore brings ${app.id} back without its data.`),
+    ...fromOthers,
   ];
   log?.(`Restore ${artifact} from the Restore tab: ${apps.filter((app) => app.status === "fetched" || app.status === "here").length} of ${apps.length} app(s) have their newest backup here`, "stdout");
   return {
@@ -616,6 +815,7 @@ export async function backupCloudFetch(parameters = {}, { run = fixedRun, log = 
     artifact, root, snapshot: snapshotHere ? "here" : "fetched",
     sizeBytes: snapshotHere ? null : size, checksumSha256: snapshotHere ? null : sum, verified: true,
     createdAt: typeof meta.createdAt === "string" ? meta.createdAt : null,
+    server: madeOn, dataServer: owner?.id ?? null, otherServers: [...new Map(plans.flatMap((plan) => plan.others ?? []).map((other) => [other.id, { id: other.id, name: other.name }])).values()],
     applicationBackupRoot: appRoot, apps, appsFetched: apps.filter((app) => app.status === "fetched").length,
     ...(warnings.length ? { warnings } : {}),
   };

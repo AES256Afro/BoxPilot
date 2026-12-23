@@ -19,6 +19,7 @@ import { loadCatalog } from "../server/catalog/index.mjs";
 import { adviseFirewall, profiles, protectedRules, riskyPorts, services, buildPlan } from "../server/firewall-profiles.mjs";
 import { annotateDevices, parseLsblkTree, sharesFrom, volumeGroupsFrom } from "../server/storage-inventory.mjs";
 import { cloudProviders } from "../server/backup-cloud.mjs";
+import { ownCloudFolder } from "../server/server-identity.mjs";
 import { buildChecklist } from "../server/setup-checklist.mjs";
 import { assessDriveChecks } from "../server/drive-checks.mjs";
 import { backupsDue, detectRemediations, dnsLeansOnThisServer, fingerprintOf } from "../server/remediations.mjs";
@@ -48,6 +49,8 @@ const ago = (hours) => new Date(Date.now() - hours * 3600_000).toISOString();
 const digest = (seed) => createHash("sha256").update(`demo:${seed}`).digest("hex");
 
 // ---------- the fictional server ----------
+/** The id its backups carry (server/server-identity.mjs). */
+const demoServer = { id: "4d3f0a9b7c614e2d8f5b1a6c9e0d7f32", name: "homebox" };
 const host = { hostname: "homebox", lan: "192.168.50.20", gateway: "192.168.50.1", tailnet: "homebox.tail0a1b.ts.net", tailscaleIp: "100.101.102.103", owner: "alex" };
 const installed = { "open-webui": 8088, jellyfin: 8096, "pi-hole": 8084, immich: 2283, vaultwarden: 8222, "uptime-kuma": 3001, homepage: 3000, nextcloud: 8087, scrutiny: 8086, qbittorrent: 8095, ntfy: 8093, zulip: 8543, "pingvin-share": 3022 };
 // Installed apps with no port of their own: the Cloudflare Tunnel app shares the host's network (M42).
@@ -405,11 +408,11 @@ export const inspections = {
     { kind: "backup", id: "9a8b7c6d-5e4f-4a3b-9c1d-0e2f3a4b5c6d", createdAt: ago(27), sizeBytes: 6 * 1024 ** 2, checksumSha256: digest("a") },
   ] },
   "backup.cloud.snapshots": { snapshots: [
-    { artifact: "machine-snapshot-20260821T020000Z-a1b2c3d4.tar.gz", sizeBytes: 41 * 1024 ** 2, modifiedAt: ago(19), hasMeta: true, local: true },
-    { artifact: "machine-snapshot-20260807T020000Z-c9d8e7f6.tar.gz", sizeBytes: 38 * 1024 ** 2, modifiedAt: ago(355), hasMeta: true, local: false },
-  ], total: 2 },
+    { artifact: "machine-snapshot-20260821T020000Z-a1b2c3d4.tar.gz", sizeBytes: 41 * 1024 ** 2, modifiedAt: ago(19), hasMeta: true, local: true, server: demoServer },
+    { artifact: "machine-snapshot-20260807T020000Z-c9d8e7f6.tar.gz", sizeBytes: 38 * 1024 ** 2, modifiedAt: ago(355), hasMeta: true, local: false, server: demoServer },
+  ], total: 2, servers: [{ ...demoServer, self: true, lastMirroredAt: ago(26), snapshots: 2 }], otherFolders: [] },
   "backup.remote.inspect": { keyReady: true, publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExampleExam boxpilot-backup-mirror", fingerprint: "SHA256:ExampleFingerprintExampleFingerprintExample0", hostKeysPinned: 1, rsyncInstalled: true },
-  "backup.cloud.inspect": { rcloneInstalled: true, configured: true, provider: "b2", providers: Object.fromEntries(Object.entries(cloudProviders).map(([id, entry]) => [id, { label: entry.label, fields: entry.fields, secrets: entry.secrets, help: entry.help }])) },
+  "backup.cloud.inspect": { server: demoServer, ownFolder: ownCloudFolder(demoServer), rcloneInstalled: true, configured: true, provider: "b2", providers: Object.fromEntries(Object.entries(cloudProviders).map(([id, entry]) => [id, { label: entry.label, fields: entry.fields, secrets: entry.secrets, help: entry.help }])) },
   "fail2ban.inspect": fail2ban,
   "canary.verify": { ok: true },
   // server/ops/update.mjs: the update units, the upgrade log they wrote, and how the last one ended.
@@ -647,7 +650,7 @@ const freshRest = {
   "/flows": (body) => ({ ...body, flows: [] }),
   "/people": (body) => ({ people: body.people.slice(0, 1) }),
   "/settings/backup-destination": () => ({ destination: null, lastSync: null }),
-  "/settings/cloud-destination": () => ({ destination: null, lastSync: null }),
+  "/settings/cloud-destination": () => ({ destination: null, lastSync: null, servers: [] }),
   "/settings/notifications": (body) => ({ ...body, configured: false, kind: null, topic: null, hasToken: false }),
   "/notifications": () => ({ entries: [], seenAt: null, unseen: 0, targetConfigured: false }),
   "/controller-backup-protection": (body) => ({ destination: { ...body.destination, ready: false, encrypted: false, blockers: ["Encrypted copies are not set up yet"] }, protections: [] }),
@@ -787,7 +790,7 @@ api.get("/backups", (_request, response) => json(response, { backups }));
 api.get("/controller-backup-protection", (_request, response) => json(response, { destination: { ready: true, encrypted: true, repositoryId: "restic-controller", blockers: [] }, protections: [{ id: "p1", backupId: backups[0].id, createdAt: ago(2) }] }));
 api.get("/controller-backup-retention", (_request, response) => json(response, { policy: { minimumCopies: 3, minimumAgeDays: 30 }, candidates: [] }));
 api.get("/settings/backup-destination", (_request, response) => json(response, { destination: { host: "nas.local", port: 22, user: "backup", path: "/volume1/boxpilot" }, lastSync: { completedAt: ago(26), filesTransferred: 3, bytesTransferred: 58 * 1024 ** 2, destination: "backup@nas.local:/volume1/boxpilot" } }));
-api.get("/settings/cloud-destination", (_request, response) => json(response, { destination: { provider: "b2", account: "001a2b3c4d5e", bucket: "homebox-backups", path: "homebox" }, lastSync: { completedAt: ago(26), filesTransferred: 3, bytesTransferred: "58.1 MiB", destination: "boxpilot:homebox-backups/homebox", errors: 0 } }));
+api.get("/settings/cloud-destination", (_request, response) => json(response, { destination: { provider: "b2", account: "001a2b3c4d5e", bucket: "homebox-backups", path: "homebox" }, lastSync: { completedAt: ago(26), filesTransferred: 3, bytesTransferred: "58.1 MiB", destination: "boxpilot:homebox-backups/homebox", errors: 0 }, servers: [{ ...demoServer, self: true, lastMirroredAt: ago(26), snapshots: 2 }] }));
 api.get("/settings/notifications", (_request, response) => json(response, { configured: true, kind: "ntfy", url: "http://127.0.0.1:8093", topic: "homebox", hasToken: false, second: { configured: false, kind: null, url: null, topic: null, hasToken: false } }));
 api.get("/settings/watch", (_request, response) => json(response, { targetConfigured: true, activeCount: 0, conditions: [
   ["storage.root.full", "Root disk nearly full"], ["storage.mount.full", "A mounted filesystem is nearly full"], ["storage.forecast", "A filesystem is on track to fill soon"],

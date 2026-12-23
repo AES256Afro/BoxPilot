@@ -145,6 +145,23 @@ describe("local copies on the database's own disk", () => {
     expect(removed).toMatchObject({ complete: true, failures: [], failureCount: 0 });
   });
 
+  it("neither counts nor removes another server's copy", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "boxpilot-controller-prune-"));
+    directories.push(root);
+    const backupRoot = path.join(root, "backups");
+    const homebox = { id: "a".repeat(32), name: "homebox" };
+    const ids = Array.from({ length: 5 }, (_unused, index) => `0000000${index}-0000-4000-8000-00000000000${index}`);
+    const records = [{ server: { id: "b".repeat(32), name: "attic" } }, {}, { server: homebox }, { server: homebox }, { server: { id: "b".repeat(32), name: "attic" } }];
+    for (const [index, id] of ids.entries()) {
+      await mkdir(path.join(backupRoot, id), { recursive: true });
+      await writeFile(path.join(backupRoot, id, "manifest.json"), JSON.stringify(records[index]));
+      await utimes(path.join(backupRoot, id), new Date(1000 + index * 1000), new Date(1000 + index * 1000));
+    }
+    const helper = createControllerBackupHelper({ backupRoot, keepLocal: 2 });
+    expect((await helper.internals.pruneLocalBackups(ids[3], homebox)).removed).toEqual([ids[1]]);
+    expect((await readdir(backupRoot)).sort()).toEqual([ids[0], ids[2], ids[3], ids[4]]);
+  });
+
   // Linux only: fsyncs a read-only handle, which Windows refuses.
   it.skipIf(onWindows)("preserves the new verified backup and reports failed deletion without claiming it was removed", async () => {
     const removeLocal = vi.fn().mockRejectedValue(Object.assign(new Error("private filesystem detail"), { code: "EACCES" }));

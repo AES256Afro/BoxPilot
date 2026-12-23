@@ -643,6 +643,91 @@ describe("restoring from a machine snapshot", () => {
     expect(again.restoredFrom).toEqual(["uptime-kuma/20260816T030000Z.tar.gz"]);
   });
 
+  // U6: a drive (or a store fetched into) that two servers back up to holds both servers' archives,
+  // and the newest was whichever server ran last.
+  describe("where two servers' backups are", () => {
+    const homebox = { id: "a".repeat(32), name: "homebox" };
+    const attic = { id: "b".repeat(32), name: "attic" };
+    const rebuilt = { id: "c".repeat(32), name: "homebox" };
+    const stampServer = async (paths, server) => {
+      const file = path.join(paths.snapshotRoot, `${olderSnapshot}.meta.json`);
+      await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), server }));
+    };
+    const shared = async (server, self = rebuilt) => {
+      const made = await fixture({ identity: async () => self });
+      await snapshotListing(made.paths, []);
+      if (server) await stampServer(made.paths, server);
+      await rm(path.join(made.paths.applicationBackupRoot, "uptime-kuma"), { recursive: true, force: true });
+      return { ...made, drive: path.join(made.paths.mountRoot, "boxpilot-local-mirror", "application-backups", "uptime-kuma") };
+    };
+
+    it("restores the snapshot's server's data onto a new machine, not the other server's newer backup", async () => {
+      const { helper, paths, drive } = await shared(homebox);
+      await archiveWithRecord(drive, "20260824T030000Z.tar.gz", "homebox's data", { server: homebox });
+      await archiveWithRecord(drive, "20260825T030000Z.tar.gz", "attic's data", { server: attic });
+      const described = await helper.describe({ source: "local", artifact: olderSnapshot });
+      expect(described).toMatchObject({ server: homebox, dataServer: homebox.id, otherServers: [attic] });
+      expect(described.apps[0]).toMatchObject({ dataArchive: "20260824T030000Z.tar.gz", dataUnsure: false, dataOthers: [{ ...attic, count: 1, newest: "20260825T030000Z.tar.gz" }] });
+      const apps = recordingDeployer(paths);
+      const result = await helper.restore({ source: "local", artifact: olderSnapshot }, { apps });
+      expect(apps.restoredFrom).toEqual(["uptime-kuma/20260824T030000Z.tar.gz"]);
+      expect(result.apps[0]).toMatchObject({ dataRestored: true, warnings: [] });
+      // What the next backup's record reads to say whose data this server now carries on.
+      expect(JSON.parse(await readFile(path.join(paths.catalogRoot, "uptime-kuma", "boxpilot.json"), "utf8")).restoredServer).toEqual(homebox);
+    });
+
+    it("restores no data and names the other server when only its backups are there, until it is chosen", async () => {
+      const { helper, paths, drive } = await shared(homebox);
+      await archiveWithRecord(drive, "20260825T030000Z.tar.gz", "attic's data", { server: attic });
+      const apps = recordingDeployer(paths);
+      const result = await helper.restore({ source: "local", artifact: olderSnapshot }, { apps });
+      expect(apps.restoredFrom).toEqual([]);
+      expect(result.apps[0].warnings).toEqual(expect.arrayContaining([expect.stringContaining("made by attic (bbbbbbbb)")]));
+      await writeFile(path.join(paths.catalogRoot, "uptime-kuma", "boxpilot.json"), JSON.stringify({ id: "uptime-kuma", installed: false }));
+      await helper.restore({ source: "local", artifact: olderSnapshot, dataServer: attic.id }, { apps });
+      expect(apps.restoredFrom).toEqual(["uptime-kuma/20260825T030000Z.tar.gz"]);
+    });
+
+    it("asks when the snapshot names no server and the backups do", async () => {
+      const { helper, paths, drive } = await shared(null);
+      await archiveWithRecord(drive, "20260825T030000Z.tar.gz", "attic's data", { server: attic });
+      const described = await helper.describe({ source: "local", artifact: olderSnapshot });
+      expect(described).toMatchObject({ server: null, dataServer: null, otherServers: [attic] });
+      const apps = recordingDeployer(paths);
+      const result = await helper.restore({ source: "local", artifact: olderSnapshot }, { apps });
+      expect(apps.restoredFrom).toEqual([]);
+      expect(result.apps[0].warnings).toEqual(expect.arrayContaining([expect.stringContaining("The snapshot does not say which server made it")]));
+      expect((await helper.describe({ source: "local", artifact: olderSnapshot, dataServer: attic.id })).apps[0]).toMatchObject({ dataArchive: "20260825T030000Z.tar.gz" });
+    });
+
+    it("uses a record without a server as the last resort for a snapshot that names one, and says so", async () => {
+      const { helper, paths, drive } = await shared(homebox);
+      await archiveWithRecord(drive, "20260818T030000Z.tar.gz", "from before the upgrade");
+      await archiveWithRecord(drive, "20260825T030000Z.tar.gz", "nobody's, after the snapshot");
+      expect((await helper.describe({ source: "local", artifact: olderSnapshot })).apps[0]).toMatchObject({ dataArchive: "20260818T030000Z.tar.gz", dataUnsure: true, dataSkipped: [expect.stringContaining("does not say which server made it")] });
+      const apps = recordingDeployer(paths);
+      const result = await helper.restore({ source: "local", artifact: olderSnapshot }, { apps });
+      expect(apps.restoredFrom).toEqual(["uptime-kuma/20260818T030000Z.tar.gz"]);
+      expect(result.apps[0].warnings).toEqual(expect.arrayContaining(["Its data came from 20260818T030000Z.tar.gz, whose record does not say which server made it."]));
+    });
+
+    // Linux only: needs /usr/bin/tar.
+    it.skipIf(onWindows)("records the server in a new snapshot, and retention leaves another server's snapshots", async () => {
+      const { helper, paths } = await fixture({ identity: async () => homebox });
+      await mkdir(paths.snapshotRoot, { recursive: true });
+      const earlier = (day) => `machine-snapshot-2026010${day}T000000Z-aaaaaaaa.tar.gz`;
+      for (const [day, record] of [[1, { server: attic }], [2, {}], [3, { server: homebox }], [4, { server: attic }]]) {
+        await writeFile(path.join(paths.snapshotRoot, earlier(day)), "old");
+        await writeFile(path.join(paths.snapshotRoot, `${earlier(day)}.meta.json`), JSON.stringify(record));
+      }
+      const result = await helper.create({ snapshotId });
+      expect(result.removedByRetention).toEqual([earlier(2)]);
+      const left = (await helper.inspect()).snapshots;
+      expect(left.map((entry) => entry.server)).toEqual([homebox, attic, homebox, attic]);
+      expect(await helper.describe({ source: "local", artifact: result.artifact })).toMatchObject({ server: homebox });
+    });
+  });
+
   // M91 review, finding 3: the folder an archive was found in was taken as the app it is of.
   it("takes an archive in an app's folder only when its record names that app", async () => {
     const { helper, paths } = await fixture();
