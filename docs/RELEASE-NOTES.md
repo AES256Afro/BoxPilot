@@ -4,8 +4,11 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
-- Forgejo can be installed again. The 16.0.2 image had been deleted from its registry, so a new install stopped with "manifest unknown". It is 16.0.7 now, which also closes two critical holes: a crafted template repository or a crafted patch could run commands where Forgejo runs. If you have Forgejo, update it from Apps.
 - The public demo: an approval shows the operation's real risk, with the password and typed confirmation a server asks for. Every one said medium, so "Delete data" looked like a single click. Nothing changes on a server.
+
+## 1.270.5 (2026-12-23)
+
+- Forgejo can be installed again. The 16.0.2 image had been deleted from its registry, so a new install stopped with "manifest unknown". It is 16.0.7 now, which also closes two critical holes: a crafted template repository or a crafted patch could run commands where Forgejo runs. If you have Forgejo, update it from Apps.
 
 ## 1.270.4 (2026-12-23)
 
