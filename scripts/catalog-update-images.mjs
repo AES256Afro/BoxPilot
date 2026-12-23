@@ -29,6 +29,9 @@ import { accept, bearer, headTag, parseReference } from "./catalog-check-images.
 const releasePattern = /^(v?)(\d+)\.(\d+)\.(\d+)$/;
 const versionTagPattern = /^((?:[a-z]+-)?v?)(\d+([.-])\d+(?:\3\d+)*)((?:[-_].*)?)$/i;
 const commitSuffix = /-(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}$/;
+// PostgreSQL has numbered its bug-fix releases second since version 10: 16.15 to 16.16 keeps the data
+// directory as it is, and only the first number asks for an upgrade of it.
+const patchIsSecondNumber = new Set(["registry-1.docker.io/library/postgres"]);
 
 /** `repo:tag`, with the digest after it when there is one, or null when the reference has no tag. */
 export function splitReference(reference) {
@@ -108,17 +111,20 @@ function newestTag(candidates) {
 /**
  * The newest tag of the pinned tag's style in each kind of step: `patch` inside the same minor
  * version, `minor` inside the same major one, `major` beyond it. The first number is the major
- * version and the second the minor one, whatever the publisher calls them. A date is not a later
- * version than `0.23.1` (kopia's nightly builds are `20261223.0.184337`). Null when the pinned tag
- * holds no version.
+ * version and the second the minor one, whatever the publisher calls them; with `secondIsPatch` the
+ * second is a patch already and nothing is minor. A date is not a later version than `0.23.1`
+ * (kopia's nightly builds are `20261223.0.184337`). Null when the pinned tag holds no version.
  */
-export function newerTags(tags, current) {
+export function newerTags(tags, current, { secondIsPatch = false } = {}) {
   const pinned = readVersionTag(current);
   if (!pinned) return null;
   const startsWithYear = (tag) => tag.numbers[0] >= 1900;
   const newer = [...new Set(tags)].map(readVersionTag)
     .filter((tag) => tag && tag.style === pinned.style && startsWithYear(tag) === startsWithYear(pinned) && compareNumbers(tag.numbers, pinned.numbers) > 0);
-  const step = (tag) => (tag.numbers[0] !== pinned.numbers[0] ? "major" : tag.numbers[1] !== pinned.numbers[1] ? "minor" : "patch");
+  const step = (tag) => {
+    if (tag.numbers[0] !== pinned.numbers[0]) return "major";
+    return tag.numbers[1] === pinned.numbers[1] || secondIsPatch ? "patch" : "minor";
+  };
   const newestIn = (kind) => newestTag(newer.filter((tag) => step(tag) === kind));
   return { patch: newestIn("patch"), minor: newestIn("minor"), major: newestIn("major") };
 }
@@ -364,7 +370,8 @@ export async function findUpstreamPatches(manifests, owner, { clientFor = regist
   // Every tag list first: they do not count against Docker Hub's hourly limit, and image reads do.
   const failures = await readByRegistry(images, async (image) => {
     if (!tagLists.has(image.repo)) tagLists.set(image.repo, await clientFor(image.reference).tags());
-    const { patch, minor, major } = newerTags(tagLists.get(image.repo), image.from);
+    const { host, path: repository } = parseReference(image.reference);
+    const { patch, minor, major } = newerTags(tagLists.get(image.repo), image.from, { secondIsPatch: patchIsSecondNumber.has(`${host}/${repository}`) });
     if (minor || major) newer.push({ ...image, minor, major });
     if (patch) candidates.push({ ...image, to: patch });
   });
@@ -467,7 +474,7 @@ export function upstreamTitle(updates) {
 }
 
 export function upstreamBody({ updates, held, newer, unfollowed, failures }) {
-  const lines = ["Patch releases of images other publishers own: the newest tag inside the minor version the manifest pins, in the same tag style."];
+  const lines = ["Patch releases of images other publishers own: the newest tag inside the minor version the manifest pins (for PostgreSQL, the major one), in the same tag style."];
   if (updates.length) {
     lines.push(
       "",

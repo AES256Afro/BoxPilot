@@ -1783,8 +1783,9 @@ which makes that line enough to say exactly what would run.
   to a newer patch release: the same first two version numbers, the same tag style (`-alpine` stays
   `-alpine`), and an image with the same platforms, user, exposed ports, volumes and healthcheck. An
   image whose shape changed, and every newer minor or major version, is listed there and moved by
-  hand. The numbers are read by position, so PostgreSQL's 16.15 to 16.16 counts as a minor version and
-  is only listed, and a project that numbers by date moves within its month.
+  hand. The numbers are read by position, so a project that numbers by date moves within its month.
+  PostgreSQL is the one exception: its second number is its bug-fix release (16.15 to 16.16, same data
+  directory), so it moves inside its major version. The owner decided that on 2026-12-23.
 - A tag that holds no version (a bare date, one number, a digest alone) is named there as not
   followed. A registry that refuses is asked no further in that run: what was read still moves, and
   the run fails with the rest named.

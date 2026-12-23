@@ -265,6 +265,10 @@ describe("the newest tag in the pinned tag's style", () => {
     expect(newerTags(["16.16-alpine", "19.0-alpine", "16.15.1-alpine"], "16.15-alpine")).toEqual({ patch: null, minor: "16.16-alpine", major: "19.0-alpine" });
   });
 
+  it("steps to the second number where that is the patch, and never past the first", () => {
+    expect(newerTags(["16.16-alpine", "16.17-bookworm", "16.17rc1-alpine", "17.1-alpine", "19.0-alpine"], "16.15-alpine", { secondIsPatch: true })).toEqual({ patch: "16.16-alpine", minor: null, major: "19.0-alpine" });
+  });
+
   it("does not take a date for a later version, and still follows versions that are dates", () => {
     expect(newerTags(["20261223.0.184337", "0.24.0"], "0.23.1")).toEqual({ patch: null, minor: "0.24.0", major: null });
     expect(newerTags(["2026.8.3", "2026.12.3", "2027.1.0"], "2026.8.2")).toEqual({ patch: "2026.8.3", minor: "2026.12.3", major: "2027.1.0" });
@@ -332,6 +336,27 @@ describe("following the images other publishers own", () => {
     expect(found.held).toEqual([]);
     expect(found.newer).toEqual([expect.objectContaining({ repo: "upstream/notes", from: "1.2.3", minor: "1.4.1", major: "2.0.0" })]);
     expect(reads).toEqual(["upstream/notes tags"]);
+  });
+
+  it("moves PostgreSQL to a bug-fix release, however the image is spelled, and no other image with two numbers", async () => {
+    const tags = ["16.16-alpine", "17.4-alpine"];
+    const manifests = [
+      app("postgres", `postgres:16.15-alpine@${digestOf("a")}`),
+      app("wiki", "upstream/wiki:1.0.0", [["db", `docker.io/library/postgres:16.15-alpine@${digestOf("a")}`]]),
+      app("fork", "upstream/postgres:16.15-alpine"),
+    ];
+    manifests[0].image.version = "16.15";
+    const known = { postgres: { tags }, "docker.io/library/postgres": { tags }, "upstream/postgres": { tags }, "upstream/wiki": { tags: [] } };
+    const found = await findUpstreamPatches(manifests, "owner", { clientFor: registries(known) });
+    expect(found.updates.map(({ id, to, toVersion }) => ({ id, to, toVersion }))).toEqual([
+      { id: "wiki", to: "16.16-alpine", toVersion: undefined },
+      { id: "postgres", to: "16.16-alpine", toVersion: "16.16" },
+    ]);
+    expect(found.newer.map(({ repo, minor, major }) => ({ repo, minor, major }))).toEqual([
+      { repo: "docker.io/library/postgres", minor: null, major: "17.4-alpine" },
+      { repo: "postgres", minor: null, major: "17.4-alpine" },
+      { repo: "upstream/postgres", minor: "16.16-alpine", major: "17.4-alpine" },
+    ]);
   });
 
   it("holds a patch release whose image changed shape", async () => {
