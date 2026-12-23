@@ -1038,6 +1038,17 @@ export function createAppHelper({
     return entries;
   }
 
+  /** Which images the catalog's version would change, sidecars and new parts too: an app's update can move its database with it. */
+  async function imageMovesOf(manifest, state) {
+    const deployed = deployedImages(await readFileWithoutFollowing(path.join(dirFor(manifest.id), "compose.yaml")).catch(() => ""));
+    if (!Object.keys(deployed).length) return null;
+    // On the host's own network an app runs without its sidecars.
+    const sidecars = (state?.values?.networkMode ?? manifest.network) === "host" ? [] : manifest.sidecars ?? [];
+    return [{ service: manifest.id, to: manifest.image.reference }, ...sidecars.map((sidecar) => ({ service: sidecar.id, to: sidecar.image }))]
+      .map(({ service, to }) => ({ service, from: deployed[service] ?? null, to }))
+      .filter(({ from, to }) => from === null || isCatalogUpdate(from, to));
+  }
+
   async function describe(manifest, status = null, known = undefined, batch = null) {
     const state = known ? known.state : await readState(manifest.id);
     if (!status && !known) status = await containerStatus(manifest.id);
@@ -1060,6 +1071,7 @@ export function createAppHelper({
       const env = await readEnv(manifest.id);
       secretsSaved = manifest.env.filter((entry) => entry.secret && !entry.generate && !entry.fixed && typeof env[entry.name] === "string" && env[entry.name] !== "").map((entry) => entry.name);
     }
+    const policy = updatePolicyOf(manifest, state);
     return {
       sidecars,
       id: manifest.id,
@@ -1079,7 +1091,8 @@ export function createAppHelper({
         return manifest.ports.filter((port) => port.protocol === "tcp" && (port.tailnet ?? "serve") === "serve").map((port) => ({ id: port.id, label: port.label, host: hostNetworked ? port.container : state.values?.ports?.[port.id] ?? port.host, exposure: port.exposure, path: signInPortId(manifest) === port.id ? manifest.signIn?.path ?? null : null }));
       })() : [],
       // A newer catalog version is offered unless the app is held, or this version was skipped (M59).
-      ...updatePolicyOf(manifest, state),
+      ...policy,
+      ...(policy.newerInCatalog ? { imageMoves: await imageMovesOf(manifest, state) } : {}),
       updateHistory: state?.updateHistory ?? [],
       installedImage: state?.image?.reference ?? null,
       folderProblems: await folderProblems(manifest, state).catch(() => []),

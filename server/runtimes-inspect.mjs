@@ -122,7 +122,7 @@ export async function inspectRuntimes({ run, selfRestart = null, root = nodeRoot
     python: { lines: python.map((entry) => interpreter(entry, `python${entry.line}`, pythonLink !== null && path.basename(pythonLink) === `python${entry.line}`)) },
     ubuntuNode: installed.nodejs ? { version: installed.nodejs, upstream: upstreamVersion(installed.nodejs), candidate: offered.nodejs?.candidate ?? null } : null,
     docker: engine ? { package: engine, version: installed[engine], upstream: upstreamVersion(installed[engine]), candidate: offered[engine]?.candidate ?? null, updates: engineUpdates.map((item) => item.name), security: engineUpdates.some(isSecurity) } : null,
-    packages: waiting.map((item) => ({ name: item.name, security: isSecurity(item) })),
+    packages: waiting.map((item) => ({ name: item.name, version: item.candidate, security: isSecurity(item) })),
     listsReadAt: stamp, problems,
   };
 }

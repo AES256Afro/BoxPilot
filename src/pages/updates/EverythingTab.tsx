@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { countOf } from "../../data";
 import { Button, EmptyState, Notice, Panel, RelativeTime, Segmented, StatusChip, Table, type Status, type TableColumn } from "../../ui";
 import { ConnectSources, SourceSheets, sourceView, type SourceSheet } from "./SourcePanels";
@@ -33,6 +33,8 @@ export interface EverythingTabProps {
   csrfToken: string;
   /** Reads the list again after a choice made here. */
   reread: () => void;
+  /** Said above the list: the update window, while it is off. */
+  offer?: ReactNode;
 }
 
 function runsNow(row: OverviewRow) {
@@ -43,16 +45,20 @@ function runsNow(row: OverviewRow) {
 
 const placeOf = ({ view, tab }: OverviewTarget) => (view === "catalog" ? "Apps" : view === "system" ? "System" : tab === "runtimes" ? "Runtimes" : "Packages");
 
-function whatNext(row: OverviewRow, open: EverythingTabProps["open"]) {
+function whatNext(row: OverviewRow, open: EverythingTabProps["open"], windowOn: boolean, now: number) {
   const go = (words: string) => <button type="button" className="updates-link" aria-label={`${words}: ${row.name}`} onClick={() => open(row.open)}>{words}</button>;
   if (row.state === "current") return null;
   if (row.state === "unknown") return row.kind === "unread" ? go(`Open ${placeOf(row.open)}`) : null;
   if (row.state === "held") return go(row.open.view === "catalog" ? "Change it in Apps" : `Open ${placeOf(row.open)}`);
   if (row.next?.by === "itself") return <span className="updates-runtime"><span>{row.next.only ? "The security ones by themselves" : "By itself"}, {row.next.when}</span>{go(row.next.only ? `The others in ${placeOf(row.open)}` : `Or now, in ${placeOf(row.open)}`)}</span>;
-  return go(`Update it in ${placeOf(row.open)}`);
+  if (row.next?.by === "window") {
+    const settles = Date.parse(row.window?.from ?? "") > now ? new Date(row.window!.from!) : null;
+    return <span className="updates-runtime"><span>{row.next.only ? "The security ones in the update window" : "In the update window"}, {settles ? `from ${settles.toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : `at ${row.next.when}`}</span>{go(row.next.only ? `The others in ${placeOf(row.open)}` : `Or now, in ${placeOf(row.open)}`)}</span>;
+  }
+  return <span className="updates-runtime">{go(`Update it in ${placeOf(row.open)}`)}{windowOn && row.window?.why && <span className="updates-runtime__sub">{row.window.why}</span>}</span>;
 }
 
-export default function EverythingTab({ report, error, loading, retry, open, csrfToken, reread }: EverythingTabProps) {
+export default function EverythingTab({ report, error, loading, retry, open, csrfToken, reread, offer }: EverythingTabProps) {
   const [sheet, setSheet] = useState<SourceSheet | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   if (!report) {
@@ -69,13 +75,14 @@ export default function EverythingTab({ report, error, loading, retry, open, csr
     { id: "now", header: "Runs now", cell: runsNow },
     { id: "newest", header: "Newest", cell: (row) => (row.kind === "packages" ? <span className="updates-runtime__sub">{row.waiting ? "each listed under Packages" : "nothing newer known"}</span> : row.newest && row.notes ? <a className="updates-runtime__link updates-version" href={row.notes} target="_blank" rel="noreferrer" title="What changed">{row.newest}</a> : <span className="updates-version">{row.newest ?? "not read"}</span>) },
     { id: "state", header: "State", cell: (row) => <span className="updates-runtime"><StatusChip status={chips[row.state].status}>{row.state === "behind" && row.security ? "Security update" : row.state === "behind" && row.step === "major" ? "New major version" : chips[row.state].label}</StatusChip>{row.reason && <span className="updates-runtime__sub">{row.reason}</span>}</span> },
-    { id: "next", header: "What happens next", className: "updates-next-cell", cell: (row) => <span className="updates-next">{whatNext(row, open)}</span> },
+    { id: "next", header: "What happens next", className: "updates-next-cell", cell: (row) => <span className="updates-next">{whatNext(row, open, Boolean(report.window?.enabled), now)}</span> },
   ];
   const isSource = (group: OverviewGroup) => group.id === "repositories" || group.id === "websites";
 
   return (
     <div className="updates-runtimes">
       {error && <Notice tone="warning" title="This could not be read again" action={<Button onClick={retry} busy={loading}>Try again</Button>}>{error} What is below is from the read before.</Notice>}
+      {offer}
       {report.running && <p className="updates-note" role="status">Reading your repositories and websites. It takes about a minute, and the list fills in by itself.</p>}
       <Segmented<Filter> label="Which to show" className="updates-everything__filter" value={shown} onChange={setFilter} options={[
         { value: "all", label: "All", count: counts.total },

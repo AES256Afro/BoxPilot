@@ -8,7 +8,7 @@
 
 /** Audit types that say nothing changed on the server: sign-ins, notices, the agents' own runs, jobs queued (their end is counted). */
 export const quietPrefixes = Object.freeze(["session.", "notifications.", "agents.", "test.", "health.alert.", "operation.elevated-read", "auth."]);
-const quietTypes = new Set(["job.created", "plan.created", "schedule.run", "schedule.skipped", "flow.skipped", "stored-secrets.masked"]);
+const quietTypes = new Set(["job.created", "plan.created", "schedule.run", "schedule.skipped", "flow.skipped", "stored-secrets.masked", "updates.window.opened", "updates.window.closed"]);
 /** Also routine on the page, though the agents' account of a day keeps them: the job's end says it. */
 const stepTypes = new Set(["job.approved", "job.more-time", "job.dismissed", "flow.scheduled-run", "flow.webhook-fired"]);
 
@@ -39,7 +39,7 @@ export function changeWords(event, { titleOf, jobTitle = null }) {
 /** The page an entry belongs to, by its event or its operation's area. */
 const pageByPrefix = [
   ["app.", "catalog"], ["catalog.", "catalog"], ["backup.", "backups"], ["controller.", "backups"], ["vm.", "virtualization"], ["storage.", "storage"],
-  ["drive.", "storage"], ["samba.", "storage"], ["nfs.", "storage"], ["firewall.", "firewall"], ["ufw.", "firewall"], ["apt.", "updates"], ["packages.", "updates"],
+  ["drive.", "storage"], ["samba.", "storage"], ["nfs.", "storage"], ["firewall.", "firewall"], ["ufw.", "firewall"], ["apt.", "updates"], ["packages.", "updates"], ["runtime.", "updates"], ["updates.", "updates"],
   ["system.", "system"], ["network.", "network"], ["tailscale.", "network"], ["hosted.", "hosted"], ["users.", "users"], ["ssh.", "users"],
   ["schedule.", "automations"], ["flow.", "automations"], ["settings.", "settings"], ["people.", "settings"], ["passkey.", "settings"], ["authenticator.", "settings"],
   ["identity.", "settings"], ["oidc.", "settings"], ["recovery-code", "settings"], ["notifications.", "settings"], ["report.", "settings"],

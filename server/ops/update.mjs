@@ -35,9 +35,31 @@ export function updateOutcome(units, lines) {
   return markers.length ? "running" : null;
 }
 
+/**
+ * What runs on the server outside BoxPilot's jobs, in words, or null when nothing does: a root task
+ * (it outlives the helper that started it), BoxPilot's own upgrade or restart, and Ubuntu's nightly
+ * updates. A question systemd could not answer is not "nothing".
+ */
+async function workOutsideJobs({ run, selfRestart = null }) {
+  const { waiting = false, restarting = false } = selfRestart?.status?.() ?? {};
+  if (waiting || restarting) return "BoxPilot is about to restart";
+  const listed = await run(systemctl, ["list-units", "--plain", "--no-legend", "--no-pager", "--state=active,activating,deactivating", "boxpilot-run@*", "boxpilot-update-*", "boxpilot-restart-*", "apt-daily-upgrade.service"], { timeout: 15_000 });
+  if (!listed.ok) return "What else runs on the server could not be read";
+  const units = listed.stdout.split("\n").map((line) => line.trim().split(/\s+/)[0]).filter(Boolean);
+  if (units.some((unit) => unit.startsWith("boxpilot-update-"))) return "BoxPilot is being upgraded";
+  if (units.some((unit) => unit.startsWith("boxpilot-restart-"))) return "BoxPilot is restarting";
+  if (units.includes("apt-daily-upgrade.service")) return "Ubuntu is installing its own updates";
+  return units.length ? "A BoxPilot task is still running" : null;
+}
+
 /** BoxPilot self-update (M4.5): the status read and the high-risk update itself. */
 export function updateOperations() {
   return [
+    defineOperation({
+      // operator (ADR-003): it says what root is running.
+      id: "system.busy.inspect", title: "See whether anything runs that an update should wait for", risk: "low", readOnly: true, internal: true, minimumRole: "operator", timeoutMs: 30_000,
+      run: async (_parameters, { run, selfRestart }) => ({ busy: await workOutsideJobs({ run, selfRestart }) }),
+    }),
     defineOperation({
       // operator (ADR-003): returns up to eighty raw journal lines as root; every other journal read needs an operator.
       id: "system.update.status", title: "Read BoxPilot update status", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: 30_000,

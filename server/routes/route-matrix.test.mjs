@@ -258,6 +258,8 @@ const changeRoutes = [
   "POST /api/v1/account-audit/run", "PUT /api/v1/account-audit/settings",
   // Which repository a website is built from, for Updates.
   "PUT /api/v1/account-audit/updates/site",
+  // The hours in which small updates install themselves, in the owner's name.
+  "PUT /api/v1/updates/window",
   // Site traffic: read every site's traffic now, and the cadence. The owner's, like the figures.
   "POST /api/v1/site-traffic/run", "PUT /api/v1/site-traffic/settings",
   "POST /api/v1/storage/shares/list", "POST /api/v1/virtualization/media/uploads", "POST /api/v1/virtualization/plans",
@@ -309,7 +311,7 @@ const agentAskRoutes = ["POST /api/v1/agents/:id/ask"];
  * by the role policy; the service allows each only on the caller's own.
  */
 const agentOwnRoutes = ["POST /api/v1/agents/runs/:runId/feedback", "POST /api/v1/agents/runs/:runId/cancel", "POST /api/v1/agents/runs/:runId/send", "DELETE /api/v1/agents/:id/memory/thread"];
-const ownerOnlyChange = /^\/api\/v1\/(settings|people|oidc\/clients|account-audit|site-traffic)(\/|$)/;
+const ownerOnlyChange = /^\/api\/v1\/(settings|people|oidc\/clients|account-audit|site-traffic|updates\/window)(\/|$)/;
 
 /**
  * Questions: a POST that only reads, open to every role (M34). What each role's answer is built
@@ -527,6 +529,7 @@ const dataRoutes = {
   "GET /api/v1/system/update": [open],
   "GET /api/v1/runtimes": [open],
   "GET /api/v1/updates/overview": [open],
+  "GET /api/v1/updates/window": [open],
   "GET /api/v1/setup": [open],
   "GET /api/v1/support-bundle": [{
     ...operatorUp,
@@ -730,7 +733,7 @@ beforeAll(async () => {
     state, helper, catalogService, inventory, network, notifications,
     dnsResilience: { check: async () => ({ state: "unknown", status: "unknown", headline: "Not known what your router hands out", detail: "", source: "none", servers: [] }) },
     controllerProtection: createControllerProtectionService({ store: state, helper }), controllerRetention: createControllerRetentionService({ store: state, helper }),
-    githubProvenance: { inspect: async () => ({ repositories: [] }) }, releaseUpdates: { inspect: async () => ({ current: "0.0.0" }) }, runtimes: { inspect: async () => ({ rows: [], offers: [] }) }, updatesOverview: { inspect: async () => ({ groups: [] }) },
+    githubProvenance: { inspect: async () => ({ repositories: [] }) }, releaseUpdates: { inspect: async () => ({ current: "0.0.0" }) }, runtimes: { inspect: async () => ({ rows: [], offers: [] }) }, updatesOverview: { inspect: async () => ({ groups: [] }) }, updateNights: { status: () => ({ nights: [] }), change: () => null },
     setup: createSetupService({ helper, scheduler }), supportBundle, auth, identity, tlsDir,
     collect: async () => ({ devices: [], mounts: [], fstab: [] }), inspectNames: async () => null,
   });

@@ -35,6 +35,23 @@ describe("self-update operations", () => {
   });
 });
 
+describe("what an update by itself waits for (system.busy.inspect)", () => {
+  const busy = async (stdout, { ok = true, status = { waiting: false, restarting: false } } = {}) => (await registry.execute("system.busy.inspect", {}, { run: vi.fn(async () => ({ ok, stdout, stderr: "" })), selfRestart: { status: () => status } })).busy;
+
+  it("names what runs outside BoxPilot's jobs, its own upgrade first", async () => {
+    expect(await busy("")).toBeNull();
+    expect(await busy("boxpilot-run@3f.service loaded active running A BoxPilot task\n")).toBe("A BoxPilot task is still running");
+    expect(await busy("boxpilot-run@3f.service loaded active running x\nboxpilot-update-20261223T150000Z.service loaded active running y\n")).toBe("BoxPilot is being upgraded");
+    expect(await busy("boxpilot-restart-1.timer loaded active waiting x\n")).toBe("BoxPilot is restarting");
+    expect(await busy("apt-daily-upgrade.service loaded activating start x\n")).toBe("Ubuntu is installing its own updates");
+    expect(await busy("", { status: { waiting: true, restarting: false } })).toBe("BoxPilot is about to restart");
+  });
+
+  it("does not take an unanswered question for an idle server", async () => {
+    expect(await busy("", { ok: false })).toContain("could not be read");
+  });
+});
+
 // M36: an update staged for a version the server has since reached has nothing left to do.
 describe("an update staged before the server moved on", () => {
   it("is superseded by the same or a newer running version, and not by an older one", () => {

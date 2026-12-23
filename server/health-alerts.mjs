@@ -93,6 +93,8 @@ export const noticeKinds = Object.freeze({
   "audit.findings": "The audit found new problems",
   // A switch of BoxPilot's own Node.js that was put back or never made (server/runtimes.mjs).
   "runtime.node.switch": "BoxPilot's Node.js update did not hold",
+  // What the update window installed, put back or could not start in a night (update-nights.mjs).
+  "updates.window": "What the update window did",
 });
 export const isNotice = (key) => Object.hasOwn(noticeKinds, String(key).split(":")[0]);
 export const noticeLimit = 20;

@@ -52,5 +52,6 @@ export function alertDestination(family: string): AlertDestination {
   if (name === "app.update.reverted" || name === "reboot.night") return to("catalog");
   // "Open Updates, Runtimes."
   if (name === "runtime.node.switch") return to("updates", "runtimes", "Open Runtimes");
+  if (name === "updates.window") return to("updates", "schedule", "Open Schedule");
   return to("repairs");
 }

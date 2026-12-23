@@ -28,6 +28,7 @@ describe("where an alert leads (M88)", () => {
     ["hosted.cert", "hosted", undefined, "Open Hosted domains"],
     ["tls.renewal", "network", undefined, "Open Network"],
     ["agent.important", "agents", undefined, "Open Agents"],
+    ["updates.window", "updates", "schedule", "Open Schedule"],
     ["joblog.unreadable", "repairs", undefined, "Open Repair"],
   ])("%s opens %s", (family, view, tab, label) => {
     expect(alertDestination(family)).toEqual({ view, ...(tab ? { tab } : {}), label });

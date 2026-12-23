@@ -10,6 +10,8 @@ import { describeRuntimes } from "./runtimes.mjs";
 import { describeCadence } from "./scheduler.mjs";
 import { describeSources } from "./source-updates.mjs";
 import { judgeUbuntu, judgeVersion } from "./update-state.mjs";
+import { triesOf } from "./update-nights.mjs";
+import { imageParts, readWindow, windowPlan, windowRule } from "./update-window.mjs";
 import { upstreamVersion } from "./runtimes-inspect.mjs";
 
 const byYou = { by: "you", when: null, only: null };
@@ -18,10 +20,7 @@ const byItself = (when, only = null) => ({ by: "itself", when, only });
 const message = (error) => String(error?.message ?? error ?? "no reason given").replace(/\s+/g, " ").trim().slice(0, 300);
 
 /** The tag of an image: `ghcr.io/owner/app:1.2@sha256:…` is 1.2. */
-export function imageTag(reference) {
-  const name = String(reference ?? "").replace(/@sha256:[a-f0-9]+$/, "").split("/").at(-1) ?? "";
-  return name.includes(":") ? name.slice(name.indexOf(":") + 1) : null;
-}
+export const imageTag = (reference) => imageParts(reference).tag;
 
 /** When a schedule of the owner's updates this app by itself: "daily at 04:00", or null. */
 function appCadence(id, schedules) {
@@ -104,14 +103,40 @@ function appRow({ live, manifest, schedules }) {
   };
 }
 
+/**
+ * What the update window does about each row that is behind, on the row itself, and what it would
+ * install now as a list. A schedule or Ubuntu's own nightly run that already takes a row keeps it.
+ */
+function withWindow(rows, { described, server, installed, settings, tries, now }) {
+  const moves = new Map(); const seen = new Map(); const fromUbuntu = new Set();
+  for (const entry of described?.rows ?? []) if (entry.action) moves.set(entry.id, entry.action);
+  for (const entry of described?.tools.rows ?? []) {
+    if (!entry.action) continue;
+    moves.set(`tool:${entry.id}`, entry.action);
+    if (entry.action.operationId === "apt.upgrade") fromUbuntu.add(`tool:${entry.id}`);
+    // Composer comes straight from its own site; what npm and PyPI hand out can be anybody's.
+    else if (entry.kind !== "composer") seen.set(`tool:${entry.id}`, entry.seenAt ?? now.toISOString());
+  }
+  const apps = new Map(installed.map((entry) => [`app:${entry.live.id}`, entry]));
+  for (const id of apps.keys()) moves.set(id, { operationId: "app.update", parameters: { id: id.slice(4), checkpoint: true } });
+  for (const row of rows) {
+    if (row.state !== "behind") continue;
+    row.window = windowRule(row, { settings, tries, app: apps.get(row.id) ?? null, seenAt: seen.get(row.id) ?? null, fromUbuntu: fromUbuntu.has(row.id), now });
+    if (settings.enabled && row.window.runs && row.next?.by === "you") row.next = { by: "window", when: settings.startsAt, only: row.kind === "packages" && row.waiting > row.securityCount ? "security" : null };
+  }
+  const docker = new Set(server.report?.docker?.updates ?? []);
+  return windowPlan({ rows, packages: (server.report?.packages ?? []).filter((entry) => entry.security && !docker.has(entry.name)), moves, tries, now });
+}
+
 const unread = (id, name, reason, open) => ({ id, kind: "unread", name, installed: null, newest: null, state: "unknown", reason, security: false, next: null, open });
 const order = { behind: 0, held: 1, unknown: 2, current: 3 };
 
 /**
- * Everything the tab shows. Pure; a part that could not be read comes in as `{ error }`.
- * @param {{ server: { report?: any, releases?: any, tools?: any, toolReleases?: any, error?: string }, people?: boolean, release: any, apps: { live?: any[], manifests?: any[], error?: string }, automatic: boolean | null, schedules: any[], sources?: any, now: Date }} parts
+ * Everything the tab shows, and `plan`: what the update window would install now. Pure; a part that
+ * could not be read comes in as `{ error }`.
+ * @param {{ server: { report?: any, releases?: any, tools?: any, toolReleases?: any, error?: string }, people?: boolean, release: any, apps: { live?: any[], manifests?: any[], error?: string }, automatic: boolean | null, schedules: any[], sources?: any, window?: ReturnType<typeof readWindow> | null, tries?: any, now: Date }} parts
  */
-export function describeOverview({ server, people = true, release, apps, automatic, schedules, sources = null, now }) {
+export function describeOverview({ server, people = true, release, apps, automatic, schedules, sources = null, window = null, tries = {}, now }) {
   const described = server.error ? null : describeRuntimes({ .../** @type {any} */ (server), people, now });
   const own = server.error ? [unread("server", "Ubuntu, Docker and the runtimes", `The server could not be read: ${server.error}`, { view: "updates", tab: "packages" })] : serverRows({ report: server.report, described, automatic, schedules, now });
   const manifests = new Map((apps.manifests ?? []).map((manifest) => [manifest.id, manifest]));
@@ -123,16 +148,20 @@ export function describeOverview({ server, people = true, release, apps, automat
     ? [unread("apps", "Apps", `The installed apps could not be read: ${apps.error}`, { view: "catalog" })]
     : installed.filter((entry) => !unwatched.includes(entry)).map(appRow);
   const boxpilot = boxpilotRow(release, now);
+  const tools = described ? toolRows({ described: described.tools, automatic, schedules }) : [];
+  const plan = window ? withWindow([boxpilot, ...own, ...tools, ...appRows], { described, server, installed, settings: window, tries, now }) : [];
   const outside = sources && describeSources(sources, now);
   const groups = [
     { id: "server", title: "This server", rows: [boxpilot, ...own] },
-    ...(described && (described.tools.rows.length || described.tools.error) ? [{ id: "tools", title: "Command-line tools", rows: toolRows({ described: described.tools, automatic, schedules }), unwatched: described.tools.unwatched }] : []),
+    ...(described && (described.tools.rows.length || described.tools.error) ? [{ id: "tools", title: "Command-line tools", rows: tools, unwatched: described.tools.unwatched }] : []),
     { id: "apps", title: "Apps", rows: appRows, unwatched: unwatched.map(({ live, manifest }) => ({ id: live.id, name: manifest.name ?? live.id })).sort((left, right) => left.name.localeCompare(right.name)) },
     ...(outside?.groups ?? []),
   ].map((group) => ({ ...group, rows: group.rows.sort((left, right) => order[left.state] - order[right.state] || Number(right.security) - Number(left.security) || (group.id !== "server" ? left.name.localeCompare(right.name) : 0)) }));
   const rows = groups.flatMap((group) => group.rows);
   return {
-    groups,
+    groups, plan,
+    // The page offers the window while it is off, and says when it opens once it is on.
+    window: window ? { enabled: window.enabled, startsAt: window.startsAt, endsAt: window.endsAt } : null,
     counts: { ...Object.fromEntries(Object.keys(order).map((state) => [state, rows.filter((row) => row.state === state).length])), total: rows.length, security: rows.filter((row) => row.state === "behind" && row.security).length },
     // The apps are compared with the catalog this release carries, so a newer BoxPilot may know newer ones.
     catalog: { version: release.current?.version ?? null, newerBoxPilot: boxpilot.state === "behind" ? boxpilot.newest : null },
@@ -163,7 +192,7 @@ export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalo
   }
 
   /** @param {{ refresh?: boolean, people?: boolean, owner?: boolean }} [options] */
-  async function inspect({ refresh = false, people = true, owner = false } = {}) {
+  async function describe({ refresh = false, people = true, owner = false } = {}) {
     if (refresh) await lists?.ask();
     const failed = (error) => ({ error: message(error) });
     const [server, release, apps, automatic, outside] = await Promise.all([
@@ -171,8 +200,17 @@ export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalo
       helper.request("apt.unattended.inspect", {}, { timeoutMs: 30_000 }).then((value) => value?.enabled === true, () => null),
       owner && sources ? sources.look({ refresh }) : null,
     ]);
-    return describeOverview({ server, people, release, apps, automatic, schedules: store.listSchedules?.() ?? [], sources: outside, now: now() });
+    return describeOverview({ server, people, release, apps, automatic, schedules: store.listSchedules?.() ?? [], sources: outside, window: readWindow(store), tries: triesOf(store), now: now() });
   }
 
-  return { inspect };
+  /** What the page shows; the plan stays here, for the window. @param {{ refresh?: boolean, people?: boolean, owner?: boolean }} [options] */
+  async function inspect(options) {
+    const { plan: _plan, ...shown } = await describe(options);
+    return shown;
+  }
+
+  /** What the update window would install now, in order. */
+  const plan = async () => (await describe()).plan;
+
+  return { inspect, plan };
 }

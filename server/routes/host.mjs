@@ -87,7 +87,7 @@ export function buildReachability({ webHost, webPort, lanIp, dnsName, tls, serve
   return { ways, onLan, tlsProvisioned: Boolean(tls?.provisioned), servePublished: Boolean(servePublished), serveOverLoopback: Boolean(servePublished && serveOverLoopback) };
 }
 
-export function createHostRouter({ state, helper, catalogService, inventory, network, appGlances = createAppGlances({ helper }), releaseNotes = createAppReleaseNotes(), dnsResilience = null, notifications = null, raisedAgents = null, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, runtimes = null, updatesOverview = null, setup, supportBundle, auth, identity = null, now = () => new Date(), webHost = "127.0.0.1", webPort = 8787, tlsDir = process.env.BOXPILOT_TLS_DIR ?? "/etc/boxpilot/tls", collect = collectStorage, fileExists = (file) => access(file).then(() => true, () => false), readListeners = listListeners, inspectNames = inspectNameLookups, hostname = os.hostname() }) {
+export function createHostRouter({ state, helper, catalogService, inventory, network, appGlances = createAppGlances({ helper }), releaseNotes = createAppReleaseNotes(), dnsResilience = null, notifications = null, raisedAgents = null, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, runtimes = null, updatesOverview = null, updateNights = null, setup, supportBundle, auth, identity = null, now = () => new Date(), webHost = "127.0.0.1", webPort = 8787, tlsDir = process.env.BOXPILOT_TLS_DIR ?? "/etc/boxpilot/tls", collect = collectStorage, fileExists = (file) => access(file).then(() => true, () => false), readListeners = listListeners, inspectNames = inspectNameLookups, hostname = os.hostname() }) {
   const router = Router();
   router.get("/diagnostics/runtime", async (_request, response) => {
     const [web, worker] = await Promise.allSettled([
@@ -351,6 +351,21 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
     if (!updatesOverview) return response.status(503).json({ error: "The updates are not read on this server", code: "updates_unavailable" });
     // A part that failed is a row in the answer.
     return response.json(await updatesOverview.inspect(readAs(request)));
+  });
+
+  // The hours in which small updates install themselves, and what the last nights did.
+  router.get("/updates/window", (request, response) => {
+    if (!updateNights) return response.status(503).json({ error: "The update window is not available on this server", code: "updates_unavailable" });
+    return response.json(updateNights.status(readAs(request)));
+  });
+
+  // The owner's: every update in it is approved in their name.
+  router.put("/updates/window", auth.requireCsrf, auth.requireRole("owner"), (request, response) => {
+    if (!updateNights) return response.status(503).json({ error: "The update window is not available on this server", code: "updates_unavailable" });
+    const body = request.body ?? {};
+    const patch = Object.fromEntries(["enabled", "startsAt", "endsAt", "kinds"].filter((key) => Object.hasOwn(body, key)).map((key) => [key, body[key]]));
+    const problem = updateNights.change(patch, request.boxpilotSession.owner.id);
+    return problem ? response.status(400).json({ error: problem, code: "invalid_setting" }) : response.json(updateNights.status());
   });
 
   // Node.js, PHP and Python on this server, each beside its newest release.

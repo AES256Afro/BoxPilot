@@ -40,4 +40,15 @@ describe("the tools' release sources", () => {
     expect(/** @type {any} */ (fetchImpl.mock.calls[0])[1].headers["If-None-Match"]).toBe('"a"');
     expect(kept.settings.toolReleases["npm:typescript"]).toMatchObject({ value: { latest: "6.1.0" }, readAt: at, error: null });
   });
+
+  it("dates each release from the first read that had it, and drops the date with the release", async () => {
+    const first = "2026-12-20T14:00:00.000Z";
+    const kept = store({ "npm:typescript": { value: { latest: "6.0.9" }, readAt: first, error: null, seen: { "6.0.9": first, "5.9.3": first } } });
+    const releases = createToolReleases({ store: kept, now: () => new Date(at), fetchImpl: async () => json(typescript) });
+    await releases.refresh(["npm:typescript"]);
+    expect(kept.settings.toolReleases["npm:typescript"].seen).toEqual({ "5.9.3": first, "6.1.0": at });
+    // A registry that fails leaves the dates alone.
+    await createToolReleases({ store: kept, now: () => new Date("2026-12-24T14:00:00.000Z"), fetchImpl: async () => json({}, { status: 503 }) }).refresh(["npm:typescript"]);
+    expect(kept.settings.toolReleases["npm:typescript"].seen).toEqual({ "5.9.3": first, "6.1.0": at });
+  });
 });

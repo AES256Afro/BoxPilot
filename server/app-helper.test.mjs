@@ -4183,6 +4183,17 @@ describe("updates you can trust (M59)", () => {
     expect(await live()).toMatchObject({ updateAvailable: false, installedImage: "app:2.0" });
   });
 
+  it("names every image an update moves, the parts beside the app included", async () => {
+    const { publish, live, catalogDirectory } = await installed();
+    expect(await live()).not.toHaveProperty("imageMoves");
+    await publish("app:1.1", { version: "1.1" });
+    expect((await live()).imageMoves).toEqual([{ service: "step", from: "app:1.0", to: "app:1.1" }]);
+    const withPart = (await readFile(path.join(catalogDirectory, "step.yaml"), "utf8")).replace("health:", "sidecars:\n  - id: cache\n    image: valkey:9\nhealth:");
+    await rm(path.join(catalogDirectory, "step.yaml"));
+    await writeFile(path.join(catalogDirectory, "step.yaml"), withPart);
+    expect((await live()).imageMoves).toEqual([{ service: "step", from: "app:1.0", to: "app:1.1" }, { service: "cache", from: null, to: "valkey:9" }]);
+  });
+
   it("skips a version that started and did not come up, and offers the one after it", async () => {
     const { apps, publish, live, breaking } = await installed();
     await publish("app:2.0", { version: "2.0" });

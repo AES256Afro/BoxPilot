@@ -38,6 +38,8 @@ import { keepsBackupData } from "../server/catalog/schema.mjs";
 import { registry as operationRegistry } from "../server/ops/index.mjs";
 import { createAgentsDemo } from "./demo-agents.mjs";
 import { demoAuditRefusal, demoAuditWorld, demoSourceUpdates } from "./demo-audit.mjs";
+import { demoUpdateWindow } from "./demo-update-window.mjs";
+import { readWindow } from "../server/update-window.mjs";
 import { demoTrafficRefusal, demoTrafficStatus } from "./demo-traffic.mjs";
 import { powerOnGuidance } from "../server/power-on-guidance.mjs";
 import { alertTriggers } from "../server/alert-triggers.mjs";
@@ -1332,12 +1334,12 @@ api.post("/schedules", (request, response) => {
   response.status(201).json({ schedule });
 });
 // M59: one app held at its version, one with a version skipped after it failed, one watched after its update.
-const olderImages = { jellyfin: "jellyfin/jellyfin:10.11.10", vaultwarden: "vaultwarden/server:1.36.0-alpine", immich: "ghcr.io/immich-app/immich-server:v2.3.1" };
+const olderImages = { jellyfin: "jellyfin/jellyfin:10.11.10", "uptime-kuma": "louislam/uptime-kuma:2.4.1", vaultwarden: "vaultwarden/server:1.36.0-alpine", immich: "ghcr.io/immich-app/immich-server:v2.3.1" };
 function updatePolicyOf(manifest) {
   const version = manifest.image.version ?? manifest.image.reference;
   return {
-    newerInCatalog: ["jellyfin", "vaultwarden", "immich"].includes(manifest.id),
-    ...(olderImages[manifest.id] ? { installedImage: olderImages[manifest.id] } : {}),
+    newerInCatalog: manifest.id in olderImages,
+    ...(olderImages[manifest.id] ? { installedImage: olderImages[manifest.id], imageMoves: [{ service: manifest.id, from: olderImages[manifest.id], to: manifest.image.reference }] } : {}),
     updateHold: manifest.id === "vaultwarden" ? { at: ago(72) } : null,
     skippedVersion: manifest.id === "immich" ? { reference: manifest.image.reference, version, at: ago(20), why: "it did not become healthy" } : null,
     trial: manifest.id === "homepage" ? { since: ago(3), until: ago(-21), reference: manifest.image.reference, version, from: "ghcr.io/gethomepage/homepage:v1.12.0", restarts: 0 } : null,
@@ -1350,6 +1352,18 @@ function demoSources(request) {
   if (!sourceWorlds.has(world)) sourceWorlds.set(world, demoSourceUpdates({ world, now: now() }));
   return sourceWorlds.get(world);
 }
+// The update window: the product's own settings and words over this world's made-up nights.
+const windowWorlds = new Map();
+function demoWindow(request) {
+  const world = scenarioOf(request.get("referer"));
+  if (!windowWorlds.has(world)) windowWorlds.set(world, demoUpdateWindow({ world, now }));
+  return windowWorlds.get(world);
+}
+api.get("/updates/window", (request, response) => response.json(demoWindow(request).status()));
+api.put("/updates/window", (request, response) => {
+  const problem = demoWindow(request).change(request.body ?? {});
+  return problem ? response.status(400).json({ error: problem, code: "invalid_setting" }) : response.json(demoWindow(request).status());
+});
 // Updates, Everything: the server's own join of the fictional server, its apps and its releases, and the owner's repositories and websites.
 api.get("/updates/overview", async (request, response) => {
   const { manifests } = await loadCatalog();
@@ -1358,11 +1372,12 @@ api.get("/updates/overview", async (request, response) => {
   // The same packages and automatic updates as this world's Packages tab.
   const world = fixturesFor(scenario);
   const server = demoUpdates(scenario);
-  const report = { ...server.report, packages: (world["apt.upgradable.inspect"].upgradable ?? []).map((item) => ({ name: item.name, security: /security/.test(item.suite) })) };
+  const report = { ...server.report, packages: (world["apt.upgradable.inspect"].upgradable ?? []).map((item) => ({ name: item.name, version: item.candidate, security: /security/.test(item.suite) })) };
   json(response, describeOverview({
     server: { ...server, report: scenario === "trouble" ? { ...report, listsReadAt: ago(31), problems: [{ source: "lists", message: "Ubuntu's package lists could not be read: Temporary failure resolving 'archive.ubuntu.com'" }] } : report },
     release: { current: { version: productVersion }, latest: { version: productVersion, url: "https://github.com/AES256Afro/BoxPilot/releases" }, checkedAt: ago(0.2), error: null },
-    apps: { manifests, live: manifests.filter(({ id }) => id in present || (scenario !== "fresh" && installedWithoutPorts.has(id))).map((manifest) => ({ id: manifest.id, installed: true, installedImage: manifest.image.reference, ...updatePolicyOf(manifest) })) },
+    apps: { manifests, live: manifests.filter(({ id }) => id in present || (scenario !== "fresh" && installedWithoutPorts.has(id))).map((manifest) => ({ id: manifest.id, installed: true, installedImage: manifest.image.reference, container: { running: true }, updateAvailable: manifest.id === "jellyfin" || manifest.id === "uptime-kuma", ...updatePolicyOf(manifest) })) },
+    window: readWindow(demoWindow(request).store),
     automatic: Boolean(world["apt.unattended.inspect"].enabled), schedules: [], sources: await (await demoSources(request)).look(), now: now(),
   }));
 });
@@ -1382,7 +1397,7 @@ api.get("/catalog", async (request, response) => {
       const port = present[manifest.id] ?? (scenario !== "fresh" && installedWithoutPorts.has(manifest.id) ? "no ports" : undefined);
       // As describe() says it (the Dockge port trap, 2026-09-29): each published port and the address it binds.
       const published = port && manifest.network !== "host" ? manifest.ports.map((entry) => ({ id: entry.id, host: entry.host, protocol: entry.protocol, bind: entry.exposure === "loopback" || (tailnetOnly.has(manifest.id) && entry.protocol === "tcp" && (entry.tailnet ?? "serve") === "serve") ? "127.0.0.1" : "0.0.0.0", fixed: Boolean(entry.fixed), web: entry.protocol === "tcp" && (entry.tailnet ?? "serve") === "serve" })) : [];
-      const live = { id: manifest.id, name: manifest.name, published, installed: Boolean(port), dataPresent: Boolean(port), state: port ? { installedAt: ago(19 * 24), updatedAt: ago(50), manifestSha256: manifest.sha256, image: { reference: manifest.image.reference, id: "sha256:demo" }, values: { ports: {}, env: {}, volumes: {}, setup: [], ...(tailnetOnly.has(manifest.id) ? { exposure: "tailnet" } : {}) }, pinnedRollback: false, uninstalledAt: null, secretsSaved: manifest.env.filter((entry) => entry.secret && !entry.generate && !entry.fixed).map((entry) => entry.name) } : null, container: port ? { exists: true, running: true, status: manifest.id === "open-webui" ? "paused" : "running", health: manifest.health.kind === "healthcheck" ? "healthy" : "none", restarts: 0, image: "sha256:demo" } : { exists: false, running: false, status: "absent", health: "none", restarts: 0, image: null }, sidecars: port ? (manifest.sidecars ?? []).map((entry) => ({ id: entry.id, running: true, status: "running", restarts: 0 })) : [], urls: port ? manifest.ports.filter((entry) => entry.protocol === "tcp").map((entry) => ({ id: entry.id, label: entry.label, host: entry.host, exposure: entry.exposure })) : [], updateAvailable: manifest.id === "jellyfin", installedImage: port ? manifest.image.reference : null, ...(port ? updatePolicyOf(manifest) : {}), updateHistory: port && manifest.id === "pi-hole" ? [{ at: ago(30), from: { "pi-hole": "pihole/pihole:2025.07.1" }, to: { "pi-hole": manifest.image.reference } }, { at: ago(30 * 24), from: { "pi-hole": "pihole/pihole:2025.05.0" }, to: { "pi-hole": "pihole/pihole:2025.07.1" } }] : [], backupVerification: port && manifest.id === "jellyfin" ? { verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11), history: [{ verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11) }, { verified: true, backup: "20260818T031400Z.tar.gz", reason: null, checkedAt: ago(11 + 168) }, { verified: false, backup: "20260811T031400Z.tar.gz", reason: "The archive could not be unpacked: unexpected end of file", checkedAt: ago(11 + 336) }] } : null };
+      const live = { id: manifest.id, name: manifest.name, published, installed: Boolean(port), dataPresent: Boolean(port), state: port ? { installedAt: ago(19 * 24), updatedAt: ago(50), manifestSha256: manifest.sha256, image: { reference: manifest.image.reference, id: "sha256:demo" }, values: { ports: {}, env: {}, volumes: {}, setup: [], ...(tailnetOnly.has(manifest.id) ? { exposure: "tailnet" } : {}) }, pinnedRollback: false, uninstalledAt: null, secretsSaved: manifest.env.filter((entry) => entry.secret && !entry.generate && !entry.fixed).map((entry) => entry.name) } : null, container: port ? { exists: true, running: true, status: manifest.id === "open-webui" ? "paused" : "running", health: manifest.health.kind === "healthcheck" ? "healthy" : "none", restarts: 0, image: "sha256:demo" } : { exists: false, running: false, status: "absent", health: "none", restarts: 0, image: null }, sidecars: port ? (manifest.sidecars ?? []).map((entry) => ({ id: entry.id, running: true, status: "running", restarts: 0 })) : [], urls: port ? manifest.ports.filter((entry) => entry.protocol === "tcp").map((entry) => ({ id: entry.id, label: entry.label, host: entry.host, exposure: entry.exposure })) : [], updateAvailable: manifest.id === "jellyfin" || manifest.id === "uptime-kuma", installedImage: port ? manifest.image.reference : null, ...(port ? updatePolicyOf(manifest) : {}), updateHistory: port && manifest.id === "pi-hole" ? [{ at: ago(30), from: { "pi-hole": "pihole/pihole:2025.07.1" }, to: { "pi-hole": manifest.image.reference } }, { at: ago(30 * 24), from: { "pi-hole": "pihole/pihole:2025.05.0" }, to: { "pi-hole": "pihole/pihole:2025.07.1" } }] : [], backupVerification: port && manifest.id === "jellyfin" ? { verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11), history: [{ verified: true, backup: "20260825T031400Z.tar.gz", reason: null, checkedAt: ago(11) }, { verified: true, backup: "20260818T031400Z.tar.gz", reason: null, checkedAt: ago(11 + 168) }, { verified: false, backup: "20260811T031400Z.tar.gz", reason: "The archive could not be unpacked: unexpected end of file", checkedAt: ago(11 + 336) }] } : null };
       // As the product's summary says it (M36): whether an app backup archives anything of it.
       return { manifest: { ...manifest, keepsBackup: keepsBackupData(manifest) }, live };
     }),
