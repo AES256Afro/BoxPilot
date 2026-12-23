@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.270.4 (2026-12-23)
+
 - Search (Ctrl+K or Cmd+K): in a window less than about 700 px tall the box ran past the bottom of the screen, with its last rows out of sight. It ends above the edge now.
 - The public demo: the "Demo world" bar no longer covers the buttons at the bottom of a panel, an approval or the search box, on a phone or a desktop, and its last link no longer runs off a phone's screen. Nothing changes on a server, which has no such bar.
 
