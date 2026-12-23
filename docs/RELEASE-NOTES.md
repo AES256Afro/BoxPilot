@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Settings, People: what you type under "Add a person" while the person before is still being saved stays. The whole form was emptied when that save finished.
+
 ## 1.270.2 (2026-12-23)
 
 - Approvals: Escape pressed just as a job starts running closes the dialog and leaves the job to run, as "Keep working" does. The page could take it for a cancelled approval, put its form back over the running job and miss how the job ended.

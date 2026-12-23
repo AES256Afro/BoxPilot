@@ -19,10 +19,13 @@ const roleHelp: Record<string, string> = {
 
 const roles = [{ value: "owner", label: "owner" }, { value: "operator", label: "operator" }, { value: "viewer", label: "viewer" }];
 
+const nobody = { username: "", newPassword: "", role: "operator", password: "" };
+
 export default function PeoplePanel({ csrfToken }: { csrfToken: string }) {
   const [people, setPeople] = useState<Person[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState({ username: "", newPassword: "", role: "operator", password: "" });
+  const [form, setForm] = useState(nobody);
+  const edit = (change: Partial<typeof nobody>) => setForm((current) => ({ ...current, ...change }));
   const [busy, setBusy] = useState(false);
   const owner = useOwnerPassword();
   const { accountId } = useSessionFacts();
@@ -99,6 +102,23 @@ export default function PeoplePanel({ csrfToken }: { csrfToken: string }) {
     if (done) setPending((current) => (current && (current.id !== pending.id || current.kind !== pending.kind || current.role !== pending.role) ? current : null));
   };
 
+  const addPerson = async () => {
+    if (!(await call("POST", "/api/v1/people", form, "add"))) return;
+    // The fields stay on while it is saved, so the next person may be half typed by now: only what is
+    // still the last one's is emptied, and the role is left as it was seen, not raised to operator.
+    setForm((current) => {
+      const next = current.username !== form.username || current.newPassword !== form.newPassword || current.role !== form.role;
+      return {
+        username: current.username === form.username ? "" : current.username,
+        newPassword: current.newPassword === form.newPassword ? "" : current.newPassword,
+        role: next ? current.role : nobody.role,
+        password: current.password === form.password ? "" : current.password,
+      };
+    });
+    setAdded(`${form.username} can sign in now, as ${becomes(form.role)}, with the password you set.`);
+    readAddresses();
+  };
+
   const list = people ?? [];
   const active = list.filter((person) => person.role !== "disabled");
   const counts = { owner: active.filter((person) => person.role === "owner").length, operator: active.filter((person) => person.role === "operator").length, viewer: active.filter((person) => person.role === "viewer").length };
@@ -162,21 +182,21 @@ export default function PeoplePanel({ csrfToken }: { csrfToken: string }) {
           {error && errorAt === "confirm" && <Notice tone="danger" live>{error}</Notice>}
         </form>
       )}
-      <form className="settings-body settings-add" aria-label="Add a person" onSubmit={(event) => { event.preventDefault(); const who = form.username; const as = form.role; void call("POST", "/api/v1/people", form, "add").then((ok) => { if (ok) { setForm({ username: "", newPassword: "", role: "operator", password: "" }); setAdded(`${who} can sign in now, as ${becomes(as)}, with the password you set.`); readAddresses(); } }); }}>
+      <form className="settings-body settings-add" aria-label="Add a person" onSubmit={(event) => { event.preventDefault(); void addPerson(); }}>
         <h3 className="settings-sub__title">Add a person</h3>
         <div className="settings-grid-form">
           <Field label="New user name" hint="Lower case, digits, dot, dash or underscore.">
-            <TextInput mono autoComplete="off" spellCheck={false} autoCapitalize="off" value={form.username} onValueChange={(username) => setForm({ ...form, username })} required pattern="[a-z0-9][a-z0-9._-]{1,31}" />
+            <TextInput mono autoComplete="off" spellCheck={false} autoCapitalize="off" value={form.username} onValueChange={(username) => edit({ username })} required pattern="[a-z0-9][a-z0-9._-]{1,31}" />
           </Field>
           <Field label="New account password" hint={`Theirs: ${passwordRule.min} characters or more.`}>
-            <SecretInput autoComplete="new-password" value={form.newPassword} onValueChange={(newPassword) => setForm({ ...form, newPassword })} minLength={passwordRule.min} maxLength={passwordRule.max} required />
+            <SecretInput autoComplete="new-password" value={form.newPassword} onValueChange={(newPassword) => edit({ newPassword })} minLength={passwordRule.min} maxLength={passwordRule.max} required />
           </Field>
           <Field label="New account role" hint={roleHelp[form.role]}>
-            <Select options={[roles[1], roles[2], roles[0]]} value={form.role} onValueChange={(role) => setForm({ ...form, role })} />
+            <Select options={[roles[1], roles[2], roles[0]]} value={form.role} onValueChange={(role) => edit({ role })} />
           </Field>
           {!owner.free && (
             <Field label="Your owner password" hint={owner.asked ? passwordAskedWords : undefined}>
-              <SecretInput autoComplete="current-password" value={form.password} onValueChange={(password) => setForm({ ...form, password })} required />
+              <SecretInput autoComplete="current-password" value={form.password} onValueChange={(password) => edit({ password })} required />
             </Field>
           )}
         </div>
