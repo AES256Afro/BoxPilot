@@ -85,9 +85,13 @@ export function createAlertTriggers({ store, flows, now = () => new Date(), limi
       const current = keysOf(active).filter((key) => familyOf(key) === family);
       next[flow.id] = { seen: current, fires };
       if (flow.enabled === false || !current.some((key) => !seen.includes(key))) continue;
+      // Held back is not dealt with: what was new stays new, so the flow runs for it once it may, if
+      // the condition still stands. Marked seen here, a disk that filled inside the cooldown was
+      // never tidied for as long as it stayed full (audit 2026-12-23).
+      const stillNew = () => { next[flow.id].seen = current.filter((key) => seen.includes(key)); };
       const refusal = alertTriggerRefusal({ fires, now: at.getTime(), limits });
-      if (refusal) { flows.noteSkip(flow.id, refusal.reason, { tell: refusal.tell }); continue; }
-      if (flows.fireForAlert(flow.id, alertTriggers[family]) !== "started") continue;
+      if (refusal) { stillNew(); flows.noteSkip(flow.id, refusal.reason, { tell: refusal.tell }); continue; }
+      if (flows.fireForAlert(flow.id, alertTriggers[family]) !== "started") { stillNew(); continue; }
       next[flow.id].fires = [...fires, at.toISOString()];
       started.push(flow.id);
     }

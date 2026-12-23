@@ -60,6 +60,13 @@ describe("who gets throttled", () => {
   const from = (address) => ({ socket: { remoteAddress: address }, get: () => undefined, headers: {} });
   const account = (id) => ({ id, passwordHash: "scrypt$16384$8$1$c2FsdA$aGFzaA" }); // never matches
 
+  it("counts guesses as they arrive, so a hundred sent at once are not all tried", async () => {
+    const auth = await service();
+    const target = account("owner-throttle-burst");
+    const verdicts = await Promise.all(Array.from({ length: 100 }, () => auth.checkPassword(from("100.64.3.1"), target, "wrong")));
+    expect(verdicts.filter((verdict) => !verdict.blocked)).toHaveLength(5);
+  });
+
   it("stops the caller who is guessing, and only that caller", async () => {
     const auth = await service();
     const guesser = from("100.64.0.9");

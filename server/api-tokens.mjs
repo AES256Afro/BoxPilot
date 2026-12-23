@@ -8,6 +8,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
  * Only the owner makes or revokes one. A token is shown once, when made; only its SHA-256 digest is
  * kept, in the `apiTokens` setting, so a copy of the database or a backup holds no usable key.
  * It reads what a viewer reads, and less: no names of accounts, no job of anyone's.
+ * It works for as long as whoever made it is an owner here: an account turned off or demoted keeps
+ * no key behind.
  */
 
 const settingKey = "apiTokens";
@@ -22,13 +24,14 @@ const isEntry = (entry) => entry && typeof entry === "object" && typeof entry.id
 
 /**
  * @param {{
- *   store: { getSetting: (key: string, fallback: any) => any, setSetting: (key: string, value: any, options?: any) => any, recordAudit?: (type: string, entry: any) => any },
+ *   store: { getSetting: (key: string, fallback: any) => any, setSetting: (key: string, value: any, options?: any) => any, findOwnerById: (id: string) => any, recordAudit?: (type: string, entry: any) => any },
  *   now?: () => Date,
  * }} dependencies
  */
 export function createApiTokens({ store, now = () => new Date() }) {
   const read = () => { const saved = store.getSetting(settingKey, []); return Array.isArray(saved) ? saved.filter(isEntry) : []; };
-  const shown = ({ id, name, createdBy, createdAt, lastUsedAt }) => ({ id, name, createdBy: createdBy ?? null, createdAt, lastUsedAt: lastUsedAt ?? null });
+  const works = (entry) => typeof entry.createdBy === "string" && store.findOwnerById(entry.createdBy)?.role === "owner";
+  const shown = (entry) => ({ id: entry.id, name: entry.name, createdBy: entry.createdBy ?? null, createdAt: entry.createdAt, lastUsedAt: entry.lastUsedAt ?? null, works: works(entry) });
 
   /** Every token, without its digest. */
   function list() { return read().map(shown); }
@@ -71,7 +74,7 @@ export function createApiTokens({ store, now = () => new Date() }) {
     const saved = read();
     let found = null;
     for (const entry of saved) if (timingSafeEqual(Buffer.from(entry.digest, "hex"), wanted)) found = entry;
-    if (!found) return null;
+    if (!found || !works(found)) return null;
     const at = now();
     if (!found.lastUsedAt || at.getTime() - Date.parse(found.lastUsedAt) >= usedEveryMs) {
       store.setSetting(settingKey, saved.map((entry) => (entry.id === found.id ? { ...entry, lastUsedAt: at.toISOString() } : entry)), { updatedBy: null });

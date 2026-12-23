@@ -77,7 +77,7 @@ function metricsText(figures, { version }) {
  */
 export function createReadApiRouter({ tokens, inventory, activeAlerts, version, allowed, perToken }) {
   const router = Router();
-  // The source's limit comes before any key is compared, so guessing keys costs a minute per thirty.
+  // The source's limit comes before any key is compared, so guessing keys costs a minute per windowful.
   async function door(request, response, next) {
     response.setHeader("Cache-Control", "no-store");
     if (!await allowed(request)) { response.setHeader("Retry-After", "60"); return response.status(429).json({ error: "Too many requests from this address; wait a minute" }); }

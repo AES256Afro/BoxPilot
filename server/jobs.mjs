@@ -202,8 +202,10 @@ export function createJobService(store, helper, {
       if (password.length > passwordRule.max) throw Object.assign(new Error("Wrong password"), { code: "wrong_password" });
       const gate = throttle.check([`user:${owner.id}`]);
       if (gate.blocked) throw Object.assign(new Error(`Too many wrong passwords. Try again in ${Math.ceil(gate.retryAfterMs / 1000)} s`), { code: "wrong_password" });
+      // Counted before the hash, as sign-in does (security.mjs): guesses sent at once must not all pass the check.
+      throttle.record([`user:${owner.id}`], false);
       const ok = await verifyPassword(password, owner.passwordHash);
-      throttle.record([`user:${owner.id}`], ok);
+      if (ok) throttle.record([`user:${owner.id}`], true);
       if (!ok) throw Object.assign(new Error("Wrong password"), { code: "wrong_password" });
     }
     const policy = approvalPolicy(job, session);

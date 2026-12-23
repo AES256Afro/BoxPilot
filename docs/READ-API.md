@@ -12,7 +12,7 @@ Send it on every request:
 Authorization: Bearer bp_...
 ```
 
-A missing, malformed, unknown or revoked token gets `401` with `WWW-Authenticate: Bearer`. Each source address gets 30 tries a minute before any token is compared, and each token reads up to 60 times a minute; over either limit the answer is `429` with `Retry-After: 60`. Every answer is `Cache-Control: no-store`.
+A missing, malformed, unknown or revoked token gets `401` with `WWW-Authenticate: Bearer`. Each source address gets 180 tries a minute before any token is compared, and each token reads up to 60 times a minute; over either limit the answer is `429` with `Retry-After: 60`. Every answer is `Cache-Control: no-store`.
 
 A token reads what a viewer may read, cut down further: no account names, no jobs, no schedules, no addresses, no image tags, no settings.
 

@@ -13,7 +13,9 @@ import { writeFileDurably } from "../durable-file.mjs";
  * current files are saved and a revert is scheduled with systemd-run, outside this task and outside
  * the web process: if "Keep" does not arrive within `graceSeconds` (because the page can no longer
  * reach the server), the old files go back and the network and firewall are applied again. If the
- * apply itself fails, or the server has no default route afterwards, the revert runs at once.
+ * apply itself fails, or the server has no default route afterwards, the revert runs at once. A
+ * restart inside that time takes systemd's timer with it, so the helper asks at each start whether
+ * settings are still waiting (restoreConfigRevertStale).
  */
 
 const configRollbackRoot = "/var/lib/boxpilot-managed/config-rollback";
@@ -58,7 +60,7 @@ function revertScript(rollback, { network, firewall }, paths) {
   );
   if (firewall) lines.push(
     `for f in ${ufwNames.join(" ")}; do [ -f "$R/ufw/$f" ] && cp -p "$R/ufw/$f" '${paths.ufw}'/"$f"; done`,
-    `if grep -q '^ENABLED=yes' '${paths.ufw}/ufw.conf'; then ${binaries.ufw} --force enable; else ${binaries.ufw} disable; fi`,
+    `if grep -q '^ENABLED=yes' '${paths.ufw}/ufw.conf'; then ${binaries.ufw} --force enable && ${binaries.ufw} reload; else ${binaries.ufw} disable; fi`,
   );
   lines.push(`echo reverted > "$R/outcome"`, `rm -f '${path.join(paths.rollbackRoot, "pending.json")}'`, "");
   return lines.join("\n");
@@ -137,9 +139,14 @@ export async function restoreConfigApply({ name, network, firewall } = {}, { run
   }
   if (firewall) {
     for (const file of newUfw) await files.writeFile(path.join(paths.ufw, file.name), file.text, { mode: 0o640 });
-    const enabled = newUfw.some((file) => file.name === "ufw.conf" && /^ENABLED=yes$/m.test(file.text));
-    const applied = await run(binaries.ufw, enabled ? ["--force", "enable"] : ["reload"], { timeout: 60_000 });
-    if (!applied.ok) await revertNow(`ufw refused the restored rules: ${applied.stderr || "no output"}`);
+    // What ufw.conf says now: the restored one, or this server's own when the restore holds none.
+    const enabled = /^ENABLED=yes$/m.test(await files.readFile(path.join(paths.ufw, "ufw.conf"), "utf8").catch(() => ""));
+    // `enable` loads nothing into a firewall that is already up ("Firewall already started"), and
+    // `reload` does nothing to one that is off: the rules on disk are only live after both.
+    for (const args of enabled ? [["--force", "enable"], ["reload"]] : [["disable"]]) {
+      const applied = await run(binaries.ufw, args, { timeout: 60_000 });
+      if (!applied.ok) await revertNow(`ufw refused the restored rules: ${applied.stderr || "no output"}`);
+    }
   }
   log?.(`Applied ${[network ? "the network settings" : null, firewall ? "the firewall rules" : null].filter(Boolean).join(" and ")} from the restore of ${name}`, "stdout");
   return { applied: true, name, network: network === true, firewall: firewall === true, revertAt, rollback: stamp };
@@ -154,12 +161,31 @@ export async function restoreConfigKeep(_parameters = {}, { run = fixedRun, file
   const pending = await readPending(files, paths);
   if (!pending) throw new Error("No applied settings are waiting to be kept");
   const timer = await run(binaries.systemctl, ["is-active", `${revertUnit}.timer`], { timeout: 15_000 });
-  if (timer.stdout?.trim() !== "active") throw new Error("Too late: the settings from before were already put back");
+  if (timer.stdout?.trim() !== "active") throw new Error("Too late: the settings from before are already being put back");
   const stopped = await run(binaries.systemctl, ["stop", `${revertUnit}.timer`], { timeout: 15_000 });
   if (!stopped.ok) throw new Error(`The way back could not be stopped, so the old settings will still come back: ${stopped.stderr || "systemctl failed"}`);
   await files.writeFile(path.join(paths.rollbackRoot, pending.stamp, "outcome"), "kept\n", { mode: 0o600 }).catch(() => {});
   await files.rm(path.join(paths.rollbackRoot, "pending.json"), { force: true });
   return { kept: true, name: pending.name, network: pending.network, firewall: pending.firewall };
+}
+
+/**
+ * Put back settings nobody kept whose timer is gone: a restart inside the three minutes, an owner's
+ * power cycle to get back in most of all, left the untested ones for good (audit 2026-12-23).
+ * @param {Record<string, unknown>} _parameters
+ * @param {{ run?: typeof fixedRun, log?: ((line: string, stream?: string) => void) | null, files?: typeof defaultFiles, paths?: typeof defaultPaths }} [dependencies]
+ */
+export async function restoreConfigRevertStale(_parameters = {}, { run = fixedRun, log = null, files = defaultFiles, paths = defaultPaths } = {}) {
+  const pending = await readPending(files, paths);
+  if (!pending) return { reverted: false };
+  for (const kind of ["timer", "service"]) {
+    const unit = await run(binaries.systemctl, ["is-active", `${revertUnit}.${kind}`], { timeout: 15_000 });
+    if (["active", "activating"].includes(unit.stdout?.trim() ?? "")) return { reverted: false };
+  }
+  log?.(`Settings from the restore of ${pending.name} were applied and never kept, and the server restarted since: putting back the ones from before`, "stdout");
+  const back = await run(binaries.sh, [path.join(paths.rollbackRoot, pending.stamp, "revert.sh")], { timeout: 120_000 });
+  if (!back.ok) throw new Error(`The settings from before a restore could not be put back: ${back.stderr || "an error"}`);
+  return { reverted: true, name: pending.name };
 }
 
 /**
