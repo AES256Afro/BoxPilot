@@ -95,9 +95,22 @@ describe("on a touch screen", () => {
 
   // dvh through --viewport-dh, which divides out the zoom of a larger text size (M63).
   it("sizes what opens over the page by the screen that can be seen, at any text size", () => {
-    expect(shared, "the command bar").toContain("max-height: min(580px, calc(100 * var(--viewport-dh) - 32px))");
+    expect(shared, "the command bar").toContain("max-height: min(580px, calc(100 * var(--viewport-dh) - min(12 * var(--viewport-h), 96px) - 20px - var(--shell-bottom-inset, 0px)))");
     expect(shared, "a sheet").toContain("max-height: min(92 * var(--viewport-dh), 100%)");
     expect(strip(sheets["./approve.css"]), "the approval dialog").toContain("max-height: min(92 * var(--viewport-dh), 100%)");
+  });
+
+  // The demo's bar lies over everything at the bottom of the screen, so a dialog that ran under it had
+  // buttons nobody could press.
+  it("ends every dimmed layer, and what it holds, above what the page keeps at the bottom", () => {
+    const every = import.meta.glob<string>("../**/*.css", { query: "?raw", import: "default", eager: true });
+    const dimmed = Object.entries(every).flatMap(([path, css]) => (strip(css).match(/[^{}]+\{[^{}]*var\(--modal-bg\)[^{}]*\}/g) ?? []).map((rule) => [path, rule.trim()]));
+    expect(dimmed.length).toBeGreaterThanOrEqual(3);
+    for (const [path, rule] of dimmed) expect(rule, path).toContain("inset: 0 0 var(--shell-bottom-inset, 0px);");
+    // A look that takes it off again would leave the gap twice.
+    for (const [path, css] of Object.entries(every).filter(([path]) => path.includes("/looks/"))) {
+      expect(strip(css).match(/[^{}]*(?:\.ui-sheet|\.approve-dialog|\.command-dialog)[^{}]*\{[^{}]*--shell-bottom-inset[^{}]*\}/g) ?? [], path).toEqual([]);
+    }
   });
 
   it("holds the session notice under the bar, and stacks it with the offline banner in one box", () => {

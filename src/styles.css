@@ -1247,8 +1247,9 @@ main:focus {
   display: flex;
   flex-direction: column;
   width: min(640px, 100%);
-  /* dvh shrinks for a phone's keyboard, so the last row (Ask) stays in view. */
-  max-height: min(580px, calc(100 * var(--viewport-dh) - 32px));
+  /* dvh shrinks for a phone's keyboard, so the last row (Ask) stays in view. The rest is the
+     room .command-overlay keeps above and below. */
+  max-height: min(580px, calc(100 * var(--viewport-dh) - min(12 * var(--viewport-h), 96px) - 20px - var(--shell-bottom-inset, 0px)));
   overflow: hidden;
   border: 1px solid var(--border-bright);
   border-radius: 14px;
@@ -3554,13 +3555,14 @@ body {
 .ui-search__clear svg { width: 13px; height: 13px; }
 
 /* ── Sheet: a drawer down the right, or a dialog in the middle ── */
-.ui-sheet-backdrop { position: fixed; z-index: 100; inset: 0; display: flex; background: var(--modal-bg); }
+/* It ends above whatever the page keeps at the bottom of the screen (the demo's bar), so a foot's buttons stay in reach. */
+.ui-sheet-backdrop { position: fixed; z-index: 100; inset: 0 0 var(--shell-bottom-inset, 0px); display: flex; background: var(--modal-bg); }
 .ui-sheet-backdrop--right { justify-content: flex-end; }
 .ui-sheet-backdrop--center { align-items: center; justify-content: center; padding: 20px; }
 .ui-sheet { display: flex; flex-direction: column; min-width: 0; max-height: 100%; overflow: hidden; border: 1px solid var(--border-strong); color: var(--text); background: var(--surface); box-shadow: var(--elevation-3); }
 .ui-sheet:focus { outline: none; }
 .ui-sheet--right { width: min(36rem, 100%); height: 100%; border-width: 0 0 0 1px; }
-.ui-sheet--center { width: min(36rem, 100%); max-height: calc(100 * var(--viewport-h) - 40px); border-radius: 6px; }
+.ui-sheet--center { width: min(36rem, 100%); max-height: calc(100 * var(--viewport-h) - 40px - var(--shell-bottom-inset, 0px)); border-radius: 6px; }
 .ui-sheet--sm { width: min(26rem, 100%); }
 .ui-sheet--lg { width: min(52rem, 100%); }
 .ui-sheet__head { display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
