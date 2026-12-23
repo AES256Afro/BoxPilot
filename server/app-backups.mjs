@@ -1129,6 +1129,7 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
     const extract = await runCommand(tarBinary, ["-xzf", artifact, "-C", staged], { timeout: 60 * 60_000, maxBuffer: 4 * 1024 * 1024 });
     if (!extract.ok) {
       await rm(staged, { recursive: true, force: true });
+      await undo();
       throw new Error(`tar extraction failed: ${extract.stderr.split("\n").slice(-2).join(" ")}. The live application directory was not replaced.`);
     }
     // An archive's "./" entry gives the folder it is unpacked into its own mode and owner (0777, say),
@@ -1189,6 +1190,7 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
       ports = await assertPortsFree(manifest, project, { progress, refused: `${manifest.name} was not restored; nothing was changed.` });
     } catch (error) {
       await rm(staged, { recursive: true, force: true });
+      await undo();
       throw error;
     }
     // Taken only now, with nothing left to refuse: it stops and starts the app and counts toward the

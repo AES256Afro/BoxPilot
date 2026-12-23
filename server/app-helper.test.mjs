@@ -3997,6 +3997,22 @@ describe.skipIf(onWindows)("an app's backups after a rebuild or Delete data", ()
     }
   });
 
+  it("takes the archive it fetched from the backup drive away again when the restore is refused", async () => {
+    const mount = await mkdtemp(path.join(os.tmpdir(), "boxpilot-backup-drive-")); directories.push(mount);
+    process.env.BOXPILOT_BACKUP_SYNC_MOUNT = mount;
+    try {
+      const { apps, backupRoot } = await setup();
+      await apps.install({ id: "demo" });
+      const drive = path.join(mount, "boxpilot-local-mirror", "application-backups", "demo");
+      await mkdir(drive, { recursive: true });
+      await writeFile(path.join(drive, "20260816T030000Z.tar.gz"), "not an archive");
+      await expect(apps.restoreAppBackup({ id: "demo", backup: "20260816T030000Z.tar.gz" })).rejects.toThrow();
+      expect(await readdir(path.join(backupRoot, "demo")).catch(() => [])).not.toContain("20260816T030000Z.tar.gz");
+    } finally {
+      delete process.env.BOXPILOT_BACKUP_SYNC_MOUNT;
+    }
+  });
+
   describe("a restore and the backup drive's copy of the same archive", () => {
     /** An app with one backup, on this server and on the drive. */
     async function mirrored(options) {

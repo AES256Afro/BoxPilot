@@ -678,6 +678,19 @@ describe("checking a drive without changing it", () => {
     expect(calls.some((call) => call.startsWith("umount") || call.startsWith("fsck"))).toBe(false);
   });
 
+  it("names the apps left stopped when Docker stops answering after it stopped them", async () => {
+    const { run, calls, files } = checkFakes({});
+    let hung = false;
+    const hanging = vi.fn(async (binary, args, options) => {
+      if (hung && binary.endsWith("docker")) return { ok: false, code: null, stdout: "", stderr: "", timedOut: true };
+      const answer = await run(binary, args, options);
+      if (args[0] === "stop") hung = true;
+      return answer;
+    });
+    await expect(storageCheck({ name: "the-dump" }, { run: hanging, files, sleep: async () => {} })).rejects.toThrow(/^Docker did not say whether .* stopped, so \/mnt\/the-dump was not unmounted.*did not start again: start (?:it|them) under Apps\./);
+    expect(calls.some((call) => call.startsWith("umount"))).toBe(false);
+  });
+
   it("starts the containers again and says why when the drive cannot be unmounted", async () => {
     const { run, calls, files } = checkFakes({ umountBusy: true });
     await expect(storageCheck({ name: "the-dump" }, { run, files })).rejects.toThrow("still in use");

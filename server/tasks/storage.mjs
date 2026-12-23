@@ -820,6 +820,7 @@ async function withDriveUnmounted(name, { verb, purpose, prepare, work }, { run,
       if (result.ok) started.push(container); else { restartFailed.push(container); log?.(`could not start ${container}: ${tail(result.stderr)}`, "stderr"); }
     }
   };
+  const notStarted = () => (restartFailed.length ? ` ${listOf(restartFailed)} did not start again: start ${restartFailed.length === 1 ? "it" : "them"} under Apps.` : "");
   // An app that did not stop - one stuck on I/O from the drive that dropped is the usual one - keeps
   // the filesystem mounted in its own namespace after the host's umount succeeds. A check then reads
   // a live filesystem, and clearing the mark writes to one. Asked of Docker, not of the stop's exit.
@@ -827,14 +828,16 @@ async function withDriveUnmounted(name, { verb, purpose, prepare, work }, { run,
   // up to ten seconds before a container counts as not stopped.
   if (bound.length) {
     // No answer counts as still running: the apps are started again below, not left stopped by a throw.
-    let stillRunning = await containersBoundTo(run, mountpoint).catch(() => bound);
+    let silent = false;
+    const ask = () => containersBoundTo(run, mountpoint).then((names) => { silent = false; return names; }, () => { silent = true; return bound; });
+    let stillRunning = await ask();
     for (let tries = 0; stillRunning.length && tries < 20; tries += 1) {
       await sleep(500);
-      stillRunning = await containersBoundTo(run, mountpoint).catch(() => bound);
+      stillRunning = await ask();
     }
     if (stillRunning.length) {
       await restart();
-      throw new Error(`${listOf(stillRunning)} did not stop, so ${mountpoint} was not unmounted and nothing was done to it. An app stuck on the drive may need its container stopped by hand, or a reboot.`);
+      throw new Error(`${silent ? `Docker did not say whether ${listOf(bound)} stopped` : `${listOf(stillRunning)} did not stop`}, so ${mountpoint} was not unmounted and nothing was done to it.${notStarted()} An app stuck on the drive may need its container stopped by hand, or a reboot.`);
     }
   }
   const unmounted = await unmountFromHost(mountpoint, { run, log, files, sleep });
@@ -856,6 +859,7 @@ async function withDriveUnmounted(name, { verb, purpose, prepare, work }, { run,
   const notBack = back.ok ? "" : `${mountpoint} did not mount again after it was unmounted ${purpose}: ${String(back.reason).replace(/[.\s]+$/, "")}.${bound.length
     ? ` ${listOf(bound)} ${bound.length === 1 ? "was" : "were"} left stopped, so nothing writes into the empty folder under it; reconnect the drive from Repair, then start ${bound.length === 1 ? "it" : "them"} again.`
     : " Reconnect the drive from Repair."}`;
+  if (failure && back.ok && restartFailed.length) throw new Error(`${String(failure.message).replace(/[.\s]+$/, "")}.${notStarted()}`);
   if (failure) throw back.ok ? failure : new Error(`${String(failure.message).replace(/[.\s]+$/, "")}. ${notBack}`);
   if (!back.ok) throw new Error(notBack);
   return { ...drive, outcome, restarted: started, restartFailed, sharingClosedFor: unmounted.clients ?? [] };

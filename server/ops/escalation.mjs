@@ -164,11 +164,12 @@ export function homepageHostRisk(servedOrigins) {
  * app a login's home or the backups with a password; copying those out is the owner's too. The
  * request names only the app and the volume, so the folder is read from the app's own settings; an
  * app that cannot be read counts as holding one.
- * @param {(id: string) => Promise<any>} readApp the helper's app.inspect entry for one app
+ * @param {() => Promise<any>} readApps the helper's app.inspect, which takes no parameters and lists every app
  */
-export function dataMoveRisk(readApp) {
+export function dataMoveRisk(readApps) {
   return async (parameters) => {
-    const app = await Promise.resolve().then(() => readApp(String(parameters?.id ?? ""))).catch(() => null);
+    const read = await Promise.resolve().then(() => readApps()).catch(() => null);
+    const app = (read?.applications ?? []).find((entry) => entry?.id === parameters?.id);
     if (!app?.state) return "high";
     const folder = app.state.values?.volumes?.[String(parameters?.volume ?? "")];
     // None chosen: the manifest's own folder, which its review covers.

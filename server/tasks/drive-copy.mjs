@@ -50,6 +50,8 @@ export const unreadableListName = ".boxpilot-unreadable.txt";
 export const setAsideName = ".boxpilot-set-aside";
 /** What a new filesystem holds before anyone writes to it: a drive with only these is empty. */
 const housekeepingNames = new Set(["lost+found", "System Volume Information"]);
+/** What a copy holds that is not the drive's. */
+const ownNames = new Set([...housekeepingNames, copyRecordName, unreadableListName, setAsideName]);
 /** A folder inside the destination drive, as app.data.move takes one: up to four plain levels. */
 export const copyFolderPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){0,3}$/;
 export const verifyModes = Object.freeze(["sizes", "contents"]);
@@ -69,6 +71,8 @@ const keptDifferenceLimit = 1_000;
 /** The names a result and its warnings carry; the list file has them all. */
 const sampleSize = 10;
 const lastPassMs = 60 * 60_000;
+/** All the last passes together: with the comparison and the apps' stops, inside the job's two hours. */
+const lastPassesMs = 80 * 60_000;
 /** The last pass is made again without the files it could not read, this many times in all. */
 const lastPassTries = 3;
 const compareMs = 15 * 60_000;
@@ -194,8 +198,12 @@ export function exclusionFor(name) {
 
 const keepsNoOwners = (fstype) => permissionlessFilesystems.includes(fstype ?? "");
 
-/** The rsync options every pass shares, for these two filesystems. */
-function rsyncOptions({ sourceType, targetType }) {
+/**
+ * The rsync options every pass shares, for these two filesystems. `keepsAside`: the swap's passes,
+ * which fill the copy's set-aside folder and must not take it off again. A copy brings the drive's
+ * own along: after an earlier swap it may hold the only copy of a file.
+ */
+function rsyncOptions({ sourceType, targetType, keepsAside = false }) {
   const sourceKeepsNoOwners = keepsNoOwners(sourceType);
   const targetKeepsNoOwners = keepsNoOwners(targetType);
   return [
@@ -212,7 +220,8 @@ function rsyncOptions({ sourceType, targetType }) {
     // Names with accents as they are, not as \#303\#251: the service runs in the C locale, and a
     // name escaped in an error could not be found again to leave it out of the next pass.
     "-8",
-    "--exclude=/lost+found/", `--exclude=/${copyRecordName}`, `--exclude=/${unreadableListName}`, `--exclude=/${setAsideName}/`,
+    "--exclude=/lost+found/", `--exclude=/${copyRecordName}`, `--exclude=/${unreadableListName}`,
+    ...(keepsAside ? [`--exclude=/${setAsideName}/`] : []),
   ];
 }
 
@@ -575,6 +584,11 @@ export async function storageSwapDrive({ from, to, keepAs, old = "removed" } = {
 
   const sourceMount = await hostMountAt(run, source.mountpoint);
   const sourceReads = sourceMount ? await files.readable(source.mountpoint) : false;
+  // Without a last pass the copy goes in as it stands: not one an interrupted pass had emptied.
+  const asideAlready = await files.exists(path.posix.join(target.mountpoint, setAsideName));
+  if (!sourceReads && asideAlready && ((await files.entries(target.mountpoint)) ?? []).every((name) => ownNames.has(name))) {
+    throw new Error(`${target.mountpoint} holds nothing but what an earlier last pass set aside, in ${target.mountpoint}/${setAsideName}, so nothing was changed. Move the files in it back to the top of the drive, or connect the old drive and copy it again.`);
+  }
   const oldDevice = await deviceOf(run, source.source, sourceMount);
   const newDevice = await deviceOf(run, target.source, targetMount);
   const warnings = [];
@@ -594,17 +608,25 @@ export async function storageSwapDrive({ from, to, keepAs, old = "removed" } = {
       if (result.ok) started.push(container); else { restartFailed.push(container); log?.(`could not start ${container}: ${tail(result.stderr)}`, "stderr"); }
     }
   };
+  const notStarted = () => (restartFailed.length ? ` ${listOf(restartFailed)} did not start again: start ${restartFailed.length === 1 ? "it" : "them"} under Apps.` : "");
   if (bound.length) {
     // No answer counts as still running: the apps are started again below, not left stopped by a throw.
-    const onEither = async () => [...await containersBoundTo(run, source.mountpoint), ...await containersBoundTo(run, target.mountpoint)];
-    let stillRunning = await onEither().catch(() => bound);
+    let silent = false;
+    const onEither = async () => {
+      try {
+        const names = [...await containersBoundTo(run, source.mountpoint), ...await containersBoundTo(run, target.mountpoint)];
+        silent = false;
+        return names;
+      } catch { silent = true; return bound; }
+    };
+    let stillRunning = await onEither();
     for (let tries = 0; stillRunning.length && tries < 20; tries += 1) {
       await sleep(500);
-      stillRunning = await onEither().catch(() => bound);
+      stillRunning = await onEither();
     }
     if (stillRunning.length) {
       await startApps();
-      throw new Error(`${listOf([...new Set(stillRunning)])} did not stop, so nothing was changed. An app stuck on the drive may need its container stopped by hand, or a restart.`);
+      throw new Error(`${silent ? `Docker did not say whether ${listOf(bound)} stopped` : `${listOf([...new Set(stillRunning)])} did not stop`}, so the drives were left as they were.${notStarted()} An app stuck on the drive may need its container stopped by hand, or a restart.`);
     }
   }
 
@@ -632,11 +654,14 @@ export async function storageSwapDrive({ from, to, keepAs, old = "removed" } = {
       const writable = await run(binaries.mount, [...hostNamespace, "-o", "remount,rw", source.mountpoint], { timeout: 60_000 });
       if (!writable.ok) notBack.push(`${source.mountpoint} is still read-only (${tail(writable.stderr)})`);
     }
+    // A drive that dropped off was unmounted by systemd, not here: an app started now would write to
+    // the empty folder left in its place, on the system disk.
+    if (sourceMount && !unmounted.source && !(await hostMountAt(run, source.mountpoint))) notBack.push(`${source.mountpoint} (its drive dropped off)`);
     if (notBack.length) {
-      return new Error(`${reason}. fstab was put back as it was, but ${listOf(notBack)} did not mount again${bound.length ? `, so ${listOf(bound)} ${bound.length === 1 ? "was" : "were"} left stopped` : ""}. Mount the drives again under Storage${bound.length ? ", then start the apps" : ""}.`);
+      return new Error(`${reason}. Nothing was swapped and fstab is as it was, but not everything is mounted as it was: ${listOf(notBack)}${bound.length ? `, so ${listOf(bound)} ${bound.length === 1 ? "was" : "were"} left stopped` : ""}. Mount the drives again under Storage${bound.length ? ", then start the apps" : ""}.`);
     }
     await startApps();
-    return new Error(`${reason}. Nothing was swapped: both drives are mounted where they were${started.length ? ` and ${listOf(started)} started again` : ""}.`);
+    return new Error(`${reason}. Nothing was swapped: both drives are mounted where they were${started.length ? ` and ${listOf(started)} started again` : ""}.${notStarted()}`);
   };
 
   // 2. The last pass, with the old drive read-only so nothing changes on it after.
@@ -645,7 +670,7 @@ export async function storageSwapDrive({ from, to, keepAs, old = "removed" } = {
     const madeReadOnly = await run(binaries.mount, [...hostNamespace, "-o", "remount,ro", source.mountpoint], { timeout: 60_000 });
     readOnly = madeReadOnly.ok;
     if (!readOnly) log?.(`${source.mountpoint} could not be made read-only (${tail(madeReadOnly.stderr) || "no reason given"}); going on with it writable`, "stderr");
-    const options = rsyncOptions({ sourceType: sourceMount.fstype, targetType: targetMount.fstype });
+    const options = rsyncOptions({ sourceType: sourceMount.fstype, targetType: targetMount.fstype, keepsAside: true });
     const listed = await readList(files, target.mountpoint);
     const unreadable = new Set(listed);
     const both = [`${source.mountpoint}/`, `${target.mountpoint}/`];
@@ -661,18 +686,27 @@ export async function storageSwapDrive({ from, to, keepAs, old = "removed" } = {
       }
     };
     const finished = (result) => !result.timedOut && (result.ok || result.code === 23 || result.code === 24);
-    const checkStillThere = async (errors) => {
-      if (errors.sourceGone || !(await files.readable(source.mountpoint))) throw await putBack(`${source.mountpoint} stopped answering during the last pass: its drive may have dropped off`);
+    /**
+     * A drive that drops off is unmounted by systemd, and the folder left there is empty and reads
+     * well: a pass from it would set aside every file the copy has, and the comparison would match.
+     * So the drive itself must be mounted there, right before each pass and after it.
+     */
+    const checkStillThere = async (errors = null) => {
+      const there = await hostMountAt(run, source.mountpoint);
+      if (errors?.sourceGone || there?.source !== sourceMount.source || there?.majMin !== sourceMount.majMin || !(await files.readable(source.mountpoint))) throw await putBack(`${source.mountpoint} stopped answering during the last pass: its drive may have dropped off`);
     };
     log?.(`Bringing over what changed on ${source.mountpoint} since the copy`, "stdout");
     let transferred = null;
+    const passesFrom = clock();
     // What is no longer on the drive goes off the copy too, or the copy is not the drive: an app's
     // database closed cleanly has no write-ahead log, and the one from the first copy, left beside it,
     // is replayed over it at the next open. Set aside, not deleted: on a failing drive a file can be
     // missing because it was lost. rsync leaves all of them where they are once a read has failed, so
     // a pass that met new unreadable files is made again without those.
     for (let tries = 0; tries < lastPassTries; tries += 1) {
-      const pass = await passWithout(["--delete", "--backup", `--backup-dir=${setAsideName}`, "--info=progress2,stats2"], { timeout: lastPassMs });
+      await checkStillThere();
+      const timeout = Math.max(60_000, Math.min(lastPassMs, lastPassesMs - (clock() - passesFrom)));
+      const pass = await passWithout(["--delete", "--backup", `--backup-dir=${setAsideName}`, "--info=progress2,stats2"], { timeout });
       await checkStillThere(pass.errors);
       if (!finished(pass.result) || pass.errors.noSpace) {
         throw await putBack(`The last pass stopped (${pass.result.timedOut ? "it ran out of time" : pass.errors.noSpace ? `${target.mountpoint} ran out of room` : tail(pass.result.stderr) || `rsync exit ${pass.result.code ?? "?"}`})`);
@@ -682,6 +716,7 @@ export async function storageSwapDrive({ from, to, keepAs, old = "removed" } = {
       for (const name of pass.more) unreadable.add(name);
       if (!pass.more.length) break;
     }
+    await checkStillThere();
     const check = await passWithout(["--delete", "--dry-run", "--itemize-changes"], { timeout: compareMs, compare: true });
     await checkStillThere(check.errors);
     if (!finished(check.result)) throw await putBack(`The comparison after the last pass did not finish (${check.result.timedOut ? "it ran out of time" : tail(check.result.stderr) || `rsync exit ${check.result.code ?? "?"}`})`);
@@ -699,7 +734,8 @@ export async function storageSwapDrive({ from, to, keepAs, old = "removed" } = {
   } else {
     const why = sourceMount ? `${source.mountpoint} does not read` : `${source.mountpoint} is not mounted`;
     log?.(`${why}, so the copy goes in as it is, without a last pass`, "stderr");
-    warnings.push(`${why}, so the copy went in as it was when it was last compared (${record.updatedAt ?? "date unknown"}), without a last pass. Anything written to the old drive after that is only on the old drive.${record.differing ? ` That comparison found ${plural(record.differing, "file")} on the copy that differed from the drive.` : ""}`);
+    warnings.push(`${why}, so the copy went in as it was when it was last compared (${record.updatedAt ?? "date unknown"}), without a last pass. Anything written to the old drive after that is only on the old drive, and a file deleted from it while it was being copied may still be on the copy.${record.differing ? ` That comparison found ${plural(record.differing, "file")} on the copy that differed from the drive.` : ""}`);
+    if (asideAlready) warnings.push(`An earlier last pass set files aside, in ${source.mountpoint}/${setAsideName}: look there for anything that is missing.`);
   }
 
   // 3. Both drives off the host.
