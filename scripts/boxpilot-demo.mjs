@@ -1097,8 +1097,8 @@ const demoReleases = () => {
   return {
     node: read([{ line: 26, newest: "26.15.1", date: "2026-12-17", npm: "11.21.3", lts: true, security: [] }, { line: 24, newest: "24.24.0", date: "2026-12-07", npm: "11.21.3", lts: true, security: ["24.24.0"] }, { line: 22, newest: "22.24.0", date: "2026-12-07", npm: "10.9.9", lts: true, security: ["22.24.0"] }]),
     nodeSupport: read([{ line: "26", supportedUntil: "2029-04-30" }, { line: "24", supportedUntil: "2028-04-30" }, { line: "22", supportedUntil: "2027-04-30" }]),
-    php: read([{ line: "8.3", newest: "8.3.30", supportedUntil: "2027-12-31" }]),
-    python: read([{ line: "3.12", newest: "3.12.12", supportedUntil: "2028-10-31" }], { readAt: ago(1.3), error: "it did not answer in time", failedAt: ago(0.3) }),
+    php: read([{ line: "8.6", newest: "8.6.1", supportedUntil: "2030-12-31" }, { line: "8.3", newest: "8.3.30", supportedUntil: "2027-12-31" }]),
+    python: read([{ line: "3.15", newest: "3.15.3", supportedUntil: "2031-10-31" }, { line: "3.12", newest: "3.12.12", supportedUntil: "2028-10-31" }], { readAt: ago(1.3), error: "it did not answer in time", failedAt: ago(0.3) }),
   };
 };
 const demoRuntimes = () => ({
@@ -1114,7 +1114,26 @@ const demoRuntimes = () => ({
   docker: { package: "docker-ce", version: "5:29.1.3-1~ubuntu.24.04~noble", upstream: "29.1.3", candidate: "5:29.1.3-1~ubuntu.24.04~noble", updates: [], security: false },
   packages: inspections["apt.upgradable.inspect"].upgradable.map((item) => ({ name: item.name, security: /security/.test(item.suite) })),
 });
-api.get("/runtimes", (_request, response) => json(response, describeRuntimes({ report: demoRuntimes(), releases: demoReleases(), now: now() })));
+// The command-line tools beside them: one behind, a new major version, one held for its Python, one
+// of the owner's own. In "trouble" npmjs.com does not answer; "fresh" has none yet.
+const demoTools = (scenario) => ({
+  composer: { own: scenario === "fresh" ? null : { path: "/usr/local/bin/composer", version: "2.11.2", problem: null }, ubuntu: { version: null, upstream: null, candidate: "2.7.1-2" } },
+  pipx: scenario === "fresh" ? { ubuntu: { version: null, upstream: null, candidate: "1.4.3-1" }, owners: [] } : { ubuntu: { version: "1.4.3-1", upstream: "1.4.3", candidate: "1.4.3-1" }, owners: [
+    { owner: null, tools: [{ venv: "ansible-lint", name: "ansible-lint", version: "26.10.0", pinned: false, python: "3.12.3", fromPypi: true, apps: ["ansible-lint"] }] },
+    { owner: "alex", tools: [{ venv: "yt-dlp", name: "yt-dlp", version: "2026.11.12", pinned: false, python: "3.12.3", fromPypi: true, apps: ["yt-dlp"] }, { venv: "house-notes", name: "house-notes", version: "0.3.0", pinned: false, python: "3.12.3", fromPypi: false, apps: ["house-notes"] }] },
+  ] },
+  problems: [],
+});
+const demoToolReleases = (scenario) => {
+  const read = (value) => ({ value, readAt: ago(0.3), error: null });
+  const npm = (latest, lines, node = null) => ({ ...read({ latest, node, lines: Object.fromEntries(lines.map((version) => [version.split(".")[0], { version, node }])) }), ...(scenario === "trouble" ? { readAt: ago(5), error: "it answered 503", failedAt: ago(0.3) } : {}) });
+  return {
+    composer: read({ latest: "2.11.4", php: "7.2.5" }), "npm:npm": npm("12.2.3", ["11.21.3", "12.2.3"]), "npm:pnpm": npm("11.2.0", ["11.2.0"]), "npm:typescript": npm("7.1.2", ["6.0.4", "7.1.2"]),
+    "pypi:yt-dlp": read({ latest: "2026.12.12", python: ">=3.11" }), "pypi:ansible-lint": read({ latest: "26.12.0", python: ">=3.13" }),
+  };
+};
+const demoUpdates = (scenario) => ({ report: demoRuntimes(), releases: demoReleases(), tools: demoTools(scenario), toolReleases: demoToolReleases(scenario) });
+api.get("/runtimes", (request, response) => json(response, describeRuntimes({ ...demoUpdates(scenarioOf(request.get("referer"))), now: now() })));
 // Where this BoxPilot came from (the GitHub page, M33.10): the public metadata the server reads,
 // with a fictional commit and fictional digests.
 const demoCommit = (sha, hours) => ({ sha, url: `https://github.com/AES256Afro/BoxPilot/commit/${sha}`, committedAt: ago(hours), verification: { reportedBy: "github-api", verified: true, reason: "valid", verifiedAt: ago(hours) } });
@@ -1331,9 +1350,10 @@ api.get("/updates/overview", async (request, response) => {
   const present = installedFor(scenario);
   // The same packages and automatic updates as this world's Packages tab.
   const world = fixturesFor(scenario);
-  const report = { ...demoRuntimes(), packages: (world["apt.upgradable.inspect"].upgradable ?? []).map((item) => ({ name: item.name, security: /security/.test(item.suite) })) };
+  const server = demoUpdates(scenario);
+  const report = { ...server.report, packages: (world["apt.upgradable.inspect"].upgradable ?? []).map((item) => ({ name: item.name, security: /security/.test(item.suite) })) };
   json(response, describeOverview({
-    server: { report: scenario === "trouble" ? { ...report, listsReadAt: ago(31), problems: [{ source: "lists", message: "Ubuntu's package lists could not be read: Temporary failure resolving 'archive.ubuntu.com'" }] } : report, releases: demoReleases() },
+    server: { ...server, report: scenario === "trouble" ? { ...report, listsReadAt: ago(31), problems: [{ source: "lists", message: "Ubuntu's package lists could not be read: Temporary failure resolving 'archive.ubuntu.com'" }] } : report },
     release: { current: { version: productVersion }, latest: { version: productVersion, url: "https://github.com/AES256Afro/BoxPilot/releases" }, checkedAt: ago(0.2), error: null },
     apps: { manifests, live: manifests.filter(({ id }) => id in present || (scenario !== "fresh" && installedWithoutPorts.has(id))).map((manifest) => ({ id: manifest.id, installed: true, installedImage: manifest.image.reference, ...updatePolicyOf(manifest) })) },
     automatic: Boolean(world["apt.unattended.inspect"].enabled), schedules: [], now: now(),

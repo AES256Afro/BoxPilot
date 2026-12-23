@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeRow, RuntimesReport } from "./RuntimesTab";
+import type { ToolRow, ToolsReport } from "./ToolsPanel";
 import UpdatesPage from "./UpdatesPage";
 
 beforeEach(() => { window.history.replaceState(null, "", "/?tab=runtimes"); });
@@ -9,11 +10,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const row = (more: Partial<RuntimeRow>): RuntimeRow => ({ id: "node", kind: "node", role: "boxpilot", line: 24, name: "Node.js 24", installed: "24.19.0", source: "nodejs.org", folder: "/opt/node-v24.19.0", npm: "11.17.0", globals: [{ name: "pnpm", version: "11.2.0" }], newest: "24.24.0", newestDate: "2026-12-07", support: { until: "2028-04-30", days: 494, state: "ok" }, state: "behind", reason: null, security: true, action: { operationId: "runtime.node.update", parameters: { version: "24.24.0" } }, remove: null, ...more });
 const python = row({ id: "python3.14", kind: "python", role: "ubuntu", line: "3.14", name: "Python 3.14", installed: "3.14.4-1ubuntu0.2", upstream: "3.14.4", source: "Ubuntu package", folder: null, npm: null, globals: undefined, newest: "3.14.4-1ubuntu0.2", newestDate: null, upstreamNewest: "3.14.11", inUse: true, state: "current", security: false, action: null });
+const tool = (more: Partial<ToolRow>): ToolRow => ({ id: "npm:boxpilot:typescript", kind: "npm", name: "typescript", target: "boxpilot", owner: null, where: "Node.js 24", page: "https://www.npmjs.com/package/typescript?activeTab=versions", installed: "6.0.2", newest: "6.0.4", state: "behind", step: "patch", reason: null, note: null, action: { operationId: "runtime.npm.update", parameters: { target: "boxpilot", name: "typescript", version: "6.0.4" } }, major: null, ...more });
+const noTools: ToolsReport = { rows: [], offers: [], unwatched: [], counts: { current: 0, behind: 0, held: 0, unknown: 0 }, error: null, problems: [], failed: 0, readAt: "2026-12-23T14:00:00.000Z" };
 const report = (more: Partial<RuntimesReport> = {}): RuntimesReport => ({
   rows: [row({}), python], offers: [{ id: "node26", kind: "node", line: 26, name: "Node.js 26", newest: "26.15.1", newestDate: "2026-12-17", support: { until: "2029-04-30", days: 859, state: "ok" }, action: { operationId: "runtime.node.install", parameters: { version: "26.15.1" } } }],
   newestLine: { node: "26.15.1", php: null, python: null }, ubuntuNode: null, kept: [], problems: [], switch: null,
   sources: [{ id: "node", name: "nodejs.org", about: "Node.js releases", page: "https://nodejs.org/en/about/previous-releases", readAt: "2026-12-23T14:00:00.000Z", error: null, failedAt: null }],
-  counts: { current: 1, behind: 1, held: 0, unknown: 0 }, generatedAt: "2026-12-23T14:10:00.000Z", ...more,
+  counts: { current: 1, behind: 1, held: 0, unknown: 0 }, tools: noTools, generatedAt: "2026-12-23T14:10:00.000Z", ...more,
 });
 
 function serve(answer: () => Response, calls: Array<{ url: string; body?: BodyInit | null }> = []) {
@@ -72,11 +75,35 @@ describe("Updates, Runtimes", () => {
     expect(screen.getByRole("button", { name: "Update Node.js 24" }).hasAttribute("disabled")).toBe(false);
   });
 
+  it("updates a tool within its major, and offers the new major as a choice of its own", async () => {
+    const major = { version: "7.1.2", action: { operationId: "runtime.npm.update" as const, parameters: { target: "boxpilot", name: "typescript", version: "7.1.2" } } };
+    const calls = serve(() => json(report({ tools: { ...noTools, rows: [tool({ major })], counts: { ...noTools.counts, behind: 1 } } })));
+    render(<UpdatesPage csrfToken="csrf-token" />);
+    const typescript = await rowOf("typescript");
+    expect(within(typescript).getByText("7.1.2 is a new major version")).toBeTruthy();
+    expect(within(typescript).getByRole("button", { name: "To 7.1.2: typescript, Node.js 24" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /Runtimes.*2 behind/ })).toBeTruthy();
+    fireEvent.click(within(typescript).getByRole("button", { name: "Update: typescript, Node.js 24" }));
+    expect(await screen.findByText(/Its install scripts are not run\. If its command stops answering, 6\.0\.2 is put back/)).toBeTruthy();
+    await waitFor(() => expect(calls.find((call) => call.url.endsWith("/operations/runtime.npm.update/jobs"))?.body).toBe(JSON.stringify({ parameters: { target: "boxpilot", name: "typescript", version: "6.0.4" } })));
+  });
+
+  it("says which tools could not be looked up or read, and what can be added", async () => {
+    const tools: ToolsReport = { ...noTools, rows: [tool({ state: "unknown", action: null, newest: null, step: null, reason: "npmjs.com could not be read: it answered 503" })], failed: 1, error: "timed out", unwatched: [{ id: "npm:boxpilot:@home/mine", name: "@home/mine", why: "npmjs.com does not have it" }], offers: [{ id: "composer", kind: "composer", name: "Composer", newest: "2.11.4", action: { operationId: "runtime.composer.install", parameters: { version: "2.11.4" } } }] };
+    serve(() => json(report({ tools })));
+    render(<UpdatesPage csrfToken="csrf-token" />);
+    expect(within(await rowOf("typescript")).getByText("Could not be checked")).toBeTruthy();
+    expect(screen.getByText("Composer and the pipx tools could not be read")).toBeTruthy();
+    expect(screen.getByText(/1 tool could not be looked up/)).toBeTruthy();
+    expect(screen.getByText(/@home\/mine \(npmjs\.com does not have it\)/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Install Composer" }).getAttribute("data-risk")).toBe("medium");
+  });
+
   it("gives a viewer the facts and no buttons", async () => {
-    serve(() => json(report()));
+    serve(() => json(report({ tools: { ...noTools, rows: [tool({ remove: { operationId: "runtime.composer.remove", parameters: {} } })] } })));
     render(<UpdatesPage csrfToken="csrf-token" role="viewer" />);
     await rowOf("Node.js 24");
-    expect(screen.queryByRole("button", { name: /^(Update|Install) / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Update|Install|Remove)\b/ })).toBeNull();
     expect(screen.getByText("Node.js 26")).toBeTruthy();
   });
 

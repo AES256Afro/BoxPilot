@@ -51,6 +51,7 @@ import { cloudflareCheck, cloudflareConnect, cloudflarePublish, cloudflareUnpubl
 import { modelGatewayCap, modelGatewayConnect, modelGatewayDisconnect } from "./model-gateway.mjs";
 import { databaseCopyRestore } from "./database-restore.mjs";
 import { nodeInstall, nodeRemove, nodeStage } from "./runtimes.mjs";
+import { composerInstall, composerRemove, npmUpdate, pipxUpdate } from "./tools.mjs";
 
 export const tasks = Object.freeze({
   "apt.update": aptUpdate,
@@ -63,6 +64,10 @@ export const tasks = Object.freeze({
   "runtime.node.stage": nodeStage,
   "runtime.node.install": nodeInstall,
   "runtime.node.remove": nodeRemove,
+  "runtime.npm.update": npmUpdate,
+  "runtime.composer.install": composerInstall,
+  "runtime.composer.remove": composerRemove,
+  "runtime.pipx.update": pipxUpdate,
   "system.reboot": systemReboot,
   "system.poweroff": systemPowerOff,
   "system.poweroff-check": powerOffCheck,

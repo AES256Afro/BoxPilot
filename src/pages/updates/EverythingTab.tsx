@@ -16,13 +16,13 @@ export interface OverviewRow {
   /** Ubuntu's packages are counted, not versioned: how many wait, and how many more are in the rows beside it. */
   waiting?: number; securityCount?: number; elsewhere?: number;
   next: { by: "you" | "itself"; when: string | null; only: "security" | null } | null;
-  open: OverviewTarget; notes?: string | null; role?: string;
+  open: OverviewTarget; notes?: string | null; role?: string; where?: string; step?: "major" | "minor" | "patch" | null;
 }
 export interface OverviewReport {
-  groups: Array<{ id: string; title: string; rows: OverviewRow[]; unwatched?: Array<{ id: string; name: string }> }>;
+  groups: Array<{ id: string; title: string; rows: OverviewRow[]; unwatched?: Array<{ id: string; name: string; why?: string }> }>;
   counts: Record<RowState | "total" | "security", number>;
   catalog: { version: string | null; newerBoxPilot: string | null };
-  read: { lists: string | null; boxpilot: string | null; node: string | null };
+  read: { lists: string | null; boxpilot: string | null; node: string | null; tools?: string | null };
   generatedAt: string;
 }
 
@@ -79,10 +79,10 @@ export default function EverythingTab({ report, error, loading, retry, open }: E
   // A state nothing is in any more would leave an empty page: it goes back to everything.
   const shown: Filter = filter !== "all" && counts[filter] === 0 ? "all" : filter;
   const columns: Array<TableColumn<OverviewRow>> = [
-    { id: "what", header: "What", cell: (row) => <span className="updates-runtime"><button type="button" className="updates-link updates-link--name" onClick={() => open(row.open)}>{row.name}</button>{row.role === "boxpilot" && <span className="updates-runtime__sub">BoxPilot runs on it</span>}</span> },
+    { id: "what", header: "What", cell: (row) => <span className="updates-runtime"><button type="button" className="updates-link updates-link--name" onClick={() => open(row.open)}>{row.name}</button>{row.role === "boxpilot" && <span className="updates-runtime__sub">BoxPilot runs on it</span>}{row.where && <span className="updates-runtime__sub">{row.where}</span>}</span> },
     { id: "now", header: "Runs now", cell: runsNow },
     { id: "newest", header: "Newest", cell: (row) => (row.kind === "packages" ? <span className="updates-runtime__sub">{row.waiting ? "each listed under Packages" : "nothing newer known"}</span> : row.newest && row.notes ? <a className="updates-runtime__link updates-version" href={row.notes} target="_blank" rel="noreferrer" title="What changed">{row.newest}</a> : <span className="updates-version">{row.newest ?? "not read"}</span>) },
-    { id: "state", header: "State", cell: (row) => <span className="updates-runtime"><StatusChip status={chips[row.state].status}>{row.state === "behind" && row.security ? "Security update" : chips[row.state].label}</StatusChip>{row.reason && <span className="updates-runtime__sub">{row.reason}</span>}</span> },
+    { id: "state", header: "State", cell: (row) => <span className="updates-runtime"><StatusChip status={chips[row.state].status}>{row.state === "behind" && row.security ? "Security update" : row.state === "behind" && row.step === "major" ? "New major version" : chips[row.state].label}</StatusChip>{row.reason && <span className="updates-runtime__sub">{row.reason}</span>}</span> },
     { id: "next", header: "What happens next", cell: (row) => whatNext(row, open) },
   ];
   const table = (group: { title: string }, rows: OverviewRow[], more = "") => <Table className="updates-everything__table" caption={`${group.title}${more}`} columns={columns} rows={rows} rowKey={(row) => row.id} />;
@@ -110,6 +110,9 @@ export default function EverythingTab({ report, error, loading, retry, open }: E
             footer={apps ? (group.rows.length > 0 || Boolean(group.unwatched?.length)) && <span className="updates-runtimes__sources">
               {group.rows.length > 0 && <>Compared with the versions BoxPilot {report.catalog.version} brings. {report.catalog.newerBoxPilot ? `BoxPilot ${report.catalog.newerBoxPilot} is out and may bring newer ones.` : "Newer ones come with BoxPilot's own updates."}</>}
               {Boolean(group.unwatched?.length) && <> Not compared, because BoxPilot knows only the version you saved: {group.unwatched!.map((app, index) => <span key={app.id}>{index > 0 && ", "}<button type="button" className="updates-link" onClick={() => open({ view: "catalog", app: app.id })}>{app.name}</button></span>)}.</>}
+            </span> : group.id === "tools" ? <span className="updates-runtimes__sources">
+              Read: npmjs.com, PyPI and getcomposer.org <RelativeTime at={report.read.tools ?? null} now={now} fallback="never" />. BoxPilot looks every hour.
+              {Boolean(group.unwatched?.length) && <> Not compared: {group.unwatched!.map((tool) => `${tool.name} (${tool.why})`).join(", ")}.</>}
             </span> : <span className="updates-runtimes__sources">Read: Ubuntu's package lists <RelativeTime at={report.read.lists} now={now} fallback="never" />, BoxPilot's releases <RelativeTime at={report.read.boxpilot} now={now} fallback="never" />, Node.js releases <RelativeTime at={report.read.node} now={now} fallback="never" />. BoxPilot looks every hour.</span>}
           >
             {rows.length > 0 && table(group, rows)}

@@ -337,20 +337,26 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
     response.json(await releaseUpdates.inspect({ refresh: request.query.refresh === "1" && (request.boxpilotSession?.owner?.role ?? "disabled") !== "viewer" }));
   });
 
+  // A viewer gets the kept answers, since a fresh look asks other sites, and not the pipx tools in
+  // people's homes, which they could not read themselves (ADR-003).
+  const readAs = (request) => {
+    const viewer = (request.boxpilotSession?.owner?.role ?? "disabled") === "viewer";
+    return { refresh: request.query.refresh === "1" && !viewer, people: !viewer };
+  };
+
   // Everything on this server that can be out of date, one row each. Open to every role, as the
   // package, app and release reads it joins are.
   router.get("/updates/overview", async (request, response) => {
     if (!updatesOverview) return response.status(503).json({ error: "The updates are not read on this server", code: "updates_unavailable" });
-    // A part that failed is a row in the answer; a viewer reads the kept answers, as below.
-    return response.json(await updatesOverview.inspect({ refresh: request.query.refresh === "1" && (request.boxpilotSession?.owner?.role ?? "disabled") !== "viewer" }));
+    // A part that failed is a row in the answer.
+    return response.json(await updatesOverview.inspect(readAs(request)));
   });
 
   // Node.js, PHP and Python on this server, each beside its newest release.
   router.get("/runtimes", async (request, response) => {
     if (!runtimes) return response.status(503).json({ error: "The runtimes are not read on this server", code: "runtimes_unavailable" });
     try {
-      // As for BoxPilot's own update: a viewer reads the kept answers, the fresh look asks nodejs.org.
-      return response.json(await runtimes.inspect({ refresh: request.query.refresh === "1" && (request.boxpilotSession?.owner?.role ?? "disabled") !== "viewer" }));
+      return response.json(await runtimes.inspect(readAs(request)));
     } catch (error) {
       if (sendHelperFailure(response, error)) return undefined;
       return response.status(503).json({ error: "The runtimes on this server could not be read. Try again in a moment.", code: "runtimes_unreadable" });

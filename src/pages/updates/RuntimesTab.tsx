@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { useOperation } from "../../shell/ApproveDialog";
 import { countOf } from "../../data";
+import ToolsPanel, { type ToolsReport } from "./ToolsPanel";
 import { Button, EmptyState, Notice, Panel, RelativeTime, StatusChip, Table, type KnownOperation, riskOf, type Status, type TableColumn } from "../../ui";
 
 /*
@@ -30,6 +31,7 @@ export interface RuntimesReport {
   switch: { state: string; waiting: boolean; from: string | null; to: string | null; at: string | null; reason: string | null; after: string | null } | null;
   sources: Array<{ id: string; name: string; about: string; page: string; readAt: string | null; error: string | null; failedAt: string | null }>;
   counts: Record<RowState, number>;
+  tools: ToolsReport;
   generatedAt: string;
 }
 
@@ -63,6 +65,12 @@ function SupportLine({ support, kind }: { support: Support | null; kind: Runtime
   if (!support) return <span className="updates-runtime__sub">end of support not known</span>;
   const words = support.state === "ended" ? `support ended ${support.until}` : support.state === "soon" ? `support ends ${support.until}, in ${countOf(support.days, "day")}` : `supported until ${support.until}`;
   return <span className={support.state === "ok" ? "updates-runtime__sub" : "updates-runtime__sub updates-runtime__sub--due"}><Outside href={sourcePages[kind]}>{words}</Outside></span>;
+}
+
+/** "8.6" when the newest release is of a later line than the one here. */
+function newerLine(newest: string | null, line: number | string | null) {
+  const [mine, theirs] = [String(line ?? ""), (newest ?? "").split(".").slice(0, 2).join(".")];
+  return mine && theirs && theirs.localeCompare(mine, "en", { numeric: true }) > 0 ? theirs : null;
 }
 
 function whatHappens(row: RuntimeRow): ReactNode {
@@ -123,6 +131,7 @@ export default function RuntimesTab({ report, error, loading, may, start, retry 
           {row.kind === "node"
             ? row.newestDate && <span className="updates-runtime__sub">out since {row.newestDate}</span>
             : row.upstreamNewest && <span className="updates-runtime__sub">{upstreamName[row.kind]} is at {row.upstreamNewest}; Ubuntu adds its security fixes to {row.upstream}</span>}
+          {row.kind !== "node" && row.inUse && newerLine(report.newestLine[row.kind], row.line) && <span className="updates-runtime__sub">{newerLine(report.newestLine[row.kind], row.line)} is the newest line; it comes with a newer Ubuntu</span>}
         </span>
       ),
     },
@@ -165,17 +174,19 @@ export default function RuntimesTab({ report, error, loading, may, start, retry 
         <Table caption="Runtimes on this server" columns={columns} rows={report.rows} rowKey={(row) => row.id} empty={<EmptyState title="No runtimes were found">Node.js, PHP and Python would be listed here.</EmptyState>} />
       </Panel>
 
+      <ToolsPanel tools={report.tools} now={now} may={may} start={start} />
+
       {report.offers.length > 0 && (
-        <Panel title="Can be added" count={report.offers.length}>
+        <Panel title="Runtimes that can be added" count={report.offers.length}>
           <ul className="updates-offers">
             {report.offers.map((offer) => (
               <li key={offer.id} className="updates-offers__row">
                 <span className="updates-runtime">
                   <strong>{offer.name}</strong>
-                  <span className="updates-runtime__sub">{offer.kind === "node" ? <><Outside href={releasePage(offer)}>{offer.newest}</Outside> from nodejs.org, as node{offer.line} beside the one BoxPilot uses</> : <>{offer.newest} from Ubuntu, for the command line</>}</span>
+                  <span className="updates-runtime__sub">{offer.kind === "node" ? <><Outside href={releasePage(offer)}>{offer.newest}</Outside> from nodejs.org, as node{offer.line} beside the one BoxPilot uses</> : <>{offer.newest} from Ubuntu, for the command line, with the modules Composer and most projects ask for</>}</span>
                   <SupportLine support={offer.support} kind={offer.kind} />
                 </span>
-                {may(offer.action.operationId) && <Button risk={riskOf(offer.action.operationId)} aria-label={`Install ${offer.name}`} onClick={() => start({ operationId: offer.action.operationId, title: `Install ${offer.name}`, parameters: offer.action.parameters, preview: offer.kind === "node" ? <span>Downloads Node.js {offer.newest} from nodejs.org, checks it, and adds the commands node{offer.line}, npm{offer.line} and npx{offer.line}. BoxPilot stays on its own Node.js.</span> : <span>Installs PHP for the command line from Ubuntu, with what it needs to run.</span> })}>Install</Button>}
+                {may(offer.action.operationId) && <Button risk={riskOf(offer.action.operationId)} aria-label={`Install ${offer.name}`} onClick={() => start({ operationId: offer.action.operationId, title: `Install ${offer.name}`, parameters: offer.action.parameters, preview: offer.kind === "node" ? <span>Downloads Node.js {offer.newest} from nodejs.org, checks it, and adds the commands node{offer.line}, npm{offer.line} and npx{offer.line}. BoxPilot stays on its own Node.js.</span> : <span>Installs from Ubuntu: {(offer.action.parameters.packages as string[]).join(", ")}.</span> })}>Install</Button>}
               </li>
             ))}
           </ul>

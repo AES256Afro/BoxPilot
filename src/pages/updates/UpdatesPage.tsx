@@ -47,8 +47,8 @@ const curatedDescriptions: Record<string, string> = {
 const isSecurity = (item: UpgradablePackage) => /security/i.test(item.suite);
 /** What the Runtimes tab's own mark says: something behind or unwell, never a plain "fine". */
 function runtimesMark(report: RuntimesReport | null): { status?: Status; statusLabel?: string } {
-  const behind = report?.counts.behind ?? 0;
-  const unknown = report?.counts.unknown ?? 0;
+  const behind = (report?.counts.behind ?? 0) + (report?.tools.counts.behind ?? 0);
+  const unknown = (report?.counts.unknown ?? 0) + (report?.tools.counts.unknown ?? 0);
   if (behind) return { status: "warning", statusLabel: `${behind} behind` };
   return unknown ? { status: "unknown", statusLabel: `${unknown} could not be checked` } : {};
 }
@@ -248,7 +248,7 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
   const tabs = [
     { id: "everything" as const, label: "Everything", count: counts ? counts.behind : undefined, status: counts?.behind ? "warning" as const : undefined, statusLabel: counts?.behind ? `${counts.behind} behind` : undefined },
     { id: "packages" as const, label: "Packages", count: report ? report.count : undefined, status: securityCount ? "warning" as const : undefined, statusLabel: securityCount ? countOf(securityCount, "security update") : undefined },
-    { id: "runtimes" as const, label: "Runtimes", count: runtimes ? runtimes.rows.length : undefined, ...runtimesMark(runtimes) },
+    { id: "runtimes" as const, label: "Runtimes", count: runtimes ? runtimes.rows.length + runtimes.tools.rows.length : undefined, ...runtimesMark(runtimes) },
     { id: "tools" as const, label: "Common tools", count: curated ? `${toolsInstalled}/${curated.packages.length}` : undefined },
     { id: "install" as const, label: "Install" },
   ];

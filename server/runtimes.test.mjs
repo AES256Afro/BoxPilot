@@ -78,7 +78,7 @@ describe("the runtimes page's rows", () => {
 
   it("offers PHP when it is not installed, but not when dpkg could not be asked", () => {
     const none = { lines: [], offered: "8.5", offeredVersion: "2:8.5+99ubuntu1" };
-    expect(describeWith({ php: none }).offers.find((offer) => offer.id === "php")).toMatchObject({ name: "PHP 8.5", action: { operationId: "apt.install", parameters: { packages: ["php-cli"] } } });
+    expect(describeWith({ php: none }).offers.find((offer) => offer.id === "php")).toMatchObject({ name: "PHP 8.5", action: { operationId: "apt.install", parameters: { packages: expect.arrayContaining(["php-cli", "php-mbstring"]) } } });
     expect(describeWith({ php: none, problems: [{ source: "dpkg", message: "x" }] }).offers.some((offer) => offer.id === "php")).toBe(false);
   });
 
@@ -102,7 +102,7 @@ describe("telling the owner how a switch ended", () => {
     const settings = new Map();
     const tell = vi.fn(async () => {});
     const current = { last };
-    const helper = { request: vi.fn(async () => report({ node: { switch: current.last } })) };
+    const helper = { request: vi.fn(async (operation) => { if (operation === "runtimes.tools.inspect") throw new Error("not read here"); return report({ node: { switch: current.last } }); }) };
     const store = { getSetting: (key, fallback) => (settings.has(key) ? settings.get(key) : fallback), setSetting: (key, value) => settings.set(key, value) };
     const releases = { current: vi.fn(() => knownReleases()), refresh: vi.fn(async () => knownReleases()), start: () => () => {} };
     return { tell, current, releases, service: createRuntimesService({ helper, releases, store, alerts: { tell }, now: () => now }) };
