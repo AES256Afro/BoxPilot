@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { app, stagedOperations } from "../scripts/boxpilot-demo.mjs";
 import worker from "./worker.js";
 
 /*
@@ -10,7 +11,7 @@ import worker from "./worker.js";
 
 const files = {
   "/index.html": "<!doctype html><html><body><div id=\"root\"></div></body></html>",
-  "/demo-data.json": JSON.stringify({ scenarios: { default: { rest: { "/health": { status: "ok" } }, operations: { "server.facts": { hostname: "homebox" } }, switcher: "<div id=\"demo-worlds\"></div>" }, broken: { rest: { "/health": { status: "degraded" } }, operations: {}, switcher: "<div id=\"demo-worlds\" data-world=\"broken\"></div>" } } }),
+  "/demo-data.json": JSON.stringify({ staged: stagedOperations(), scenarios: { default: { rest: { "/health": { status: "ok" } }, operations: { "server.facts": { hostname: "homebox" } }, switcher: "<div id=\"demo-worlds\"></div>" }, broken: { rest: { "/health": { status: "degraded" } }, operations: {}, switcher: "<div id=\"demo-worlds\" data-world=\"broken\"></div>" } } }),
   "/mockups/index.html": "<!doctype html><title>Looks</title>",
   "/assets/index-abc.js": "console.log('app')",
 };
@@ -69,6 +70,32 @@ describe("the hosted demo", () => {
     const staged = await worker.fetch(at("/api/v1/operations/app.backup/jobs", { method: "POST" }), env);
     expect(staged.status).toBe(201);
     expect((await staged.json()).approval.reason).toBe("demo: jobs never run here");
+  });
+
+  // Every job used to be answered as medium, so "Delete data" asked for neither the password nor the
+  // typed confirmation a server asks for.
+  it("stages each job at the operation's own tier, exactly as the demo server does", async () => {
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    const plain = { id: "immich", name: "before-update", username: "jordan", device: "/dev/sdb", domain: "example.com", capUsd: 25, snapshotId: "0123456789abcdef", path: "/dev/vg0/nightly" };
+    // What turns a conditional confirmation the other way.
+    const more = { ...plain, path: "/dev/mapper/ubuntu--vg-root--before--update", publicKey: "ssh-ed25519 AAAA", allowCompose: { zulip: ["host-network"], immich: ["privileged"] } };
+    const post = (parameters) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parameters }) });
+    const settled = async (response) => { const body = await response.json(); return { status: response.status, ...body, job: { ...body.job, createdAt: null } }; };
+    try {
+      const ids = Object.keys(stagedOperations());
+      expect(ids.length).toBeGreaterThan(150);
+      for (const parameters of [plain, more]) for (const id of ids) {
+        const path = `/api/v1/operations/${id}/jobs`;
+        const local = await fetch(`http://127.0.0.1:${server.address().port}${path}`, post(parameters)).then(settled);
+        expect(await worker.fetch(at(path, post(parameters)), env).then(settled), id).toEqual(local);
+      }
+    } finally { await new Promise((resolve) => server.close(resolve)); }
+    const purge = await (await worker.fetch(at("/api/v1/operations/app.purge/jobs", post({ id: "immich" })), env)).json();
+    expect(purge.approval).toMatchObject({ tier: "high", passwordRequired: true, confirmText: "immich" });
+    // Not in the product: the strictest tier, and nothing off the prototype.
+    const unknown = await (await worker.fetch(at("/api/v1/operations/constructor/jobs", { method: "POST" }), env)).json();
+    expect(unknown).toMatchObject({ job: { title: "constructor", risk: "high" }, approval: { tier: "high", confirmText: null } });
   });
 
   it("serves the same demo at any address it is reached at, sending nobody elsewhere", async () => {

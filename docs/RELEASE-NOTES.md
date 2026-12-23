@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- The public demo: an approval shows the operation's real risk, with the password and typed confirmation a server asks for. Every one said medium, so "Delete data" looked like a single click. Nothing changes on a server.
+
 ## 1.270.4 (2026-12-23)
 
 - Search (Ctrl+K or Cmd+K): in a window less than about 700 px tall the box ran past the bottom of the screen, with its last rows out of sight. It ends above the edge now.
