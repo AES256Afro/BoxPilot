@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import UpdatesPage from "./UpdatesPage";
 
+// These are about the Packages tab and the page around it; Everything has its own file.
+beforeEach(() => { window.history.replaceState(null, "", "/?tab=packages"); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -23,8 +25,9 @@ describe("Updates page", () => {
     render(<UpdatesPage csrfToken="csrf-token" />);
     expect(await screen.findByText("htop")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Updates" })).toBeTruthy();
-    expect(screen.getByText("1 security update").closest(".ui-chip")?.getAttribute("data-status")).toBe("warning");
-    expect(document.querySelector(".ui-page-header__meta")?.textContent).toBe("2 upgradable · 1 security · restart required · automatic updates off");
+    // The verdict is about everything, so packages alone being read does not make one.
+    expect(document.querySelector(".ui-page-header__verdict")?.textContent).toContain("Not read");
+    expect(screen.getByRole("tab", { name: /Packages.*2.*1 security update/ })).toBeTruthy();
     expect(screen.getByText("Required")).toBeTruthy();
     const about = screen.getByRole("button", { name: "About Updates" });
     expect(about.getAttribute("aria-expanded")).toBe("false");
@@ -140,7 +143,7 @@ describe("Updates page", () => {
     }));
     render(<UpdatesPage csrfToken="csrf-token" />);
     expect(await screen.findByText("Everything is up to date")).toBeTruthy();
-    expect(screen.getByText("Up to date").closest(".ui-chip")?.getAttribute("data-status")).toBe("good");
+    expect(screen.getByRole("tab", { name: /Packages/ }).textContent).not.toContain("security");
     fireEvent.click(screen.getByRole("tab", { name: "Install" }));
     expect(window.location.search).toBe("?tab=install");
     fireEvent.change(screen.getByLabelText("Package names"), { target: { value: "htop" } });

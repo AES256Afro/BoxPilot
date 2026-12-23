@@ -55,6 +55,18 @@ describe.skipIf(onWindows)("reading the runtimes on a server", () => {
     expect((await read({ listsStamps: ["/no/such/stamp"] })).listsReadAt).toBeNull();
   });
 
+  it("names every waiting package, and Docker's as one", async () => {
+    const plain = await read();
+    expect(plain.packages).toEqual([{ name: "openssl", security: true }, { name: "php8.5-cli", security: true }, { name: "php8.5-common", security: true }]);
+    expect(plain.docker).toBeNull();
+    const result = await read({ answers: {
+      list: { ok: true, code: 0, stdout: "docker-ce\tinstall ok installed\t5:29.1.3-1~ubuntu.26.04~resolute\n", stderr: "" },
+      upgradable: { ok: true, code: 0, stdout: "Listing...\ncontainerd.io/resolute 2.2.1-1 amd64 [upgradable from: 2.2.0-1]\nopenssl/resolute-updates 3.5.6 amd64 [upgradable from: 3.5.5]\n", stderr: "" },
+      policy: { ok: true, code: 0, stdout: "docker-ce:\n  Installed: 5:29.1.3-1~ubuntu.26.04~resolute\n  Candidate: 5:29.1.3-1~ubuntu.26.04~resolute\n", stderr: "" },
+    } });
+    expect(result.docker).toEqual({ package: "docker-ce", version: "5:29.1.3-1~ubuntu.26.04~resolute", upstream: "29.1.3", candidate: "5:29.1.3-1~ubuntu.26.04~resolute", updates: ["containerd.io"], security: false });
+  });
+
   it("does not take a question that failed for \"not installed\"", async () => {
     const failed = { ok: false, code: 2, stdout: "", stderr: "dpkg-query: error: failed to open package info file" };
     expect((await read({ answers: { list: failed } })).problems).toEqual([{ source: "dpkg", message: expect.any(String) }]);

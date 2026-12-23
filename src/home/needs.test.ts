@@ -10,7 +10,7 @@ const now = Date.parse("2026-09-28T12:00:00Z");
 const hoursAgo = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
 
 const none: FactValues = {
-  catalog: null, inventory: null, updates: null, unattended: null, services: null, watch: null, repairs: null, jobs: null,
+  catalog: null, inventory: null, updates: null, behind: null, unattended: null, services: null, watch: null, repairs: null, jobs: null,
   schedules: null, protection: null, offBox: null, database: null, setup: null, checklist: null, vms: null, databaseCopies: null, rebuild: null, outages: null,
 };
 const facts = (overrides: Partial<FactValues>): FactValues => ({ ...none, ...overrides });

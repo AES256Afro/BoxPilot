@@ -35,7 +35,7 @@ export const navItems: Array<{ id: ViewName; label: string; short: string }> = [
   { id: "home", label: "Home", short: "HM" },
   { id: "ops", label: "Ops", short: "OP" },
   { id: "today", label: "Today", short: "TD" },
-  { id: "updates", label: "Updates & packages", short: "UP" },
+  { id: "updates", label: "Updates", short: "UP" },
   { id: "catalog", label: "Apps", short: "AC" },
   { id: "services", label: "Services", short: "SV" },
   { id: "system", label: "System", short: "SY" },

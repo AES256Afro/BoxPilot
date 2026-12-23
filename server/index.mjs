@@ -82,6 +82,8 @@ import { createRuntimeReleases } from "./runtime-releases.mjs";
 import { createRuntimesService } from "./runtimes.mjs";
 import { createSetupService } from "./setup-profiles.mjs";
 import { createUpdateNotifier } from "./update-notifier.mjs";
+import { createUpdatesOverview } from "./updates-overview.mjs";
+import { createAptLists } from "./apt-lists.mjs";
 import { createHealthAlerts, jobNoticeKey, tellInterrupted } from "./health-alerts.mjs";
 import { createPowerLossWatch } from "./power-loss.mjs";
 import { createWeeklyReport } from "./weekly-report.mjs";
@@ -427,11 +429,15 @@ const pushApprovals = createPushApprovals({
 });
 pushApprovals.start();
 const setup = createSetupService({ helper, scheduler, installRisk: installRiskLookup(catalogService) });
-createUpdateNotifier({ releaseUpdates, notifications, alerts: healthAlerts, store: state }).start();
+createUpdateNotifier({ releaseUpdates, notifications, alerts: healthAlerts, store: state, intervalMs: 60 * 60_000 }).start();
 // Node.js, PHP and Python beside their newest releases, read hourly; it also says when a switch of
 // BoxPilot's own Node.js was put back.
-const runtimes = createRuntimesService({ helper, releases: runtimeReleases, store: state, alerts: healthAlerts });
+// Ubuntu's package lists are read every hour too, for the same page and the one below.
+const aptLists = createAptLists({ helper, store: state });
+aptLists.start();
+const runtimes = createRuntimesService({ helper, releases: runtimeReleases, store: state, alerts: healthAlerts, lists: aptLists });
 runtimes.start();
+const updatesOverview = createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store: state, lists: aptLists });
 // Every public name this server answers for (M42.2), checked on the owner's cadence: the tunnel's
 // routes, hand-made configs, apps that say their address, and names typed in. Pushes once when a
 // name is down and once when a certificate is in its last fortnight, through the same ledger.
@@ -668,7 +674,7 @@ app.use("/api/v1", createChecklistRouter({ state, helper, notifications, invento
 app.use("/api/v1", createHostedDomainsRouter({ hostedDomains, auth }));
 app.use("/api/v1", createAuditRouter({ audit, auth }));
 app.use("/api/v1", createSiteTrafficRouter({ siteTraffic, auth }));
-app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, raisedAgents: () => agents.agentsRaisedByOperators(), controllerProtection, controllerRetention, githubProvenance, releaseUpdates, runtimes, setup, supportBundle, auth, identity, webHost: host, webPort: port }));
+app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, raisedAgents: () => agents.agentsRaisedByOperators(), controllerProtection, controllerRetention, githubProvenance, releaseUpdates, runtimes, updatesOverview, setup, supportBundle, auth, identity, webHost: host, webPort: port }));
 app.use("/api/v1", createOidcAdminRouter({ oidc, auth }));
 // The runbook for this server (M34.4), from the same services the pages read.
 const runbook = createRunbookService({ store: state, helper, catalogService, inventory, network, notifications, autoReconnect, identity, secretEnvNamesFor, collect: storageRead, webHost: host, webPort: port, tlsDir });

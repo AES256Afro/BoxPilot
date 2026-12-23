@@ -87,7 +87,7 @@ export function buildReachability({ webHost, webPort, lanIp, dnsName, tls, serve
   return { ways, onLan, tlsProvisioned: Boolean(tls?.provisioned), servePublished: Boolean(servePublished), serveOverLoopback: Boolean(servePublished && serveOverLoopback) };
 }
 
-export function createHostRouter({ state, helper, catalogService, inventory, network, appGlances = createAppGlances({ helper }), releaseNotes = createAppReleaseNotes(), dnsResilience = null, notifications = null, raisedAgents = null, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, runtimes = null, setup, supportBundle, auth, identity = null, now = () => new Date(), webHost = "127.0.0.1", webPort = 8787, tlsDir = process.env.BOXPILOT_TLS_DIR ?? "/etc/boxpilot/tls", collect = collectStorage, fileExists = (file) => access(file).then(() => true, () => false), readListeners = listListeners, inspectNames = inspectNameLookups, hostname = os.hostname() }) {
+export function createHostRouter({ state, helper, catalogService, inventory, network, appGlances = createAppGlances({ helper }), releaseNotes = createAppReleaseNotes(), dnsResilience = null, notifications = null, raisedAgents = null, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, runtimes = null, updatesOverview = null, setup, supportBundle, auth, identity = null, now = () => new Date(), webHost = "127.0.0.1", webPort = 8787, tlsDir = process.env.BOXPILOT_TLS_DIR ?? "/etc/boxpilot/tls", collect = collectStorage, fileExists = (file) => access(file).then(() => true, () => false), readListeners = listListeners, inspectNames = inspectNameLookups, hostname = os.hostname() }) {
   const router = Router();
   router.get("/diagnostics/runtime", async (_request, response) => {
     const [web, worker] = await Promise.allSettled([
@@ -335,6 +335,14 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
   router.get("/system/update", async (request, response) => {
     // A viewer reads the kept answer (M50): the fresh look is a request to GitHub.
     response.json(await releaseUpdates.inspect({ refresh: request.query.refresh === "1" && (request.boxpilotSession?.owner?.role ?? "disabled") !== "viewer" }));
+  });
+
+  // Everything on this server that can be out of date, one row each. Open to every role, as the
+  // package, app and release reads it joins are.
+  router.get("/updates/overview", async (request, response) => {
+    if (!updatesOverview) return response.status(503).json({ error: "The updates are not read on this server", code: "updates_unavailable" });
+    // A part that failed is a row in the answer; a viewer reads the kept answers, as below.
+    return response.json(await updatesOverview.inspect({ refresh: request.query.refresh === "1" && (request.boxpilotSession?.owner?.role ?? "disabled") !== "viewer" }));
   });
 
   // Node.js, PHP and Python on this server, each beside its newest release.

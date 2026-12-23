@@ -88,6 +88,6 @@ describe("Updates, Runtimes", () => {
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await rowOf("Node.js 24");
-    expect(calls.some((call) => call.url === "/api/v1/runtimes?refresh=1")).toBe(true);
+    expect(calls.some((call) => call.url === "/api/v1/updates/overview?refresh=1")).toBe(true);
   });
 });

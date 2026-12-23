@@ -6,7 +6,7 @@
 import { compareNodeVersions, parseNodeVersion } from "./node-runtime.mjs";
 import { logged } from "./logged-loop.mjs";
 import { releaseSources } from "./runtime-releases.mjs";
-import { freshForMs, judgeVersion, supportOf } from "./update-state.mjs";
+import { judgeUbuntu, judgeVersion, supportOf } from "./update-state.mjs";
 
 const toldSetting = "nodeSwitchTold";
 /** A switch takes a couple of minutes: one still under way after this was cut off by something. */
@@ -51,13 +51,7 @@ function nodeOffers(report, releases, now) {
 
 function ubuntuRow(kind, label, entry, report, releases, now) {
   const upstream = lineIn(releases, kind, entry.line);
-  const listsAt = Date.parse(report.listsReadAt ?? "");
-  const aptProblem = report.problems.find((problem) => problem.source === "apt" || problem.source === "dpkg");
-  let state = "current"; let reason = null;
-  if (entry.updates.length) state = "behind";
-  else if (aptProblem) { state = "unknown"; reason = aptProblem.message; }
-  else if (!Number.isFinite(listsAt)) { state = "unknown"; reason = "Ubuntu's package lists have no date, so nothing says how old they are"; }
-  else if (now.getTime() - listsAt > freshForMs) { state = "unknown"; reason = "Ubuntu's package lists are more than a day old. Refresh them under Packages"; }
+  const { state, reason } = judgeUbuntu({ waiting: entry.updates.length > 0, listsReadAt: report.listsReadAt, problem: report.problems[0]?.message ?? null, now });
   return {
     id: `${kind}${entry.line}`, kind, role: "ubuntu", line: entry.line, name: `${label} ${entry.line}`, inUse: entry.inUse, installed: entry.version, upstream: entry.upstream,
     source: "Ubuntu package", newest: entry.candidate, upstreamNewest: upstream?.newest ?? null, support: supportOf(upstream?.supportedUntil, now), state, reason, security: entry.security,
@@ -100,15 +94,23 @@ export function describeRuntimes({ report, releases, now }) {
 }
 
 /**
- * @param {{ helper: { request: (operation: string, parameters?: any, options?: any) => Promise<any> }, releases: ReturnType<typeof import("./runtime-releases.mjs").createRuntimeReleases>, store: any, alerts?: any, now?: () => Date }} dependencies
+ * @param {{ helper: { request: (operation: string, parameters?: any, options?: any) => Promise<any> }, releases: ReturnType<typeof import("./runtime-releases.mjs").createRuntimeReleases>, store: any, alerts?: any, lists?: ReturnType<typeof import("./apt-lists.mjs").createAptLists> | null, now?: () => Date }} dependencies
  */
-export function createRuntimesService({ helper, releases, store, alerts = null, now = () => new Date() }) {
-  const read = () => helper.request("runtimes.inspect", {}, { timeoutMs: 2 * 60_000 });
+export function createRuntimesService({ helper, releases, store, alerts = null, lists = null, now = () => new Date() }) {
+  const read = async () => {
+    const report = await helper.request("runtimes.inspect", {}, { timeoutMs: 2 * 60_000 });
+    return lists ? lists.dated(report) : report;
+  };
+
+  /** The server's read and the kept releases, for this page and for the overview of everything. @param {{ refresh?: boolean }} [options] */
+  async function look({ refresh = false } = {}) {
+    const [report, known] = await Promise.all([read(), refresh ? releases.refresh() : releases.current()]);
+    return { report, releases: known };
+  }
 
   /** @param {{ refresh?: boolean }} [options] */
   async function inspect({ refresh = false } = {}) {
-    const [report, known] = await Promise.all([read(), refresh ? releases.refresh() : releases.current()]);
-    return describeRuntimes({ report, releases: known, now: now() });
+    return describeRuntimes({ ...(await look({ refresh })), now: now() });
   }
 
   /**
@@ -143,5 +145,5 @@ export function createRuntimesService({ helper, releases, store, alerts = null, 
     return () => { stopReleases(); clearTimeout(first); clearInterval(timer); };
   }
 
-  return { inspect, tellSwitch, start };
+  return { inspect, look, tellSwitch, start };
 }

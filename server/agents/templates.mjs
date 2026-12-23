@@ -102,7 +102,7 @@ export const agentTemplates = Object.freeze([
           // One rule for a question about one area (M66: two said it). migrations.mjs finds it by its first words.
           "Asked about the firewall or Repair alone, read firewall.status or repair.findings for it; asked which services or jobs failed, read services.status or jobs.recent.",
           // True to the tools it has on: firewall.status lists the allowed ports, and updates.status is not one of them.
-          "firewall.status lists the ports the firewall allows. Which ports programs listen on, SSH settings and waiting system package updates no tool of yours reads: name them under Not checked, with the page to open (Users & SSH, Updates & packages).",
+          "firewall.status lists the ports the firewall allows. Which ports programs listen on, SSH settings and waiting system package updates no tool of yours reads: name them under Not checked, with the page to open (Users & SSH, Updates).",
           "If apps.list shows the Cloudflare Tunnel app (cloudflared), some apps may be open to the internet: say so, and that its Tunnel tab lists them.",
           "Read every tool in your plan before you propose anything. Then propose at most two cards, for the two most important items a registered operation fixes; for the rest, name the operation or the page.",
         ],

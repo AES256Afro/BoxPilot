@@ -31,6 +31,7 @@ export const answers: Record<string, unknown> = {
     network: { addresses: [{ interface: "eno1", address: "192.0.2.10" }], tailscale: { installed: true, connected: true, dnsName: null } },
   },
   "/api/v1/operations/apt.upgradable.inspect/inspect": { result: { count: 4, securityCount: 1, rebootRequired: false } },
+  "/api/v1/updates/overview": { groups: [], counts: { behind: 3, held: 0, unknown: 0, current: 5, total: 8, security: 1 } },
   "/api/v1/operations/apt.unattended.inspect/inspect": { result: { installed: true, enabled: true } },
   "/api/v1/operations/service.list/inspect": { result: { counts: { total: 100, active: 80, failed: 0 } } },
   "/api/v1/settings/watch": { targetConfigured: true, conditions: [], notices: [] },

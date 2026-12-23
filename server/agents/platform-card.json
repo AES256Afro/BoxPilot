@@ -72,12 +72,16 @@
     },
     {
       "id": "updates",
-      "name": "Updates & packages",
+      "name": "Updates",
       "menu": "Updates",
       "inMenu": true,
       "title": "Updates",
-      "description": "See what Ubuntu wants to update, install it, keep Node.js, PHP and Python current, and add or remove packages.",
+      "description": "See what is behind on this server, install Ubuntu's updates, keep Node.js, PHP and Python current, and add or remove packages.",
       "features": [
+        {
+          "label": "Everything that is behind, in one list",
+          "words": "outdated behind up to date check apps docker"
+        },
         {
           "label": "APT updates, all or selected"
         },
