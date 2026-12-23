@@ -13,7 +13,7 @@ import { compareNodeVersions, parseNodeVersion } from "./node-runtime.mjs";
 import { logged } from "./logged-loop.mjs";
 import { productVersion } from "./version.mjs";
 
-export const releasesSetting = "runtimeReleases";
+const releasesSetting = "runtimeReleases";
 const maxBytes = 4 * 1024 * 1024;
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
 const linePattern = /^\d{1,3}(?:\.\d{1,3})?$/;

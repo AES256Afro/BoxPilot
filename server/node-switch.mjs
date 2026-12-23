@@ -28,7 +28,7 @@ const agentsUnit = "boxpilot-agents.service";
 const gatewayUnit = "boxpilot-model-gateway.service";
 
 /** Links in the command folder that lead into `folder`, with what each would lead to in `next`. */
-export async function linksInto(folder, next, { linkDirectory = nodeLinkDirectory } = {}) {
+async function linksInto(folder, next, { linkDirectory = nodeLinkDirectory } = {}) {
   const moves = [];
   for (const entry of (await readdir(linkDirectory).catch(() => [])).sort()) {
     const place = path.join(linkDirectory, entry);
@@ -45,7 +45,7 @@ export async function linksInto(folder, next, { linkDirectory = nodeLinkDirector
 }
 
 /** Drop-ins of BoxPilot's own units that start the old folder's node by its full path, rewritten to the link. */
-export async function dropInsNaming(folder, { unitDirectory = "/etc/systemd/system", linkDirectory = nodeLinkDirectory } = {}) {
+async function dropInsNaming(folder, { unitDirectory = "/etc/systemd/system", linkDirectory = nodeLinkDirectory } = {}) {
   const changes = [];
   const binary = path.join(folder, "bin", "node");
   for (const entry of (await readdir(unitDirectory).catch(() => [])).sort()) {
@@ -182,7 +182,7 @@ export async function switchNode({ run, fetchImpl = globalThis.fetch, sleep = pa
  * Older Node folders of the same line that BoxPilot unpacked: about 200 MB each, one per update. Kept
  * are the one in use, the one before it, any a program still runs from and any a command leads to.
  */
-export async function pruneNodeFolders({ keep, root = nodeRoot, linkDirectory = nodeLinkDirectory, proc = "/proc", log = (_line) => {} }) {
+async function pruneNodeFolders({ keep, root = nodeRoot, linkDirectory = nodeLinkDirectory, proc = "/proc", log = (_line) => {} }) {
   const line = parseNodeVersion(keep.at(-1))?.major;
   const removed = [];
   for (const { version, folder, byBoxPilot } of await nodeFolders({ root })) {

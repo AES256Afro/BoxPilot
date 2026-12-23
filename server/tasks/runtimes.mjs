@@ -68,7 +68,7 @@ async function sha256Of(file) {
  * reinstall: the same versions, and no package scripts run. Only for the same line, where native
  * modules built for the old one still load.
  */
-export async function carryGlobalPackages({ from, to, run = fixedRun, log = null }) {
+async function carryGlobalPackages({ from, to, run = fixedRun, log = null }) {
   const carried = [];
   const modules = path.join("lib", "node_modules");
   const [before, fresh] = await Promise.all([globalPackages(from), globalPackages(to)]);

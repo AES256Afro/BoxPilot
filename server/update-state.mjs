@@ -9,8 +9,6 @@
  * "current" is the only one that needs a fresh read of both sides. A source that failed can keep a
  * row at "behind", never at "current": green means somebody looked.
  */
-export const updateStates = Object.freeze(["current", "behind", "held", "unknown"]);
-
 /** How old a good read may be and still say "up to date". */
 export const freshForMs = 26 * 60 * 60_000;
 
