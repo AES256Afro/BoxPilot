@@ -145,6 +145,36 @@ describe("BoxPilot restarting itself after a job", () => {
     expect(restart.pending()).toEqual([]);
   });
 
+  it("runs the command a request brings in place of the restart, for every unit that joined (Node.js switch)", async () => {
+    const { lanes, calls, restart } = setup();
+    let release;
+    const held = lanes.run(["host"], () => new Promise((resolve) => { release = resolve; }));
+    await tick();
+    restart.request(["boxpilot.service"], { reason: "upgraded libraries" });
+    expect(restart.request(["boxpilot-helper.service", "boxpilot.service"], { reason: "Node.js", command: ["/opt/node-v24.19.0/bin/node", "/opt/boxpilot/scripts/boxpilot-node-switch.mjs"] })).toBe(true);
+    release();
+    await held;
+    await restart.settled();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args.slice(-2)).toEqual(["/opt/node-v24.19.0/bin/node", "/opt/boxpilot/scripts/boxpilot-node-switch.mjs"]);
+    expect(calls[0].args).not.toContain("restart");
+    expect(restart.status().unfinished).toBeNull();
+  });
+
+  it("owes only what others asked for when that command does not make the restart", async () => {
+    // The command records its own ending; a library upgrade that joined it still needs its restart.
+    const alone = setup({ ok: false });
+    alone.restart.request(["boxpilot-helper.service", "boxpilot.service"], { reason: "Node.js", command: ["/opt/node/bin/node", "x.mjs"] });
+    await alone.restart.settled();
+    expect(alone.restart.status().unfinished).toBeNull();
+    const joined = setup({ ok: false });
+    joined.restart.request(["boxpilot-helper.service", "boxpilot.service"], { reason: "Node.js", command: ["/opt/node/bin/node", "x.mjs"] });
+    joined.restart.request(["boxpilot.service"], { reason: "upgraded libraries" });
+    await joined.restart.settled();
+    expect(joined.restart.status().unfinished).toMatchObject({ outcome: "failed", units: ["boxpilot.service"] });
+    expect(joined.restart.request(["boxpilot.service"], { reason: "x", command: ["node", "x.mjs"] })).toBe(false);
+  });
+
   it("restarts nothing but BoxPilot's own units", async () => {
     const { calls, restart } = setup();
     expect(restart.request(["cron.service", "boxpilot.service; reboot"], { reason: "x" })).toBe(false);

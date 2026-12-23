@@ -164,6 +164,32 @@ jobs:
       - name: Name lookups pointed back at systemd-resolved, and put back when that does not help
         run: sudo bash tests/ubuntu/name-lookups.sh "$(command -v node)"
 
+  # BoxPilot moving to a newer Node.js: real releases from nodejs.org, the switch made by systemd-run
+  # and flock as the helper starts it, one put back because BoxPilot does not start on it, and one
+  # that stands aside for a BoxPilot update. It installs Node.js into /opt, so it runs only here.
+  node-switch:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: BoxPilot moves to a newer Node.js, and back when it does not start on it
+        run: sudo bash tests/ubuntu/node-switch.sh "$(command -v node)"
+
   # The UPS end to end (M39.1): NUT as each release ships it, BoxPilot's setup and shutdown code, a
   # Docker app, and NUT's dummy-ups driver in place of a UPS on USB, taken through on battery, back
   # on mains, the owner's threshold and a low battery. Only the power-off is a stub. It installs NUT

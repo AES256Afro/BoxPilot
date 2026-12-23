@@ -54,6 +54,7 @@ export const featureDetails: Partial<Record<ViewName, Record<string, { tab?: str
     "Automatic security updates": { keywords: "unattended upgrades unattended-upgrades auto patch" },
     "Common tools with one click": { tab: "tools" },
     "Install and remove packages": { tab: "install", keywords: "apt package" },
+    "Node.js, PHP and Python": { tab: "runtimes", keywords: "runtimes nodejs node npm php python end of life support" },
   },
   system: {
     Hostname: { tab: "time", keywords: "name rename server" },

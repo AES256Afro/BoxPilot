@@ -112,6 +112,8 @@ const everyonesFamilies = new Set([
   "tls.renewal",
   // M59: an app put back after its update, and how the reboot night went; apps and packages every role already sees.
   "app.update.reverted", "reboot.night",
+  // The Node.js BoxPilot runs on, which every role reads under Updates.
+  "runtime.node.switch",
 ]);
 
 /**

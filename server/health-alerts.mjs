@@ -91,6 +91,8 @@ export const noticeKinds = Object.freeze({
   "reboot.night": "The server restarted for its updates",
   // M117: the audit found something new and high or critical in the owner's Cloudflare or GitHub.
   "audit.findings": "The audit found new problems",
+  // A switch of BoxPilot's own Node.js that was put back or never made (server/runtimes.mjs).
+  "runtime.node.switch": "BoxPilot's Node.js update did not hold",
 });
 export const isNotice = (key) => Object.hasOwn(noticeKinds, String(key).split(":")[0]);
 export const noticeLimit = 20;

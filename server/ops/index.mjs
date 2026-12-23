@@ -41,6 +41,7 @@ import { internalReadOperations } from "./internal-reads.mjs";
 import { privateAppOperations } from "./private-apps.mjs";
 import { auditOperations } from "./audit.mjs";
 import { siteTrafficOperations } from "./site-traffic.mjs";
+import { runtimeOperations } from "./runtimes.mjs";
 
 /** The default registry used by the helper and the web service. Add new operation modules here. */
 export const operationModules = [prerequisiteOperations, aptOperations, systemOperations, appOperations, serviceOperations, userOperations, firewallOperations, storageOperations, controllerOperations, vmOperations, hostBackupOperations, logOperations, updateOperations, networkOperations, shareOperations, sambaOperations, nfsOperations, upsOperations, powerOperations, fail2banOperations, backupCloudOperations, tailscaleOperations, housekeepingOperations, spaceOperations, performanceOperations, localDnsOperations, routerOperations, connectorOperations, vpnOperations, notificationOperations, agentsOperations, zulipOperations,
@@ -59,7 +60,9 @@ export const operationModules = [prerequisiteOperations, aptOperations, systemOp
   // M117: the read-only audit of the owner's Cloudflare account and GitHub repositories.
   auditOperations,
   // Site traffic: each website's traffic as Cloudflare saw it, read with the tunnel's API token.
-  siteTrafficOperations];
+  siteTrafficOperations,
+  // Node.js, PHP and Python: what is installed, and moving Node to a newer release.
+  runtimeOperations];
 export const registry = createRegistry(operationModules);
 setRegistryLookup((id) => registry.get(id));
 export { createRegistry, defineOperation, validateParameters, riskTiers } from "./registry.mjs";

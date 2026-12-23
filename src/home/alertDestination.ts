@@ -50,5 +50,7 @@ export function alertDestination(family: string): AlertDestination {
   if (name === "agent.important") return to("agents");
   // M59: an app put back after its update, and which apps came back after the reboot night.
   if (name === "app.update.reverted" || name === "reboot.night") return to("catalog");
+  // "Open Updates, Runtimes."
+  if (name === "runtime.node.switch") return to("updates", "runtimes", "Open Runtimes");
   return to("repairs");
 }

@@ -76,7 +76,7 @@
       "menu": "Updates",
       "inMenu": true,
       "title": "Updates",
-      "description": "See what Ubuntu wants to update, install it, and add or remove packages.",
+      "description": "See what Ubuntu wants to update, install it, keep Node.js, PHP and Python current, and add or remove packages.",
       "features": [
         {
           "label": "APT updates, all or selected"
@@ -99,6 +99,11 @@
           "label": "Install and remove packages",
           "tab": "install",
           "words": "apt package"
+        },
+        {
+          "label": "Node.js, PHP and Python",
+          "tab": "runtimes",
+          "words": "runtimes nodejs node npm php python end of life support"
         }
       ]
     },

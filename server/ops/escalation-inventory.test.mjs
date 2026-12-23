@@ -87,6 +87,8 @@ const reviewed = {
   "ups.setup": "enum- or pattern-bound fields, no quotes or newlines; password generated",
   "power.wake-on-lan.set": "interface must be one listed from /sys/class/net",
   "housekeeping.reclaim": "category enum; keeps 3 backups per app; unreadable snapshots refused",
+  "runtime.node.update": "a release number only: newer than the one in use and in its line, from nodejs.org with its checksum; BoxPilot goes back to the old one if it is not well",
+  "runtime.node.install": "a release number only, from nodejs.org with its checksum; new commands beside BoxPilot's Node.js, and a name that is somebody else's is refused",
   "dns.fallback.rehearse": "IPv4 patterns, app from an enum; a safety timer restarts DNS",
 };
 
