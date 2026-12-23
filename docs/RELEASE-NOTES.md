@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.270.1 (2026-12-23)
+
 - Site traffic: an address you are typing under "Your own addresses" stays when the page reads its data again. While a read of Cloudflare was running it was wiped every 5 seconds.
 
 ## 1.270.0 (2026-12-23)
