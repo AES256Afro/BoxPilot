@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.268.0 (2026-12-23)
+
 - **Replacing a drive**: a second copy onto the new drive used to keep files deleted from the old one since the first copy, and the swap brought them back, so an app's database could return to an earlier state. The copy now sets those files aside, compares both sides before the swap, and stops when the old drive drops off, when files no longer match, or when Docker cannot say which apps use the drive. A copy onto exFAT, FAT or NTFS says that links, owners and permissions are lost there. If you swapped a drive with 1.267.1 or earlier after copying it more than once, look for files you had deleted.
 - **Agents and Claude**: what an agent kept on the local model says no longer reaches Claude through another agent's follow-up, conversation, notes or cards. A run that is given such words stays on the local model and says why.
 - **Agents' cards**: a card is checked before it is shown. A step for an app or service that is not on the server is left out, with everything after it, and a step that erases a disk is proposed only when a person asked for it and is named in the card's title. Taking a permission away from an agent now also stops its queued and running work, only the owner can start the agents again after the kill switch, and a pause no longer fails a plan.
