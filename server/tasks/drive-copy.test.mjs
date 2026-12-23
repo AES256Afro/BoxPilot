@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { copyRecordName, exclusionFor, parseItemized, parseRsyncErrors, parseTransferStats, planDriveSwap, storageCopyDrive, storageSwapDrive, unreadableListName } from "./drive-copy.mjs";
+import { copyRecordName, exclusionFor, parseItemized, parseRsyncErrors, parseTransferStats, planDriveSwap, setAsideName, storageCopyDrive, storageSwapDrive, unreadableListName } from "./drive-copy.mjs";
 
 const oldUuid = "1A2B-3C4D";
 const newUuid = "5e6f7a8b-0000-4000-8000-000000000001";
@@ -217,8 +217,8 @@ describe("copying a drive onto another", () => {
       },
     ] });
     const result = await copy(host, {}, { clock: () => now });
-    expect(host.rsyncCalls[0]).toEqual(["-aH", "--numeric-ids", "--chmod=D755,F644", "--modify-window=1", "--one-file-system", "-8", "--exclude=/lost+found/", `--exclude=/${copyRecordName}`, `--exclude=/${unreadableListName}`, "--no-inc-recursive", "--info=progress2,stats2", "/mnt/media/", "/mnt/spare/"]);
-    expect(host.rsyncCalls[1]).toEqual(["-aH", "--numeric-ids", "--chmod=D755,F644", "--modify-window=1", "--one-file-system", "-8", "--exclude=/lost+found/", `--exclude=/${copyRecordName}`, `--exclude=/${unreadableListName}`, "--dry-run", "--itemize-changes", "/mnt/media/", "/mnt/spare/"]);
+    expect(host.rsyncCalls[0]).toEqual(["-aH", "--numeric-ids", "--chmod=D755,F644", "--modify-window=1", "--one-file-system", "-8", "--exclude=/lost+found/", `--exclude=/${copyRecordName}`, `--exclude=/${unreadableListName}`, `--exclude=/${setAsideName}/`, "--no-inc-recursive", "--info=progress2,stats2", "/mnt/media/", "/mnt/spare/"]);
+    expect(host.rsyncCalls[1]).toEqual(["-aH", "--numeric-ids", "--chmod=D755,F644", "--modify-window=1", "--one-file-system", "-8", "--exclude=/lost+found/", `--exclude=/${copyRecordName}`, `--exclude=/${unreadableListName}`, `--exclude=/${setAsideName}/`, "--dry-run", "--itemize-changes", "/mnt/media/", "/mnt/spare/"]);
     expect(result).toMatchObject({ copied: true, continued: false, transferred: { files: 20, bytes: 3_000_000 }, unreadable: { count: 0, list: null }, compared: { mode: "sizes", finished: true, differing: 0 }, canSwap: true });
     expect(result.warnings).toBeUndefined();
     expect(recordAt(host)).toMatchObject({ copyOf: "media", source: `UUID=${oldUuid}`, copied: true, verified: "sizes", differing: 0, unreadable: 0 });
@@ -289,6 +289,13 @@ describe("copying a drive onto another", () => {
     expect(host.rsyncCalls[0].at(-1)).toBe("/mnt/spare/from-media/2026/");
     expect(recordAt(host, "/mnt/spare/from-media/2026")).toMatchObject({ copyOf: "media", copied: true });
     expect(result).toMatchObject({ destination: "/mnt/spare/from-media/2026", canSwap: false });
+  });
+
+  it("says what a copy onto exFAT cannot hold: owners, permissions and links", async () => {
+    const host = copyHost({ rsync: [(_args, options) => { say(options, [['skipping non-regular file "app/current.db"', "stdout"]]); return { ok: true, code: 0, stdout: "", stderr: "" }; }] });
+    host.mounts.set("/mnt/media", { ...host.mounts.get("/mnt/media"), fstype: "ext4" });
+    host.mounts.set("/mnt/spare", { ...host.mounts.get("/mnt/spare"), fstype: "exfat" });
+    expect((await copy(host)).warnings).toEqual([expect.stringMatching(/\/mnt\/spare is exfat, which keeps no owners, permissions or links: 1 link or special file could not be copied\./)]);
   });
 
   it("stops at its time limit, keeps what it copied and says to run it again", async () => {
@@ -405,6 +412,46 @@ describe("putting the copy in the drive's place", () => {
     expect(host.rsyncCalls).toEqual([]);
     expect(result.warnings).toEqual(["/mnt/media does not read, so the copy went in as it was when it was last compared (2026-12-18T23:00:00.000Z), without a last pass. Anything written to the old drive after that is only on the old drive."]);
     expect(host.mounts.get("/mnt/media")).toMatchObject({ source: "/dev/sdc1" });
+  });
+
+  it("takes off the copy what is no longer on the drive, keeping it aside: a database's old log must not stay beside it", async () => {
+    // Audit 2026-12-23: SQLite replayed the first copy's -wal over the newer database, and the swap said "The copy matches".
+    const host = swapReady({ rsync: [(_args, _options, target) => { target.folders.add(`/mnt/spare/${setAsideName}`); return { ok: true, code: 0, stdout: "", stderr: "" }; }] });
+    const result = await swap(host);
+    expect(host.rsyncCalls[0]).toEqual(expect.arrayContaining(["--delete", "--backup", `--backup-dir=${setAsideName}`, `--exclude=/${setAsideName}/`]));
+    expect(host.rsyncCalls[1]).toEqual(expect.arrayContaining(["--delete", "--dry-run"]));
+    expect(host.rsyncCalls[1]).not.toContain("--backup");
+    expect(result.warnings).toEqual([expect.stringContaining(`in /mnt/media/${setAsideName}. Delete that folder once`)]);
+    const left = swapReady({ rsync: [() => ({ ok: true, code: 0, stdout: "", stderr: "" }), (_args, options) => { say(options, [["*deleting   app/app.db-wal", "stdout"]]); return { ok: true, code: 0, stdout: "", stderr: "" }; }] });
+    await expect(swap(left)).rejects.toThrow("1 file still differs between /mnt/media and the copy after the last pass: app/app.db-wal.");
+  });
+
+  it("makes the pass again without the files it could not read, since rsync sets nothing aside after a failed read", async () => {
+    const readError = (_args, options) => { say(options, [['rsync: [sender] read errors mapping "/mnt/media/Movies/bad.mkv": Input/output error (5)']]); return { ok: false, code: 23, stdout: "", stderr: "" }; };
+    const host = swapReady({ rsync: [readError] });
+    const result = await swap(host);
+    expect(host.rsyncCalls).toHaveLength(3);
+    expect(host.rsyncCalls[1]).toEqual(expect.arrayContaining(["--delete", "--exclude-from=/tmp/boxpilot-copy-1/exclude"]));
+    expect(host.scratch.map((entry) => entry.data)).toEqual(["/Movies/bad.mkv\0", "/Movies/bad.mkv\0"]);
+    expect(host.scratch.every((entry) => entry.removed)).toBe(true);
+    expect(result.lastPass.unreadable).toEqual(["Movies/bad.mkv"]);
+    const worse = swapReady({ rsync: [() => ({ ok: true, code: 0, stdout: "", stderr: "" }), readError] });
+    await expect(swap(worse)).rejects.toThrow(/1 more file stopped reading while \/mnt\/media was compared.*Nothing was swapped/);
+  });
+
+  it("puts everything back when the old drive drops off during the last pass, rather than calling the copy a match", async () => {
+    const dropped = (_args, options) => { say(options, [['rsync: [sender] opendir "/mnt/media/." failed: Input/output error (5)']]); return { ok: false, code: 23, stdout: "", stderr: "" }; };
+    for (const rsync of [[dropped], [() => ({ ok: true, code: 0, stdout: "", stderr: "" }), dropped]]) {
+      const host = swapReady({ containers: [{ name: "bp-jellyfin", binds: ["/mnt/media/Movies"] }], rsync });
+      await expect(swap(host)).rejects.toThrow(/^\/mnt\/media stopped answering during the last pass: its drive may have dropped off\. Nothing was swapped/);
+      expect(host.store.get("/etc/fstab")).toBe(fstab);
+      expect(host.running.get("bp-jellyfin").running).toBe(true);
+    }
+  });
+
+  it("says how many files differed when a copy goes in without a last pass", async () => {
+    const host = swapReady({ deadSource: true, tree: { [`/mnt/spare/${copyRecordName}`]: record({ differing: 37 }) } });
+    expect((await swap(host)).warnings[0]).toMatch(/That comparison found 37 files on the copy that differed from the drive\.$/);
   });
 
   it("puts everything back when files still differ after the last pass", async () => {

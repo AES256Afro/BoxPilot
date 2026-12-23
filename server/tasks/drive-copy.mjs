@@ -46,6 +46,8 @@ const binaries = {
 
 export const copyRecordName = ".boxpilot-copy.json";
 export const unreadableListName = ".boxpilot-unreadable.txt";
+/** Where the swap's last pass keeps what it takes off the copy or writes over: the copy's own earlier files. */
+export const setAsideName = ".boxpilot-set-aside";
 /** What a new filesystem holds before anyone writes to it: a drive with only these is empty. */
 const housekeepingNames = new Set(["lost+found", "System Volume Information"]);
 /** A folder inside the destination drive, as app.data.move takes one: up to four plain levels. */
@@ -67,6 +69,8 @@ const keptDifferenceLimit = 1_000;
 /** The names a result and its warnings carry; the list file has them all. */
 const sampleSize = 10;
 const lastPassMs = 60 * 60_000;
+/** The last pass is made again without the files it could not read, this many times in all. */
+const lastPassTries = 3;
 const compareMs = 15 * 60_000;
 
 const tail = (text) => String(text ?? "").split("\n").filter(Boolean).slice(-3).join(" ");
@@ -107,6 +111,7 @@ export function parseRsyncErrors(lines, { sourceRoot, destinationRoot }) {
   const unreadable = new Map();
   const notWritten = [];
   let noSpace = false;
+  let sourceGone = false;
   // Normalized first, so a name that climbs out (rsync never prints one) is not taken for one inside.
   const under = (full, root) => {
     const clean = path.posix.normalize(full);
@@ -134,6 +139,8 @@ export function parseRsyncErrors(lines, { sourceRoot, destinationRoot }) {
     const full = text.slice(first + 1, last);
     const reason = text.slice(last + 1).replace(/^\)?\s*(?:failed)?:?\s*/, "").trim() || "could not be read";
     const fromSource = under(full, sourceRoot);
+    // The drive itself, not a file on it: it dropped off.
+    if (fromSource === "" && role !== "receiver") sourceGone = true;
     if (fromSource && role !== "receiver" && /^(?:read errors mapping|send_files failed to open|opendir|readdir|readlink_stat|link_stat|stat)$/.test(verb)) {
       if (/No such file or directory/.test(reason)) continue;   // gone since the list was made: nothing to copy
       const folder = /^(?:opendir|readdir)$/.test(verb);
@@ -144,7 +151,7 @@ export function parseRsyncErrors(lines, { sourceRoot, destinationRoot }) {
     const intoDestination = under(full, destinationRoot);
     if (intoDestination !== null && role !== "sender") notWritten.push({ path: intoDestination, reason });
   }
-  return { unreadable, notWritten, noSpace };
+  return { unreadable, notWritten, noSpace, sourceGone };
 }
 
 /**
@@ -158,8 +165,11 @@ export function parseItemized(lines) {
 }
 
 function itemizedName(line) {
-  const match = String(line ?? "").match(/^([<>ch.*])([fdLDS])[.+?a-zA-Z ]{9}\s(.+?)(?: -> .*| => .*)?$/);
-  return match && match[1] !== "." && match[1] !== "*" ? match[3] : null;
+  // Only on the copy (a pass with --delete says so): left there, a database's old log is replayed over the newer database.
+  const extra = String(line ?? "").match(/^\*deleting\s+(.+)$/);
+  if (extra) return extra[1];
+  const match = String(line ?? "").match(/^([<>ch.])([fdLDS])[.+?a-zA-Z ]{9}\s(.+?)(?: -> .*| => .*)?$/);
+  return match && match[1] !== "." ? match[3] : null;
 }
 
 /** "Number of regular files transferred" and "Total transferred file size" from rsync's --stats. */
@@ -182,10 +192,12 @@ export function exclusionFor(name) {
   return /[*?[]/.test(anchored) ? anchored.replace(/[*?[\\]/g, "\\$&") : anchored;
 }
 
+const keepsNoOwners = (fstype) => permissionlessFilesystems.includes(fstype ?? "");
+
 /** The rsync options every pass shares, for these two filesystems. */
 function rsyncOptions({ sourceType, targetType }) {
-  const sourceKeepsNoOwners = permissionlessFilesystems.includes(sourceType ?? "");
-  const targetKeepsNoOwners = permissionlessFilesystems.includes(targetType ?? "");
+  const sourceKeepsNoOwners = keepsNoOwners(sourceType);
+  const targetKeepsNoOwners = keepsNoOwners(targetType);
   return [
     // exFAT, FAT and NTFS keep no owners or modes: -a onto one fails a chown for every file, and
     // rsync calls the whole copy partial. Onto a Linux filesystem owners, modes and links are kept.
@@ -200,7 +212,7 @@ function rsyncOptions({ sourceType, targetType }) {
     // Names with accents as they are, not as \#303\#251: the service runs in the C locale, and a
     // name escaped in an error could not be found again to leave it out of the next pass.
     "-8",
-    "--exclude=/lost+found/", `--exclude=/${copyRecordName}`, `--exclude=/${unreadableListName}`,
+    "--exclude=/lost+found/", `--exclude=/${copyRecordName}`, `--exclude=/${unreadableListName}`, `--exclude=/${setAsideName}/`,
   ];
 }
 
@@ -298,6 +310,7 @@ async function rsyncPass(run, args, { timeout, log, clock, compare = false }) {
   const errors = [];
   const output = [];
   const differing = { count: 0, names: [] };
+  let leftOut = 0;
   let progressAt = -Infinity;
   let logged = 0;
   const onLine = (line, stream) => {
@@ -317,13 +330,14 @@ async function rsyncPass(run, args, { timeout, log, clock, compare = false }) {
       if (clock() - progressAt >= progressEveryMs) { progressAt = clock(); log?.(line.trim(), "stdout"); }
       return;
     }
+    if (/^skipping non-regular file "/.test(line)) leftOut += 1;
     // --stats is at the end; the rest (a link skipped onto exFAT, say) is said in the log.
     output.push(line);
     if (output.length > 200) output.shift();
     log?.(line, "stdout");
   };
   const result = await run(binaries.rsync, args, { timeout, onLine });
-  return { result, errors, output, differing };
+  return { result, errors, output, differing, leftOut };
 }
 
 /**
@@ -468,6 +482,10 @@ export async function storageCopyDrive({ from, to, folder: folderParameter = nul
 
   const warnings = [];
   if (unreadable.length) warnings.push(`${plural(unreadable.length, "file")} could not be read from ${source.mountpoint} and ${unreadable.length === 1 ? "is" : "are"} not on the copy: ${sample(unreadable)}. All are listed in ${listPath}.${retryUnreadable ? "" : " Run the copy again with \"Try them again\" to read them once more."}`);
+  // The options for such a drive leave links out, and the comparison uses the same ones: it cannot miss them.
+  if (targetMount.fstype && keepsNoOwners(targetMount.fstype) && !keepsNoOwners(sourceMount.fstype)) {
+    warnings.push(`${destination} is ${targetMount.fstype}, which keeps no owners, permissions or links${pass.leftOut ? `: ${plural(pass.leftOut, "link or special file")} could not be copied` : ""}. Files are safe there, but an app that needs those may not start from this copy; for one that will take the drive's place, use a drive formatted ext4.`);
+  }
   if (errors.notWritten.length) warnings.push(`${plural(errors.notWritten.length, "file")} could not be written to ${destination}: ${sample(errors.notWritten.map((entry) => `${entry.path} (${entry.reason})`), 5)}.`);
   if (compared.finished && compared.differing.count) warnings.push(`${plural(compared.differing.count, "file")} on the copy differ from ${source.mountpoint}, most likely changed while it was copied: ${sample(compared.differing.names, sampleSize, compared.differing.count)}. Run the copy again to bring them over; putting the copy in place does that too, with the apps stopped.`);
   if (compared.couldNotRead.length) warnings.push(`${plural(compared.couldNotRead.length, "file")} could not be read again to compare: ${sample(compared.couldNotRead)}.`);
@@ -517,8 +535,8 @@ async function deviceOf(run, entrySource, mounted) {
  * hold the two drives' lanes (helper-lanes.mjs), so one waits for the other. Then, in order:
  * 1. every container with a folder on either drive, or above them (/mnt), is stopped;
  * 2. if the old drive is mounted and reads, it is made read-only, one last pass brings over what
- *    changed since the copy, and a comparison by size and time must find nothing missing but the
- *    files that could not be read;
+ *    changed since the copy and sets aside what is no longer on the drive (setAsideName), and a
+ *    comparison by size and time must find the two the same but for the files that could not be read;
  * 3. both drives are unmounted in the host's namespace (file-sharing clients let go first);
  * 4. fstab is saved beside itself, the two entries swapped in a copy that findmnt --verify checks,
  *    and the copy renamed into place;
@@ -577,10 +595,12 @@ export async function storageSwapDrive({ from, to, keepAs, old = "removed" } = {
     }
   };
   if (bound.length) {
-    let stillRunning = [...await containersBoundTo(run, source.mountpoint), ...await containersBoundTo(run, target.mountpoint)];
+    // No answer counts as still running: the apps are started again below, not left stopped by a throw.
+    const onEither = async () => [...await containersBoundTo(run, source.mountpoint), ...await containersBoundTo(run, target.mountpoint)];
+    let stillRunning = await onEither().catch(() => bound);
     for (let tries = 0; stillRunning.length && tries < 20; tries += 1) {
       await sleep(500);
-      stillRunning = [...await containersBoundTo(run, source.mountpoint), ...await containersBoundTo(run, target.mountpoint)];
+      stillRunning = await onEither().catch(() => bound);
     }
     if (stillRunning.length) {
       await startApps();
@@ -626,34 +646,60 @@ export async function storageSwapDrive({ from, to, keepAs, old = "removed" } = {
     readOnly = madeReadOnly.ok;
     if (!readOnly) log?.(`${source.mountpoint} could not be made read-only (${tail(madeReadOnly.stderr) || "no reason given"}); going on with it writable`, "stderr");
     const options = rsyncOptions({ sourceType: sourceMount.fstype, targetType: targetMount.fstype });
-    const unreadable = await readList(files, target.mountpoint);
-    const leftOut = await exclusionFile(files, unreadable);
-    try {
-      log?.(`Bringing over what changed on ${source.mountpoint} since the copy`, "stdout");
-      const pass = await rsyncPass(run, [...options, "--info=progress2,stats2", ...(leftOut ? ["--from0", `--exclude-from=${leftOut.file}`] : []), `${source.mountpoint}/`, `${target.mountpoint}/`], { timeout: lastPassMs, log, clock });
-      const passErrors = parseRsyncErrors(pass.errors, { sourceRoot: source.mountpoint, destinationRoot: target.mountpoint });
-      if (pass.result.timedOut || !(pass.result.ok || pass.result.code === 23 || pass.result.code === 24) || passErrors.noSpace) {
-        throw await putBack(`The last pass stopped (${pass.result.timedOut ? "it ran out of time" : passErrors.noSpace ? `${target.mountpoint} ran out of room` : tail(pass.result.stderr) || `rsync exit ${pass.result.code ?? "?"}`})`);
+    const listed = await readList(files, target.mountpoint);
+    const unreadable = new Set(listed);
+    const both = [`${source.mountpoint}/`, `${target.mountpoint}/`];
+    /** One pass with every file known unreadable left out, which also keeps what the copy has of it. */
+    const passWithout = async (args, passOptions) => {
+      const leftOut = await exclusionFile(files, [...unreadable].sort());
+      try {
+        const pass = await rsyncPass(run, [...options, ...args, ...(leftOut ? ["--from0", `--exclude-from=${leftOut.file}`] : []), ...both], { log, clock, ...passOptions });
+        const errors = parseRsyncErrors(pass.errors, { sourceRoot: source.mountpoint, destinationRoot: target.mountpoint });
+        return { ...pass, errors, more: [...errors.unreadable.keys()].filter((name) => !unreadable.has(name)) };
+      } finally {
+        await leftOut?.remove();
       }
-      lastPass = { ...parseTransferStats(pass.output), unreadable: [...passErrors.unreadable.keys()] };
-      const check = await rsyncPass(run, [...options, "--dry-run", "--itemize-changes", ...(leftOut ? ["--from0", `--exclude-from=${leftOut.file}`] : []), `${source.mountpoint}/`, `${target.mountpoint}/`], { timeout: compareMs, log, clock, compare: true });
-      const known = new Set(lastPass.unreadable);
-      const differing = check.differing.names.filter((name) => !known.has(name));
-      const differingCount = differing.length + check.differing.count - check.differing.names.length;
-      if (check.result.timedOut || !(check.result.ok || check.result.code === 23 || check.result.code === 24)) throw await putBack(`The comparison after the last pass did not finish (${check.result.timedOut ? "it ran out of time" : tail(check.result.stderr) || `rsync exit ${check.result.code ?? "?"}`})`);
-      if (differingCount) throw await putBack(`${differingCount === 1 ? "1 file still differs" : `${differingCount} files still differ`} between ${source.mountpoint} and the copy after the last pass: ${sample(differing, sampleSize, differingCount)}`);
-      log?.(`The copy matches ${source.mountpoint}${unreadable.length + lastPass.unreadable.length ? `, but for the files that could not be read (${target.mountpoint}/${unreadableListName})` : ""}`, "stdout");
-      if (lastPass.unreadable.length) {
-        await writeList(files, target.mountpoint, [...new Set([...unreadable, ...lastPass.unreadable])].sort());
-        warnings.push(`${plural(lastPass.unreadable.length, "more file")} could not be read in the last pass: ${sample(lastPass.unreadable)}. All are listed in ${target.mountpoint}/${unreadableListName}.`);
+    };
+    const finished = (result) => !result.timedOut && (result.ok || result.code === 23 || result.code === 24);
+    const checkStillThere = async (errors) => {
+      if (errors.sourceGone || !(await files.readable(source.mountpoint))) throw await putBack(`${source.mountpoint} stopped answering during the last pass: its drive may have dropped off`);
+    };
+    log?.(`Bringing over what changed on ${source.mountpoint} since the copy`, "stdout");
+    let transferred = null;
+    // What is no longer on the drive goes off the copy too, or the copy is not the drive: an app's
+    // database closed cleanly has no write-ahead log, and the one from the first copy, left beside it,
+    // is replayed over it at the next open. Set aside, not deleted: on a failing drive a file can be
+    // missing because it was lost. rsync leaves all of them where they are once a read has failed, so
+    // a pass that met new unreadable files is made again without those.
+    for (let tries = 0; tries < lastPassTries; tries += 1) {
+      const pass = await passWithout(["--delete", "--backup", `--backup-dir=${setAsideName}`, "--info=progress2,stats2"], { timeout: lastPassMs });
+      await checkStillThere(pass.errors);
+      if (!finished(pass.result) || pass.errors.noSpace) {
+        throw await putBack(`The last pass stopped (${pass.result.timedOut ? "it ran out of time" : pass.errors.noSpace ? `${target.mountpoint} ran out of room` : tail(pass.result.stderr) || `rsync exit ${pass.result.code ?? "?"}`})`);
       }
-    } finally {
-      await leftOut?.remove();
+      const stats = parseTransferStats(pass.output);
+      transferred = { files: transferred ? (transferred.files ?? 0) + (stats.files ?? 0) : stats.files, bytes: transferred ? (transferred.bytes ?? 0) + (stats.bytes ?? 0) : stats.bytes };
+      for (const name of pass.more) unreadable.add(name);
+      if (!pass.more.length) break;
     }
+    const check = await passWithout(["--delete", "--dry-run", "--itemize-changes"], { timeout: compareMs, compare: true });
+    await checkStillThere(check.errors);
+    if (!finished(check.result)) throw await putBack(`The comparison after the last pass did not finish (${check.result.timedOut ? "it ran out of time" : tail(check.result.stderr) || `rsync exit ${check.result.code ?? "?"}`})`);
+    if (check.more.length) throw await putBack(`${plural(check.more.length, "more file")} stopped reading while ${source.mountpoint} was compared with the copy, so it is not known whether the two match: ${sample(check.more)}. Try again; once the old drive no longer reads at all, the copy goes in without this pass`);
+    const { count: differingCount, names: differing } = check.differing;
+    if (differingCount) throw await putBack(`${differingCount === 1 ? "1 file still differs" : `${differingCount} files still differ`} between ${source.mountpoint} and the copy after the last pass: ${sample(differing, sampleSize, differingCount)}`);
+    log?.(`The copy matches ${source.mountpoint}${unreadable.size ? `, but for the files that could not be read (${target.mountpoint}/${unreadableListName})` : ""}`, "stdout");
+    const newly = [...unreadable].filter((name) => !listed.includes(name));
+    lastPass = { ...transferred, unreadable: newly };
+    if (newly.length) {
+      await writeList(files, target.mountpoint, [...unreadable].sort());
+      warnings.push(`${plural(newly.length, "more file")} could not be read in the last pass: ${sample(newly)}. All are listed in ${target.mountpoint}/${unreadableListName}.`);
+    }
+    if (await files.exists(path.posix.join(target.mountpoint, setAsideName))) warnings.push(`Files that were changed or deleted on the old drive since the copy are kept as the copy had them, in ${source.mountpoint}/${setAsideName}. Delete that folder once your apps are as you left them.`);
   } else {
     const why = sourceMount ? `${source.mountpoint} does not read` : `${source.mountpoint} is not mounted`;
     log?.(`${why}, so the copy goes in as it is, without a last pass`, "stderr");
-    warnings.push(`${why}, so the copy went in as it was when it was last compared (${record.updatedAt ?? "date unknown"}), without a last pass. Anything written to the old drive after that is only on the old drive.`);
+    warnings.push(`${why}, so the copy went in as it was when it was last compared (${record.updatedAt ?? "date unknown"}), without a last pass. Anything written to the old drive after that is only on the old drive.${record.differing ? ` That comparison found ${plural(record.differing, "file")} on the copy that differed from the drive.` : ""}`);
   }
 
   // 3. Both drives off the host.
