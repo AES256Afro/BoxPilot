@@ -493,7 +493,7 @@ export function upstreamBody({ updates, held, newer, unfollowed, failures }) {
       "",
       "| Image | Pinned | Newest minor | Newest major | Apps |",
       "|---|---|---|---|---|",
-      ...newer.map((image) => `| \`${image.repo}\` | ${image.from} | ${image.minor ?? "—"} | ${image.major ?? "—"} | ${image.uses.map(label).join(", ")} |`),
+      ...newer.map((image) => `| \`${image.repo}\` | ${image.from} | ${image.minor ?? "none"} | ${image.major ?? "none"} | ${image.uses.map(label).join(", ")} |`),
       "",
       "</details>"
     );

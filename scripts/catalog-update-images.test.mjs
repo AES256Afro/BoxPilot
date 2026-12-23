@@ -446,7 +446,7 @@ describe("following the images other publishers own", () => {
     });
     expect(body).toContain("| `mariadb` | 11.8.8 | 11.8.10 | Books (db), Photos (db) |");
     expect(body).toContain("- `upstream/notes` 1.2.3 → 1.2.4 (Notes): user: 101 → root");
-    expect(body).toContain("| `upstream/wiki` | 2.5.3 | — | 3.1.0 | Wiki |");
+    expect(body).toContain("| `upstream/wiki` | 2.5.3 | none | 3.1.0 | Wiki |");
     expect(body).toContain("Photos (`upstream/photos:260728`)");
     expect(body).toContain("- aa: `upstream/aa:1.0.0`: HTTP 429");
     expect(upstreamTitle(updates)).toBe("Update to patch releases: mariadb 11.8.10");
