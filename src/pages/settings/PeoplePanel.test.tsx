@@ -4,6 +4,10 @@ import PeopleSettings from "./PeoplePanel";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const addForm = () => {
+  const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement | HTMLSelectElement).value;
+  return { username: value("New user name"), newPassword: value("New account password"), role: value("New account role"), password: value("Your owner password") };
+};
 
 describe("people settings", () => {
   it("lists accounts and adds an operator with the owner's password", async () => {
@@ -34,6 +38,30 @@ describe("people settings", () => {
     expect(await screen.findByText("https://homebox.tail1234.ts.net")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Copy/ })).toBeTruthy();
     expect(form.textContent).not.toContain("javascript:");
+    expect(addForm()).toEqual({ username: "", newPassword: "", role: "operator", password: "" });
+  });
+
+  it.each<{ typed: string; next: Record<string, string>; left: ReturnType<typeof addForm> }>([
+    { typed: "everything", next: { "New user name": "kim", "New account password": "kims long password", "New account role": "owner" }, left: { username: "kim", newPassword: "kims long password", role: "owner", password: "" } },
+    // Sam's password is not kim's, and the role is the one on screen, not the operator an empty form starts with.
+    { typed: "only the name", next: { "New user name": "kim" }, left: { username: "kim", newPassword: "", role: "viewer", password: "" } },
+  ])("keeps what was typed for the next person while the one before was being saved ($typed)", async ({ next, left }) => {
+    let saved!: () => void;
+    const saving = new Promise<void>((resolve) => { saved = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") { await saving; return json({ account: { id: "p2", username: "sam", role: "viewer" } }, 201); }
+      if (input.toString().endsWith("/api/v1/people")) return json({ people: [{ id: "o1", username: "admin", role: "owner", createdAt: "2026-08-01T00:00:00Z" }] });
+      return json({ ways: [] });
+    }));
+    render(<PeopleSettings csrfToken="csrf" />);
+    await screen.findByText("admin");
+    const fill = (fields: Record<string, string>) => { for (const [label, value] of Object.entries(fields)) fireEvent.change(screen.getByLabelText(label), { target: { value } }); };
+    fill({ "New user name": "sam", "New account password": "sams long password", "New account role": "viewer", "Your owner password": "correct horse battery" });
+    fireEvent.click(screen.getByRole("button", { name: "Add person" }));
+    fill(next);
+    saved();
+    expect(await screen.findByText(/^sam can sign in now, as a viewer/)).toBeTruthy();
+    expect(addForm()).toEqual(left);
   });
 
   it("says a refused addition beside the Add form, and puts focus back when a confirmation is cancelled", async () => {
