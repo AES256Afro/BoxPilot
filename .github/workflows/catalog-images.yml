@@ -4,6 +4,10 @@
 # with a digest must still point at that digest: a moved tag fails here, and
 # `node scripts/catalog-pin-digests.mjs --refresh --write` is the reviewed fix.
 #
+# A registry can also delete the images and keep the tag and its index, so the check asks for the
+# linux/amd64 and linux/arm64 images under each pin as well. NOIMAGE means one is gone, and the fix is
+# another tag. UNREAD means a registry would not say; run it again before believing either.
+#
 # Kept out of the main CI job on purpose: it is the only check that depends on the network, and a
 # registry having a bad minute should not fail a pull request that never touched the catalog.
 name: Catalog images
@@ -33,5 +37,5 @@ jobs:
       # any tag: a check that cannot run looks exactly like a check that passes
       # nothing, and it went unnoticed for weeks.
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Every pinned tag still exists and points where it did
+      - name: Every pinned tag still exists, points where it did and has its images
         run: node scripts/catalog-check-images.mjs
