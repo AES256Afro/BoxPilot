@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.270.3 (2026-12-23)
+
 - Settings, People: what you type under "Add a person" while the person before is still being saved stays. The whole form was emptied when that save finished.
 
 ## 1.270.2 (2026-12-23)
