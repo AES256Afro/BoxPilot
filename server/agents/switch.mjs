@@ -135,6 +135,8 @@ export function createAgentSwitch({ store, state, now, audit, wake, personOf, ag
   function pauseModule(caller, { until = null } = {}) {
     const person = personOf(caller);
     if (!["owner", "operator"].includes(person.role)) refuse(403, "Viewers cannot pause agents", "forbidden");
+    // A pause with an end would start agents again by itself: after the kill switch that is the owner's to do.
+    if (moduleSettings().killedAt) refuse(409, "The kill switch stopped agents: they stay stopped until the owner starts them again", "agents_killed");
     const resumeAt = until === "tomorrow" ? tomorrowMorning(now()) : until ? new Date(until) : null;
     if (resumeAt && (Number.isNaN(resumeAt.getTime()) || resumeAt <= now() || resumeAt.getTime() - now().getTime() > 30 * 86_400_000)) refuse(400, "Pause until a time within the next thirty days", "invalid_pause");
     state.setSetting(agentsSettingKey, { ...moduleSettings(), paused: true, pausedUntil: resumeAt ? resumeAt.toISOString() : null, pausedBy: person.id }, { updatedBy: person.id });

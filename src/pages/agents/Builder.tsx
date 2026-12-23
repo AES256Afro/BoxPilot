@@ -603,7 +603,7 @@ function SpecForm({ draft, setDraft, catalog, disabled, others, canGrant = false
         <ScheduleFields draft={draft} setDraft={setDraft} disabled={disabled} />
         <div className="agents-form__checks">
           {catalog.events.map((event) => (
-            <Checkbox key={event.id} label={event.title} description="At most once every half hour." checked={draft.triggers.events.includes(event.id)}
+            <Checkbox key={event.id} label={event.title} description="At most once every half hour for the same thing." checked={draft.triggers.events.includes(event.id)}
               onChange={(checked) => setDraft((current) => ({ ...current, triggers: { ...current.triggers, events: checked ? [...new Set([...current.triggers.events, event.id])] : current.triggers.events.filter((entry) => entry !== event.id) } }))} />
           ))}
           <Checkbox label="A webhook" description="Another system (n8n, for one) can start it with a secret URL; it chooses only when." checked={draft.triggers.webhook}

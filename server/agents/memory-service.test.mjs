@@ -72,7 +72,7 @@ describe("memory", () => {
     await h.runner.execute(claim);
   });
 
-  it("writes the Documentation Writer's pages for everyone: one page a title whoever asked, and Tech Support has it for a viewer (2026-12-03)", async () => {
+  it("writes the Documentation Writer's pages for everyone: one page a title, which another person's question does not rewrite, and Tech Support has it for a viewer (2026-12-03, 2026-12-23)", async () => {
     const writer = make("doc-writer");
     const support = make("it-support");
     await learn(writer, "owner", "Docs: Network", "2026-12-01. Firewall on. Changed: nothing.");
@@ -80,7 +80,12 @@ describe("memory", () => {
     const pages = h.store.listNotes(writer.id).filter((note) => note.title === "Docs: Network");
     expect(pages).toHaveLength(1);
     expect(pages[0]).toMatchObject({ readRole: "viewer", shared: true });
-    expect(pages[0].body).toContain("port 443");
+    expect(pages[0].body).toBe("2026-12-01. Firewall on. Changed: nothing.");
+    // Its own weekly run does.
+    const weekly = h.store.enqueueRun({ agentId: writer.id, version: writer.version, kind: "schedule", trigger: { title: "Its schedule" }, readRole: "viewer", readAs: null });
+    const claimed = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    await h.service.runnerTool(weekly.id, claimed.lease, "notes_write", { title: "Docs: Network", body: "2026-12-03. Firewall on, port 443 open. Changed: 443." });
+    await h.service.runnerFinish(weekly.id, claimed.lease, { outcome: "completed", answer: "Done.", usage: { modelMs: 1 } });
     ask(support, "viewer", "Is the firewall on for the network?");
     const claim = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
     expect(claim.messages[1].content).toMatch(/from="Documentation Writer"[^>]*>\nDocs: Network: 2026-12-03/);

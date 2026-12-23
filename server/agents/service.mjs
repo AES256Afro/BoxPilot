@@ -18,12 +18,12 @@
  * question, an answer or a tool's output.
  */
 import os from "node:os";
-import { validatePlan } from "../assistant/plan.mjs";
 import { finalRedaction } from "../assistant/prompt.mjs";
 import { boxAttribute, boxLine, checkCitations, detectInjection, readStructuredAnswer, sanitizeUntrusted, secondOpinion, stripWrapperBlocks, verifyAnswer, wrapNote, wrapToolOutput } from "../../packages/harness/src/index.mjs";
 import { createRedactor, loadRedactionPolicy } from "../redaction.mjs";
 import { layoutOperations } from "../runbook.mjs";
-import { budgetState, createRateLimit, defaultQuietHours, inQuietHours, nextQuietStart, nextScheduledRun, startOfLocalDay } from "./budget.mjs";
+import { budgetState, createRateLimit, defaultQuietHours, inQuietHours, nextQuietStart, nextScheduledRun, scheduledRunsLeft, startOfLocalDay } from "./budget.mjs";
+import { checkPlan } from "./card-checks.mjs";
 import { coreLimits, effectiveCores, physicalCores, runnerCaps, runnerUnit, threadsFor } from "./caps.mjs";
 import { createAgentChat } from "./chat.mjs";
 import { scanFolder } from "./connectors.mjs";
@@ -65,7 +65,7 @@ import { createCloudRuns } from "./cloud-runs.mjs";
 import { createTeamChat } from "./team-chat.mjs";
 import { composeDigest } from "./digest.mjs";
 import { logged } from "../logged-loop.mjs";
-import { agentsKnowledgeKey, agentsRuntimeKey, agentsSettingKey, clip, finite, imageDescribeAgentId, memoryIndexAgentId, modelSpeedKey, refuse, visionKey } from "./common.mjs";
+import { agentsKnowledgeKey, agentsRuntimeKey, agentsSettingKey, clip, finite, imageDescribeAgentId, learnedFor, memoryIndexAgentId, modelSpeedKey, refuse, staysLocal, visionKey } from "./common.mjs";
 // Read from here by routes, scripts and tests that predate common.mjs.
 export { agentsMigrationsKey, agentsRuntimeKey, modelSpeedKey } from "./common.mjs";
 export { defaultModuleSettings, defaultRuntimeSettings, moduleBudgetCeilings, normalizeRuntimeSettings, runtimeDrivers } from "./settings.mjs";
@@ -85,6 +85,8 @@ export const serviceLimits = Object.freeze({
   askTtlMs: 2 * 3600_000,
   systemTtlMs: 18 * 3600_000,
   eventCooldownMs: 30 * 60_000,
+  // The same alert starts the same agent once a day: one container going unhealthy and back started 112 of 121 event runs in two weeks.
+  sameAlertMs: 24 * 3600_000,
   refusedEveryMs: 3600_000,
   notifyCooldownMs: 6 * 3600_000,
   notifyPerDay: 4,
@@ -287,9 +289,10 @@ export function createAgentService({
   function knowledgeSettings() {
     return { docs: true, registry: true, catalog: true, notes: true, documents: true, ...(state.getSetting?.(agentsKnowledgeKey, null) ?? {}) };
   }
-  /** Paused now: by the switch, until a time that has not come yet, or by the kill switch. */
+  /** Paused now: by the switch, until a time that has not come yet, or by the kill switch, which no time ends. */
   function modulePaused(settings = moduleSettings()) {
     if (!settings.paused) return false;
+    if (settings.killedAt) return true;
     return !settings.pausedUntil || Date.parse(settings.pausedUntil) > now().getTime();
   }
   const agentPaused = (agent) => agent.paused && (!agent.pausedUntil || Date.parse(agent.pausedUntil) > now().getTime());
@@ -498,7 +501,10 @@ export function createAgentService({
     const creator = agent.createdBy ? state.findOwnerById?.(agent.createdBy) : null;
     const role = creator?.role;
     const { active, queued } = queueCounts();
-    if (active.some((run) => run.agentId === agent.id && run.kind === kind && run.state === "queued")) return { skipped: "already-queued" };
+    // One waiting reads the server as it is when it runs, so a second would find nothing more - but a
+    // change to another part of the server is another page of the Writer's.
+    const samePart = (run) => trigger.event !== "server.changed" || run.trigger?.subject === trigger.subject;
+    if (active.some((run) => run.agentId === agent.id && run.kind === kind && run.state === "queued" && samePart(run))) return { skipped: "already-queued" };
     const recordRefusal = (reason) => {
       const last = store.listRuns({ agentId: agent.id, limit: 5, states: ["refused"] })[0];
       if (last && now().getTime() - Date.parse(last.queuedAt) < limits.refusedEveryMs) return { skipped: "refused" };
@@ -507,6 +513,12 @@ export function createAgentService({
     if (!["owner", "operator"].includes(role)) return recordRefusal("The person who made this agent can no longer change the server, so it does not run on its own");
     const budget = budgetOf(agent);
     if (budget.refusal) return recordRefusal(budget.refusal);
+    // What starts it leaves its routine the runs it still needs today, up to half the day's: four
+    // alerts by noon took the Resource Watch's four runs, and its evening reading was refused.
+    if (kind === "event" || kind === "webhook") {
+      const kept = Math.min(scheduledRunsLeft(agent.spec.triggers?.schedule, now()), Math.floor(agent.spec.budget.runsPerDay / 2));
+      if (kept && budget.runsLeft <= kept) return recordRefusal(`Its last ${kept === 1 ? "run" : `${kept} runs`} of the day ${kept === 1 ? "is" : "are"} kept for its schedule`);
+    }
     // Its evaluation's questions are not its work: seven waiting at night took both its places, and
     // its morning routine was dropped for the day (2026-10 sweep 2).
     if (queued >= limits.queueMax || active.filter((run) => run.agentId === agent.id && run.kind !== "eval").length >= limits.queuePerAgent) {
@@ -800,10 +812,18 @@ export function createAgentService({
   /**
    * An agent's own notes that a run reading as `readRole` may see. A note carries the role of the
    * run that wrote it - the Server Keeper's owner runs read every account's jobs - so an operator's
-   * question to the same agent is not answered from what only the owner may read.
+   * question to the same agent is not answered from what only the owner may read. With `run`, a note
+   * learned in someone else's question is left out below the owner, as an episode is, unless the
+   * agent shares its notes: a shared one is read by everyone, held to its words.
    */
-  function ownNotes(agentId, readRole, { limit }) {
-    return store.listNotes(agentId, { limit }).filter((note) => roleAtLeast(readRole, note.readRole));
+  function ownNotes(agentId, readRole, { limit, run = null }) {
+    return store.listNotes(agentId, { limit }).filter((note) => roleAtLeast(readRole, note.readRole) && !(run && readRole !== "owner" && learnedForSomeoneElse(note, run)));
+  }
+
+  /** Whether a note its agent does not share was learned in the question of a person other than the one `run` answers. */
+  function learnedForSomeoneElse(note, run) {
+    const asker = note.shared ? null : learnedFor(note.source, state);
+    return asker !== null && asker !== (run.requestedBy ?? null);
   }
 
   /** Whether an episode's run was asked by a person other than the one `run` answers. */
@@ -830,8 +850,11 @@ export function createAgentService({
       // looked up when one is used; `own`: this agent's own memory (rememberedFlag). The owner's
       // documents carry none of these: they are the owner's (sweep 3).
       if (sources.notes) {
-        for (const note of ownNotes(agent.id, readRole, { limit: 200 })) items.push({ ...noteItem(note, agent, readRole, { own: true, from: agent.name, readAs: run?.readAs ?? null, agents }), tier: note.pinned ? "pinned" : "fact", at: note.updatedAt, freshUntil: note.freshUntil, weight: note.pinned ? 1.3 : 1 });
+        for (const note of ownNotes(agent.id, readRole, { limit: 200, run })) items.push({ ...noteItem(note, agent, readRole, { own: true, from: agent.name, readAs: run?.readAs ?? null, agents }), tier: note.pinned ? "pinned" : "fact", at: note.updatedAt, freshUntil: note.freshUntil, weight: note.pinned ? 1.3 : 1 });
+        const toCloud = Boolean(run && runGoesToCloud(run, spec));
         for (const note of store.listSharedNotes({ exceptAgentId: agent.id })) {
+          // An agent kept on the local model wrote it on the promise that nothing of its leaves (M48.3).
+          if (toCloud && staysLocal(agents.get(note.agentId))) continue;
           if (roleAtLeast(readRole, note.readRole)) items.push({ ...noteItem(note, agent, readRole, { own: false, from: agents.get(note.agentId)?.name ?? "another agent", readAs: run?.readAs ?? null, agents }), tier: note.pinned ? "pinned" : "fact", at: note.updatedAt, freshUntil: note.freshUntil, weight: 0.9 });
         }
       }
@@ -896,7 +919,7 @@ export function createAgentService({
    * each were left out. Flags the run on what it reads, as it goes.
    */
   function selectMemory(run, agent, spec) {
-    const latestNotes = spec.memory?.enabled && spec.knowledge?.notes !== false && knowledgeSettings().notes !== false ? ownNotes(agent.id, run.readRole, { limit: limits.notesInPrompt }) : [];
+    const latestNotes = spec.memory?.enabled && spec.knowledge?.notes !== false && knowledgeSettings().notes !== false ? ownNotes(agent.id, run.readRole, { limit: limits.notesInPrompt, run }) : [];
     // What it remembers is recalled by the request's words (the query's vector comes later, from
     // the runner, when the model searches memory itself).
     const query = [run.question, run.trigger?.title, spec.job].filter(Boolean).join(" ");
@@ -988,10 +1011,16 @@ export function createAgentService({
     // A supervisor's follow-up: what each specialist answered, as tool output it can cite, in the
     // order it handed them over - a hand-off a specialist's fresh finding answered (M44) as well as
     // one it ran for. A specialist's run that was flagged flags its answer, and so this run.
+    // What a job reported is read like any tool's output, and flags the run by its words as one does.
+    const outcome = (name, input, text, flags = {}) => {
+      const cleaned = sanitizeUntrusted(text, { maxChars: limits.toolOutputChars, redact });
+      store.addStep(run.id, { kind: "tool", name, input, output: cleaned.text, flags: { ...flags, ...(cleaned.flags.injection ? { injection: true } : {}) } });
+      if (cleaned.flags.injection) flagInjection(run.id, { hop: 0 });
+    };
     // A plan's run (M45.6): the plan so far, step by step, as tool output; nothing of the hand-offs or acts.
     const planRun = run.kind === "continue" && run.trigger?.plan?.id ? store.getPlan(run.trigger.plan.id) : null;
     if (planRun) {
-      for (const entry of planOutputs(planRun)) store.addStep(run.id, { kind: "tool", name: entry.name, input: entry.input, output: sanitizeUntrusted(entry.output, { maxChars: limits.toolOutputChars, redact }).text, flags: {} });
+      for (const entry of planOutputs(planRun)) outcome(entry.name, entry.input, entry.output);
     } else if (run.kind === "continue") {
       const children = store.listChildren(run.parentRunId).filter((entry) => entry.kind === "handoff");
       let tainted = false;
@@ -1027,7 +1056,7 @@ export function createAgentService({
       // What became of each job it staged (M45.5): read as tool output, then checked with a read of its own.
       for (const act of store.actionSteps(run.parentRunId)) {
         const job = state.getJob?.(act.flags.jobId) ?? null;
-        store.addStep(run.id, { kind: "tool", name: "operations.run", input: { operationId: act.flags.operationId, jobId: act.flags.jobId }, output: sanitizeUntrusted(jobOutcome(act, job), { maxChars: limits.toolOutputChars, redact }).text, flags: { jobId: act.flags.jobId, jobState: job?.state ?? null } });
+        outcome("operations.run", { operationId: act.flags.operationId, jobId: act.flags.jobId }, jobOutcome(act, job), { jobId: act.flags.jobId, jobState: job?.state ?? null });
       }
       // After the specialists' answers and the jobs, which stay T1, T2 ...: what it is here to put together.
       carryFirstRun(run, room);
@@ -1290,6 +1319,8 @@ export function createAgentService({
         tools.run(tool.id, value, context),
         new Promise((_resolve, reject) => { const timer = setTimeout(() => reject(new ToolError(`${tool.title} did not answer within ${Math.round(limits.toolTimeoutMs / 1000)} seconds`)), limits.toolTimeoutMs); timer.unref?.(); }),
       ]);
+      // A tool answers in text. An object reached the model as "[object Object]" and the run went on (audit 2026-12-23).
+      if (typeof result !== "string") throw new ToolError("it gave nothing that can be read as text");
       return answer("tool", { text: result, input: value });
     } catch (error) {
       return answer("tool", { state: "failed", text: `${tool.title} failed: ${error?.expose || error instanceof ToolError ? error.message : "it could not be read"}`, input: value, flags: { failed: true } });
@@ -1305,7 +1336,7 @@ export function createAgentService({
     if (!spec.memory?.enabled) return { text: "This agent keeps no notes.", flagged: false, hop: null };
     if (!sourcesFor(spec, run.readRole).notes) return { text: "Notes are switched off as knowledge for this agent.", flagged: false, hop: null };
     const words = query ? new Set(query.toLowerCase().split(/\W+/).filter((word) => word.length > 2)) : null;
-    const notes = ownNotes(run.agentId, run.readRole, { limit: 50 }).filter((note) => !words || [...words].some((word) => `${note.title} ${note.body}`.toLowerCase().includes(word))).slice(0, 10);
+    const notes = ownNotes(run.agentId, run.readRole, { limit: 50, run }).filter((note) => !words || [...words].some((word) => `${note.title} ${note.body}`.toLowerCase().includes(word))).slice(0, 10);
     if (!notes.length) return { text: query ? `No notes about "${clip(query, 60)}".` : "No notes yet.", flagged: false, hop: null };
     const text = notes.map((note) => {
       const stale = note.freshUntil && Date.parse(note.freshUntil) < now().getTime();
@@ -1436,6 +1467,10 @@ export function createAgentService({
     // The weekly rewrite used to replace a page the owner had corrected (audit 2026-12-03 U1.3).
     const editor = earlier?.source?.editedBy?.role;
     if (editor) return answer("note", { state: "refused", text: `Not kept: the ${editor} edited "${earlier.title}" and it stays as they wrote it. Put anything new under another title.`, flags: { refused: true } });
+    // Learned for someone who reads less than the owner: their words, held to them in a run that reads more (sweep 5).
+    const wordsBy = run.requestedBy && run.readRole !== "owner" ? { wordsBy: { id: run.requestedBy, role: run.readRole } } : {};
+    // A page everyone reads on Docs is not rewritten at one person's request (audit 2026-12-23).
+    if (spec.memory.forEveryone && learnedFor(wordsBy, state) !== null && earlier && learnedFor(earlier.source, state) === null) return answer("note", { state: "refused", text: `Not kept: "${earlier.title}" is a page everyone reads, and a question does not rewrite it. Put anything new under another title.`, flags: { refused: true } });
     const writing = store.getRun(run.id);
     const flagged = Boolean(writing?.flags?.injection);
     const earlierHop = noteHopFor(earlier?.source, run.readRole);
@@ -1443,8 +1478,6 @@ export function createAgentService({
     const carried = flaggedBy(writing);
     // A run that read such text itself makes its note news of its own; else where its flag came from, and the earlier note's.
     const origins = hop === null || (flagged && !carried) ? [] : [...new Set([...(carried ?? []).flatMap(originsOf), ...(earlierHop !== null ? earlier.source?.injectionFrom ?? [] : [])])].slice(0, 12);
-    // Learned for someone who reads less than the owner: their words, held to them in a run that reads more (sweep 5).
-    const wordsBy = run.requestedBy && run.readRole !== "owner" ? { wordsBy: { id: run.requestedBy, role: run.readRole } } : {};
     const note = store.writeNote(run.agentId, {
       title: cleanTitle, body: cleanBody.text,
       source: { runId: run.id, by: "agent", tools: toolsUsed, injection: hop !== null, ...(hop === null ? {} : { injectionHop: hop }), ...(origins.length ? { injectionFrom: origins } : {}), ...wordsBy },
@@ -1465,18 +1498,28 @@ export function createAgentService({
     return null;
   }
 
+  /** The apps and services on this server by name, for a card's steps; null for what could not be read. */
+  async function namesHere(spec) {
+    const [apps, units] = await Promise.all([tools.readApps().catch(() => null), tools.readUnits().catch(() => null)]);
+    return {
+      apps: Array.isArray(apps?.applications) ? apps.applications.filter((app) => app?.installed).map((app) => String(app.id)) : null,
+      // What a refusal may name to it: an agent held to some apps is not told the others.
+      nameable: spec.allow?.apps ?? "*",
+      units: Array.isArray(units?.units) ? units.units.map((unit) => String(unit.unit)) : null,
+    };
+  }
+
   async function proposeFor(run, spec, { title, reason, steps }, answer) {
     const refused = proposalRefusal(run, spec);
     if (refused) return answer("proposal", { state: "refused", text: refused, flags: { refused: true } });
     // Said so a small model stops trying (M44): every step spent proposing is one not spent reading.
     if (store.countSteps(run.id, "proposal", "done") >= limits.proposalsPerRun) return answer("proposal", { state: "refused", text: `A run proposes at most ${limits.proposalsPerRun} plans, and this one has. Propose nothing more: read what your plan still needs, then answer.`, flags: { refused: true } });
-    // The agent's allowlist first: a step for an operation it may not propose never reaches a card.
-    const allowed = spec.allow?.operations ?? "*";
-    const outside = allowed === "*" ? [] : (Array.isArray(steps) ? steps : []).map((step, index) => ({ index, operationId: step?.operationId ?? null })).filter((entry) => !allowed.includes(entry.operationId));
-    const inside = allowed === "*" ? steps : (Array.isArray(steps) ? steps : []).filter((step) => allowed.includes(step?.operationId));
-    const checked = await validatePlan(inside, { registry, role: run.readRole, secretEnvNamesFor });
-    checked.dropped.push(...outside.map((entry) => ({ index: entry.index, operationId: entry.operationId, reason: "not on this agent's list of operations it may propose" })));
-    if (!checked.steps.length) return answer("proposal", { state: "refused", text: `None of the steps can be proposed: ${checked.dropped.map((entry) => entry.reason).join("; ") || "there were none"}.`, flags: { refused: true } });
+    const checked = await checkPlan(steps, {
+      registry, role: run.readRole, secretEnvNamesFor, title: typeof title === "string" ? title : "", allowed: spec.allow?.operations ?? "*",
+      // A hand-off and a follow-up carry whoever asked first; a schedule, an event and their follow-ups carry no one.
+      asked: Boolean(run.requestedBy), here: await namesHere(spec),
+    });
+    if (!checked.steps.length) return answer("proposal", { state: "refused", text: `Not saved: ${checked.dropped.map((entry) => `step ${entry.index + 1} (${entry.operationId ?? "no operation"}): ${entry.reason}`).join("; ") || "the plan has no steps"}.`, flags: { refused: true } });
     // The same plan already waiting is that card, kept open longer; the agent is told so, and that
     // a second one would say nothing new (M108).
     const repeated = keepRepeat(run, checked.steps);
@@ -1487,8 +1530,8 @@ export function createAgentService({
     const flags = store.getRun(run.id)?.flags?.injection ? { afterSuspiciousOutput: true } : {};
     const proposal = store.createProposal({
       agentId: run.agentId, runId: run.id, source: "agent",
-      title: sanitizeUntrusted(title, { maxChars: 120, redact }).text.replace(/\n/g, " "),
-      reason: sanitizeUntrusted(reason, { maxChars: 600, redact }).text,
+      title: sanitizeUntrusted(checked.title, { maxChars: 120, redact }).text.replace(/\n/g, " "),
+      reason: sanitizeUntrusted(checked.retitled ? `${title}: ${reason}` : reason, { maxChars: 600, redact }).text,
       steps: checked.steps, dropped: checked.dropped, flags, forRole: run.readRole, requestedBy: run.requestedBy,
       expiresAt: new Date(now().getTime() + limits.proposalTtlMs).toISOString(),
     });
@@ -2352,7 +2395,7 @@ export function createAgentService({
   });
 
   // ---- findings offered to runs and left by them (M44, ADR-012), findings-service.mjs ----
-  const { usableFindings, findingAge, offerFindings, runnerFindings, findingReadsLikeInstruction, offeredFindings, findingForHandoff, rememberFinding } = createAgentFindings({
+  const { usableFindings, runGoesToCloud, findingAge, offerFindings, runnerFindings, findingReadsLikeInstruction, offeredFindings, findingForHandoff, rememberFinding } = createAgentFindings({
     store, state, limits, now, audit, redact, emit, cloudRuns, heldRun, flagInjection, makerOf, sharingFor, withVectors, embedModelName, rememberExample,
   });
 
@@ -2428,7 +2471,7 @@ export function createAgentService({
 
   // ---- memory, as the owner sees and edits it, memory-tab.mjs ----
   const { memoryOf, ownConversation, docsOf, editMemory, forgetMemory } = createAgentMemoryTab({
-    store, now, audit, redact, personOf, agentFor, canEdit, moduleSettings, runtimeSettings, embedModelName, ownNotes, stale, readableItem, sharingFor, presentFinding, usableFindings, pendingEmbeddings, itemReach, noteHopFor, noteItem, unwarn, wordsHeld,
+    store, state, now, audit, redact, personOf, agentFor, canEdit, moduleSettings, runtimeSettings, embedModelName, ownNotes, stale, readableItem, sharingFor, presentFinding, usableFindings, pendingEmbeddings, itemReach, noteHopFor, noteItem, unwarn, wordsHeld,
   });
 
   // ---- the runtime: what runs the model, runtime-state.mjs ----
@@ -2488,6 +2531,12 @@ export function createAgentService({
       const ended = store.finishRun(run.id, { state: "interrupted", reason: "BoxPilot restarted while this run was going. It was not tried again." });
       if (ended) { count += 1; runEnded(ended); }
     }
+    // A job or a hand-off that ended while BoxPilot was stopped told nobody: the runs that wait for
+    // one are looked at again (audit 2026-12-23), oldest first, so a specialist's own goes before its supervisor's.
+    const dayAgo = now().getTime() - 86_400_000;
+    for (const run of store.listRuns({ states: ["completed", "degraded"], limit: 200 }).reverse()) {
+      if (run.kind !== "continue" && !run.flags?.continued && Date.parse(run.finishedAt ?? run.queuedAt) > dayAgo) continueSupervisor(run.id);
+    }
     // Plans carry on from their last checkpoint (M45.6): nothing about them was only in memory.
     for (const plan of store.openPlans()) void advancePlan(plan.id).catch(loopLog("agents.plans"));
     return count;
@@ -2503,7 +2552,7 @@ export function createAgentService({
   async function tick() {
     const at = now();
     const settings = moduleSettings();
-    if (settings.paused && settings.pausedUntil && Date.parse(settings.pausedUntil) <= at.getTime()) {
+    if (settings.paused && !settings.killedAt && settings.pausedUntil && Date.parse(settings.pausedUntil) <= at.getTime()) {
       state.setSetting(agentsSettingKey, { ...settings, paused: false, pausedUntil: null, pausedBy: null }, { updatedBy: null });
       audit("agents.module.resumed", { details: { scheduled: true } });
     }
@@ -2552,14 +2601,26 @@ export function createAgentService({
     wake();
   }
 
+  /** Whether this agent was already started for this very alert today: gone and back, it is not news to it. */
+  function sawAlert(agentId, subject, at) {
+    return store.listRuns({ agentId, kind: "event", limit: 50 })
+      .some((run) => !["refused", "cancelled"].includes(run.state) && run.trigger?.subject === subject && at.getTime() - Date.parse(run.queuedAt) < limits.sameAlertMs);
+  }
+
+  /** @param {string} family @param {{ title: string, subject?: string }} trigger `subject`: what it is about - an alert's key, a part of the server. */
   function onEvent(family, trigger) {
     const at = now();
     for (const agent of store.listAgents()) {
       if (!agent.spec.triggers?.events?.includes(family)) continue;
-      const last = agent.events?.[family];
+      // A change to another part of the server is not the one it was just started for (its page would
+      // stay wrong until Saturday); any other family is one look at the whole server.
+      const cooldownKey = family === "server.changed" && trigger.subject ? `${family}:${trigger.subject}` : family;
+      const last = agent.events?.[cooldownKey];
       if (last && at.getTime() - Date.parse(last) < limits.eventCooldownMs) continue;
-      const queued = enqueueSystem(agent, "event", { event: family, title: clip(trigger.title, 200) });
-      if (queued.run || queued.refused) store.noteEvent(agent.id, family, at.toISOString());
+      if (family === "health.alert" && trigger.subject && sawAlert(agent.id, trigger.subject, at)) continue;
+      const queued = enqueueSystem(agent, "event", { event: family, title: clip(trigger.title, 200), ...(trigger.subject ? { subject: clip(trigger.subject, 200) } : {}) });
+      if (queued.run && detectInjection(String(trigger.title ?? "")).suspected) flagInjection(queued.run.id, { hop: 0, detail: "The event that started it reads like an instruction." });
+      if (queued.run || queued.refused) store.noteEvent(agent.id, cooldownKey, at.toISOString());
     }
   }
 
@@ -2593,7 +2654,7 @@ export function createAgentService({
     }
     const operationId = typeof job?.type === "string" && job.type.startsWith("op:") ? job.type.slice(3) : null;
     const part = job?.state === "completed" && operationId ? changedPart(operationId) : null;
-    if (part) onEvent("server.changed", { title: `${job.title ?? operationId} finished: it changes ${part}.` });
+    if (part) onEvent("server.changed", { title: `${job.title ?? operationId} finished: it changes ${part}.`, subject: part });
     if (job?.state !== "failed") return;
     onEvent("job.failed", { title: `A job failed: ${job.title ?? job.type ?? "a job"}` });
   }
@@ -2607,7 +2668,7 @@ export function createAgentService({
       const family = key.split(":")[0];
       const title = ledger[key]?.title ?? family;
       if (family === "storage.mount.detached" || family === "storage.mount.readonly") onEvent("drive.dropped", { title });
-      else onEvent("health.alert", { title });
+      else onEvent("health.alert", { title, subject: key });
     }
     previousAlerts = now_;
   }

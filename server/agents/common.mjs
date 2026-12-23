@@ -42,6 +42,20 @@ export const describePrompt = "Describe this image for a knowledge base about a 
 /** `text` as a string of at most `max` characters, cut with an ellipsis; its own lines and spacing kept. */
 export const clip = (text, max) => { const value = String(text ?? ""); return value.length > max ? `${value.slice(0, max - 1)}…` : value; };
 
+/** Whether an agent's runs never use Claude: nothing it found, noted or answered goes there either (M48.3). */
+export const staysLocal = (agent) => (agent?.spec?.model?.route ?? "local") === "local";
+
+/**
+ * Whose question a note was learned in, when that person is below the owner and nobody has rewritten
+ * or trusted it since; null for any other. By their account: a page for everyone is written by a run
+ * that reads as a viewer whoever asked, the owner included.
+ */
+export function learnedFor(source, state) {
+  const by = source?.wordsBy;
+  if (!by?.role || by.role === "owner" || source.editedBy || source.trustedBy) return null;
+  return by.id && state?.findOwnerById?.(by.id)?.role === "owner" ? null : by.id ?? "";
+}
+
 /** A number at least 0 and at most `max`; 0 for anything that is not one. */
 /** A value written the same whatever order its keys came in: two settings objects compared as JSON. */
 export const canonicalJson = (value) => JSON.stringify(value, (_key, inner) => (inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.keys(inner).sort().map((name) => [name, inner[name]])) : inner));

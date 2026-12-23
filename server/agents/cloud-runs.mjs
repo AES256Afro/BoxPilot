@@ -6,7 +6,7 @@
  */
 import { createStandIns, hideRequest, routerDefaults, showResult, startRoute } from "../../packages/harness/src/index.mjs";
 import { zulipSettingKey } from "./chat.mjs";
-import { clip, refuse } from "./common.mjs";
+import { clip, refuse, staysLocal } from "./common.mjs";
 
 /**
  * @param {{
@@ -64,8 +64,8 @@ export function createCloudRuns({ state, store, cloud, houseNamesFor, redact, em
     // An evaluation held to one route (M45.7): the local side never reaches Claude, the Claude side always tries.
     const evalRoute = run.kind === "eval" ? run.trigger?.route ?? null : null;
     if (evalRoute === "local" || (route === "local" && !secondOpinionOf && evalRoute !== "claude")) return { runtime: local, router: null };
-    const said = (text) => {
-      const step = store.addStep(run.id, { kind: "system", name: "model", output: text });
+    const said = (text, flags = {}) => {
+      const step = store.addStep(run.id, { kind: "system", name: "model", output: text, flags });
       if (step) emit(run.id, "step", step);
     };
     // A plan's check and report (M45.6) run on Claude for an auto agent: a long plan is where the local model is weakest.
@@ -86,7 +86,7 @@ export function createCloudRuns({ state, store, cloud, houseNamesFor, redact, em
     const documents = spec.model.claudeReadsDocuments === true ? " Your documents may be read and sent." : " Your documents stay on this server.";
     said(mode === "claude"
       ? `${secondOpinionOf ? "A second opinion: " : ""}On ${chosen.model} through the model gateway, thinking at ${effort} effort. ${names}${documents}`
-      : `On the local model, with ${chosen.model} ready if the plan needs it. ${names}${documents}`);
+      : `On the local model, with ${chosen.model} ready if the plan needs it. ${names}${documents}`, { heldToCloud: true });
     const claude = {
       driver: "claude", model: chosen.model, effort, dataPolicy, cpu: null, threads: null, extra: {}, embeddings: false, temperature: null,
       maxTokens: runtimeSettings().maxTokens,
@@ -100,7 +100,32 @@ export function createCloudRuns({ state, store, cloud, houseNamesFor, redact, em
   function claudeAllowed(spec, run) {
     if (!cloud) return { ok: false, reason: "Claude is not set up on this server" };
     if (run.readRole === "viewer" && !spec?.model?.claudeForViewers) return { ok: false, reason: "A viewer asked, and this agent does not send a viewer's words to Claude" };
+    const home = staysHome(run);
+    if (home) return { ok: false, reason: home };
     return cloud.usable();
+  }
+
+  /**
+   * Why what this run is given may not leave this server, or null: the answer or card of an agent
+   * kept on the local model, handed to it or asked about, or what its own first run read while it
+   * ran on the local model alone, with no source held back (audit 2026-12-23). It then runs on the
+   * local model, with all of it.
+   */
+  function staysHome(run) {
+    const localAuthor = (agentId) => {
+      const author = agentId && agentId !== run.agentId ? store.getAgent(agentId, { includeDeleted: true }) : null;
+      return author && staysLocal(author) ? author.name : null;
+    };
+    if (run.kind === "continue" && !run.trigger?.plan) {
+      const answered = store.listChildren(run.parentRunId).filter((entry) => entry.kind === "handoff").map((entry) => localAuthor(entry.agentId)).find(Boolean);
+      if (answered) return `It is given the answer of ${answered}, which stays on the local model`;
+      const held = store.listSteps(run.parentRunId).some((step) => step.kind === "system" && step.name === "model" && step.flags?.heldToCloud);
+      if (!held) return "Its first run was on the local model alone, and it is given what that run read";
+    }
+    const about = run.trigger?.about ?? null;
+    const source = about?.kind === "card" ? store.getProposal(about.id) : about && about.kind !== "job" ? store.getRun(about.id) : null;
+    const author = localAuthor(source?.agentId);
+    return author ? `It is asked about the work of ${author}, which stays on the local model` : null;
   }
 
   const roles = new Set(["system", "user", "assistant", "tool"]);

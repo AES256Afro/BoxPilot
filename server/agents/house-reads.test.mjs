@@ -252,7 +252,7 @@ describe("the reads as an agent's run makes them", () => {
   const helper = { request: async (operation, parameters) => { calls.push({ operation, parameters }); const answer = answers[operation]; if (!answer) throw new Error(`no stub for ${operation}`); return answer(parameters ?? {}); } };
   const resilienceCalls = [];
   const state = {
-    listAudit: (limit, { actorId = null } = {}) => events.filter((event) => !actorId || event.actorId === actorId).slice(0, limit),
+    listAudit: (limit, { actorId = null, since = null, except = [] } = {}) => events.filter((event) => (!actorId || event.actorId === actorId) && (!since || event.createdAt >= since) && !except.some((start) => event.type.startsWith(start))).slice(0, limit),
     listVmExports: () => [], listVmBackups: () => [], getSetting: () => ({}),
   };
   const runner = createToolRunner({ state, store: {}, registry, helper, now: () => now,
@@ -277,6 +277,14 @@ describe("the reads as an agent's run makes them", () => {
     expect((await run("changes.since", { since: "1d" }, "operator")).match(/^- /gm)).toHaveLength(1);
     expect(await run("changes.since", {}, "viewer")).toMatch(/your own/);
     await expect(run("changes.since", { since: "8d" })).rejects.toThrow(/at most 7d/);
+  });
+
+  it("changes.since: the agents' own entries do not use up the read (audit 2026-12-23: 200 of them were seven hours)", async () => {
+    const busy = [...Array.from({ length: 400 }, (_, index) => ({ id: `a${index}`, type: "agents.run.finished", actorId: null, createdAt: daysAgo(index / 10_000), details: {} })), ...events];
+    const runner = createToolRunner({ state: { ...state, listAudit: (limit, { except = [] } = {}) => busy.filter((event) => !except.some((start) => event.type.startsWith(start))).slice(0, limit) }, store: {}, registry, helper, now: () => now });
+    const said = await runner.run("changes.since", { since: "1d" }, { spec: {}, readRole: "owner", readAs: "person-1" });
+    expect(said.match(/^- /gm)).toHaveLength(2);
+    expect(said).not.toMatch(/may be missing/);
   });
 
   it("dns.status asks the blocker at this server's LAN address, and Pi-hole's counts only for an operator", async () => {

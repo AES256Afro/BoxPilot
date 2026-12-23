@@ -77,6 +77,80 @@ describe("a run on Claude", () => {
     expect(second.findings[0].text).toMatch(/Vaultwarden has no backup/);
   });
 
+  const keptLocal = (template, name) => {
+    const agent = h.service.createAgent(h.caller("owner"), { template, ...(name ? { name } : {}) });
+    h.service.updateAgent(h.caller("owner"), agent.id, { spec: { ...h.service.getAgent(h.caller("owner"), agent.id).spec, model: { thinking: false, route: "local", dataPolicy: "redacted", claudeForViewers: false } } });
+    return h.service.getAgent(h.caller("owner"), agent.id);
+  };
+  const modelStep = (runId) => h.store.listSteps(runId).filter((step) => step.kind === "system" && step.name === "model").at(-1);
+
+  it("recalls no shared note of an agent kept on the local model", async () => {
+    const keeper = h.service.createAgent(h.caller("owner"), { template: "server-keeper" });
+    onClaude(keeper);
+    const writer = keptLocal("doc-writer");
+    h.store.writeNote(writer.id, { title: "Media drive", body: "The media drive is the blue one under the stairs.", readRole: "viewer", shared: true });
+    ask(keeper, "owner", "Where is the media drive?");
+    const claim = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(claim.runtime.driver).toBe("claude");
+    expect(JSON.stringify(claim.messages)).not.toMatch(/under the stairs/);
+    await h.service.runnerFinish(claim.run.id, claim.lease, { outcome: "completed", answer: "I do not know.", usage: { modelMs: 1 } });
+    onClaude(writer);
+    ask(keeper, "owner", "Where is the media drive kept?");
+    expect(JSON.stringify((await h.service.runnerNext(h.runnerId, { waitMs: 0 })).messages)).toMatch(/under the stairs/);
+  });
+
+  it("runs on the local model when it is given the answer of an agent kept there, or asked about its work", async () => {
+    const keeper = h.service.createAgent(h.caller("owner"), { template: "server-keeper" });
+    onClaude(keeper);
+    const auditor = keptLocal("backup-auditor");
+    h.store.writeFinding(auditor.id, { kind: "routine", title: "Backups that restore", readRole: "owner", freshUntil: new Date(h.now().getTime() + 3_600_000).toISOString(), body: "Vaultwarden has no backup.", source: { agentId: auditor.id, agentName: auditor.name, kind: "routine", runId: null } });
+    ask(keeper, "owner", "Which apps have no backup?");
+    const first = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(first.runtime.driver).toBe("claude");
+    // Its finding is not handed over in place of a run: the specialist runs, on the local model.
+    const handed = await h.service.runnerTool(first.run.id, first.lease, "agents_handoff", { agent: auditor.name, task: "Which apps have no backup that restores?" });
+    expect(handed.content).not.toMatch(/Vaultwarden/);
+    await h.service.runnerFinish(first.run.id, first.lease, { outcome: "completed", answer: "I asked.", usage: { modelMs: 1 } });
+    const specialist = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(specialist.runtime.driver).not.toBe("claude");
+    await h.service.runnerFinish(specialist.run.id, specialist.lease, { outcome: "completed", answer: "Vaultwarden has none.", usage: { modelMs: 1 } });
+    const followUp = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(followUp.run.kind).toBe("continue");
+    expect(followUp.runtime.driver).not.toBe("claude");
+    expect(followUp.router).toBeUndefined();
+    expect(JSON.stringify(followUp.messages)).toMatch(/Vaultwarden has none/);
+    expect(modelStep(followUp.run.id).output).toBe(`It is given the answer of ${auditor.name}, which stays on the local model: this run uses the local model.`);
+    await h.service.runnerFinish(followUp.run.id, followUp.lease, { outcome: "completed", answer: "Vaultwarden.", usage: { modelMs: 1 } });
+
+    h.service.startRun(h.caller("owner"), keeper.id, { kind: "ask", question: "Explain this", about: { runId: specialist.run.id } });
+    const about = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(about.runtime.driver).not.toBe("claude");
+    expect(modelStep(about.run.id).output).toMatch(/^It is asked about the work of .* which stays on the local model/);
+  });
+
+  it("keeps a follow-up on the local model when its first run ran there alone, with the documents", async () => {
+    pinnedDocument();
+    const keeper = h.service.createAgent(h.caller("owner"), { template: "server-keeper" });
+    onClaude(keeper);
+    const auditor = h.service.createAgent(h.caller("owner"), { template: "backup-auditor" });
+    onClaude(auditor);
+    h.state.setSetting("agentsCloudSpend", { month: "2026-09", spentUsd: 20, calls: 3 });
+    ask(keeper, "owner", "What is on the media drive?");
+    const first = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(first.runtime.driver).not.toBe("claude");
+    await h.service.runnerTool(first.run.id, first.lease, "agents_handoff", { agent: auditor.name, task: "Is the media drive backed up?" });
+    await h.service.runnerFinish(first.run.id, first.lease, { outcome: "completed", answer: "The key is under the blue pot.", usage: { modelMs: 1 } });
+    // The month's cap is raised before the specialist and the follow-up run.
+    h.state.setSetting("agentsCloudSpend", { month: "2026-09", spentUsd: 0, calls: 0 });
+    const specialist = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(specialist.runtime.driver).toBe("claude");
+    await h.service.runnerFinish(specialist.run.id, specialist.lease, { outcome: "completed", answer: "Yes.", usage: { modelMs: 1 } });
+    const followUp = await h.service.runnerNext(h.runnerId, { waitMs: 0 });
+    expect(followUp.run.kind).toBe("continue");
+    expect(followUp.runtime.driver).not.toBe("claude");
+    expect(modelStep(followUp.run.id).output).toMatch(/^Its first run was on the local model alone/);
+  });
+
   it("sends the house's names as stand-ins, turns the answer back, and never asks the local model", async () => {
     const agent = h.service.createAgent(h.caller("owner"), { template: "server-keeper" });
     onClaude(agent);

@@ -120,6 +120,13 @@ export function nextScheduledRun(schedule, after) {
   return null;
 }
 
+/** How many more times today a schedule comes due after `at`: the runs an event must leave it. */
+export function scheduledRunsLeft(schedule, at, { most = 24 } = {}) {
+  let left = 0;
+  for (let due = nextScheduledRun(schedule, at); due && left < most && localDayOf(due) === localDayOf(at); due = nextScheduledRun(schedule, due)) left += 1;
+  return left;
+}
+
 /**
  * What an agent may still spend today, from its runs since local midnight: runs started, model
  * milliseconds used. `refusal` says why a new run would be refused, or null.

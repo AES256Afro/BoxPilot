@@ -9,7 +9,7 @@ import { detectInjection, sanitizeUntrusted, wrapFinding } from "../../packages/
 import { ageWords, compactFinding, findingAnswers, findingFreshMs, findingFreshness, findingKind, findingReaderKinds, findingScore, wantsFresh } from "./findings.mjs";
 import { cosine, readVector } from "./memory.mjs";
 import { roleAtLeast } from "./tool-catalog.mjs";
-import { clip } from "./common.mjs";
+import { clip, staysLocal } from "./common.mjs";
 
 /**
  * @param {{
@@ -44,7 +44,7 @@ export function createAgentFindings({ store, state, limits, now, audit, redact, 
       // A day at most, whatever the finder's cadence (audit function 7.1): a weekly agent's finding
       // stood in for a read for a week, and the planner was told to plan no tool for it.
       if (at - Date.parse(finding.updatedAt) > findingFreshness.none) return false;
-      return !toCloud || (writer.spec?.model?.route ?? "local") !== "local";
+      return !toCloud || !staysLocal(writer);
     });
   }
 
@@ -200,7 +200,7 @@ export function createAgentFindings({ store, state, limits, now, audit, redact, 
     if (!sharingFor(agent, spec).useFindings || !sharingFor(target).shareFindings) return null;
     const root = run.rootRunId && run.rootRunId !== run.id ? store.getRun(run.rootRunId) : null;
     if (wantsFresh(task, run.question, root?.question)) return null;
-    return usableFindings(run.readRole, { agentId: target.id })
+    return usableFindings(run.readRole, { agentId: target.id, toCloud: runGoesToCloud(run, spec) })
       .filter((finding) => !finding.source?.unsure && !finding.source?.partial && findingAnswers(task, finding))
       .map((finding) => ({ finding, ...findingScore(task, finding) }))
       .sort((a, b) => b.score - a.score || b.finding.updatedAt.localeCompare(a.finding.updatedAt))[0]?.finding ?? null;
@@ -252,5 +252,5 @@ export function createAgentFindings({ store, state, limits, now, audit, redact, 
     } catch { return null; /* a finding is a help, never a reason for a run to fail */ }
   }
 
-  return { usableFindings, findingAge, offerFindings, runnerFindings, findingReadsLikeInstruction, offeredFindings, findingForHandoff, rememberFinding };
+  return { usableFindings, runGoesToCloud, findingAge, offerFindings, runnerFindings, findingReadsLikeInstruction, offeredFindings, findingForHandoff, rememberFinding };
 }

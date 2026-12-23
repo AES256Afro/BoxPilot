@@ -246,6 +246,9 @@ describe("an answer that does not answer (2026-12-03)", () => {
   it.each([
     ["firewallEnabled", "on", "The firewall is on [T1]."],
     ["installedApps", 18, "18 BoxPilot apps are installed [T1]."],
+    ["installedApps", 26, "There are **26** BoxPilot apps installed on this server [T1]."],
+    ["installedApps", 26, "Installed apps: **26** [T1]."],
+    ["installedApps", 26, "`26` apps are installed [T1]."],
     ["installedApps", 3, "There are three apps installed [T1]."],
     ["installedApps", 18, "Installed apps: 18 [T1]."],
     ["rootDiskPercent", 43, "The root filesystem is 43% full [T1]."],
