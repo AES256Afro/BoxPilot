@@ -167,6 +167,30 @@ describe("back to the live stream (M89)", () => {
     stop();
   });
 
+  it("polls once a stream that worked has failed three times and the server still answers, and stops on its next snapshot", async () => {
+    vi.useFakeTimers(); vi.stubGlobal("EventSource", FakeSource);
+    const running = { ...job, state: "applying" } as Job;
+    vi.stubGlobal("fetch", vi.fn(async (url) => (url === "/api/v1/auth/status" ? response({ authenticated: true }) : response({ jobs: [running] }))));
+    const onSnapshot = vi.fn(); const onStatus = vi.fn();
+    const stop = followJobs({ onSnapshot, onJob: vi.fn(), onStatus });
+    FakeSource.last!.emit("snapshot", { jobs: [] });
+    for (const wait of [1000, 2000, 0]) { FakeSource.last!.onerror?.(); await vi.advanceTimersByTimeAsync(wait); }
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(["/api/v1/auth/status", "/api/v1/jobs?limit=50&view=summary"]);
+    expect(onSnapshot).toHaveBeenLastCalledWith([running]);
+    expect(onStatus).toHaveBeenLastCalledWith("polling");
+    // Failing again does not say the list is unavailable while the polls carry it.
+    await vi.advanceTimersByTimeAsync(4000);
+    FakeSource.last!.onerror?.();
+    expect(onStatus).toHaveBeenLastCalledWith("polling");
+    await vi.advanceTimersByTimeAsync(8000);
+    FakeSource.last!.emit("snapshot", { jobs: [running] });
+    expect(onStatus).toHaveBeenLastCalledWith("live");
+    const calls = vi.mocked(fetch).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetch).toHaveBeenCalledTimes(calls);
+    stop(); expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("keeps trying while the session still answers, as through a restart", async () => {
     vi.useFakeTimers(); vi.stubGlobal("EventSource", FakeSource);
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));

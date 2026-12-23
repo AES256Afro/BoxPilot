@@ -1277,19 +1277,27 @@ export function createMachineSnapshotHelper({
     return { file, checksumSha256, sizeBytes: artifact.size, createdAt: typeof manifest.createdAt === "string" ? manifest.createdAt : null, productVersion };
   }
 
+  /** Where controller backups are: this server's own, then the backup drive's mirror while it is mounted. */
+  async function controllerBackupFolders() {
+    const drive = (await mountState()).mounted ? [path.join(mirrorRoot, "controller-backups")] : [];
+    return [path.resolve(controllerBackupRoot), ...drive];
+  }
+
   /**
    * The copies of BoxPilot's database that can be put back from the browser (M91): every verified
    * controller backup on this server (`backup`, by its id), and the database copy each snapshot
    * restore staged for review (`snapshot`, by the restore's name). A rebuilt server came back without
    * its schedules, destinations, accounts and notification target unless the owner restored that copy
-   * at the console. Newest first.
+   * at the console. A backup only on the backup drive counts too, as the recovery kit says (B7): a
+   * rebuilt server has no other. Newest first.
    */
   async function databaseSources() {
     const copies = [];
-    const backups = path.resolve(controllerBackupRoot);
-    for (const name of await readdir(backups).catch(() => [])) {
-      if (!controllerBackupIdPattern.test(name)) continue;
-      const found = await databaseBackupIn(path.join(backups, name));
+    const ids = new Set();
+    for (const folder of await controllerBackupFolders()) for (const name of await readdir(folder).catch(() => [])) {
+      if (!controllerBackupIdPattern.test(name) || ids.has(name)) continue;
+      const found = await databaseBackupIn(path.join(folder, name));
+      if (found) ids.add(name);
       if (found) copies.push({ kind: "backup", id: name, createdAt: found.createdAt, sizeBytes: found.sizeBytes, checksumSha256: found.checksumSha256, productVersion: found.productVersion });
     }
     const reviews = path.join(resolvedSnapshotRoot, "restored");
@@ -1308,11 +1316,12 @@ export function createMachineSnapshotHelper({
    * @param {{ kind?: string, id?: string }} [request]
    */
   async function databaseSource({ kind, id } = {}) {
-    let folder = null;
-    if (kind === "backup" && typeof id === "string" && controllerBackupIdPattern.test(id)) folder = path.join(path.resolve(controllerBackupRoot), id);
-    else if (kind === "snapshot" && typeof id === "string" && reviewNamePattern.test(id)) folder = path.join(resolvedSnapshotRoot, "restored", id, "controller");
-    if (!folder) throw new Error("Name a database backup or a snapshot restore's database copy");
-    const found = await databaseBackupIn(folder);
+    let folders = [];
+    if (kind === "backup" && typeof id === "string" && controllerBackupIdPattern.test(id)) folders = (await controllerBackupFolders()).map((folder) => path.join(folder, id));
+    else if (kind === "snapshot" && typeof id === "string" && reviewNamePattern.test(id)) folders = [path.join(resolvedSnapshotRoot, "restored", id, "controller")];
+    if (!folders.length) throw new Error("Name a database backup or a snapshot restore's database copy");
+    let found = null;
+    for (const folder of folders) found ??= await databaseBackupIn(folder);
     if (!found) throw new Error(`That database ${kind === "backup" ? "backup" : "copy"} is not on this server any more, or has no verified record beside it. Nothing was changed.`);
     return { kind, id, ...found };
   }

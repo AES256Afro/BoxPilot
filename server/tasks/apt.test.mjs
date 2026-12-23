@@ -125,7 +125,7 @@ describe("root system tasks", () => {
     const disableRun = fakeRun({});
     await expect(aptUnattendedSet({ enabled: false }, { run: disableRun, files, exists: async () => true })).resolves.toMatchObject({ enabled: false, installedNow: false });
     expect(disableRun).not.toHaveBeenCalledWith("/usr/bin/apt-get", expect.anything(), expect.anything());
-    expect(written["/etc/apt/apt.conf.d/20auto-upgrades"]).toContain('APT::Periodic::Unattended-Upgrade "0"');
+    expect(written["/etc/apt/apt.conf.d/20auto-upgrades"]).toBe('APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "0";\n');
     await expect(aptUnattendedSet({ enabled: "yes" }, { run, files })).rejects.toThrow("true or false");
   });
 });

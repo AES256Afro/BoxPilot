@@ -194,12 +194,13 @@ function unreadableSectors(ata) {
 /**
  * Whether the reading this one replaces saw unreadable sectors too. One reading is not enough to
  * call a disk failing on them: a firmware that flips a count for one scan would otherwise raise the
- * high-priority alert at every flip. A disk asleep at that reading counts when it was critical when
- * last read awake, so a failing disk does not go green for a scan each time it sleeps.
+ * high-priority alert at every flip. A disk asleep at that reading counts by what it said when last
+ * read awake: critical, or the first sight of such sectors, which a disk that sleeps between scans
+ * was never held to (B1: it read healthy at every scan).
  */
 function unreadableBefore(before, device) {
   if (!before || typeof before !== "object" || before.device !== device) return false;
-  if (before.reason === "asleep") return before.lastHealth === "critical";
+  if (before.reason === "asleep") return before.lastHealth === "critical" || before.lastUnreadable === true;
   return unreadableSectors(before.ataErrors) > 0;
 }
 
@@ -407,7 +408,8 @@ export function carryLastReadings(evidence, previous) {
     const health = last.reason === "asleep" ? last.lastHealth : last.health;
     const readAt = last.reason === "asleep" ? last.lastReadAt : last.readAt ?? previous.generatedAt;
     if (!["healthy", "warning", "critical"].includes(health) || typeof readAt !== "string") return disk;
-    return { ...disk, lastHealth: health, lastReadAt: readAt };
+    const unreadable = last.reason === "asleep" ? last.lastUnreadable === true : unreadableSectors(last.ataErrors) > 0;
+    return { ...disk, lastHealth: health, lastReadAt: readAt, ...(unreadable ? { lastUnreadable: true } : {}) };
   });
   return { ...evidence, disks };
 }

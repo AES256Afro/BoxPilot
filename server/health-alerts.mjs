@@ -15,6 +15,7 @@ import { evaluateDiskForecast } from "./disk-forecast.mjs";
 import { evaluateSmartTrends } from "./smart-trends.mjs";
 import { logged } from "./logged-loop.mjs";
 import { evaluateCloudReadBack } from "./backup-cloud.mjs";
+import { mountWarningPercent } from "./storage-evidence.mjs";
 
 export const healthConditions = Object.freeze({
   "storage.root.full": "Root disk nearly full",
@@ -156,15 +157,25 @@ function smartErrorWords(disk) {
   return disk.mediaErrors ? `, ${disk.mediaErrors} media errors` : "";
 }
 
-/** Derive the current set of bad conditions from an inventory snapshot. Pure. */
-export function evaluateHealth(inventory) {
+/** How far below the line it was raised at a disk must fall before "full" clears: one hovering at it was pushed as full and resolved by turns. */
+const fullClearsBelow = 3;
+
+/**
+ * Derive the current set of bad conditions from an inventory snapshot. Pure. `standing` holds the
+ * keys already raised: a full disk stays one until it is clearly below its line again.
+ * @param {any} inventory
+ * @param {{ standing?: Set<string> }} [options]
+ */
+export function evaluateHealth(inventory, { standing = new Set() } = {}) {
   const alerts = [];
   const root = inventory?.storage?.root;
-  if (root && Number.isFinite(root.usedPercent) && root.usedPercent >= 90) {
+  if (root && Number.isFinite(root.usedPercent) && root.usedPercent >= (standing.has("storage.root.full") ? 90 - fullClearsBelow : 90)) {
     alerts.push({ key: "storage.root.full", priority: root.usedPercent >= 95 ? "high" : "default", title: `Root disk is ${root.usedPercent}% full`, message: "Free space on / is running out. Free space under System, Housekeeping, or grow the disk under Storage." });
   }
   for (const mount of inventory?.storage?.filesystems?.mounts ?? []) {
-    if (mount.target === "/" || !["warning", "critical"].includes(mount.capacityState)) continue;
+    if (mount.target === "/") continue;
+    const stillFull = standing.has(`storage.mount.full:${mount.target}`) && mount.capacityState === "healthy" && mount.usedPercent >= mountWarningPercent - fullClearsBelow;
+    if (!stillFull && !["warning", "critical"].includes(mount.capacityState)) continue;
     alerts.push({ key: `storage.mount.full:${mount.target}`, priority: mount.capacityState === "critical" ? "high" : "default", title: `${mount.target} is ${mount.usedPercent}% full`, message: `The filesystem mounted at ${mount.target} is nearly full. Storage, Mounts shows what fills it.` });
   }
   // A mount whose device has gone. A drive that drops off the bus for a moment comes back under a
@@ -335,7 +346,7 @@ export function createHealthAlerts({ inventory, notifications, store, history = 
     const smartAlerts = evaluateSmartTrends(store.getSetting?.("smartHistory", {}) ?? {}, { now: now() });
     // A cloud copy that did not read back after its mirror (M91), from the record the mirror left.
     const cloudAlerts = evaluateCloudReadBack(store.getSetting?.("cloudDestinationLastSync", null) ?? null);
-    const active = [...evaluateHealth(snapshot), ...scheduleAlerts, ...forecastAlerts, ...smartAlerts, ...cloudAlerts];
+    const active = [...evaluateHealth(snapshot, { standing: new Set(Object.keys(readState())) }), ...scheduleAlerts, ...forecastAlerts, ...smartAlerts, ...cloudAlerts];
     const round = await exclusive(async () => {
       const previous = readState();
       const nextState = {};

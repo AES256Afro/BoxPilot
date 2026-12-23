@@ -425,8 +425,8 @@ export async function backupCloudSnapshots(_parameters = {}, { run = fixedRun, s
 /** An app id as the catalog names its folder, and an app backup's archive name (app-backups.mjs). */
 const appIdPattern = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const appBackupNamePattern = /^\d{8}T\d{6}Z\.tar\.gz$/;
-/** How many of an app's newest archives are looked at for one a restore would take as its data. */
-const appCandidatesRead = 10;
+/** How many of an app's newest archives are looked at for one a restore would take as its data: past a run of unusable ones (B6: ten hid the good one behind them), but not a bucket's every record. */
+const appCandidatesRead = 100;
 /** Kept free beyond what a fetch brings down, so a fetch is never what fills the disk a restore is about to need. */
 const fetchReserveBytes = 256 * 1024 ** 2;
 
@@ -487,7 +487,9 @@ async function planAppArchive(run, rclone, common, id, appRoot, takenAt) {
     return { id, status: "planned", archive: name, record, sizeBytes, folder };
   }
   if (lastProblem) return { id, status: "failed", reason: `No backup of it could be checked: ${lastProblem}.` };
-  return { id, status: "none", reason: `None of its newest ${passedOver.length} backup(s) in the bucket is one a restore would take as its data: ${passedOver.join("; ")}.` };
+  const older = recorded.length - passedOver.length;
+  const named = `${passedOver.slice(0, 5).join("; ")}${passedOver.length > 5 ? `; and ${passedOver.length - 5} more` : ""}`;
+  return { id, status: "none", passedOver: passedOver.length, reason: `None of its newest ${passedOver.length} backup(s) in the bucket is one a restore would take as its data: ${named}.${older ? ` ${older} older one(s) were not looked at.` : ""}` };
 }
 
 /**
@@ -589,7 +591,7 @@ export async function backupCloudFetch(parameters = {}, { run = fixedRun, log = 
 
   const apps = [];
   for (const plan of plans) {
-    if (plan.status !== "planned") { apps.push({ id: plan.id, status: plan.status, archive: plan.archive ?? null, reason: plan.reason }); continue; }
+    if (plan.status !== "planned") { apps.push({ id: plan.id, status: plan.status, archive: plan.archive ?? null, reason: plan.reason, ...(plan.passedOver ? { passedOver: plan.passedOver } : {}) }); continue; }
     const directory = path.join(appRoot, plan.id);
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -603,7 +605,11 @@ export async function backupCloudFetch(parameters = {}, { run = fixedRun, log = 
     }
   }
   const failed = apps.filter((app) => app.status === "failed");
-  const warnings = failed.map((app) => `${app.id}: ${app.reason} Run the fetch again to retry it; a restore brings ${app.id} back without its data until then.`);
+  const warnings = [
+    ...failed.map((app) => `${app.id}: ${app.reason} Run the fetch again to retry it; a restore brings ${app.id} back without its data until then.`),
+    // It has backups and none was usable: not the same as an app that never had one.
+    ...apps.filter((app) => app.passedOver).map((app) => `${app.id}: ${app.reason} A restore brings ${app.id} back without its data.`),
+  ];
   log?.(`Restore ${artifact} from the Restore tab: ${apps.filter((app) => app.status === "fetched" || app.status === "here").length} of ${apps.length} app(s) have their newest backup here`, "stdout");
   return {
     fetched: !snapshotHere || apps.some((app) => app.status === "fetched"),

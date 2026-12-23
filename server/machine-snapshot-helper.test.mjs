@@ -1199,6 +1199,22 @@ describe("the database backups a restore can put back", () => {
     await expect(helper.databaseSource({ kind: "backup", id: "../../etc" })).rejects.toThrow(/Name a database backup/);
   });
 
+  // B7: the recovery kit says a rebuilt server can put back the copy on its backup drive, and the list left it out.
+  it("lists a database backup only the backup drive has, once, and only while the drive is mounted", async () => {
+    const { helper, paths } = await fixture();
+    const mirror = path.join(paths.mountRoot, "boxpilot-local-mirror", "controller-backups");
+    const onlyThere = "44444444-4444-4444-8444-444444444444";
+    await plant(path.join(mirror, onlyThere));
+    await plant(path.join(mirror, backupId));
+    await plant(path.join(paths.controllerBackupRoot, backupId));
+    expect((await helper.databaseSources()).copies.map((copy) => copy.id).sort()).toEqual([backupId, onlyThere]);
+    await expect(helper.databaseSource({ kind: "backup", id: onlyThere })).resolves.toMatchObject({ file: path.join(mirror, onlyThere, "boxpilot.sqlite3") });
+    await expect(helper.databaseSource({ kind: "backup", id: backupId })).resolves.toMatchObject({ file: path.join(paths.controllerBackupRoot, backupId, "boxpilot.sqlite3") });
+    const away = await fixture({ mounted: false });
+    await plant(path.join(away.paths.mountRoot, "boxpilot-local-mirror", "controller-backups", onlyThere));
+    expect((await away.helper.databaseSources()).copies).toEqual([]);
+  });
+
   it.skipIf(onWindows)("never reads a database backup through a link", async () => {
     const { helper, paths } = await fixture();
     const elsewhere = await mkdtemp(path.join(os.tmpdir(), "boxpilot-elsewhere-")); directories.push(elsewhere);

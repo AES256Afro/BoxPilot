@@ -474,6 +474,24 @@ describe("fetching a snapshot brings each app's newest backup with it (M91, outs
     expect(run.mock.calls.some(([, args]) => args.some((arg) => String(arg).includes("../etc")))).toBe(false);
   });
 
+  it("reads past a long run of backups a restore would not take, and warns when none is usable", async () => {
+    const bucket = bucketWith();
+    for (const name of Object.keys(bucket)) if (name.startsWith("application-backups/")) delete bucket[name];
+    // A dozen backups of each app installed empty, newer than the last good one of immich.
+    for (const id of ["immich", "pihole"]) for (let hour = 10; hour < 22; hour += 1) {
+      const name = `20261124T${hour}0000Z.tar.gz`;
+      bucket[`application-backups/${id}/${name}`] = "empty";
+      bucket[`application-backups/${id}/${name.replace(".tar.gz", ".json")}`] = appRecord(id, name, "empty", { recordVersion: 2, snapshotRestore: { snapshot: artifact, dataFrom: null } });
+    }
+    bucket["application-backups/immich/20261123T020000Z.tar.gz"] = "photos";
+    bucket["application-backups/immich/20261123T020000Z.json"] = appRecord("immich", "20261123T020000Z.tar.gz", "photos");
+    const { snapshotRoot, applicationBackupRoot } = await stores();
+    const fetched = await backupCloudFetch({ artifact }, { run: fakeRclone({ bucket }), secretsDirectory: await sealedSecrets(fakeRclone()), rclone: "/", snapshotRoot, applicationBackupRoot });
+    expect(fetched.apps.find((app) => app.id === "immich")).toMatchObject({ status: "fetched", archive: "20261123T020000Z.tar.gz" });
+    expect(fetched.apps.find((app) => app.id === "pihole")).toMatchObject({ status: "none", passedOver: 12 });
+    expect(fetched.warnings).toEqual([expect.stringMatching(/^pihole: None of its newest 12 backup\(s\).*and 7 more\. A restore brings pihole back without its data\.$/)]);
+  });
+
   it("run again, keeps the snapshot and what is already here, and fetches only what is missing", async () => {
     const bucket = bucketWith();
     const secretsDirectory = await sealedSecrets(fakeRclone());
