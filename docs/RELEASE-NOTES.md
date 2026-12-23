@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.269.0 (2026-12-23)
+
 - Two servers backing up to one cloud folder no longer get each other's data. Every backup now records which server made it; a fetch or a restore uses only the backups of the server that made the snapshot, names any other server it passed over and lets you choose it, and retention never removes another server's. A new cloud destination gets a folder of its own for each server, and Backups says when a folder holds more than one server's copies. Servers already using the shared folder, and backups made before this, keep working.
 
 ## 1.268.0 (2026-12-23)
