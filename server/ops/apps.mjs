@@ -122,6 +122,7 @@ export async function serveTailnetOnly(deployed, { run, progress = null }) {
 }
 
 const idField = { type: "string", pattern: /^[a-z0-9][a-z0-9-]{1,62}$/ };
+const imageField = { type: "string", optional: true, maxLength: 400, pattern: /^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9_.-]{1,128})?(?:@sha256:[a-f0-9]{64})?$/ };
 // An app's install values. secretEnvOf: env entries its manifest (named by `id`) calls a password or
 // secret are secrets, which jobs stage in memory and schedules and flows refuse to store (M29.1).
 const valuesField = { type: "object", optional: true, secretEnvOf: "id", validate:(value) => (Object.keys(value).every((key) => ["ports", "env", "volumes", "setup", "exposure", "networkMode", "clearSecrets"].includes(key)) ? null : "may only contain ports, env, volumes, setup, exposure, networkMode, and clearSecrets") };
@@ -490,8 +491,17 @@ export function appOperations() {
       // Pulls the new images; a slow line or a large image can be given more time (M30.3): up to 4x.
       id: "app.update", title: "Update application", risk: "medium", timeoutMs: checkpointMs + minutes(40), maxTimeoutMs: 4 * (checkpointMs + minutes(40)),
       description: "Takes a backup of its data first, downloads the catalog's current version and starts the app on it. If the new version does not start properly, the previous one is put back.",
-      parameters: { fields: { id: idField, checkpoint: { type: "boolean", optional: true }, devices: devicesField } },
-      run: (parameters, { apps, progress, timeScale }) => apps.update({ id: parameters.id, devices: parameters.devices ?? null }, { progress, checkpoint: parameters.checkpoint ?? true, timeScale }),
+      // `image` is the one the person was shown: the catalog can move between that and the run.
+      parameters: { fields: { id: idField, checkpoint: { type: "boolean", optional: true }, devices: devicesField, image: imageField } },
+      run: (parameters, { apps, progress, timeScale }) => apps.update({ id: parameters.id, devices: parameters.devices ?? null, image: parameters.image ?? null }, { progress, checkpoint: parameters.checkpoint ?? true, timeScale }),
+    }),
+    defineOperation({
+      // BoxPilot's own hourly read (ADR-023). It takes no parameters: the root task knows the address
+      // and checks what comes back, so the web service cannot name an image through it.
+      id: "catalog.pins.read", title: "Read the newer app versions", risk: "low", internal: true, timeoutMs: minutes(2),
+      description: "Fetches the list of app images published since this BoxPilot release and keeps it. Updates no app.",
+      parameters: { fields: {} },
+      run: (_parameters, { runUnit }) => runUnit.runTask("catalog.pins.read", {}, { timeoutMs: minutes(1) }),
     }),
     defineOperation({
       // M59: a person's choice about versions, so one click: nothing about the running app changes.

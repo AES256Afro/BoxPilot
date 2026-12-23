@@ -18,7 +18,7 @@ const rows = [
   row({ id: "app:dns", name: "Dns", state: "current", window: undefined, next: null }),
 ];
 const overview = (enabled: boolean): OverviewReport => ({
-  groups: [{ id: "server", title: "This server", rows }], counts: { behind: 4, held: 0, unknown: 0, current: 1, total: 5, security: 1 }, catalog: { version: "1.271.0", newerBoxPilot: null },
+  groups: [{ id: "server", title: "This server", rows }], counts: { behind: 4, held: 0, unknown: 0, current: 1, total: 5, security: 1 }, catalog: { version: "1.271.0" },
   read: { lists: null, boxpilot: null, node: null }, window: { enabled, startsAt: "04:30", endsAt: "06:30" }, generatedAt: "2026-12-23T14:10:00.000Z",
 });
 const night = (key: string, more: Partial<WindowStatus["nights"][number]> = {}) => ({ key, openedAt: key, closedAt: key, running: null, waitingFor: null, stopped: null, done: [], left: [], ...more });

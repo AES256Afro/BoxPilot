@@ -51,6 +51,7 @@ import { cloudflareCheck, cloudflareConnect, cloudflarePublish, cloudflareUnpubl
 import { modelGatewayCap, modelGatewayConnect, modelGatewayDisconnect } from "./model-gateway.mjs";
 import { databaseCopyRestore } from "./database-restore.mjs";
 import { nodeInstall, nodeRemove, nodeStage } from "./runtimes.mjs";
+import { catalogPinsRead } from "./catalog-pins.mjs";
 import { composerInstall, composerRemove, npmUpdate, pipxUpdate } from "./tools.mjs";
 
 export const tasks = Object.freeze({
@@ -187,6 +188,7 @@ export const tasks = Object.freeze({
   "cloudflare.check": (parameters, context) => cloudflareCheck(parameters, { log: context?.log }),
   // M117: the audit's reads, with the read-only tokens only these tasks hold.
   "audit.collect": (parameters, context) => auditCollect(parameters, { log: context?.log }),
+  "catalog.pins.read": (parameters, context) => catalogPinsRead(parameters, { log: context?.log, run: context?.run }),
   "audit.updates": (parameters, context) => auditUpdates(parameters, { log: context?.log }),
   "audit.token.check": (parameters) => auditTokenCheck(parameters),
   // Site traffic: Cloudflare's analytics for every domain, with the API token only root tasks read.

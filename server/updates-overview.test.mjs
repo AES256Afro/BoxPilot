@@ -131,11 +131,34 @@ describe("everything on this server that can be out of date", () => {
     expect(off.window).toEqual({ enabled: false, startsAt: "04:30", endsAt: "06:30" });
   });
 
-  it("says when a newer BoxPilot may know newer apps", () => {
+  it("says when nobody can vouch for newer app versions, once and not on every app", () => {
+    const pins = { readAt, error: null, publishedAt: "2026-12-23T09:30:00.000Z" };
+    const listRow = (more) => row(overview({ pins: { ...pins, ...more } }), "app-versions");
+    expect(overview({ pins }).read.apps).toBe(readAt);
+    expect(listRow({})).toBeUndefined();
+    expect(row(overview({ pins: {} }), "app-versions")).toMatchObject({ state: "unknown", reason: "The list of newer app versions has not been read yet" });
+    expect(listRow({ error: "GitHub answered 503" })).toMatchObject({ state: "unknown", reason: "The list of newer app versions could not be read: GitHub answered 503", open: { view: "catalog" } });
+    // The read works, and the workflow behind it stopped.
+    expect(listRow({ publishedAt: "2026-12-19T09:30:00.000Z" })).toMatchObject({ state: "unknown", reason: "The list of newer app versions was last published on 2026-12-19" });
+    // A server with a release key refuses an unsigned list because its owner set the key.
+    expect(listRow({ error: "the list carries no signature, and this server takes only what your release key signed" })).toMatchObject({ state: "held", problemUrl: expect.stringContaining("#signed-releases") });
+    expect(row(overview({ pins: { ...pins, error: "no route" } }), "app:wiki").state).toBe("current");
+    // With no catalog app installed there is nothing to compare.
+    expect(row(overview({ pins: {}, apps: { live: [], manifests: [] } }), "app-versions")).toBeUndefined();
+  });
+
+  it("holds an app back whose new version needs settings from a newer BoxPilot", () => {
+    const waiting = { waiting: { version: "2.0" } };
+    const result = overview({ apps: { live: [live("wiki", "1.0"), live("photos", "2.4.0", { newerInCatalog: true })], manifests: [manifest("wiki", "1.0", waiting), manifest("photos", "2.5.0", waiting)] } });
+    expect(row(result, "app:wiki")).toMatchObject({ state: "held", installed: "1.0", newest: "2.0", needs: "boxpilot", next: null, reason: "2.0 needs settings that come with an update of BoxPilot", open: { view: "catalog", app: "wiki" } });
+    // One that can move now does that first.
+    expect(row(result, "app:photos")).toMatchObject({ state: "behind", newest: "2.5.0" });
+  });
+
+  it("shows a newer BoxPilot as behind", () => {
     const behind = release({ latest: { tag: "v1.272.0", version: "1.272.0", url: "https://example.test/v1.272.0" } });
-    expect(overview({ release: behind }).catalog).toEqual({ version: "1.271.0", newerBoxPilot: "1.272.0" });
     expect(row(overview({ release: behind }), "boxpilot")).toMatchObject({ state: "behind", newest: "1.272.0", open: { view: "system", tab: "updates" } });
-    expect(overview().catalog.newerBoxPilot).toBeNull();
+    expect(overview().catalog).toEqual({ version: "1.271.0" });
   });
 
   it("reads an image's tag past a registry's port and a digest", () => {
@@ -146,7 +169,8 @@ describe("everything on this server that can be out of date", () => {
 });
 
 describe("reading everything", () => {
-  const service = ({ look = async () => ({ report: report(), releases }), inspect = async () => release(), request = null, lists = null } = {}) => createUpdatesOverview(/** @type {any} */ ({
+  const service = ({ look = async () => ({ report: report(), releases }), inspect = async () => release(), request = null, lists = null, pins = null } = {}) => createUpdatesOverview(/** @type {any} */ ({
+    pins,
     now: () => now, runtimes: { look }, releaseUpdates: { inspect }, catalogService: { all: async () => ({ manifests: [manifest("wiki", "1.0")] }) }, store: { listSchedules: () => [], getSetting: (_key, fallback) => fallback }, lists,
     helper: { request: request ?? (async (operation) => (operation === "app.inspect" ? { applications: [live("wiki", "1.0")] } : { enabled: true })) },
   }));
@@ -163,6 +187,15 @@ describe("reading everything", () => {
     const overviewOf = service({ inspect: async () => answers.shift() });
     expect(row(await overviewOf.inspect(), "boxpilot").state).toBe("behind");
     expect(row(await overviewOf.inspect(), "boxpilot")).toMatchObject({ state: "behind", newest: "1.272.0" });
+  });
+
+  it("reads the newer app versions too when somebody asked", async () => {
+    let last = {};
+    const pins = { ask: vi.fn(async () => { last = { readAt, error: null, publishedAt: readAt }; }), last: () => last };
+    const asked = service({ pins });
+    expect(row(await asked.inspect(), "app-versions").state).toBe("unknown");
+    expect(row(await asked.inspect({ refresh: true }), "app-versions")).toBeUndefined();
+    expect(pins.ask).toHaveBeenCalledOnce();
   });
 
   it("reads Ubuntu's lists first when somebody asked", async () => {

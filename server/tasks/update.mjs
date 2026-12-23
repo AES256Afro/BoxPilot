@@ -14,7 +14,8 @@ import { compareVersions, parseVersion } from "../release-updates.mjs";
 
 export const releaseTagPattern = /^v\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?$/;
 const shaPattern = /^[a-f0-9]{40}$/;
-const repository = process.env.BOXPILOT_REPO ?? "AES256Afro/BoxPilot";
+/** Where BoxPilot's releases and its list of newer app versions come from. */
+export const releaseRepository = process.env.BOXPILOT_REPO ?? "AES256Afro/BoxPilot";
 /** The upgrade script's lock (M36): held by a running upgrade for its whole run. */
 export const upgradeLockPath = process.env.BOXPILOT_UPGRADE_LOCK ?? "/run/boxpilot-upgrade.lock";
 
@@ -60,7 +61,7 @@ export async function systemUpdate({ tag, expectedCommit } = {}, {
   if (compareVersions(tag.slice(1), installedVersion) <= 0) throw new Error(`${tag} is not newer than the installed ${installedVersion}; BoxPilot only updates forward. Nothing was changed.`);
 
   log?.(`Checking that ${tag} still points at ${expectedCommit.slice(0, 12)}`, "stdout");
-  const response = await fetchImpl(`https://api.github.com/repos/${repository}/commits/${encodeURIComponent(tag)}`, {
+  const response = await fetchImpl(`https://api.github.com/repos/${releaseRepository}/commits/${encodeURIComponent(tag)}`, {
     headers: { Accept: "application/vnd.github+json", "User-Agent": `BoxPilot/${productVersion}`, "X-GitHub-Api-Version": "2022-11-28" },
     signal: AbortSignal.timeout(15_000), redirect: "error",
   });

@@ -3,7 +3,9 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import { imageRepository } from "./compose-review.mjs";
+import { productVersion } from "../version.mjs";
+import { imageRepository } from "./image-reference.mjs";
+import { applyPins, defaultPinsFile, readPins } from "./pins.mjs";
 import { hostReachOf, validateManifest } from "./schema.mjs";
 
 function builtInCatalogDirectory() {
@@ -71,7 +73,7 @@ export function privateManifestProblems(manifest, { reach: checkReach = true } =
  */
 async function readManifests(directory, { source, label = (file) => file }) {
   const files = (await readdir(directory)).filter((name) => /^[a-z0-9-]+\.ya?ml$/.test(name)).sort();
-  const manifests = []; const problems = []; const ids = new Set();
+  const manifests = []; const problems = []; const ids = new Set(); const raws = new Map();
   for (const file of files) {
     let raw;
     try { raw = await readFile(path.join(directory, file), "utf8"); } catch (error) { problems.push({ file: label(file), errors: [`could not be read (${error?.code ?? "error"})`] }); continue; }
@@ -82,10 +84,11 @@ async function readManifests(directory, { source, label = (file) => file }) {
     if (manifest.id !== file.replace(/\.ya?ml$/, "")) { problems.push({ file: label(file), errors: [`manifest.id "${manifest.id}" must match the file name`] }); continue; }
     if (ids.has(manifest.id)) { problems.push({ file: label(file), errors: ["duplicate id"] }); continue; }
     ids.add(manifest.id);
+    raws.set(manifest.id, parsed);
     // `source` is the loader's, never the file's: the schema refuses any key it does not know.
     manifests.push({ ...manifest, sha256: createHash("sha256").update(raw).digest("hex"), file: label(file), source });
   }
-  return { manifests, problems };
+  return { manifests, problems, raws };
 }
 
 /**
@@ -93,13 +96,14 @@ async function readManifests(directory, { source, label = (file) => file }) {
  * silently skipped, so a typo in one file shows up in the UI instead of hiding an app.
  *
  * The built-in catalog only: scripts, the README's count and the catalog's own tests read this, and
- * none of them may see a server's private apps. createCatalogService adds those.
+ * none of them may see a server's private apps. createCatalogService adds those, and the newer
+ * images (pins.mjs), which are compared with the files as written: `raws`, by app.
  */
 export async function loadCatalog({ directory = defaultCatalogDirectory } = {}) {
   try {
     return await readManifests(directory, { source: "catalog" });
   } catch (error) {
-    if (error.code === "ENOENT") return { manifests: [], problems: [{ file: directory, errors: ["catalog directory not found"] }] };
+    if (error.code === "ENOENT") return { manifests: [], problems: [{ file: directory, errors: ["catalog directory not found"] }], raws: new Map() };
     throw error;
   }
 }
@@ -141,33 +145,45 @@ async function loadPrivateCatalog(directory, builtInIds) {
  * list the same apps. Its folder's mtime joins the signature; a server without one says "absent",
  * a stable answer, so it costs nothing until the first private app is saved.
  *
+ * So are the newer images published since this release (ADR-023): the file's own mtime joins it too.
+ *
  * Concurrent callers share one load: three panels opening at once used to start three.
  *
- * @param {{ directory?: string, privateDirectory?: string | null, ttlMs?: number, maxAgeMs?: number, now?: () => number }} [options]
+ * @param {{ directory?: string, privateDirectory?: string | null, pinsFile?: string | null, version?: string, ttlMs?: number, maxAgeMs?: number, now?: () => number }} [options]
  */
-export function createCatalogService({ directory = defaultCatalogDirectory, privateDirectory = defaultPrivateCatalogDirectory, ttlMs = 5000, maxAgeMs = 5 * 60_000, now = () => Date.now() } = {}) {
+export function createCatalogService({ directory = defaultCatalogDirectory, privateDirectory = defaultPrivateCatalogDirectory, pinsFile = defaultPinsFile, version = productVersion, ttlMs = 5000, maxAgeMs = 5 * 60_000, now = () => Date.now() } = {}) {
   let cache = null; let checkedAt = 0; let signature = null; let inFlight = null; let loadedAt = 0;
 
   async function directorySignature() {
-    let builtIn;
+    const marks = [];
     try {
       const info = await stat(directory);
-      builtIn = `${info.mtimeMs}:${info.size}`;
+      marks.push(`${info.mtimeMs}:${info.size}`);
     } catch {
       return null; // no directory: loadCatalog reports the problem in its own words
     }
-    if (!privateDirectory) return builtIn;
-    try {
-      const info = await stat(privateDirectory);
-      return `${builtIn}|${info.mtimeMs}:${info.size}`;
-    } catch (error) {
-      // Stable either way, so neither re-parses the catalog on every look.
-      return `${builtIn}|${error?.code === "ENOENT" ? "absent" : `unreadable:${error?.code ?? "error"}`}`;
+    for (const extra of [privateDirectory, pinsFile]) {
+      if (!extra) continue;
+      try {
+        const info = await stat(extra);
+        marks.push(`${info.mtimeMs}:${info.size}`);
+      } catch (error) {
+        // Stable either way, so neither re-parses the catalog on every look.
+        marks.push(error?.code === "ENOENT" ? "absent" : `unreadable:${error?.code ?? "error"}`);
+      }
     }
+    return marks.join("|");
   }
 
   async function load() {
-    const builtIn = await loadCatalog({ directory });
+    const { raws, ...builtIn } = await loadCatalog({ directory });
+    if (pinsFile) {
+      try {
+        builtIn.manifests = applyPins({ manifests: builtIn.manifests, raws, pins: await readPins(pinsFile), version });
+      } catch (error) {
+        builtIn.problems = [...builtIn.problems, { file: path.basename(pinsFile), errors: [`the newer app versions could not be used: ${error?.message ?? "error"}`] }];
+      }
+    }
     if (!privateDirectory) return builtIn;
     const own = await loadPrivateCatalog(privateDirectory, new Set(builtIn.manifests.map((manifest) => manifest.id)));
     return { manifests: [...builtIn.manifests, ...own.manifests], problems: [...builtIn.problems, ...own.problems] };

@@ -1365,8 +1365,13 @@ api.put("/updates/window", (request, response) => {
   return problem ? response.status(400).json({ error: problem, code: "invalid_setting" }) : response.json(demoWindow(request).status());
 });
 // Updates, Everything: the server's own join of the fictional server, its apps and its releases, and the owner's repositories and websites.
+/** The catalog as this fictional server has it: one app's new version waits for BoxPilot's own update (ADR-023). */
+async function demoCatalog() {
+  const { manifests, problems } = await loadCatalog();
+  return { problems, manifests: manifests.map((manifest) => (manifest.id === "homepage" ? { ...manifest, waiting: { version: "v2.0.0" } } : manifest)) };
+}
 api.get("/updates/overview", async (request, response) => {
-  const { manifests } = await loadCatalog();
+  const { manifests } = await demoCatalog();
   const scenario = scenarioOf(request.get("referer"));
   const present = installedFor(scenario);
   // The same packages and automatic updates as this world's Packages tab.
@@ -1378,6 +1383,7 @@ api.get("/updates/overview", async (request, response) => {
     release: { current: { version: productVersion }, latest: { version: productVersion, url: "https://github.com/AES256Afro/BoxPilot/releases" }, checkedAt: ago(0.2), error: null },
     apps: { manifests, live: manifests.filter(({ id }) => id in present || (scenario !== "fresh" && installedWithoutPorts.has(id))).map((manifest) => ({ id: manifest.id, installed: true, installedImage: manifest.image.reference, container: { running: true }, updateAvailable: manifest.id === "jellyfin" || manifest.id === "uptime-kuma", ...updatePolicyOf(manifest) })) },
     window: readWindow(demoWindow(request).store),
+    pins: scenario === "trouble" ? { readAt: ago(5), failedAt: ago(0.4), error: "GitHub answered 503", publishedAt: ago(20) } : { readAt: ago(0.4), failedAt: null, error: null, publishedAt: ago(20) },
     automatic: Boolean(world["apt.unattended.inspect"].enabled), schedules: [], sources: await (await demoSources(request)).look(), now: now(),
   }));
 });
@@ -1389,7 +1395,7 @@ api.get("/catalog/:id/release-notes", async (request, response) => {
   json(response, { url, version: manifest.image.version ?? null, notes: url?.startsWith("https://github.com/") ? `## What's changed\n\n- Faster library scans on large folders\n- Fixes subtitles that were out of step after seeking\n- The web player remembers the audio track per item\n\n**Full changelog**: ${url}` : null, publishedAt: url ? ago(5 * 24) : null });
 });
 api.get("/catalog", async (request, response) => {
-  const { manifests, problems } = await loadCatalog();
+  const { manifests, problems } = await demoCatalog();
   const scenario = scenarioOf(request.get("referer"));
   const present = installedFor(scenario);
   json(response, {

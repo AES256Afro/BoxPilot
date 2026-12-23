@@ -22,7 +22,7 @@ describe("plan.propose for an agent with a list of operations", () => {
     h.service.startRun(h.caller("owner"), agent.id, { kind: "ask", question: "Should I restart Pi-hole?" });
     await h.runNext();
     expect(seen?.description).toContain("app.action(id: string, action: start|stop|restart|pause|unpause)");
-    expect(seen?.description).toMatch(/app\.update\(id: string, checkpoint\?: boolean, devices\?: array or null\)/);
+    expect(seen?.description).toMatch(/app\.update\(id: string, checkpoint\?: boolean, devices\?: array or null, image\?: string\)/);
   });
 
   it("keeps a refused proposal from spending the run's cap, and the refusal names the parameters it takes", async () => {

@@ -241,7 +241,7 @@ export function pullRequestBody(updates, failures, owner) {
   }
   lines.push(
     "",
-    "Installed servers pick this up in the next BoxPilot release.",
+    "Installed servers are offered this within about an hour of the merge, or with the next BoxPilot release when the manifest's settings change too (ADR-023).",
     "",
     "The Catalog updates workflow keeps this pull request current from `main` once a day. Merging or closing it is safe; the next run starts again from `main`."
   );

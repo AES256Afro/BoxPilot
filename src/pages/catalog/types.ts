@@ -27,6 +27,8 @@ export interface Manifest {
   actions?: Array<{ id: string; label: string; description: string | null; operation: string }>;
   /** Where it came from: BoxPilot's catalog, or this server's private catalog (M71). Set by the loader, never by the file. */
   source?: "catalog" | "private";
+  /** A newer version is published, and needs settings that come with an update of BoxPilot (ADR-023). */
+  waiting?: { version: string | null };
   sha256: string;
 }
 

@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import YAML from "yaml";
 import { deviceMatchesPattern } from "./compose.mjs";
+import { imageRepository } from "./image-reference.mjs";
 import { rootReachableLocations } from "./schema.mjs";
 
 /** The sha256 a restore's `allowCompose` names: of the compose file's text, exactly as archived. */
@@ -64,25 +65,6 @@ const isOn = (value) => !(value === false || value === null || value === undefin
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const listOf = (value) => (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]);
 const show = (value) => (typeof value === "string" ? value : JSON.stringify(value));
-
-/**
- * An image reference's repository, as Docker resolves it: `nginx:1.27` is
- * docker.io/library/nginx, a tag or digest does not count, case does not count.
- */
-export function imageRepository(reference) {
-  let ref = String(reference ?? "").trim();
-  const at = ref.indexOf("@");
-  if (at >= 0) ref = ref.slice(0, at);
-  const slash = ref.lastIndexOf("/");
-  const colon = ref.lastIndexOf(":");
-  if (colon > slash) ref = ref.slice(0, colon);
-  const parts = ref.split("/").filter(Boolean);
-  let registry = "docker.io";
-  if (parts.length > 1 && (/[.:]/.test(parts[0]) || parts[0] === "localhost")) registry = parts.shift();
-  if (registry === "index.docker.io" || registry === "registry-1.docker.io") registry = "docker.io";
-  if (registry === "docker.io" && parts.length === 1) parts.unshift("library");
-  return `${registry}/${parts.join("/")}`.toLowerCase();
-}
 
 const capability = (value) => String(value ?? "").trim().toUpperCase().replace(/^CAP_/, "");
 

@@ -5,13 +5,14 @@
  * the schedules; each can fail alone, and then says so in a row of its own, so the counts above the
  * list never call an unread part up to date.
  */
+import { imageParts } from "./catalog/image-reference.mjs";
 import { compareVersions } from "./release-updates.mjs";
 import { describeRuntimes } from "./runtimes.mjs";
 import { describeCadence } from "./scheduler.mjs";
 import { describeSources } from "./source-updates.mjs";
-import { judgeUbuntu, judgeVersion } from "./update-state.mjs";
+import { judgeUbuntu, judgeVersion, staleReason } from "./update-state.mjs";
 import { triesOf } from "./update-nights.mjs";
-import { imageParts, readWindow, windowPlan, windowRule } from "./update-window.mjs";
+import { readWindow, windowPlan, windowRule } from "./update-window.mjs";
 import { upstreamVersion } from "./runtimes-inspect.mjs";
 
 const byYou = { by: "you", when: null, only: null };
@@ -93,6 +94,13 @@ function boxpilotRow(release, now) {
 
 function appRow({ live, manifest, schedules }) {
   const { newerInCatalog, updateHold, skippedVersion } = live;
+  if (!newerInCatalog && manifest.waiting) {
+    const newest = manifest.waiting.version;
+    return {
+      id: `app:${live.id}`, kind: "app", app: live.id, name: manifest.name ?? live.id, installed: imageTag(live.installedImage), newest, state: "held", security: false, needs: "boxpilot",
+      reason: `${newest ?? "The new version"} needs settings that come with an update of BoxPilot`, next: null, open: { view: "catalog", app: live.id }, notes: null,
+    };
+  }
   const state = !newerInCatalog ? "current" : updateHold || skippedVersion ? "held" : "behind";
   const cadence = state === "behind" ? appCadence(live.id, schedules) : null;
   return {
@@ -118,7 +126,7 @@ function withWindow(rows, { described, server, installed, settings, tries, now }
     else if (entry.kind !== "composer") seen.set(`tool:${entry.id}`, entry.seenAt ?? now.toISOString());
   }
   const apps = new Map(installed.map((entry) => [`app:${entry.live.id}`, entry]));
-  for (const id of apps.keys()) moves.set(id, { operationId: "app.update", parameters: { id: id.slice(4), checkpoint: true } });
+  for (const [id, { manifest }] of apps) moves.set(id, { operationId: "app.update", parameters: { id: id.slice(4), checkpoint: true, image: manifest.image.reference } });
   for (const row of rows) {
     if (row.state !== "behind") continue;
     row.window = windowRule(row, { settings, tries, app: apps.get(row.id) ?? null, seenAt: seen.get(row.id) ?? null, fromUbuntu: fromUbuntu.has(row.id), now });
@@ -129,14 +137,32 @@ function withWindow(rows, { described, server, installed, settings, tries, now }
 }
 
 const unread = (id, name, reason, open) => ({ id, kind: "unread", name, installed: null, newest: null, state: "unknown", reason, security: false, next: null, open });
+/** Published every day; when that stops, nobody is looking for newer apps although the read works. */
+const publishedForMs = 3 * 24 * 60 * 60_000;
+
+/**
+ * A row of its own while the list of newer app versions cannot be vouched for (ADR-023): the apps are
+ * then compared with this release's versions only. A server with a release key that refuses an
+ * unsigned list does so by its owner's choice, so that is held back and not a failure.
+ */
+function pinsRow(pins, now) {
+  const row = (reason) => unread("app-versions", "Newer app versions", reason, { view: "catalog" });
+  if (/carries no signature/.test(pins.error ?? "")) {
+    return [{ ...row("The published list is not signed, and this server takes only what your release key signed. New app versions come with BoxPilot's own updates"), state: "held", problemUrl: "https://github.com/AES256Afro/BoxPilot/blob/main/docs/GITHUB.md#signed-releases" }];
+  }
+  const reason = staleReason(pins, now, "The list of newer app versions")
+    ?? (now.getTime() - Date.parse(pins.publishedAt ?? "") > publishedForMs ? `The list of newer app versions was last published on ${pins.publishedAt.slice(0, 10)}` : null);
+  return reason ? [row(reason)] : [];
+}
+
 const order = { behind: 0, held: 1, unknown: 2, current: 3 };
 
 /**
  * Everything the tab shows, and `plan`: what the update window would install now. Pure; a part that
  * could not be read comes in as `{ error }`.
- * @param {{ server: { report?: any, releases?: any, tools?: any, toolReleases?: any, error?: string }, people?: boolean, release: any, apps: { live?: any[], manifests?: any[], error?: string }, automatic: boolean | null, schedules: any[], sources?: any, window?: ReturnType<typeof readWindow> | null, tries?: any, now: Date }} parts
+ * @param {{ server: { report?: any, releases?: any, tools?: any, toolReleases?: any, error?: string }, people?: boolean, release: any, apps: { live?: any[], manifests?: any[], error?: string }, automatic: boolean | null, schedules: any[], sources?: any, pins?: any, window?: ReturnType<typeof readWindow> | null, tries?: any, now: Date }} parts
  */
-export function describeOverview({ server, people = true, release, apps, automatic, schedules, sources = null, window = null, tries = {}, now }) {
+export function describeOverview({ server, people = true, release, apps, automatic, schedules, sources = null, pins = null, window = null, tries = {}, now }) {
   const described = server.error ? null : describeRuntimes({ .../** @type {any} */ (server), people, now });
   const own = server.error ? [unread("server", "Ubuntu, Docker and the runtimes", `The server could not be read: ${server.error}`, { view: "updates", tab: "packages" })] : serverRows({ report: server.report, described, automatic, schedules, now });
   const manifests = new Map((apps.manifests ?? []).map((manifest) => [manifest.id, manifest]));
@@ -146,7 +172,7 @@ export function describeOverview({ server, people = true, release, apps, automat
   const unwatched = installed.filter(({ live, manifest }) => manifest.source === "private" && !live.newerInCatalog);
   const appRows = apps.error
     ? [unread("apps", "Apps", `The installed apps could not be read: ${apps.error}`, { view: "catalog" })]
-    : installed.filter((entry) => !unwatched.includes(entry)).map(appRow);
+    : [...(pins && installed.length > unwatched.length ? pinsRow(pins, now) : []), ...installed.filter((entry) => !unwatched.includes(entry)).map(appRow)];
   const boxpilot = boxpilotRow(release, now);
   const tools = described ? toolRows({ described: described.tools, automatic, schedules }) : [];
   const plan = window ? withWindow([boxpilot, ...own, ...tools, ...appRows], { described, server, installed, settings: window, tries, now }) : [];
@@ -163,9 +189,8 @@ export function describeOverview({ server, people = true, release, apps, automat
     // The page offers the window while it is off, and says when it opens once it is on.
     window: window ? { enabled: window.enabled, startsAt: window.startsAt, endsAt: window.endsAt } : null,
     counts: { ...Object.fromEntries(Object.keys(order).map((state) => [state, rows.filter((row) => row.state === state).length])), total: rows.length, security: rows.filter((row) => row.state === "behind" && row.security).length },
-    // The apps are compared with the catalog this release carries, so a newer BoxPilot may know newer ones.
-    catalog: { version: release.current?.version ?? null, newerBoxPilot: boxpilot.state === "behind" ? boxpilot.newest : null },
-    read: { lists: server.report?.listsReadAt ?? null, boxpilot: release.checkedAt ?? null, node: server.releases?.node?.readAt ?? null, tools: described?.tools.readAt ?? null },
+    catalog: { version: release.current?.version ?? null },
+    read: { lists: server.report?.listsReadAt ?? null, boxpilot: release.checkedAt ?? null, node: server.releases?.node?.readAt ?? null, tools: described?.tools.readAt ?? null, apps: pins?.readAt ?? null },
     // Only the owner is told about the repositories and websites, and which of them no token reads yet.
     ...(outside ? { connect: outside.connect, running: outside.running } : {}),
     generatedAt: now.toISOString(),
@@ -173,9 +198,9 @@ export function describeOverview({ server, people = true, release, apps, automat
 }
 
 /**
- * @param {{ helper: { request: (operation: string, parameters?: any, options?: any) => Promise<any> }, runtimes: { look: (options?: { refresh?: boolean }) => Promise<{ report: any, releases: any, tools?: any, toolReleases?: any }> }, releaseUpdates: { inspect: (options?: { refresh?: boolean }) => Promise<any> }, catalogService: { all: () => Promise<{ manifests: any[] }> }, store: any, lists?: { ask: () => Promise<any> } | null, sources?: { look: (options?: { refresh?: boolean }) => Promise<any> } | null, now?: () => Date }} dependencies
+ * @param {{ helper: { request: (operation: string, parameters?: any, options?: any) => Promise<any> }, runtimes: { look: (options?: { refresh?: boolean }) => Promise<{ report: any, releases: any, tools?: any, toolReleases?: any }> }, releaseUpdates: { inspect: (options?: { refresh?: boolean }) => Promise<any> }, catalogService: { all: () => Promise<{ manifests: any[] }> }, store: any, lists?: { ask: () => Promise<any> } | null, sources?: { look: (options?: { refresh?: boolean }) => Promise<any> } | null, pins?: { ask: () => Promise<any>, last: () => any } | null, now?: () => Date }} dependencies
  */
-export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store, lists = null, sources = null, now = () => new Date() }) {
+export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store, lists = null, sources = null, pins = null, now = () => new Date() }) {
   // The last release GitHub named: a check that fails later does not make a known update unknown.
   let known = null;
 
@@ -193,14 +218,14 @@ export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalo
 
   /** @param {{ refresh?: boolean, people?: boolean, owner?: boolean }} [options] */
   async function describe({ refresh = false, people = true, owner = false } = {}) {
-    if (refresh) await lists?.ask();
+    if (refresh) await Promise.all([lists?.ask(), pins?.ask()]);
     const failed = (error) => ({ error: message(error) });
     const [server, release, apps, automatic, outside] = await Promise.all([
       runtimes.look({ refresh }).catch(failed), readRelease(refresh), readApps().catch(failed),
       helper.request("apt.unattended.inspect", {}, { timeoutMs: 30_000 }).then((value) => value?.enabled === true, () => null),
       owner && sources ? sources.look({ refresh }) : null,
     ]);
-    return describeOverview({ server, people, release, apps, automatic, schedules: store.listSchedules?.() ?? [], sources: outside, window: readWindow(store), tries: triesOf(store), now: now() });
+    return describeOverview({ server, people, release, apps, automatic, schedules: store.listSchedules?.() ?? [], sources: outside, pins: pins ? pins.last() : null, window: readWindow(store), tries: triesOf(store), now: now() });
   }
 
   /** What the page shows; the plan stays here, for the window. @param {{ refresh?: boolean, people?: boolean, owner?: boolean }} [options] */

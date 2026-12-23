@@ -16,7 +16,8 @@ import { isDeniedHostPath, keepsBackupData, longestStopBudgetMs, resolveValues, 
 import { keepTimeout } from "./timeouts.mjs";
 import { copyArchiveIn, snapshotBackupReferences } from "./machine-snapshot-helper.mjs";
 import { backupMountpoint } from "./backup-mount.mjs";
-import { appFolderMounts, composeFindingsText, composeSha256, imageRepository, powerfulComposeSettings, sameCompose } from "./catalog/compose-review.mjs";
+import { appFolderMounts, composeFindingsText, composeSha256, powerfulComposeSettings, sameCompose } from "./catalog/compose-review.mjs";
+import { imageRepository } from "./catalog/image-reference.mjs";
 import { readArchiveMembers } from "./archive-members.mjs";
 import { homepageSyncFile } from "./app-homepage.mjs";
 import { isAnotherServers, recordedServer, serverForRecord, serverIdentity, serverWords } from "./server-identity.mjs";

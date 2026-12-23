@@ -48,7 +48,9 @@ const placeOf = ({ view, tab }: OverviewTarget) => (view === "catalog" ? "Apps" 
 function whatNext(row: OverviewRow, open: EverythingTabProps["open"], windowOn: boolean, now: number) {
   const go = (words: string) => <button type="button" className="updates-link" aria-label={`${words}: ${row.name}`} onClick={() => open(row.open)}>{words}</button>;
   if (row.state === "current") return null;
+  if (row.kind === "unread" && row.problemUrl) return <a className="updates-runtime__link" href={row.problemUrl} target="_blank" rel="noreferrer">How to sign the list</a>;
   if (row.state === "unknown") return row.kind === "unread" ? go(`Open ${placeOf(row.open)}`) : null;
+  if (row.needs === "boxpilot") return <button type="button" className="updates-link" aria-label={`Update BoxPilot for ${row.name}`} onClick={() => open({ view: "system", tab: "updates" })}>Update BoxPilot in System</button>;
   if (row.state === "held") return go(row.open.view === "catalog" ? "Change it in Apps" : `Open ${placeOf(row.open)}`);
   if (row.next?.by === "itself") return <span className="updates-runtime"><span>{row.next.only ? "The security ones by themselves" : "By itself"}, {row.next.when}</span>{go(row.next.only ? `The others in ${placeOf(row.open)}` : `Or now, in ${placeOf(row.open)}`)}</span>;
   if (row.next?.by === "window") {
@@ -106,7 +108,7 @@ export default function EverythingTab({ report, error, loading, retry, open, csr
           <Panel
             key={group.id} title={group.title} count={group.rows.length} meta={said || undefined}
             footer={source ? source.footer : apps ? (group.rows.length > 0 || Boolean(group.unwatched?.length)) && <span className="updates-runtimes__sources">
-              {group.rows.length > 0 && <>Compared with the versions BoxPilot {report.catalog.version} brings. {report.catalog.newerBoxPilot ? `BoxPilot ${report.catalog.newerBoxPilot} is out and may bring newer ones.` : "Newer ones come with BoxPilot's own updates."}</>}
+              {group.rows.length > 0 && <>Compared with the versions BoxPilot {report.catalog.version} brings and the newer ones published since, read <RelativeTime at={report.read.apps ?? null} now={now} fallback="never" />. BoxPilot looks every hour.</>}
               {Boolean(group.unwatched?.length) && <> Not compared, because BoxPilot knows only the version you saved: {group.unwatched!.map((app, index) => <span key={app.id}>{index > 0 && ", "}<button type="button" className="updates-link" onClick={() => open({ view: "catalog", app: app.id })}>{app.name}</button></span>)}.</>}
             </span> : group.id === "tools" ? <span className="updates-runtimes__sources">
               Read: npmjs.com, PyPI and getcomposer.org <RelativeTime at={report.read.tools ?? null} now={now} fallback="never" />. BoxPilot looks every hour.

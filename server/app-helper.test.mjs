@@ -4169,6 +4169,16 @@ describe("updates you can trust (M59)", () => {
     return { ...context, publish, live, breaking, original };
   }
 
+  it("updates to the image that was approved, and to no other the catalog moved to since (ADR-023)", async () => {
+    const { apps, publish, live } = await installed();
+    await publish("app:2.0", { version: "2.0" });
+    await publish("app:3.0", { version: "3.0" });
+    await expect(apps.update({ id: "step", image: "app:2.0" }, { checkpoint: false })).rejects.toThrow(/newest version of Step is now 3\.0.*nothing was changed/);
+    expect(await live()).toMatchObject({ installedImage: "app:1.0", updateAvailable: true });
+    await apps.update({ id: "step", image: "app:3.0" }, { checkpoint: false });
+    expect(await live()).toMatchObject({ installedImage: "app:3.0", updateAvailable: false });
+  });
+
   it("holds an app at its version: no offer, Update refuses, and releasing it offers the version again", async () => {
     const { apps, publish, live } = await installed();
     await publish("app:2.0", { version: "2.0" });
