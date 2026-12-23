@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { approveJob, getJob, getJobApproval, oneTimeFields, retryWithMoreTime, stageOperation, waitForJob, type ApprovalPolicy, type Job, type RiskTier, cancelJob } from "../operations";
 import { OneTimeResult } from "./OneTimeResult";
@@ -224,17 +224,21 @@ export function ApproveDialog({ operationId, title, parameters, preview, confirm
   }, [job, phase, finished, csrfToken, onClose]);
 
   // Escape closes the dialog (and withdraws the staged job) like Cancel does, unless something
-  // opened over it has Escape first.
-  useEffect(() => {
+  // opened over it has Escape first. It acts on the dialog as drawn, through the ref and attached as
+  // it is drawn: attached again by an effect after each phase, an Escape pressed just as the job
+  // started running closed it as if it had been cancelled, and its end never reached the page.
+  const dismissNow = useRef(dismiss);
+  dismissNow.current = dismiss;
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || (busyRef.current && !runningRef.current)) return;
       const dialogs = document.querySelectorAll('[aria-modal="true"]');
       if (dialogRef.current && dialogs.length && dialogs[dialogs.length - 1] !== dialogRef.current) return;
-      dismiss();
+      dismissNow.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dismiss]);
+  }, []);
 
   const approve = useCallback(async () => {
     if (!job || busyRef.current) return;
@@ -295,14 +299,16 @@ export function ApproveDialog({ operationId, title, parameters, preview, confirm
     }
   }, [job, csrfToken, password, typedConfirm]);
 
-  const [approvalExpired, setApprovalExpired] = useState(false);
+  // Worked out as it is drawn: set by an effect, an expired approval was drawn once with its button on.
+  const deadline = policy?.expiresAt ?? null;
+  const [passed, setPassed] = useState<string | null>(null);
+  const approvalExpired = Boolean(policy?.expired || (deadline && (passed === deadline || Date.parse(deadline) <= Date.now())));
   useEffect(() => {
-    const remaining = policy?.expiresAt ? Date.parse(policy.expiresAt) - Date.now() : null;
-    setApprovalExpired(Boolean(policy?.expired || (remaining !== null && remaining <= 0)));
-    if (remaining === null || remaining <= 0 || !Number.isFinite(remaining)) return;
-    const timer = window.setTimeout(() => setApprovalExpired(true), remaining);
+    const remaining = deadline ? Date.parse(deadline) - Date.now() : Number.NaN;
+    if (!(remaining > 0)) return;
+    const timer = window.setTimeout(() => setPassed(deadline), remaining);
     return () => window.clearTimeout(timer);
-  }, [policy?.expiresAt, policy?.expired]);
+  }, [deadline]);
 
   const tier: RiskTier = policy?.tier ?? "high";
   const hasWarnings = jobWarnings(finished?.result).length > 0;

@@ -60,7 +60,10 @@ describe("the Network page's VPN tab", () => {
     fireEvent.change(within(sheet).getByLabelText(/WireGuard private key/), { target: { value: "placeholder-key" } });
     fireEvent.change(within(sheet).getByLabelText(/Preferred countries/), { target: { value: "Netherlands" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "Save profile" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    // Cancel waits for the job to be staged.
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(cancel);
     sheet = await screen.findByRole("dialog", { name: "Set up a VPN profile" });
     expect((within(sheet).getByLabelText(/WireGuard private key/) as HTMLInputElement).value).toBe("placeholder-key");
     expect((within(sheet).getByLabelText(/Preferred countries/) as HTMLInputElement).value).toBe("Netherlands");

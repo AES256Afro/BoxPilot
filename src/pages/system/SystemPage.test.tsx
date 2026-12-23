@@ -512,7 +512,7 @@ describe("logs and caches", () => {
     await waitFor(() => expect(free().disabled).toBe(false));
     fireEvent.click(free());
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Medium risk")).toBeTruthy();
+    expect(await within(dialog).findByText("Medium risk")).toBeTruthy();
     expect(within(dialog).getByText(/Removes what the preview listed/)).toBeTruthy();
     expect(staged["space.cleanup"]).toEqual({ parameters: exact });
   });
@@ -603,7 +603,7 @@ describe("the database copies updates took", () => {
     expect(screen.getByText(/2 copies were taken from a version before 1\.127\.0/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove 2 copies (76.0 MiB)" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Medium risk")).toBeTruthy();
+    expect(await within(dialog).findByText("Medium risk")).toBeTruthy();
     expect(within(dialog).getByText("boxpilot-rollback-1.121.0-20260816T101700Z.sqlite3")).toBeTruthy();
     expect(JSON.parse(staged ?? "{}")).toEqual({ parameters: { keep: 3, keepDays: 30, names: copies.goes } });
   });
@@ -621,7 +621,7 @@ describe("the database copies updates took", () => {
     expect(putBack.getAttribute("data-risk")).toBe("high");
     fireEvent.click(putBack);
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("High risk")).toBeTruthy();
+    expect(await within(dialog).findByText("High risk")).toBeTruthy();
     expect(within(dialog).getByLabelText("Typed confirmation")).toBeTruthy();
     expect(JSON.parse(staged ?? "{}")).toEqual({ parameters: { name: "boxpilot-rollback-1.138.0-20260929T101500Z.sqlite3" } });
   });
@@ -671,7 +671,7 @@ describe("the database copies updates took", () => {
     expect(screen.queryByRole("button", { name: "Stop removing them on their own" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Apply after every update" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Medium risk")).toBeTruthy();
+    expect(await within(dialog).findByText("Medium risk")).toBeTruthy();
     expect(within(dialog).getByText(/Now that is 2 copies, 76\.0 MiB/)).toBeTruthy();
     expect(JSON.parse(staged[0])).toEqual({ parameters: { enabled: true, keep: 3, keepDays: 30 } });
     unmount();

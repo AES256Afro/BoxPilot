@@ -59,6 +59,27 @@ describe("people settings", () => {
     await waitFor(() => expect(document.activeElement).toBe(disable));
   });
 
+  it("keeps a role chosen for someone else while the change before it is still being saved", async () => {
+    let saved!: () => void;
+    const saving = new Promise<void>((resolve) => { saved = resolve; });
+    const people = [{ id: "p2", username: "sam", role: "viewer", createdAt: "2026-08-01T00:00:00Z" }, { id: "p3", username: "kim", role: "viewer", createdAt: "2026-08-01T00:00:00Z" }];
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") { await saving; people[0].role = "operator"; return json({ account: people[0] }); }
+      return json({ people });
+    }));
+    render(<PeopleSettings csrfToken="csrf" />);
+    await screen.findByText("sam");
+    fireEvent.change(screen.getByRole("combobox", { name: "Role for sam" }), { target: { value: "operator" } });
+    fireEvent.change(screen.getByLabelText("Your password, to confirm this change"), { target: { value: "correct horse battery" } });
+    fireEvent.click(screen.getByRole("button", { name: "Make sam an operator" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Role for kim" }), { target: { value: "owner" } });
+    saved();
+    await waitFor(() => expect((screen.getByRole("combobox", { name: "Role for sam" }) as HTMLSelectElement).value).toBe("operator"));
+    await waitFor(() => expect((screen.getAllByRole("button", { name: "Disable" })[0] as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByRole("button", { name: "Make kim an owner" })).toBeTruthy();
+    expect((screen.getByRole("combobox", { name: "Role for kim" }) as HTMLSelectElement).value).toBe("owner");
+  });
+
   it("asks for the owner password in a masked field, never a native prompt", async () => {
     // window.prompt showed the owner password in clear text and froze every script on the page
     // while open — including the harness that reviews these pages, which is how it was found.

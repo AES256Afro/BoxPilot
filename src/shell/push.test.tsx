@@ -63,7 +63,8 @@ describe("approvals on your phone", () => {
     vi.stubGlobal("fetch", fetch);
     render(<PushPanel csrfToken="csrf" role="owner" />);
     const panel = await screen.findByRole("region", { name: "Approvals on your phone" });
-    expect(within(panel).getByRole("list", { name: "Your devices with pushes on" }).textContent).toContain("iPhone");
+    // The panel is there, saying Reading…, before what it lists has been read.
+    expect((await within(panel).findByRole("list", { name: "Your devices with pushes on" })).textContent).toContain("iPhone");
     expect(within(panel).getByText(/Tapping it opens BoxPilot at the approval/)).toBeTruthy();
     fireEvent.click(within(panel).getByRole("checkbox", { name: "Low risk" }));
     expect(within(panel).getByText("Alerts have their own quiet hours, in Settings, Notifications.")).toBeTruthy();
@@ -87,7 +88,7 @@ describe("approvals on your phone", () => {
     vi.stubGlobal("fetch", fetch);
     render(<PushPanel csrfToken="csrf" role="owner" />);
     const panel = await screen.findByRole("region", { name: "Approvals on your phone" });
-    fireEvent.click(within(panel).getByRole("checkbox", { name: "Low risk" }));
+    fireEvent.click(await within(panel).findByRole("checkbox", { name: "Low risk" }));
     fireEvent.click(within(panel).getByRole("button", { name: "Send a test" }));
     expect(await within(panel).findByText("Sent to 1 of 1 device.")).toBeTruthy();
     expect((within(panel).getByRole("checkbox", { name: "Low risk" }) as HTMLInputElement).checked).toBe(true);

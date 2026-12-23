@@ -81,7 +81,10 @@ describe("whether the house keeps its DNS when this server is off", () => {
   it("reads again rather than the kept answer when asked", async () => {
     const fetchMock = open("dns", resilience);
     const panel = await screen.findByRole("region", { name: /If this server is off/ });
-    fireEvent.click(within(panel).getByRole("button", { name: "Check again" }));
+    // Off while the first check is still being made.
+    const again = within(panel).getByRole("button", { name: "Check again" });
+    await waitFor(() => expect(again.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(again);
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === `${route}?fresh=1`)).toBe(true));
   });
 

@@ -63,6 +63,15 @@ function useBackupCount(id: string): number | null {
   return count;
 }
 
+/**
+ * What Delete data leaves, for its approval. It reads the count itself: the preview is made as the
+ * button is pressed, and pressed before the sheet had the count it never spoke of the backups.
+ */
+function BackupsKept({ id, known }: { id: string; known: number | null }) {
+  const count = useBackupCount(id) ?? known;
+  return count ? <> Its {count === 1 ? "backup is" : `${count} backups are`} kept and can be restored from its Backups tab.</> : null;
+}
+
 export function AppSheet({ entry, ctx, tab: firstTab = "overview", onTab, onClose }: AppSheetProps) {
   const { manifest, live } = entry;
   const { role } = ctx;
@@ -303,7 +312,7 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
             <Button risk={riskOf("app.uninstall")} onClick={() => act({ operationId: "app.uninstall", title: `Uninstall ${name}`, parameters: { id: manifest.id }, preview: <span>Stops and removes the container. Data under the app directory is kept so you can reinstall later.</span> })}>Uninstall</Button>
           )}
           {live?.dataPresent && may("app.purge") && (
-            <Button risk={riskOf("app.purge")} onClick={() => act({ operationId: "app.purge", title: `Delete ${name} and its data`, parameters: { id: manifest.id }, preview: <span>Removes the container <strong>and deletes everything</strong> under the app's data directory. This cannot be undone.{backupCount ? ` Its ${backupCount === 1 ? "backup is" : `${backupCount} backups are`} kept and can be restored from its Backups tab.` : ""}</span> })}>Delete data</Button>
+            <Button risk={riskOf("app.purge")} onClick={() => act({ operationId: "app.purge", title: `Delete ${name} and its data`, parameters: { id: manifest.id }, preview: <span>Removes the container <strong>and deletes everything</strong> under the app's data directory. This cannot be undone.<BackupsKept id={manifest.id} known={backupCount} /></span> })}>Delete data</Button>
           )}
         </div>
       )}

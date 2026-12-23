@@ -342,7 +342,10 @@ describe("Agents page", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: "Pause until tomorrow" }));
     await waitFor(() => expect(calls.find((call) => call.path === "/api/v1/agents/module/pause")?.body).toEqual({ until: "tomorrow" }));
     // The kill switch asks first (M48.7): it cancels every run, and only the owner undoes it.
-    fireEvent.click(await screen.findByRole("button", { name: /^(Stop|Pause or stop)…$/ }));
+    // Its button is off until the pause has been answered.
+    const stopping = await screen.findByRole("button", { name: /^(Stop|Pause or stop)…$/ });
+    await waitFor(() => expect(stopping.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(stopping);
     fireEvent.click(within(await screen.findByRole("dialog", { name: /every agent$/ })).getByRole("button", { name: "Stop every agent…" }));
     expect(calls.some((call) => call.path === "/api/v1/agents/module/kill")).toBe(false);
     const stop = await screen.findByRole("dialog", { name: "Stop every agent now?" });
@@ -916,9 +919,10 @@ describe("the Agents tab is the agents (M112)", () => {
     expect(within(cards).getAllByText(/^Plan [a-d]$/)).toHaveLength(4);
     const marked = cards.querySelector("[data-focused]") as HTMLElement;
     expect(marked.closest(".agents-cardgroup")).toBeTruthy();
-    expect(document.activeElement).toBe(marked);
+    // Focused, and the address cleared, by effects: they can run after the card is drawn.
+    await waitFor(() => expect(document.activeElement).toBe(marked));
     // Shown once: a reload is the plain list.
-    expect(new URLSearchParams(window.location.search).get("card")).toBeNull();
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("card")).toBeNull());
   });
 
   it("says when the card a link names no longer waits", async () => {
@@ -947,7 +951,7 @@ describe("the Agents tab is the agents (M112)", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Usage" }).getAttribute("aria-selected")).toBe("true"));
     // Both panels sit on Usage, folded to their head line while all is well.
     expect(await screen.findByRole("region", { name: "Team chat" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Claude" }).textContent).toContain("$17.50 of $20");
+    await waitFor(() => expect(screen.getByRole("region", { name: "Claude" }).textContent).toContain("$17.50 of $20"));
     expect(screen.queryByLabelText("New monthly cap, in dollars")).toBeNull();
   });
 
@@ -1916,6 +1920,8 @@ describe("the list's poll (audit B3.2)", () => {
     const reads = () => calls.filter((call) => call.method === "GET" && call.path === "/api/v1/agents").length;
     const wait = async (ms: number) => { at += ms; await vi.advanceTimersByTimeAsync(ms); };
     try {
+      // An effect sets the rate, once the first read is drawn.
+      await waitFor(() => expect(rate()).toBe(5_000));
       const first = reads();
       await wait(30_000);
       expect(rate()).toBe(5_000);
@@ -1923,10 +1929,9 @@ describe("the list's poll (audit B3.2)", () => {
       // Past two minutes with nothing changed: the half-minute rate. It is set when a read renders
       // the page again, and the reads sent during a long jump of the clock land some steps later: on
       // a slow runner the change came in the middle of the half minute counted, and three reads were
-      // seen. So the clock steps until the page has changed rate, then one half minute is counted.
+      // seen. So one half minute is counted from when the page has changed rate.
       await wait(100_000);
-      for (let step = 0; step < 24 && rate() !== 30_000; step += 1) await wait(5_000);
-      expect(rate()).toBe(30_000);
+      await waitFor(() => expect(rate()).toBe(30_000));
       const later = reads();
       await wait(30_000);
       expect(reads() - later).toBe(1);

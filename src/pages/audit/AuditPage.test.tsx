@@ -93,7 +93,10 @@ describe("Audit page", () => {
   it("starts a run and saves the cadence and the repositories through the owner's routes", async () => {
     const sent = mockFetch(await demoAuditStatus({ now: new Date(clock) }));
     render(<AuditPage csrfToken="csrf" now={now} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Run now" }));
+    // Off until the page knows a token is saved.
+    const run = await screen.findByRole("button", { name: "Run now" });
+    await waitFor(() => expect(run.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(run);
     await waitFor(() => expect(sent.some((entry) => entry.url === "/api/v1/account-audit/run" && entry.method === "POST")).toBe(true));
     fireEvent.click(screen.getByRole("radio", { name: "Setup" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Run every" }), { target: { value: "12" } });

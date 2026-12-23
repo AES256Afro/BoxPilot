@@ -68,6 +68,8 @@ describe("People, inside the window a password already opened", () => {
     fireEvent.click(screen.getByRole("button", { name: "Make sam an operator" }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toEqual({ method: "PUT", url: "/api/v1/people/p2", body: { role: "operator" } });
+    // The rows' buttons are off until the change before has been saved.
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Disable" })[1].hasAttribute("disabled")).toBe(false));
     fireEvent.click(screen.getAllByRole("button", { name: "Disable" })[1]);
     fireEvent.click(await screen.findByRole("button", { name: "Disable sam" }));
     await waitFor(() => expect(sent).toHaveLength(3));

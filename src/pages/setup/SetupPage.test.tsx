@@ -26,7 +26,7 @@ describe("Setup", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json(setupState)));
     render(<ShellHostProvider value="homebox"><SetupPage csrfToken="csrf" onDone={vi.fn()} /></ShellHostProvider>);
     expect(await screen.findByRole("heading", { level: 2, name: "What should homebox become?" })).toBeTruthy();
-    expect(screen.getByText("Nothing set up yet").closest(".ui-chip")?.getAttribute("data-status")).toBe("neutral");
+    expect((await screen.findByText("Nothing set up yet")).closest(".ui-chip")?.getAttribute("data-status")).toBe("neutral");
     expect(document.querySelector(".ui-page-header__meta")?.textContent).toBe("2 profiles · 1 already in place · 0 apps installed");
     const home = screen.getByRole("button", { name: /Home server/ });
     expect(within(home).getByText("2 steps to run")).toBeTruthy();

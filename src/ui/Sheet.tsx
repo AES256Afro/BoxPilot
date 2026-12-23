@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "../useDialogFocus";
 import { CloseIcon } from "./icons";
@@ -67,7 +67,8 @@ export function Sheet({ title, kicker, onClose, children, footer, side = "right"
   // The latest onClose, so a parent that passes a new function each render does not re-run this.
   const close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => {
+  // Attached as the sheet is drawn, so Escape closes it from the moment it can be seen.
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       // The innermost dialog closes first: another opened over this one handles its own Escape.

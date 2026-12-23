@@ -2,10 +2,11 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FactsProvider } from "../../home/facts";
 import { stubFetch } from "../../home/testData";
+import { drawSlowly, onceDrawn } from "../../testDrawn";
 import type { Need, NeedAction } from "../../home/needs";
 import PhosphorHome, { asciiBar, keyedActions, suggestion } from "./Home";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function renderHome(role = "owner") {
   const onNavigate = vi.fn();
@@ -39,6 +40,14 @@ describe("Home as a phosphor terminal", () => {
     fireEvent.keyDown(document, { key: "s" });
     expect(await screen.findByRole("dialog", { name: "Start Vaultwarden" })).toBeTruthy();
     expect(vi.mocked(fetch)).toHaveBeenCalledWith("/api/v1/operations/app.action/jobs", expect.objectContaining({ method: "POST", body: JSON.stringify({ parameters: { id: "vaultwarden", action: "start" } }) }));
+  });
+
+  it("takes a fix's key from the moment the fix is drawn", async () => {
+    vi.stubGlobal("fetch", stubFetch());
+    drawSlowly();
+    onceDrawn('[aria-label="Start: Vaultwarden is not running"]', () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", cancelable: true })));
+    renderHome();
+    expect(await screen.findByRole("dialog", { name: "Start Vaultwarden" })).toBeTruthy();
   });
 
   it("lists the apps, the one that needs a look marked, and opens each", async () => {

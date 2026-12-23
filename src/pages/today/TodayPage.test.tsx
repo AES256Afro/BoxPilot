@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FactsProvider } from "../../home/facts";
 import { ago, answers, busier, stubFetch } from "../../home/testData";
@@ -72,7 +72,7 @@ describe("Today (M25.3)", () => {
     const offBox = await within(backups).findByRole("button", { name: /Off this server/ });
     fireEvent.click(offBox);
     expect(onNavigate).toHaveBeenCalledWith("backups");
-    expect(within(backups).getByRole("button", { name: /BoxPilot's database/ }).textContent).toContain("3 hours ago");
+    await waitFor(() => expect(within(backups).getByRole("button", { name: /BoxPilot's database/ }).textContent).toContain("3 hours ago"));
   });
 
   it("keeps what it showed for this account, and shows it marked not live, with no buttons, when BoxPilot cannot be reached", async () => {
