@@ -12,7 +12,7 @@
  */
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
-import { agentsDemo, app, scenarioNames, inspections, switcher } from "./boxpilot-demo.mjs";
+import { agentsDemo, app, scenarioNames, inspections, stagedOperations, switcher } from "./boxpilot-demo.mjs";
 
 const here = import.meta.dirname;
 const outDir = path.join(here, "..", "demo-site");
@@ -34,7 +34,7 @@ const ask = (route, scenario) => fetch(`http://127.0.0.1:${port}/api/v1${route}`
 }).then((response) => (response.ok && (response.headers.get("content-type") ?? "").includes("json") ? response.json() : null));
 
 const routes = await declaredRoutes();
-const bundle = { scenarios: {}, generatedAt: new Date().toISOString() };
+const bundle = { scenarios: {}, staged: stagedOperations(), generatedAt: new Date().toISOString() };
 for (const scenario of scenarioNames) {
   const rest = {};
   for (const route of routes) {
