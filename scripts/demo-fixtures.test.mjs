@@ -320,3 +320,21 @@ describe("the setup checklist in the demo", () => {
     }
   });
 });
+
+describe("Today's app cards in the demo", () => {
+  it("answers that no app has figures, in every scenario, where it used to answer 404", async () => {
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    const { port } = server.address();
+    try {
+      for (const scenario of scenarioNames) {
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/apps/glances`, { headers: { referer: `http://127.0.0.1:${port}/?scenario=${scenario}` } });
+        expect(response.status, scenario).toBe(200);
+        // The shape the page reads (src/pages/today/AppGlances.tsx): a list, and the installed apps known.
+        expect(await response.json(), scenario).toEqual({ glances: [], liveKnown: true });
+      }
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});

@@ -1887,6 +1887,9 @@ api.get("/agents/glance", agentsDemo.handle);
 api.get("/agents/proposals", agentsDemo.handle);
 api.get("/agents/knowledge", agentsDemo.handle);
 api.get("/agents/zulip", agentsDemo.handle);
+// Today's app cards (M51): no world here installs an app with a reader, which the server answers
+// with an empty list. Left unanswered, Today said the apps' figures could not be read.
+api.get("/apps/glances", (_request, response) => json(response, { glances: [], liveKnown: true }));
 // A card's step named as the job it was staged as: the demo stages nothing (its job is "demo-job"),
 // so the card is answered as it stands, the way reading it again would.
 api.post("/agents/proposals/:proposalId/steps/:step/job", (request, response, next) => {
