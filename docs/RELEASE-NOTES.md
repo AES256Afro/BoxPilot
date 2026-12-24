@@ -5,6 +5,7 @@ One section per release, newest first. Changes merged since the last release go 
 ## Unreleased
 
 - Patch releases of apps from other publishers, and of the databases beside them, are looked for once a day and offered sooner. Until now each was moved by hand. Bigger versions still are.
+- The public demo: Today no longer says the apps' figures could not be read. The README is rewritten around what BoxPilot does, with pictures of the current pages. Nothing changes on a server.
 
 ## 1.271.0 (2026-12-24)
 
