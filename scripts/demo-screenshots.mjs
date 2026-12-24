@@ -164,8 +164,10 @@ function store(name, data) {
   return file;
 }
 
-// FORMAT=jpg off macOS: Chrome encodes the JPEG itself, as sips does on a Mac.
-const jpegFromChrome = process.env.FORMAT === "jpg" && process.platform !== "darwin";
+// FORMAT=jpg: Chrome encodes the JPEG itself. On a Mac sips does, to bring a capture down to WIDTH;
+// a capture no wider than that needs no sips, and Chrome's file is a third the size of sips's at
+// the same quality, so a gallery taken on a Mac weighs what one taken elsewhere does.
+const jpegFromChrome = process.env.FORMAT === "jpg" && (process.platform !== "darwin" || viewportWidth * scale <= storedWidth);
 // QUALITY: the JPEG quality, 85 unless asked; the every-look galleries take 72, thirteen times over.
 const jpegQuality = Number.parseInt(process.env.QUALITY ?? "85", 10) || 85;
 const shotFormat = jpegFromChrome ? { format: "jpeg", quality: jpegQuality } : { format: "png" };
