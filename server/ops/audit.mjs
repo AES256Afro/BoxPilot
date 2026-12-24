@@ -22,6 +22,9 @@ async function savedTokens(credentials) {
   }));
 }
 
+const watched = { fields: { githubRepos: { type: "array", optional: true, validate: (value) => (value.length <= 100 && value.every((name) => typeof name === "string" && repoPattern.test(name) && !name.includes("..")) ? null : "must be up to 100 names like owner/repository") } } };
+const watchedNames = (parameters) => ({ githubRepos: Array.isArray(parameters.githubRepos) ? parameters.githubRepos : [] });
+
 export function auditOperations() {
   return [
     defineOperation({
@@ -31,8 +34,14 @@ export function auditOperations() {
     }),
     defineOperation({
       id: "audit.collect", title: "Run the audit", risk: "low", readOnly: true, internal: true, minimumRole: "owner", timeoutMs: minutes(7),
-      parameters: { fields: { githubRepos: { type: "array", optional: true, validate: (value) => (value.length <= 100 && value.every((name) => typeof name === "string" && repoPattern.test(name) && !name.includes("..")) ? null : "must be up to 100 names like owner/repository") } } },
-      run: (parameters, { runUnit }) => runUnit.runTask("audit.collect", { githubRepos: Array.isArray(parameters.githubRepos) ? parameters.githubRepos : [] }, { timeoutMs: minutes(6) }),
+      parameters: watched,
+      run: (parameters, { runUnit }) => runUnit.runTask("audit.collect", watchedNames(parameters), { timeoutMs: minutes(6) }),
+    }),
+    defineOperation({
+      // The same tokens and the same account as the audit, so the same rule: the owner's, and BoxPilot's own to start.
+      id: "audit.updates.collect", title: "Read what waits in the repositories and websites", risk: "low", readOnly: true, internal: true, minimumRole: "owner", timeoutMs: minutes(7),
+      parameters: watched,
+      run: (parameters, { runUnit }) => runUnit.runTask("audit.updates", watchedNames(parameters), { timeoutMs: minutes(6) }),
     }),
     defineOperation({
       // high: whoever holds this token can read the whole account or every repository.

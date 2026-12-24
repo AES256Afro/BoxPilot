@@ -6,8 +6,8 @@
  */
 import { Router } from "express";
 
-/** @param {{ audit: ReturnType<typeof import("../audit.mjs").createAuditService>, auth: any }} options */
-export function createAuditRouter({ audit, auth }) {
+/** @param {{ audit: ReturnType<typeof import("../audit.mjs").createAuditService>, sources: ReturnType<typeof import("../source-updates.mjs").createSourceUpdates>, auth: any }} options */
+export function createAuditRouter({ audit, sources, auth }) {
   const router = Router();
   const ownerOnly = auth.requireRole("owner");
 
@@ -46,6 +46,21 @@ export function createAuditRouter({ audit, auth }) {
       patch.githubRepos = body.githubRepos;
     }
     return response.json(audit.setSettings(patch, request.boxpilotSession.owner.id));
+  });
+
+  // What a repository under Updates still needs, as text and links to GitHub's own pages.
+  router.get("/account-audit/updates/setup", ownerOnly, (request, response) => {
+    const setup = sources.setup(String(request.query.repository ?? ""));
+    if (!setup) return response.status(404).json({ error: "BoxPilot has not read that repository", code: "repository_unknown" });
+    return response.json({ setup });
+  });
+
+  router.get("/account-audit/updates/script", ownerOnly, (_request, response) => response.json({ script: sources.script() }));
+
+  router.put("/account-audit/updates/site", auth.requireCsrf, ownerOnly, (request, response) => {
+    const { site, repository = null } = request.body ?? {};
+    if (typeof site !== "string" || (repository !== null && typeof repository !== "string") || !sources.link(site, repository, request.boxpilotSession.owner.id)) return response.status(400).json({ error: "Choose a website from the list and one of your repositories", code: "invalid_link" });
+    return response.json({ saved: true });
   });
 
   return router;

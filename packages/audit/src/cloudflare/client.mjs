@@ -26,6 +26,7 @@ export const cloudflareReadPermissions = Object.freeze([
   "Zone · Bot Management · Read",
   "Zone · Workers Routes · Read",
   "User · API Tokens · Read",
+  "Account · Cloudflare Pages · Read (only if a site is on Pages)",
 ]);
 
 const id = "[0-9a-f]{32}";
@@ -38,6 +39,8 @@ export const cloudflareReadPaths = Object.freeze([
   new RegExp(`^/accounts/${id}/tokens$`),
   new RegExp(`^/accounts/${id}/workers/scripts$`),
   new RegExp(`^/accounts/${id}/workers/scripts/${name}/subdomain$`),
+  new RegExp(`^/accounts/${id}/workers/scripts/${name}/deployments$`),
+  new RegExp(`^/accounts/${id}/pages/projects$`),
   new RegExp(`^/accounts/${id}/workers/subdomain$`),
   new RegExp(`^/accounts/${id}/workers/domains$`),
   new RegExp(`^/accounts/${id}/cfd_tunnel$`),

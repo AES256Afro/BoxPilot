@@ -4,11 +4,14 @@
  * header to its own API through packages/audit's GET-only readers, and returns results with no token
  * in them. Nothing here writes anywhere but the task's own result.
  */
-import { createCloudflareReader, createGithubReader, createGoogleKeyChecker, githubWriteScopes, parseServiceAccount, runAudit, writePermission } from "../../packages/audit/src/index.mjs";
+import { createCloudflareReader, createGithubReader, createGoogleKeyChecker, githubWriteScopes, parseServiceAccount, runAudit, runUpdates, writePermission } from "../../packages/audit/src/index.mjs";
 import { auditCredentials } from "../audit.mjs";
 import { createCredentialStore } from "../credentials.mjs";
 
 const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+
+/** The repositories the owner limited the audit to; none means all the token can see. */
+const watchedRepos = (names) => (Array.isArray(names) ? names : []).filter((name) => typeof name === "string" && repoPattern.test(name) && !name.includes("..")).slice(0, 100);
 
 /**
  * One audit run over every source with a saved token.
@@ -16,7 +19,7 @@ const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
  * @param {{ credentials?: any, fetcher?: typeof fetch, now?: () => Date, log?: (line: string, stream?: string) => void }} [context]
  */
 export async function auditCollect({ githubRepos = [] } = {}, { credentials = createCredentialStore(), fetcher = fetch, now = () => new Date(), log = () => {} } = {}) {
-  const repos = (Array.isArray(githubRepos) ? githubRepos : []).filter((name) => typeof name === "string" && repoPattern.test(name) && !name.includes("..")).slice(0, 100);
+  const repos = watchedRepos(githubRepos);
   const [cloudflareToken, githubToken, googleAccount] = await Promise.all([credentials.read(auditCredentials.cloudflare), credentials.read(auditCredentials.github), credentials.read(auditCredentials.google)]);
   if (!cloudflareToken && !githubToken) return { startedAt: now().toISOString(), finishedAt: now().toISOString(), sources: {}, results: [], counts: {}, error: "No audit token is saved. Save a read-only Cloudflare or GitHub token on the Audit page." };
   log(`Reading ${[cloudflareToken ? "Cloudflare" : null, githubToken ? "GitHub" : null].filter(Boolean).join(" and ")} with read-only tokens${googleAccount && githubToken ? ", and asking Google whose each leaked Google key is" : ""}`, "stdout");
@@ -27,6 +30,21 @@ export async function auditCollect({ githubRepos = [] } = {}, { credentials = cr
   try { privateKey = googleAccount ? parseServiceAccount(googleAccount).privateKey : null; } catch { privateKey = null; }
   const keyBody = privateKey ? privateKey.replace(/-----[A-Z ]+-----/g, "").replace(/\s+/g, "").slice(0, 64) : null;
   for (const token of [cloudflareToken, githubToken, keyBody]) if (token && text.includes(token)) throw new Error("The audit's answer held a token, so it was not kept");
+  return run;
+}
+
+/**
+ * What waits in the repositories and on the websites, for Updates: the same tokens, a read of its own.
+ * @param {{ githubRepos?: string[] }} [parameters]
+ * @param {{ credentials?: any, fetcher?: typeof fetch, now?: () => Date, log?: (line: string, stream?: string) => void }} [context]
+ */
+export async function auditUpdates({ githubRepos = [] } = {}, { credentials = createCredentialStore(), fetcher = fetch, now = () => new Date(), log = () => {} } = {}) {
+  const repos = watchedRepos(githubRepos);
+  const [cloudflareToken, githubToken] = await Promise.all([credentials.read(auditCredentials.cloudflare), credentials.read(auditCredentials.github)]);
+  log("Reading what waits in the repositories and on the websites, with read-only tokens", "stdout");
+  const run = await runUpdates({ cloudflareToken, githubToken, githubRepos: repos.length ? repos : null, fetcher, now });
+  const text = JSON.stringify(run);
+  for (const token of [cloudflareToken, githubToken]) if (token && text.includes(token)) throw new Error("The answer held a token, so it was not kept");
   return run;
 }
 

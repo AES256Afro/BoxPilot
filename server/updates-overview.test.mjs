@@ -77,6 +77,15 @@ describe("everything on this server that can be out of date", () => {
     expect(row(overview({ server: { ...server, tools: { error: "timed out" } } }), "tools")).toMatchObject({ state: "unknown", reason: "They could not be read: timed out" });
   });
 
+  it("adds the owner's repositories and websites to the counts, and says nothing of them to anybody else", () => {
+    const github = { readAt, error: null, data: { repositories: [{ name: "example-org/recipes", url: "https://github.com/example-org/recipes", problems: [], pulls: [{ number: 1, title: "Bump a", from: "1.0.0", to: "1.0.1", count: 1, checks: "passing" }], alerts: { count: 1, off: false }, lists: [], config: null, looked: null, merge: {}, head: null }] } };
+    const result = overview({ sources: { github, cloudflare: null, saved: { github: true, cloudflare: false }, links: {}, running: true } });
+    expect(row(result, "repository:example-org/recipes")).toMatchObject({ state: "behind", security: true, waiting: 1 });
+    expect(result.counts.total).toBe(overview().counts.total + 1);
+    expect(result).toMatchObject({ connect: ["cloudflare"], running: true });
+    expect(overview()).not.toHaveProperty("connect");
+  });
+
   it("names an app of the owner's own apart: nobody looked for a newer one", () => {
     const own = { live: [live("mine", "1.0"), live("other", "1.0", { newerInCatalog: true, updateAvailable: true })], manifests: [manifest("mine", "1.0", { source: "private" }), manifest("other", "1.1", { source: "private" })] };
     const result = overview({ apps: own });

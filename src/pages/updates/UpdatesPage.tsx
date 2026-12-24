@@ -7,7 +7,8 @@ import { inspectOperation } from "../../operations";
 import { Button, Checkbox, EmptyState, Field, MetricStrip, MetricTile, Notice, PageHeader, Panel, Table, Tabs, Tag, TextInput, Toolbar, mayStart, type KnownOperation, riskOf, type Status, type TableColumn, useUrlParam } from "../../ui";
 import { openView } from "../../activityEvents";
 import { useOptionalFacts } from "../../home/facts";
-import EverythingTab, { overviewVerdict, type OverviewReport, type OverviewTarget } from "./EverythingTab";
+import EverythingTab, { overviewVerdict } from "./EverythingTab";
+import type { OverviewReport, OverviewTarget } from "./everything";
 import RuntimesTab, { type RuntimesReport } from "./RuntimesTab";
 import "./updates.css";
 
@@ -135,6 +136,12 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
     }
   }, [accept]);
   useEffect(() => { void readOverview(); }, [readOverview]);
+  // The repositories and websites are read in the background: the list is asked for again until that is done.
+  useEffect(() => {
+    if (!overview?.running) return;
+    const timer = setTimeout(() => void readOverview({ quiet: true }), 8_000);
+    return () => clearTimeout(timer);
+  }, [overview, readOverview]);
   const [tab, setTab] = useUrlParam<Tab>("tab", tabIds, "everything");
   const openTarget = ({ view, ...options }: OverviewTarget) => { if (view === "updates") setTab((options.tab as Tab | undefined) ?? "everything"); else openView(view, options); };
 
@@ -263,6 +270,7 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
         actions={<Button variant="ghost" onClick={() => void checkAgain()} busy={(loading && Boolean(report)) || (readingRuntimes && Boolean(runtimes)) || (readingOverview && Boolean(overview))}>Check again</Button>}
         about={<>
           <p>Everything lists what can be out of date on this server: Ubuntu, Docker, Node.js, PHP, Python, BoxPilot and your apps, each with the version it runs, the newest one, and what happens next. "Up to date" is said only when both were read within the day.</p>
+          <p>The owner also sees their GitHub repositories (what Dependabot found, and whether it looks at all) and their websites on Cloudflare (whether the newest commit is live), once the Audit has its read-only tokens.</p>
           <p>Packages is what Ubuntu wants to update, and a way to install it: all of it, or the packages you tick. Automatic updates install security fixes every night by themselves.</p>
           <p>Runtimes lists the Node.js, PHP and Python on this server beside their newest releases, and says until when each is supported. BoxPilot's own Node.js is updated there too.</p>
           <p>Common tools installs the packages most servers want with one confirmation; Install takes any other package by name, without its recommends.</p>
@@ -334,7 +342,7 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
       <Tabs<Tab> label="Updates" value={tab} onChange={setTab} tabs={tabs} className="updates-tabs">
         {(current) => (
           current === "everything" ? (
-            <EverythingTab report={overview} error={overviewError} loading={readingOverview} retry={() => void readOverview()} open={openTarget} />
+            <EverythingTab report={overview} error={overviewError} loading={readingOverview} retry={() => void readOverview()} open={openTarget} csrfToken={csrfToken} reread={() => void readOverview({ quiet: true })} />
           ) : current === "packages" ? (
             <Panel className="updates-packages" title="Upgradable" count={report ? report.count : undefined} meta={report ? `${securityCount} security · ${selectedList.length} selected` : undefined}>
               {(may("apt.upgrade") || may("apt.refresh")) && (

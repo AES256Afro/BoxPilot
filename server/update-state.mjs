@@ -13,6 +13,20 @@
 const freshForMs = 26 * 60 * 60_000;
 
 /**
+ * Why a source cannot vouch for "up to date" just now, or null when it can: it failed, was never
+ * read, or was read too long ago.
+ * @param {{ readAt?: string | null, error?: string | null } | null | undefined} source
+ * @param {Date} now
+ * @param {string} name
+ */
+export function staleReason(source, now, name) {
+  const readAt = Date.parse(source?.readAt ?? "");
+  if (source?.error) return `${name} could not be read: ${source.error}`;
+  if (!Number.isFinite(readAt)) return `${name} has not been read yet`;
+  return now.getTime() - readAt > freshForMs ? `${name} was last read more than a day ago` : null;
+}
+
+/**
  * Judge one row from what is installed, what is newest, and how the newest was read.
  * @param {{ installed: string | null, newest: string | null, compare: (left: any, right: any) => number | null, source?: { readAt?: string | null, error?: string | null } | null, now: Date, sourceName: string }} facts
  * @returns {{ state: "current" | "behind" | "unknown", reason: string | null }}
@@ -21,10 +35,8 @@ export function judgeVersion({ installed, newest, compare, source = null, now, s
   if (!installed) return { state: "unknown", reason: "The installed version could not be read" };
   const order = newest ? compare(installed, newest) : null;
   if (order === -1) return { state: "behind", reason: null };
-  const readAt = Date.parse(source?.readAt ?? "");
-  if (source?.error) return { state: "unknown", reason: `${sourceName} could not be read: ${source.error}` };
-  if (!Number.isFinite(readAt)) return { state: "unknown", reason: `${sourceName} has not been read yet` };
-  if (now.getTime() - readAt > freshForMs) return { state: "unknown", reason: `${sourceName} was last read more than a day ago` };
+  const stale = staleReason(source, now, sourceName);
+  if (stale) return { state: "unknown", reason: stale };
   if (order === null) return { state: "unknown", reason: newest ? "The versions could not be compared" : `${sourceName} lists nothing for this line` };
   return { state: "current", reason: null };
 }

@@ -76,7 +76,7 @@
       "menu": "Updates",
       "inMenu": true,
       "title": "Updates",
-      "description": "See what is behind on this server, install Ubuntu's updates, keep Node.js, PHP, Python and their tools current, and add or remove packages.",
+      "description": "See what is behind on this server, in your repositories and on your websites, install Ubuntu's updates, keep Node.js, PHP, Python and their tools current, and add or remove packages.",
       "features": [
         {
           "label": "Everything that is behind, in one list",
@@ -113,6 +113,14 @@
           "label": "npm packages, Composer and pipx tools",
           "tab": "runtimes",
           "words": "npm global composer pipx command line cli typescript pypi outdated"
+        },
+        {
+          "label": "Updates waiting in your GitHub repositories",
+          "words": "github dependabot pull requests repos repository outdated dependencies auto merge"
+        },
+        {
+          "label": "Whether each website runs its newest commit",
+          "words": "cloudflare pages workers site deployed live behind"
         }
       ]
     },

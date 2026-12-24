@@ -9,8 +9,10 @@
  * - trouble: the Cloudflare token saved can change the account, which the audit calls critical.
  */
 import { createAuditService } from "../server/audit.mjs";
-import { auditCollect } from "../server/tasks/audit.mjs";
+import { createSourceUpdates } from "../server/source-updates.mjs";
+import { auditCollect, auditUpdates } from "../server/tasks/audit.mjs";
 import { sampleCloudflare, sampleFetch, sampleGithub } from "../packages/audit/src/sample.mjs";
+import { sampleUpdates, sampleUpdatesFetch } from "../packages/audit/src/sample-updates.mjs";
 
 function memoryStore() {
   const values = new Map();
@@ -66,3 +68,25 @@ export async function demoAuditWorld({ world = "default", now = new Date() } = {
 
 /** What the demo says when asked to run the audit or change it: the results are made up, and stay as they are. */
 export const demoAuditRefusal = "The demo does not run the audit: these results come from a made-up Cloudflare account and made-up repositories.";
+
+/**
+ * The same account under Updates: the real service and root task over packages/audit's repositories
+ * and websites. In "trouble" the GitHub token was made before Updates asked for more permissions.
+ * @param {{ world?: "default" | "fresh" | "trouble", now?: Date }} [options]
+ */
+export async function demoSourceUpdates({ world = "default", now = new Date() } = {}) {
+  const saved = world !== "fresh";
+  const account = sampleUpdates({ now });
+  if (world === "trouble") account.denied = ["contents", "actions"];
+  const helper = {
+    async request(operation, parameters) {
+      if (operation === "audit.tokens.inspect") return { tokens: { cloudflare: { saved }, github: { saved } } };
+      if (operation === "audit.updates.collect") return auditUpdates(parameters, { credentials: sampleCredentials(saved), fetcher: sampleUpdatesFetch({ world: account }), now: () => new Date(now.getTime() - 2 * 3600_000) });
+      throw new Error(`The demo has no ${operation}`);
+    },
+  };
+  const service = createSourceUpdates({ store: memoryStore(), helper, now: () => now });
+  await service.read();
+  for (const site of (await service.look()).cloudflare?.data.sites ?? []) if (site.name === "shop-front") service.link(site.id, "example-org/web-shop", null);
+  return service;
+}

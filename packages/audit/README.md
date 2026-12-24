@@ -27,8 +27,8 @@ never the secret), and each open code-scanning alert. A secret alert is read onc
 files it was found in and who made that commit: one found only in a scanner's ignore list, in tests
 or fixtures, in examples or in vendored code, or added by someone other than you in your own
 repository, is called "probably not a live key" (low, with how to close it) unless GitHub found it
-still working. A private repository's commit author needs Contents read, which the token does not
-ask for, so there only the files count. Its own token: classic tokens with a scope that
+still working. A private repository's commit author needs Contents read; without it only the files
+count there. Its own token: classic tokens with a scope that
 can write are called critical; fine-grained tokens are taken at their word, since GitHub does not
 tell a token its own permissions.
 
@@ -40,13 +40,16 @@ Create Custom Token), every permission **Read**:
 - Account · Account Settings, Workers Scripts, Cloudflare Tunnel, Account API Tokens
 - Zone · Zone, Zone Settings, DNS, Zone WAF, Single Redirect, Bot Management, Workers Routes
 - User · API Tokens
+- Account · Cloudflare Pages, only for `runUpdates` and only if a site is on Pages
 
 Limit it to the address it runs from (Client IP Address Filtering) and give it an end date (TTL).
 
 **GitHub**: a fine-grained token at <https://github.com/settings/personal-access-tokens/new>, with an
 expiration, the repositories to audit, and **Read** on Administration, Dependabot alerts, Secret
-scanning alerts and Code scanning alerts (Metadata is always on). Leave every other permission at No
-access.
+scanning alerts and Code scanning alerts (Metadata is always on), and for `runUpdates` also Contents,
+Pull requests and Actions. Leave every other permission at No access. Contents could read every file;
+the client's list of paths allows only the list of files, a branch's newest commit, a leaked key's
+commit and `.github/dependabot.yml`.
 
 **Google Cloud** (optional, needs the GitHub token): a service account whose only role is **API Keys
 Viewer**, on every project that has API keys. Make it at

@@ -8,6 +8,7 @@
 import { compareVersions } from "./release-updates.mjs";
 import { describeRuntimes } from "./runtimes.mjs";
 import { describeCadence } from "./scheduler.mjs";
+import { describeSources } from "./source-updates.mjs";
 import { judgeUbuntu, judgeVersion } from "./update-state.mjs";
 import { upstreamVersion } from "./runtimes-inspect.mjs";
 
@@ -108,9 +109,9 @@ const order = { behind: 0, held: 1, unknown: 2, current: 3 };
 
 /**
  * Everything the tab shows. Pure; a part that could not be read comes in as `{ error }`.
- * @param {{ server: { report?: any, releases?: any, tools?: any, toolReleases?: any, error?: string }, people?: boolean, release: any, apps: { live?: any[], manifests?: any[], error?: string }, automatic: boolean | null, schedules: any[], now: Date }} parts
+ * @param {{ server: { report?: any, releases?: any, tools?: any, toolReleases?: any, error?: string }, people?: boolean, release: any, apps: { live?: any[], manifests?: any[], error?: string }, automatic: boolean | null, schedules: any[], sources?: any, now: Date }} parts
  */
-export function describeOverview({ server, people = true, release, apps, automatic, schedules, now }) {
+export function describeOverview({ server, people = true, release, apps, automatic, schedules, sources = null, now }) {
   const described = server.error ? null : describeRuntimes({ .../** @type {any} */ (server), people, now });
   const own = server.error ? [unread("server", "Ubuntu, Docker and the runtimes", `The server could not be read: ${server.error}`, { view: "updates", tab: "packages" })] : serverRows({ report: server.report, described, automatic, schedules, now });
   const manifests = new Map((apps.manifests ?? []).map((manifest) => [manifest.id, manifest]));
@@ -122,10 +123,12 @@ export function describeOverview({ server, people = true, release, apps, automat
     ? [unread("apps", "Apps", `The installed apps could not be read: ${apps.error}`, { view: "catalog" })]
     : installed.filter((entry) => !unwatched.includes(entry)).map(appRow);
   const boxpilot = boxpilotRow(release, now);
+  const outside = sources && describeSources(sources, now);
   const groups = [
     { id: "server", title: "This server", rows: [boxpilot, ...own] },
     ...(described && (described.tools.rows.length || described.tools.error) ? [{ id: "tools", title: "Command-line tools", rows: toolRows({ described: described.tools, automatic, schedules }), unwatched: described.tools.unwatched }] : []),
     { id: "apps", title: "Apps", rows: appRows, unwatched: unwatched.map(({ live, manifest }) => ({ id: live.id, name: manifest.name ?? live.id })).sort((left, right) => left.name.localeCompare(right.name)) },
+    ...(outside?.groups ?? []),
   ].map((group) => ({ ...group, rows: group.rows.sort((left, right) => order[left.state] - order[right.state] || Number(right.security) - Number(left.security) || (group.id !== "server" ? left.name.localeCompare(right.name) : 0)) }));
   const rows = groups.flatMap((group) => group.rows);
   return {
@@ -134,14 +137,16 @@ export function describeOverview({ server, people = true, release, apps, automat
     // The apps are compared with the catalog this release carries, so a newer BoxPilot may know newer ones.
     catalog: { version: release.current?.version ?? null, newerBoxPilot: boxpilot.state === "behind" ? boxpilot.newest : null },
     read: { lists: server.report?.listsReadAt ?? null, boxpilot: release.checkedAt ?? null, node: server.releases?.node?.readAt ?? null, tools: described?.tools.readAt ?? null },
+    // Only the owner is told about the repositories and websites, and which of them no token reads yet.
+    ...(outside ? { connect: outside.connect, running: outside.running } : {}),
     generatedAt: now.toISOString(),
   };
 }
 
 /**
- * @param {{ helper: { request: (operation: string, parameters?: any, options?: any) => Promise<any> }, runtimes: { look: (options?: { refresh?: boolean }) => Promise<{ report: any, releases: any, tools?: any, toolReleases?: any }> }, releaseUpdates: { inspect: (options?: { refresh?: boolean }) => Promise<any> }, catalogService: { all: () => Promise<{ manifests: any[] }> }, store: any, lists?: { ask: () => Promise<any> } | null, now?: () => Date }} dependencies
+ * @param {{ helper: { request: (operation: string, parameters?: any, options?: any) => Promise<any> }, runtimes: { look: (options?: { refresh?: boolean }) => Promise<{ report: any, releases: any, tools?: any, toolReleases?: any }> }, releaseUpdates: { inspect: (options?: { refresh?: boolean }) => Promise<any> }, catalogService: { all: () => Promise<{ manifests: any[] }> }, store: any, lists?: { ask: () => Promise<any> } | null, sources?: { look: (options?: { refresh?: boolean }) => Promise<any> } | null, now?: () => Date }} dependencies
  */
-export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store, lists = null, now = () => new Date() }) {
+export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store, lists = null, sources = null, now = () => new Date() }) {
   // The last release GitHub named: a check that fails later does not make a known update unknown.
   let known = null;
 
@@ -157,15 +162,16 @@ export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalo
     return { live: live.applications, manifests: catalog.manifests };
   }
 
-  /** @param {{ refresh?: boolean, people?: boolean }} [options] */
-  async function inspect({ refresh = false, people = true } = {}) {
+  /** @param {{ refresh?: boolean, people?: boolean, owner?: boolean }} [options] */
+  async function inspect({ refresh = false, people = true, owner = false } = {}) {
     if (refresh) await lists?.ask();
     const failed = (error) => ({ error: message(error) });
-    const [server, release, apps, automatic] = await Promise.all([
+    const [server, release, apps, automatic, outside] = await Promise.all([
       runtimes.look({ refresh }).catch(failed), readRelease(refresh), readApps().catch(failed),
       helper.request("apt.unattended.inspect", {}, { timeoutMs: 30_000 }).then((value) => value?.enabled === true, () => null),
+      owner && sources ? sources.look({ refresh }) : null,
     ]);
-    return describeOverview({ server, people, release, apps, automatic, schedules: store.listSchedules?.() ?? [], now: now() });
+    return describeOverview({ server, people, release, apps, automatic, schedules: store.listSchedules?.() ?? [], sources: outside, now: now() });
   }
 
   return { inspect };
