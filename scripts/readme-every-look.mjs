@@ -10,7 +10,7 @@
  *
  * The pictures are docs/screenshots/every-look/<look>-<page>.jpg: the demo at 1440 x 960 drawn at
  * 0.6 (864 x 576, the size of the Looks section's own), JPEG quality 72, each look in its own mode
- * (a light-only look in light, every other in dark, as the README's pictures are). A gallery sits
+ * (a dark-only look in dark, every other in light, as the README's pictures are). A gallery sits
  * between <!-- every-look:<page> --> and <!-- /every-look --> in the README; Home's is the Looks
  * section, so it is not repeated here.
  */
@@ -34,7 +34,7 @@ const pages = [
 function looks() {
   const source = readFileSync(path.join(root, "src", "looks", "looks.ts"), "utf8");
   const found = [...source.matchAll(/\{ id: "([a-z]+)", name: "([^"]+)", caption: "[^"]*", modes: "(both|light|dark)"/g)]
-    .map(([, id, name, modes]) => ({ id, name, scheme: modes === "light" ? "light" : "dark" }));
+    .map(([, id, name, modes]) => ({ id, name, scheme: modes === "dark" ? "dark" : "light" }));
   if (found.length < 10) throw new Error("Reading the looks from src/looks/looks.ts found too few");
   return found;
 }

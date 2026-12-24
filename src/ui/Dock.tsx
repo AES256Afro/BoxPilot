@@ -36,12 +36,14 @@ export interface DockProps {
   /**
    * A row that must never run out sideways: when it would, data-fit on the nav says "2" (hide the
    * priority 3 items and show "overflow") and then "1" (hide priority 2 as well), for the page's
-   * stylesheet to apply.
+   * stylesheet to apply. "column" is the same for a dock stood on its side, measured by its
+   * height, with two steps before those: "compact" and "tight", the items drawn closer.
    */
-  fit?: boolean;
+  fit?: boolean | "column";
 }
 
 const fitLevels = ["2", "1"] as const;
+const columnLevels = ["compact", "tight", "2", "1"] as const;
 const noLevels = [] as const;
 
 /**
@@ -52,7 +54,7 @@ const noLevels = [] as const;
 export function Dock({ items, onSelect, label = "Admin areas", lead, className, fit = false }: DockProps) {
   const nav = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  useFit(nav, list, fit ? fitLevels : noLevels, items.map((item) => `${item.id}:${item.badge ?? ""}`).join(" "));
+  useFit(nav, list, fit === "column" ? columnLevels : fit ? fitLevels : noLevels, items.map((item) => `${item.id}:${item.badge ?? ""}`).join(" "), fit === "column" ? "y" : "x");
   return (
     <nav ref={nav} className={cx("ui-dock", className)} aria-label={label}>
       {lead}

@@ -4,6 +4,10 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- The public demo: a Look menu in the bar at the bottom switches between all thirteen looks, and an address ending in `?look=aqua` (or any other look) opens the demo in that look. Nothing changes on a server.
+- Command Center and the other looks with a rail down the side (Blueprint, Phosphor, Rack Panel, Quest, Transit Map): Settings no longer falls off the bottom of a window shorter than the rail, where nothing could scroll to it. The icons draw closer, and in a very short window the less-used areas go behind All areas.
+- The public demo: Today no longer says the apps' figures could not be read. The README is rewritten around what BoxPilot does, with pictures of the current pages. Nothing changes on a server.
+
 ## 1.271.1 (2026-12-24)
 
 - Patch releases of apps from other publishers, and of the databases beside them, are looked for once a day and offered sooner. Until now each was moved by hand. Bigger versions still are.
