@@ -7,8 +7,8 @@ description: Stremio's streaming server, routed entirely through a VPN tunnel (G
 website: https://www.stremio.com
 risk: medium
 image:
-  reference: stremio/server:v4.20.8@sha256:68bf24548327897f9b63f24ccd9a653dfe9d5428f62aaedbc9ca43c0b253728f
-  version: 4.20.8
+  reference: stremio/server:v4.20.19@sha256:68f72075c477b5a07151a94b1b15bc23af54bbd3d565512dfa9f56d1502a4a74
+  version: 4.20.19
 networkVia: vpn
 usesVpnProfile: true
 ports:

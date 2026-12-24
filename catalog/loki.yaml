@@ -7,8 +7,8 @@ description: "Log database for Grafana: ship container and system logs to it and
 website: https://grafana.com/oss/loki
 risk: low
 image:
-  reference: grafana/loki:3.7.6@sha256:efd47c67f9bac88ca29bcf8cb997d9ab29d1848bd0aff579282295542a745952
-  version: "3.7.6"
+  reference: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+  version: "3.7.11"
 user: "10001:10001"
 ports:
   - id: web

@@ -93,7 +93,7 @@ signIn:
   note: Pi-hole has no username. Change the password here rather than inside Pi-hole. The container sets it from this value every time it starts, so a change made in Pi-hole's own settings is undone by the next restart.
 sidecars:
   - id: unbound
-    image: klutchell/unbound:v1.26.0@sha256:5020cfe1218aeda38777f88279220162e602c3a44efc684550dbf46137106a16
+    image: klutchell/unbound:v1.26.3@sha256:327a63933b64ec218b1e5908904ea84ba49995a04fff3b867f7c17e6bc754856
 health:
   kind: healthcheck
   stableSeconds: 10

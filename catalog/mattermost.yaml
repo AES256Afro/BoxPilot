@@ -7,8 +7,8 @@ description: "Slack-style team chat with channels, threads, calls, and file shar
 website: https://mattermost.com
 risk: medium
 image:
-  reference: mattermost/mattermost-team-edition:11.7.9@sha256:1df0d514e8dd975dff7cc78bbe5d5f1b29bab59ac7af9a73b6b49b7a6fb6fdbb
-  version: "11.7.9"
+  reference: mattermost/mattermost-team-edition:11.7.17@sha256:e0aff1abb7a1edcdb692cf541dc11ac74757707bab061de9974f910e4b6a1d96
+  version: "11.7.17"
 user: "2000:2000"
 ports:
   - id: web
@@ -59,7 +59,7 @@ env:
     default: Etc/UTC
 sidecars:
   - id: database
-    image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     env:
       POSTGRES_DB: mattermost
       POSTGRES_USER: mattermost

@@ -7,8 +7,8 @@ description: "Browse, read, and send ebooks from an existing Calibre library in 
 website: https://github.com/janeczku/calibre-web
 risk: low
 image:
-  reference: lscr.io/linuxserver/calibre-web:0.6.27-ls397@sha256:70f7dcade3e4d07f7e7cb10c6ee3290a4b5496b7cd0c6a27cde97c4c2bb4e2bf
-  version: "0.6.27"
+  reference: lscr.io/linuxserver/calibre-web:0.6.28-ls415@sha256:280408b88e21b7ea835ab8b2840ac042fe82b22dfa06623439dafe1c88ead430
+  version: "0.6.28"
 ports:
   - id: web
     label: Web UI

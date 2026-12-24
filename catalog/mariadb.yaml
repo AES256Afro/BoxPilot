@@ -7,8 +7,8 @@ description: "MySQL-compatible database server for apps that need one (WordPress
 website: https://mariadb.org
 risk: low
 image:
-  reference: mariadb:11.8.8@sha256:24e76fcec8c003a0362d0dd53f4806e7e79458d7fdeaf47437760e19496f5a9c
-  version: "11.8.8"
+  reference: mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
+  version: "11.8.10"
 ports:
   - id: sql
     label: MySQL protocol

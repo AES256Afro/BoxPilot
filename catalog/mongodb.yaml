@@ -7,8 +7,8 @@ description: "Document database for apps that need it (Rocket.Chat, custom proje
 website: https://www.mongodb.com
 risk: low
 image:
-  reference: mongo:8.0.29@sha256:02a0cc7939f5ed38f30f9bc714ef5f682d49baf9350c54acf302ce833087fe8a
-  version: "8.0.29"
+  reference: mongo:8.0.40@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+  version: "8.0.40"
 ports:
   - id: db
     label: MongoDB protocol

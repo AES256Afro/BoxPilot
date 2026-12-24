@@ -7,8 +7,8 @@ description: "Sync server for the Joplin note-taking apps, so notes and attachme
 website: https://joplinapp.org
 risk: low
 image:
-  reference: joplin/server:3.7.1@sha256:0877bfba41a943017c42c58e90db9d8d548bfe699b5e410248b5b879371734f9
-  version: "3.7.1"
+  reference: joplin/server:3.7.6@sha256:1cd9097ec3f788ba9813b7907dd8d525c834b93c725da1add189bfd08f746cf0
+  version: "3.7.6"
 ports:
   - id: web
     label: Web UI and sync
@@ -52,7 +52,7 @@ env:
     generate: true
 sidecars:
   - id: database
-    image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     env:
       POSTGRES_DB: joplin
       POSTGRES_USER: joplin

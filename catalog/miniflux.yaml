@@ -7,8 +7,8 @@ description: "Minimalist, fast RSS reader with keyboard shortcuts and a clean re
 website: https://miniflux.app
 risk: low
 image:
-  reference: miniflux/miniflux:2.3.3@sha256:49d7b60987616387c306a8023087b31f2c9b7b21288b523026cb04058e8b6dbb
-  version: "2.3.3"
+  reference: miniflux/miniflux:2.3.6@sha256:80e9be0525e4aa9f73af94eeead7aa95bbbde719539ca0622ff9c344c6c7e4bf
+  version: "2.3.6"
 ports:
   - id: web
     label: Web UI
@@ -40,7 +40,7 @@ env:
     generate: true
 sidecars:
   - id: database
-    image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     env:
       POSTGRES_DB: miniflux
       POSTGRES_USER: miniflux

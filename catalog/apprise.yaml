@@ -7,8 +7,8 @@ description: "One notification endpoint that fans out to 100+ services (ntfy, Go
 website: https://github.com/caronc/apprise-api
 risk: low
 image:
-  reference: lscr.io/linuxserver/apprise-api:v1.5.2-ls256@sha256:a705672fd7286f0d7456874db2969f9495f76e1cad56b80244b068d32ff25f69
-  version: "1.5.2"
+  reference: lscr.io/linuxserver/apprise-api:v1.5.4-ls261@sha256:9a0d15b11aa1e9979ff05ba21abfd8b5d586d73d4b2d0c81fa406f8b1b39aaee
+  version: "1.5.4"
 ports:
   - id: web
     label: Web UI and API

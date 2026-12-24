@@ -7,8 +7,8 @@ description: A fast dashboard that puts feeds, weather, server stats, and links 
 website: https://github.com/glanceapp/glance
 risk: medium
 image:
-  reference: glanceapp/glance:v0.8.5@sha256:32ab73d80f2b8b5fb0735b0431deb36b93fbb6b2fb43592449b0178c8b83e350
-  version: v0.8.5
+  reference: glanceapp/glance:v0.8.8@sha256:4d7445bc7971836858ffddee5d7501f1efbabb6e694a45b1dde1a789bb1943bb
+  version: v0.8.8
 ports:
   - id: web
     label: Dashboard

@@ -7,8 +7,8 @@ description: "Live logs of every container in the browser with search and multi-
 website: https://dozzle.dev
 risk: medium
 image:
-  reference: amir20/dozzle:v10.7.3@sha256:c32ca7a443796de62a07afd621b17b6c6c073320cd8431493bb1fd84e3a1eff8
-  version: "10.7.3"
+  reference: amir20/dozzle:v10.7.5@sha256:0ecac18a3491962002e9d6b9f9a363155131a4213e723ab86fc76dfee6e3cd8e
+  version: "10.7.5"
 ports:
   - id: web
     label: Web UI
