@@ -5,7 +5,7 @@ import { needrestartScanner } from "../needrestart.mjs";
 import { inspectPackageHealth } from "../package-health.mjs";
 export { parseNeedrestart } from "../needrestart.mjs";
 
-/** Common server tools offered on the Updates & packages page (M2.2). */
+/** Common server tools offered on the Updates page (M2.2). */
 /** Package work changes what needs restarting: the next inspection must ask again. */
 export function clearNeedrestartCache() { needrestartScanner.forget(); }
 /** Run a package task, then forget what needed restarting before it. */
@@ -123,6 +123,13 @@ export function aptOperations() {
       id: "apt.refresh", title: "Refresh package lists", risk: "low", timeoutMs: minutes(15),
       description: "Asks Ubuntu what updates exist. Installs nothing.",
       run: (_parameters, { runUnit, jobLog }) => runUnit.runTask("apt.update", {}, { timeoutMs: minutes(10), logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
+      // Run by BoxPilot itself every hour (apt-lists.mjs), so "up to date" is never said from
+      // yesterday's lists. Internal: a person has Refresh package lists, which is the same read.
+      id: "apt.lists.read", title: "Read Ubuntu's package lists", risk: "low", internal: true, timeoutMs: minutes(12),
+      description: "Asks every package source on this server what is new, and fails when one of them did not answer. Installs nothing.",
+      run: (_parameters, { runUnit, jobLog }) => runUnit.runTask("apt.update", { strict: true }, { timeoutMs: minutes(10), logPath: jobLog?.path ?? null }),
     }),
     defineOperation({
       // Restarts BoxPilot when the upgrade replaced libraries it runs on (libc, openssl).

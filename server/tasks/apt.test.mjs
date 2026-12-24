@@ -75,6 +75,9 @@ describe("root apt tasks", () => {
     const run = fakeRun(versions);
     await expect(aptUpdate({}, { run })).resolves.toMatchObject({ updated: true });
     expect(run).toHaveBeenCalledWith("/usr/bin/apt-get", ["update"], expect.anything());
+    // BoxPilot's hourly read fails when one source did not answer; apt alone would exit 0.
+    await aptUpdate({ strict: true }, { run });
+    expect(run).toHaveBeenCalledWith("/usr/bin/apt-get", ["update", "--error-on=any"], expect.anything());
 
     await expect(aptUpgrade({ packages: null, refreshFirst: false }, { run })).resolves.toMatchObject({ upgraded: true, scope: "all", summary: { upgraded: 1 }, packageStateRepaired: true });
     expect(run).toHaveBeenCalledWith("/usr/bin/dpkg", ["--configure", "-a", "--force-confdef", "--force-confold"], expect.anything());

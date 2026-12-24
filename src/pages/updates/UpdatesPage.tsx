@@ -4,17 +4,19 @@ import { useOperation } from "../../shell/ApproveDialog";
 import SnapshotFirstButton from "../../SnapshotFirstButton";
 import { countOf } from "../../data";
 import { inspectOperation } from "../../operations";
-import { Button, Checkbox, EmptyState, Field, MetricStrip, MetricTile, Notice, PageHeader, Panel, Table, Tabs, Tag, TextInput, Toolbar, mayStart, type KnownOperation, riskOf, type Status, type TableColumn } from "../../ui";
+import { Button, Checkbox, EmptyState, Field, MetricStrip, MetricTile, Notice, PageHeader, Panel, Table, Tabs, Tag, TextInput, Toolbar, mayStart, type KnownOperation, riskOf, type Status, type TableColumn, useUrlParam } from "../../ui";
+import { openView } from "../../activityEvents";
+import { useOptionalFacts } from "../../home/facts";
+import EverythingTab, { overviewVerdict, type OverviewReport, type OverviewTarget } from "./EverythingTab";
 import RuntimesTab, { type RuntimesReport } from "./RuntimesTab";
 import "./updates.css";
 
 /*
- * Updates and packages (M33.11), rebuilt in the console on the kit. Facts first: whether anything
- * waits, a reboot, and automatic updates, in the header and the strip under it; then the services
- * still running old libraries, when there are any; then the three jobs the page does, one tab
- * each: the upgradable packages, the runtimes (Node.js, PHP, Python), the common tools, and
- * installing anything else. Every button
- * that runs something carries its tier and goes through the approval dialog, as before.
+ * Updates (M33.11), rebuilt in the console on the kit. Facts first: how much is behind, a reboot,
+ * and automatic updates, in the header and the strip under it; then the services still running old
+ * libraries, when there are any; then a tab each: everything that can be out of date, the upgradable
+ * packages, the runtimes (Node.js, PHP, Python), the common tools, and installing anything else.
+ * Every button that runs something carries its tier and goes through the approval dialog, as before.
  */
 
 interface UpgradablePackage { name: string; suite: string; candidate: string; installed: string; architecture: string; source?: string }
@@ -30,7 +32,8 @@ interface UpgradableReport {
 interface UnattendedReport { installed: boolean; enabled: boolean }
 interface CuratedTool { name: string; installed: boolean; version: string | null }
 interface CuratedReport { packages: CuratedTool[] }
-type Tab = "packages" | "runtimes" | "tools" | "install";
+const tabIds = ["everything", "packages", "runtimes", "tools", "install"] as const;
+type Tab = (typeof tabIds)[number];
 
 const curatedDescriptions: Record<string, string> = {
   htop: "interactive process viewer", btop: "modern resource monitor", tmux: "terminal multiplexer",
@@ -95,10 +98,10 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
   const [runtimes, setRuntimes] = useState<RuntimesReport | null>(null);
   const [runtimesError, setRuntimesError] = useState<string | null>(null);
   const [readingRuntimes, setReadingRuntimes] = useState(true);
-  const readRuntimes = useCallback(async ({ fresh = false }: { fresh?: boolean } = {}) => {
-    setReadingRuntimes(true);
+  const readRuntimes = useCallback(async ({ quiet = false }: { quiet?: boolean } = {}) => {
+    if (!quiet) setReadingRuntimes(true);
     try {
-      const response = await fetch(`/api/v1/runtimes${fresh ? "?refresh=1" : ""}`);
+      const response = await fetch("/api/v1/runtimes");
       const body = (await response.json().catch(() => ({}))) as RuntimesReport & { error?: string };
       if (!response.ok || !Array.isArray(body.rows)) throw new Error(body.error ?? "The runtimes could not be read");
       setRuntimes(body);
@@ -106,16 +109,41 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
     } catch (requestError) {
       setRuntimesError(requestError instanceof Error ? requestError.message : "The runtimes could not be read");
     } finally {
-      setReadingRuntimes(false);
+      if (!quiet) setReadingRuntimes(false);
     }
   }, []);
   useEffect(() => { void readRuntimes(); }, [readRuntimes]);
 
-  // The bar's Refresh is Check again; a job ending anywhere (Activity, the command bar, a schedule) reads it again quietly.
-  const checkAgain = useCallback(() => Promise.all([refresh(), readRuntimes({ fresh: true })]), [refresh, readRuntimes]);
-  useEffect(() => onPageRefresh({ asked: checkAgain, job: () => Promise.all([refresh({ quiet: true }), readRuntimes()]) }), [checkAgain, refresh, readRuntimes]);
+  // Everything, as one list. The shell counts what is behind on the menu, so it hears this read too.
+  const [overview, setOverview] = useState<OverviewReport | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [readingOverview, setReadingOverview] = useState(true);
+  const accept = useOptionalFacts()?.accept;
+  const readOverview = useCallback(async ({ fresh = false, quiet = false }: { fresh?: boolean; quiet?: boolean } = {}) => {
+    if (!quiet) setReadingOverview(true);
+    try {
+      const response = await fetch(`/api/v1/updates/overview${fresh ? "?refresh=1" : ""}`);
+      const body = (await response.json().catch(() => ({}))) as OverviewReport & { error?: string };
+      if (!response.ok || !Array.isArray(body.groups)) throw new Error(body.error ?? "What is up to date could not be read");
+      setOverview(body);
+      setOverviewError(null);
+      accept?.("behind", { behind: body.counts.behind });
+    } catch (requestError) {
+      setOverviewError(requestError instanceof Error ? requestError.message : "What is up to date could not be read");
+    } finally {
+      if (!quiet) setReadingOverview(false);
+    }
+  }, [accept]);
+  useEffect(() => { void readOverview(); }, [readOverview]);
+  const [tab, setTab] = useUrlParam<Tab>("tab", tabIds, "everything");
+  const openTarget = ({ view, ...options }: OverviewTarget) => { if (view === "updates") setTab((options.tab as Tab | undefined) ?? "everything"); else openView(view, options); };
 
-  const { start, dialog } = useOperation(csrfToken, () => { void refresh(); void readRuntimes(); });
+  // The bar's Refresh is Check again; a job ending anywhere (Activity, the command bar, a schedule) reads it again quietly.
+  // Everything asks Ubuntu, GitHub and nodejs.org anew; the tabs then read what that brought.
+  const checkAgain = useCallback(async () => { setLoading(true); await readOverview({ fresh: true }); await Promise.all([refresh(), readRuntimes()]); }, [refresh, readRuntimes, readOverview]);
+  useEffect(() => onPageRefresh({ asked: checkAgain, job: () => Promise.all([refresh({ quiet: true }), readRuntimes({ quiet: true }), readOverview({ quiet: true })]) }), [checkAgain, refresh, readRuntimes, readOverview]);
+
+  const { start, dialog } = useOperation(csrfToken, () => { void refresh(); void readRuntimes(); void readOverview(); });
   const may = (operationId: KnownOperation) => mayStart(role, operationId);
 
   // The reboot night (M59): a schedule that restarts the server only when an update asked for it.
@@ -164,13 +192,10 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
   const toggleAll = () => setSelected(allSelected ? new Set() : new Set(packages.map((item) => item.name)));
   const customList = useMemo(() => customPackages.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean), [customPackages]);
 
-  // What is known about updates, said first. Nothing read yet is unknown, never "up to date".
+  // What is known about everything, said first. Nothing read yet is unknown, never "up to date".
   const securityCount = report?.securityCount ?? 0;
-  const verdict: { status: Status; label: string } = !report
-    ? { status: "unknown", label: loading ? "Checking…" : "Not read" }
-    : report.count === 0 ? { status: "good", label: "Up to date" }
-      : securityCount > 0 ? { status: "warning", label: countOf(securityCount, "security update") }
-        : { status: "neutral", label: `${report.count} waiting` };
+  const verdict = overviewVerdict(overview, readingOverview);
+  const counts = overview?.counts;
   const restarts = report?.servicesNeedingRestart ?? [];
   const toolsInstalled = curated?.packages.filter((tool) => tool.installed).length ?? 0;
 
@@ -221,6 +246,7 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
   ];
 
   const tabs = [
+    { id: "everything" as const, label: "Everything", count: counts ? counts.behind : undefined, status: counts?.behind ? "warning" as const : undefined, statusLabel: counts?.behind ? `${counts.behind} behind` : undefined },
     { id: "packages" as const, label: "Packages", count: report ? report.count : undefined, status: securityCount ? "warning" as const : undefined, statusLabel: securityCount ? countOf(securityCount, "security update") : undefined },
     { id: "runtimes" as const, label: "Runtimes", count: runtimes ? runtimes.rows.length : undefined, ...runtimesMark(runtimes) },
     { id: "tools" as const, label: "Common tools", count: curated ? `${toolsInstalled}/${curated.packages.length}` : undefined },
@@ -233,10 +259,11 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
       <PageHeader
         title="Updates"
         status={verdict}
-        meta={report ? <><b>{report.count}</b> upgradable · <b>{securityCount}</b> security · restart <b>{report.rebootRequired ? "required" : "not needed"}</b>{unattended ? <> · automatic updates <b>{unattended.enabled ? "on" : "off"}</b></> : null}</> : undefined}
-        actions={<Button variant="ghost" onClick={() => void checkAgain()} busy={(loading && Boolean(report)) || (readingRuntimes && Boolean(runtimes))}>Check again</Button>}
+        meta={counts ? <><b>{counts.behind}</b> behind · <b>{counts.held}</b> held back · <b>{counts.unknown}</b> not checked · <b>{counts.current}</b> up to date</> : undefined}
+        actions={<Button variant="ghost" onClick={() => void checkAgain()} busy={(loading && Boolean(report)) || (readingRuntimes && Boolean(runtimes)) || (readingOverview && Boolean(overview))}>Check again</Button>}
         about={<>
-          <p>What Ubuntu wants to update, and a way to install it: all of it, or the packages you tick. Automatic updates install security fixes every night by themselves.</p>
+          <p>Everything lists what can be out of date on this server: Ubuntu, Docker, Node.js, PHP, Python, BoxPilot and your apps, each with the version it runs, the newest one, and what happens next. "Up to date" is said only when both were read within the day.</p>
+          <p>Packages is what Ubuntu wants to update, and a way to install it: all of it, or the packages you tick. Automatic updates install security fixes every night by themselves.</p>
           <p>Runtimes lists the Node.js, PHP and Python on this server beside their newest releases, and says until when each is supported. BoxPilot's own Node.js is updated there too.</p>
           <p>Common tools installs the packages most servers want with one confirmation; Install takes any other package by name, without its recommends.</p>
         </>}
@@ -244,9 +271,9 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
 
       <MetricStrip label="Updates, restart and automatic updates" minTile="14rem" className="updates-strip">
         <MetricTile
-          label="Available updates"
-          value={loading && !report ? "…" : report?.count ?? "—"}
-          caption={!report ? (loading ? "Checking for updates" : "Not read") : securityCount ? `${securityCount} security` : "packages"}
+          label="Behind now"
+          value={!counts ? (readingOverview ? "…" : "—") : `${counts.behind} of ${counts.total}`}
+          caption={!counts ? (readingOverview ? "Reading everything" : "Not read") : counts.security ? `${countOf(counts.security, "security update")} among them` : counts.unknown ? `${counts.unknown} could not be checked` : counts.behind ? "None is a security update" : "Nothing waits"}
           status={verdict.status}
         />
         <MetricTile
@@ -304,9 +331,11 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
         </Panel>
       )}
 
-      <Tabs<Tab> label="Updates and packages" urlParam="tab" tabs={tabs} className="updates-tabs">
-        {(tab) => (
-          tab === "packages" ? (
+      <Tabs<Tab> label="Updates" value={tab} onChange={setTab} tabs={tabs} className="updates-tabs">
+        {(current) => (
+          current === "everything" ? (
+            <EverythingTab report={overview} error={overviewError} loading={readingOverview} retry={() => void readOverview()} open={openTarget} />
+          ) : current === "packages" ? (
             <Panel className="updates-packages" title="Upgradable" count={report ? report.count : undefined} meta={report ? `${securityCount} security · ${selectedList.length} selected` : undefined}>
               {(may("apt.upgrade") || may("apt.refresh")) && (
                 <Toolbar
@@ -332,9 +361,9 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
                   : <EmptyState title="Everything is up to date">Refresh lists asks Ubuntu's mirrors again.</EmptyState>}
               />
             </Panel>
-          ) : tab === "runtimes" ? (
+          ) : current === "runtimes" ? (
             <RuntimesTab report={runtimes} error={runtimesError} loading={readingRuntimes} may={may} start={start} retry={() => void readRuntimes()} />
-          ) : tab === "tools" ? (
+          ) : current === "tools" ? (
             <Panel className="updates-tools" title="Common tools" count={curated ? `${toolsInstalled} of ${curated.packages.length} installed` : undefined}>
               <Table
                 caption="Common tools"

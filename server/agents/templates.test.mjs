@@ -227,7 +227,7 @@ describe("the templates added in M43", () => {
     // M66: one rule says which tool a question about one area reads, not two.
     expect(scout.prompt.rules.filter((rule) => rule.startsWith("Asked about"))).toHaveLength(1);
     // And what it names as not checked is what its tools do not read: firewall.status lists the allowed ports.
-    expect(promptText(scout)).toMatch(/firewall\.status lists the ports the firewall allows\. Which ports programs listen on, SSH settings and waiting system package updates no tool of yours reads: name them under Not checked, with the page to open \(Users & SSH, Updates & packages\)\./);
+    expect(promptText(scout)).toMatch(/firewall\.status lists the ports the firewall allows\. Which ports programs listen on, SSH settings and waiting system package updates no tool of yours reads: name them under Not checked, with the page to open \(Users & SSH, Updates\)\./);
     expect(scout.tools).toMatchObject({ "firewall.status": "auto", "updates.status": "off", "users.access": "off" });
     expect(promptText(templateById("environment-scout").spec)).toMatch(/Cloudflare Tunnel app/);
     // M47.6: package updates and what takes the space are read too; the snapshots' ages still are not.

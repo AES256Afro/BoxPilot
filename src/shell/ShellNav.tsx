@@ -52,7 +52,7 @@ export const dockAreas: Array<{ id: ViewName; short?: string; priority: 1 | 2 | 
 /** The counts on the areas, from what Home or Ops last read and Activity's live approvals. */
 export function useAreaBadges() {
   const facts = useOptionalFacts()?.facts;
-  const updates = facts?.updates.value?.count ?? 0;
+  const updates = facts?.behind.value?.behind ?? 0;
   const findings = (facts?.repairs.value?.findings ?? []).filter((finding) => finding.severity !== "info").length;
   // Activity's live count, not the facts': it is there on every page, so the badge always is (M25).
   const approvals = useApprovalsWaiting();
@@ -76,7 +76,7 @@ export function ShellDock({ view, onSelect, variant = "dock" }: { view: ViewName
     // On the rail a rule sets the areas apart from Ops, which leads them.
     id, short, priority, separatorBefore: separatorBefore || (rail && index === 0), label: viewLabel(id), icon: <AreaIcon view={id} />, current: view === id,
     badge: badgeOf(id),
-    badgeLabel: id === "repairs" ? "to fix" : id === "today" ? "to approve" : id === "agents" ? "cards waiting" : "waiting",
+    badgeLabel: id === "repairs" ? "to fix" : id === "today" ? "to approve" : id === "agents" ? "cards waiting" : id === "updates" ? "behind" : "waiting",
   }));
   const more: DockItem = { id: "more", label: "All areas", short: "More", icon: <MoreIcon />, priority: "overflow" };
   const lead: DockItem[] = rail ? [{ id: "ops", label: viewLabel("ops"), icon: <AreaIcon view="ops" />, current: view === "ops", priority: 3 }] : [];

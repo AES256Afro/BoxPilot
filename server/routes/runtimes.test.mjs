@@ -6,12 +6,12 @@ import { createHostRouter } from "./host.mjs";
 const servers = [];
 afterEach(async () => { await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => { server.close(resolve); }))); });
 
-async function get(pathname, { role = "owner", runtimes }) {
+async function get(pathname, { role = "owner", ...services }) {
   const app = express();
   app.use((request, _response, next) => { /** @type {any} */ (request).boxpilotSession = { owner: { id: "o1", role } }; next(); });
   const pass = (_request, _response, next) => next();
   const auth = { requireCsrf: pass, requireRole: () => pass };
-  app.use(createHostRouter(/** @type {any} */ ({ auth, helper: {}, runtimes })));
+  app.use(createHostRouter(/** @type {any} */ ({ auth, helper: {}, ...services })));
   const server = await new Promise((resolve) => { const started = app.listen(0, "127.0.0.1", () => resolve(started)); });
   servers.push(server);
   const response = await fetch(`http://127.0.0.1:${server.address().port}${pathname}`);
@@ -34,5 +34,16 @@ describe("GET /runtimes", () => {
     const other = await get("/runtimes", { runtimes: { inspect: async () => { throw new TypeError("x is undefined"); } } });
     expect(other).toMatchObject({ status: 503, body: { code: "runtimes_unreadable" } });
     expect(JSON.stringify(other.body)).not.toContain("undefined");
+  });
+});
+
+describe("GET /updates/overview", () => {
+  it("asks Ubuntu, GitHub and nodejs.org again for someone who may change things, never for a viewer", async () => {
+    const updatesOverview = { inspect: vi.fn(async () => ({ groups: [] })) };
+    await get("/updates/overview", { updatesOverview });
+    await get("/updates/overview?refresh=1", { updatesOverview, role: "operator" });
+    await get("/updates/overview?refresh=1", { updatesOverview, role: "viewer" });
+    expect(updatesOverview.inspect.mock.calls.map(([options]) => options)).toEqual([{ refresh: false }, { refresh: true }, { refresh: false }]);
+    expect(await get("/updates/overview", {})).toMatchObject({ status: 503, body: { code: "updates_unavailable" } });
   });
 });

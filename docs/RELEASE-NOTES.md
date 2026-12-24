@@ -7,6 +7,8 @@ One section per release, newest first. Changes merged since the last release go 
 - The public demo: an approval shows the operation's real risk, with the password and typed confirmation a server asks for. Every one said medium, so "Delete data" looked like a single click. Nothing changes on a server.
 - Updates has a Runtimes tab: the Node.js, PHP and Python on this server, each beside the newest release of its line, with how long that line is supported. The newest releases are read every hour, and what could not be read says so instead of looking up to date.
 - BoxPilot's own Node.js can be updated there. Until now it stayed at the release of the first install. The new one is checked and put beside the old one with your global npm packages, BoxPilot restarts on it once nothing else is running, and it goes back to the old one by itself if it is not well. You are told when that happened.
+- Updates opens on Everything: one row for each thing on this server that can be out of date (Ubuntu, Docker, Node.js, PHP, Python, BoxPilot and every app), with the version it runs, the newest one, and what happens next. "Up to date" is only said when both were read within the day; what could not be read has its own mark and the reason. The number on Updates in the menu now counts these rows.
+- Ubuntu's package lists are read every hour. Ubuntu's own timer does it once or twice a day, so a security fix could be out for hours before Updates said so.
 - Another Node.js line can be installed beside BoxPilot's, as node26, npm26 and npx26, updated and removed again.
 
 ## 1.270.5 (2026-12-23)

@@ -1,0 +1,158 @@
+/**
+ * Updates, Everything: one row for each thing on this server that can be out of date, with one of
+ * four states (update-state.mjs), what it runs now, what is newest, and what happens next. It joins
+ * the helper's read of the server (runtimes-inspect.mjs), the release check, the installed apps and
+ * the schedules; each can fail alone, and then says so in a row of its own, so the counts above the
+ * list never call an unread part up to date.
+ */
+import { compareVersions } from "./release-updates.mjs";
+import { describeRuntimes } from "./runtimes.mjs";
+import { describeCadence } from "./scheduler.mjs";
+import { judgeUbuntu, judgeVersion } from "./update-state.mjs";
+import { upstreamVersion } from "./runtimes-inspect.mjs";
+
+const byYou = { by: "you", when: null, only: null };
+const byItself = (when, only = null) => ({ by: "itself", when, only });
+
+const message = (error) => String(error?.message ?? error ?? "no reason given").replace(/\s+/g, " ").trim().slice(0, 300);
+
+/** The tag of an image: `ghcr.io/owner/app:1.2@sha256:…` is 1.2. */
+export function imageTag(reference) {
+  const name = String(reference ?? "").replace(/@sha256:[a-f0-9]+$/, "").split("/").at(-1) ?? "";
+  return name.includes(":") ? name.slice(name.indexOf(":") + 1) : null;
+}
+
+/** When a schedule of the owner's updates this app by itself: "daily at 04:00", or null. */
+function appCadence(id, schedules) {
+  const found = schedules.find(({ enabled, operationId, parameters }) => enabled !== false && (
+    (operationId === "app.update.available" && !(parameters?.exclude ?? []).includes(id))
+    || (operationId === "app.update" && parameters?.id === id)
+    || (operationId === "app.update.many" && (parameters?.ids ?? []).includes(id))));
+  return found ? describeCadence(found) : null;
+}
+
+function packageNext({ security, others }, { automatic, schedules }) {
+  const upgrade = schedules.find(({ enabled, operationId, parameters }) => enabled !== false && operationId === "apt.upgrade" && !parameters?.packages?.length);
+  if (upgrade) return byItself(describeCadence(upgrade));
+  if (automatic && security) return byItself("every night", others ? "security" : null);
+  return byYou;
+}
+
+/** The server's own rows, from the helper's report. */
+function serverRows({ report, releases, automatic, schedules, now }) {
+  const problem = report.problems[0]?.message ?? null;
+  const own = new Set([...report.php.lines, ...report.python.lines, ...(report.docker ? [report.docker] : [])].flatMap((entry) => entry.updates));
+  const waiting = report.packages.filter((item) => !own.has(item.name));
+  const security = waiting.filter((item) => item.security).length;
+  /** @type {any[]} */
+  const rows = [{
+    id: "packages", kind: "packages", name: "Ubuntu packages", installed: null, newest: null, waiting: waiting.length, securityCount: security, elsewhere: report.packages.length - waiting.length,
+    ...judgeUbuntu({ waiting: waiting.length > 0, listsReadAt: report.listsReadAt, problem, now }), security: security > 0,
+    next: waiting.length ? packageNext({ security, others: waiting.length - security }, { automatic, schedules }) : null, open: { view: "updates", tab: "packages" },
+  }];
+  for (const row of describeRuntimes({ report, releases, now }).rows) {
+    const ubuntu = row.role === "ubuntu";
+    rows.push({
+      id: row.id, kind: row.kind, role: row.role, name: row.name, installed: row.installed, newest: row.newest, state: row.state, reason: row.reason, security: row.security,
+      next: row.state !== "behind" ? null : ubuntu ? packageNext({ security: row.security ? 1 : 0, others: 0 }, { automatic, schedules }) : byYou, open: { view: "updates", tab: "runtimes" },
+    });
+  }
+  if (report.docker) {
+    const { version, candidate, updates, security: urgent } = report.docker;
+    const judged = judgeUbuntu({ waiting: updates.length > 0, listsReadAt: report.listsReadAt, problem, now });
+    rows.push({
+      id: "docker", kind: "docker", name: "Docker Engine", installed: upstreamVersion(version), newest: upstreamVersion(candidate) ?? null, ...judged,
+      // containerd or a plugin can move while the engine stays: two equal versions would explain nothing.
+      reason: updates.length && version === candidate ? `An update of ${updates.join(", ")} waits` : judged.reason, security: urgent,
+      next: updates.length ? packageNext({ security: urgent ? 1 : 0, others: 0 }, { automatic, schedules }) : null, open: { view: "updates", tab: "packages" },
+    });
+  }
+  return rows;
+}
+
+function boxpilotRow(release, now) {
+  const newest = release.latest?.version ?? null;
+  const judged = judgeVersion({ installed: release.current?.version ?? null, newest, compare: compareVersions, source: { readAt: release.checkedAt, error: release.error }, now, sourceName: "GitHub" });
+  return {
+    id: "boxpilot", kind: "boxpilot", name: "BoxPilot", installed: release.current?.version ?? null, newest, ...judged, security: false,
+    next: judged.state === "behind" ? byYou : null, open: { view: "system", tab: "updates" }, notes: release.latest?.url ?? null,
+  };
+}
+
+function appRow({ live, manifest, schedules }) {
+  const { newerInCatalog, updateHold, skippedVersion } = live;
+  const state = !newerInCatalog ? "current" : updateHold || skippedVersion ? "held" : "behind";
+  const cadence = state === "behind" ? appCadence(live.id, schedules) : null;
+  return {
+    id: `app:${live.id}`, kind: "app", app: live.id, name: manifest.name ?? live.id, installed: imageTag(live.installedImage), newest: imageTag(manifest.image?.reference) ?? manifest.image?.version ?? null,
+    state, security: false,
+    reason: state !== "held" ? null : updateHold ? "You hold it at its version" : skippedVersion.why === "you chose to skip it" ? `You skipped ${skippedVersion.version ?? "this version"}` : `BoxPilot skips ${skippedVersion.version ?? "this version"}: ${skippedVersion.why ?? "no reason was recorded"}`,
+    next: state !== "behind" ? null : cadence ? byItself(cadence) : byYou, open: { view: "catalog", app: live.id }, notes: null,
+  };
+}
+
+const unread = (id, name, reason, open) => ({ id, kind: "unread", name, installed: null, newest: null, state: "unknown", reason, security: false, next: null, open });
+const order = { behind: 0, held: 1, unknown: 2, current: 3 };
+
+/**
+ * Everything the tab shows. Pure; a part that could not be read comes in as `{ error }`.
+ * @param {{ server: { report?: any, releases?: any, error?: string }, release: any, apps: { live?: any[], manifests?: any[], error?: string }, automatic: boolean | null, schedules: any[], now: Date }} parts
+ */
+export function describeOverview({ server, release, apps, automatic, schedules, now }) {
+  const own = server.error ? [unread("server", "Ubuntu, Docker and the runtimes", `The server could not be read: ${server.error}`, { view: "updates", tab: "packages" })] : serverRows({ report: server.report, releases: server.releases, automatic, schedules, now });
+  const manifests = new Map((apps.manifests ?? []).map((manifest) => [manifest.id, manifest]));
+  const installed = (apps.live ?? []).filter((live) => live.installed && manifests.has(live.id)).map((live) => ({ live, manifest: manifests.get(live.id), schedules }));
+  // An app of the owner's own is known only as they saved it: with nothing newer saved, nobody has
+  // looked, so it is named apart and never counted as up to date.
+  const unwatched = installed.filter(({ live, manifest }) => manifest.source === "private" && !live.newerInCatalog);
+  const appRows = apps.error
+    ? [unread("apps", "Apps", `The installed apps could not be read: ${apps.error}`, { view: "catalog" })]
+    : installed.filter((entry) => !unwatched.includes(entry)).map(appRow);
+  const boxpilot = boxpilotRow(release, now);
+  const groups = [
+    { id: "server", title: "This server", rows: [boxpilot, ...own] },
+    { id: "apps", title: "Apps", rows: appRows, unwatched: unwatched.map(({ live, manifest }) => ({ id: live.id, name: manifest.name ?? live.id })).sort((left, right) => left.name.localeCompare(right.name)) },
+  ].map((group) => ({ ...group, rows: group.rows.sort((left, right) => order[left.state] - order[right.state] || Number(right.security) - Number(left.security) || (group.id === "apps" ? left.name.localeCompare(right.name) : 0)) }));
+  const rows = groups.flatMap((group) => group.rows);
+  return {
+    groups,
+    counts: { ...Object.fromEntries(Object.keys(order).map((state) => [state, rows.filter((row) => row.state === state).length])), total: rows.length, security: rows.filter((row) => row.state === "behind" && row.security).length },
+    // The apps are compared with the catalog this release carries, so a newer BoxPilot may know newer ones.
+    catalog: { version: release.current?.version ?? null, newerBoxPilot: boxpilot.state === "behind" ? boxpilot.newest : null },
+    read: { lists: server.report?.listsReadAt ?? null, boxpilot: release.checkedAt ?? null, node: server.releases?.node?.readAt ?? null },
+    generatedAt: now.toISOString(),
+  };
+}
+
+/**
+ * @param {{ helper: { request: (operation: string, parameters?: any, options?: any) => Promise<any> }, runtimes: { look: (options?: { refresh?: boolean }) => Promise<{ report: any, releases: any }> }, releaseUpdates: { inspect: (options?: { refresh?: boolean }) => Promise<any> }, catalogService: { all: () => Promise<{ manifests: any[] }> }, store: any, lists?: { ask: () => Promise<any> } | null, now?: () => Date }} dependencies
+ */
+export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store, lists = null, now = () => new Date() }) {
+  // The last release GitHub named: a check that fails later does not make a known update unknown.
+  let known = null;
+
+  async function readRelease(refresh) {
+    const release = await releaseUpdates.inspect({ refresh });
+    if (release.latest) known = release.latest;
+    return release.latest ? release : { ...release, latest: known };
+  }
+
+  async function readApps() {
+    const [live, catalog] = await Promise.all([helper.request("app.inspect", {}, { timeoutMs: 60_000 }), catalogService.all()]);
+    if (!Array.isArray(live?.applications)) throw new Error("the list of apps did not arrive");
+    return { live: live.applications, manifests: catalog.manifests };
+  }
+
+  /** @param {{ refresh?: boolean }} [options] */
+  async function inspect({ refresh = false } = {}) {
+    if (refresh) await lists?.ask();
+    const failed = (error) => ({ error: message(error) });
+    const [server, release, apps, automatic] = await Promise.all([
+      runtimes.look({ refresh }).catch(failed), readRelease(refresh), readApps().catch(failed),
+      helper.request("apt.unattended.inspect", {}, { timeoutMs: 30_000 }).then((value) => value?.enabled === true, () => null),
+    ]);
+    return describeOverview({ server, release, apps, automatic, schedules: store.listSchedules?.() ?? [], now: now() });
+  }
+
+  return { inspect };
+}

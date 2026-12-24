@@ -1,6 +1,6 @@
 /**
- * What this server runs its programs on: Node.js (BoxPilot's own and any line beside it), PHP and
- * Python, read by the helper from the files and from Ubuntu's package lists. Nothing here asks the
+ * What this server runs its programs on: Node.js (BoxPilot's own and any line beside it), PHP,
+ * Python and Docker Engine, with the packages Ubuntu has updates for, read by the helper from the files and from Ubuntu's package lists. Nothing here asks the
  * internet: the newest releases are the web side's to read (runtime-releases.mjs).
  *
  * PHP and Python come from Ubuntu, which puts the security fixes into the version it shipped: what an
@@ -45,6 +45,10 @@ async function newestOf(files) {
   return known.length ? new Date(Math.max(...known)).toISOString() : null;
 }
 
+/** Docker's own packages, from Docker's repository or from Ubuntu's: they move together. */
+const enginePackages = ["docker-ce", "docker.io"];
+const dockerPackages = new Set([...enginePackages, "docker-ce-cli", "docker-ce-rootless-extras", "docker-buildx-plugin", "docker-compose-plugin", "containerd.io", "docker-buildx", "docker-compose-v2", "containerd", "runc"]);
+
 const lineOf = (version) => String(version ?? "").split(".").slice(0, 2).join(".");
 
 /** Which interpreter packages are installed, one entry a line (php8.5, python3.14). */
@@ -84,15 +88,16 @@ export async function inspectRuntimes({ run, selfRestart = null, root = nodeRoot
   // The interpreters Ubuntu installed. A question dpkg or apt could not answer is a problem to show,
   // never "not installed": dpkg-query exits 1 when a pattern matches nothing, and says so.
   const problems = [];
-  const listed = await run(dpkgQuery, ["-W", "-f", "${Package}\\t${Status}\\t${Version}\\n", "php*-cli", "python3*", "nodejs"], { timeout: 30_000, maxBuffer: 2 * 1024 * 1024 });
+  const listed = await run(dpkgQuery, ["-W", "-f", "${Package}\\t${Status}\\t${Version}\\n", "php*-cli", "python3*", "nodejs", ...enginePackages], { timeout: 30_000, maxBuffer: 2 * 1024 * 1024 });
   const dpkgRead = listed.ok || (listed.code === 1 && /no packages found/i.test(listed.stderr));
   if (!dpkgRead) problems.push({ source: "dpkg", message: "Ubuntu's list of installed packages could not be read" });
   const installed = parseDpkgQuery(listed.stdout);
   const php = interpreterLines(installed, /^php(\d+\.\d+)-cli$/);
   const python = interpreterLines(installed, /^python(3\.\d+)$/);
+  const engine = enginePackages.find((name) => name in installed) ?? null;
   const [upgradable, policy, stamp, phpLink, pythonLink] = await Promise.all([
     run("/usr/bin/apt", ["list", "--upgradable"], { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 }),
-    run(aptCache, ["policy", "php-cli", ...php.map((entry) => entry.package), ...python.map((entry) => entry.package), "nodejs"], { timeout: 30_000 }),
+    run(aptCache, ["policy", "php-cli", ...php.map((entry) => entry.package), ...python.map((entry) => entry.package), "nodejs", ...(engine ? [engine] : [])], { timeout: 30_000 }),
     newestOf(listsStamps),
     realpath("/usr/bin/php").catch(() => null), realpath("/usr/bin/python3").catch(() => null),
   ]);
@@ -104,16 +109,20 @@ export async function inspectRuntimes({ run, selfRestart = null, root = nodeRoot
     sources = parseSourceMap(map.stdout);
   }
   const offered = parseAptPolicy(policy.stdout);
+  const isSecurity = (item) => /security/i.test(item.suite);
+  const engineUpdates = engine ? waiting.filter((item) => dockerPackages.has(item.name)) : [];
   const interpreter = (entry, source, inUse) => {
     // Every package built from the same source moves together: php8.5-cli without php8.5-common is no update.
     const packages = waiting.filter((item) => (sources[item.name] ?? item.name) === source);
-    return { ...entry, upstream: upstreamVersion(entry.version), candidate: offered[entry.package]?.candidate ?? null, inUse, updates: packages.map((item) => item.name), security: packages.some((item) => /security/i.test(item.suite)) };
+    return { ...entry, upstream: upstreamVersion(entry.version), candidate: offered[entry.package]?.candidate ?? null, inUse, updates: packages.map((item) => item.name), security: packages.some(isSecurity) };
   };
   return {
     architecture, node,
     php: { lines: php.map((entry) => interpreter(entry, `php${entry.line}`, phpLink !== null && path.basename(phpLink) === `php${entry.line}`)), offered: offered["php-cli"]?.candidate ? lineOf(upstreamVersion(String(offered["php-cli"].candidate).replace(/\+.*$/, ""))) : null, offeredVersion: offered["php-cli"]?.candidate ?? null },
     python: { lines: python.map((entry) => interpreter(entry, `python${entry.line}`, pythonLink !== null && path.basename(pythonLink) === `python${entry.line}`)) },
     ubuntuNode: installed.nodejs ? { version: installed.nodejs, upstream: upstreamVersion(installed.nodejs), candidate: offered.nodejs?.candidate ?? null } : null,
+    docker: engine ? { package: engine, version: installed[engine], upstream: upstreamVersion(installed[engine]), candidate: offered[engine]?.candidate ?? null, updates: engineUpdates.map((item) => item.name), security: engineUpdates.some(isSecurity) } : null,
+    packages: waiting.map((item) => ({ name: item.name, security: isSecurity(item) })),
     listsReadAt: stamp, problems,
   };
 }

@@ -51,6 +51,7 @@ export const featureDetails: Partial<Record<ViewName, Record<string, { tab?: str
     "Autoinstall files for a new server": { tab: "new", keywords: "cloud-init usb iso prepare reinstall" },
   },
   updates: {
+    "Everything that is behind, in one list": { keywords: "outdated behind up to date check apps docker" },
     "Automatic security updates": { keywords: "unattended upgrades unattended-upgrades auto patch" },
     "Common tools with one click": { tab: "tools" },
     "Install and remove packages": { tab: "install", keywords: "apt package" },

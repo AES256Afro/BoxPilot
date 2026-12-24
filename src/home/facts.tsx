@@ -172,6 +172,8 @@ export interface Facts {
   catalog: Source<CatalogFacts>;
   inventory: Source<InventoryFacts>;
   updates: Source<UpdatesFacts>;
+  /** How many things on this server are behind: packages, runtimes, Docker, BoxPilot and apps together. */
+  behind: Source<{ behind: number }>;
   unattended: Source<{ enabled: boolean }>;
   services: Source<{ failed: number }>;
   watch: Source<WatchFacts>;
@@ -199,7 +201,7 @@ export const valuesOf = (facts: Facts): FactValues =>
 const idle = { state: "idle", value: null, error: null } as const;
 
 export const emptyFacts: Facts = {
-  catalog: idle, inventory: idle, updates: idle, unattended: idle, services: idle, watch: idle, repairs: idle, jobs: idle,
+  catalog: idle, inventory: idle, updates: idle, behind: idle, unattended: idle, services: idle, watch: idle, repairs: idle, jobs: idle,
   schedules: idle, protection: idle, offBox: idle, database: idle, setup: idle, checklist: idle, vms: idle, databaseCopies: idle, rebuild: idle, outages: idle,
 };
 
@@ -379,6 +381,12 @@ async function loadUpdates(): Promise<UpdatesFacts> {
   const { result } = await inspectOperation<UpgradableAnswer>("apt.upgradable.inspect");
   if (typeof result?.count !== "number") throw new Error("The update check did not say how many updates there are");
   return { count: result.count, security: result.securityCount ?? 0, rebootRequired: Boolean(result.rebootRequired) };
+}
+
+async function loadBehind(): Promise<{ behind: number }> {
+  const { counts } = await getJson<{ counts?: { behind?: number } }>("/api/v1/updates/overview");
+  if (typeof counts?.behind !== "number") throw new Error("The update check did not say how much is behind");
+  return { behind: counts.behind };
 }
 
 type UnattendedAnswer = { enabled?: boolean };
@@ -571,6 +579,7 @@ const loaders = {
   catalog: loadCatalog,
   inventory: async () => inventoryFactsFrom(await inventoryOnce<RawInventory>()),
   updates: loadUpdates,
+  behind: loadBehind,
   unattended: loadUnattended,
   services: loadServices,
   watch: async () => watchFactsFrom(await getJson<RawWatch>("/api/v1/settings/watch")),

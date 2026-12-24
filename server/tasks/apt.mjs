@@ -143,10 +143,13 @@ export async function aptRepair(parameters = {}, { run: baseRun = fixedRun, log 
 }
 
 
-/** `apt-get update`. */
-export async function aptUpdate(_parameters = {}, { run: baseRun = fixedRun, log = null } = {}) {
+/**
+ * `apt-get update`. It exits 0 when a repository did not answer, keeping that one's old list; `strict`
+ * makes that a failure, for a read that is going to be called current.
+ */
+export async function aptUpdate(parameters = {}, { run: baseRun = fixedRun, log = null } = {}) {
   const run = withLog(baseRun, log);
-  const result = await run(aptGet, ["update"], { timeout: 10 * 60_000, env: aptEnvironment });
+  const result = await run(aptGet, ["update", ...(parameters.strict === true ? ["--error-on=any"] : [])], { timeout: 10 * 60_000, env: aptEnvironment });
   if (!result.ok) throw new Error(`apt-get update failed: ${result.stderr.split("\n").slice(-3).join(" ")}`);
   return { updated: true, rebootRequired: await rebootRequired() };
 }

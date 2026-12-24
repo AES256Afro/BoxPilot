@@ -523,6 +523,7 @@ const dataRoutes = {
   "GET /api/v1/integrations/github": [open],
   "GET /api/v1/system/update": [open],
   "GET /api/v1/runtimes": [open],
+  "GET /api/v1/updates/overview": [open],
   "GET /api/v1/setup": [open],
   "GET /api/v1/support-bundle": [{
     ...operatorUp,
@@ -723,7 +724,7 @@ beforeAll(async () => {
     state, helper, catalogService, inventory, network, notifications,
     dnsResilience: { check: async () => ({ state: "unknown", status: "unknown", headline: "Not known what your router hands out", detail: "", source: "none", servers: [] }) },
     controllerProtection: createControllerProtectionService({ store: state, helper }), controllerRetention: createControllerRetentionService({ store: state, helper }),
-    githubProvenance: { inspect: async () => ({ repositories: [] }) }, releaseUpdates: { inspect: async () => ({ current: "0.0.0" }) }, runtimes: { inspect: async () => ({ rows: [], offers: [] }) },
+    githubProvenance: { inspect: async () => ({ repositories: [] }) }, releaseUpdates: { inspect: async () => ({ current: "0.0.0" }) }, runtimes: { inspect: async () => ({ rows: [], offers: [] }) }, updatesOverview: { inspect: async () => ({ groups: [] }) },
     setup: createSetupService({ helper, scheduler }), supportBundle, auth, identity, tlsDir,
     collect: async () => ({ devices: [], mounts: [], fstab: [] }), inspectNames: async () => null,
   });

@@ -1,0 +1,125 @@
+import { describe, expect, it, vi } from "vitest";
+import { createUpdatesOverview, describeOverview, imageTag } from "./updates-overview.mjs";
+
+const now = new Date("2026-12-23T14:10:00.000Z");
+const readAt = "2026-12-23T14:00:00.000Z";
+const kept = (lines) => ({ value: { lines }, readAt, error: null });
+const releases = {
+  node: kept([{ line: 24, newest: "24.24.0", date: "2026-12-07", npm: "11.21.3", lts: true, security: ["24.24.0"] }]), nodeSupport: kept([{ line: "24", supportedUntil: "2028-04-30" }]),
+  php: kept([{ line: "8.5", newest: "8.5.14", supportedUntil: "2029-12-31" }]), python: kept([{ line: "3.14", newest: "3.14.11", supportedUntil: "2030-10-31" }]),
+};
+const phpLine = { line: "8.5", package: "php8.5-cli", version: "8.5.4-0ubuntu1.8", upstream: "8.5.4", candidate: "8.5.4-0ubuntu1.9", inUse: true, updates: ["php8.5-cli"], security: true };
+const engine = { package: "docker-ce", version: "5:29.1.3-1~ubuntu.26.04~resolute", upstream: "29.1.3", candidate: "5:29.1.3-1~ubuntu.26.04~resolute", updates: [], security: false };
+const report = (more = {}) => ({
+  architecture: "x64",
+  node: { boxpilot: { link: "/usr/local/bin/node", version: "24.24.0", line: 24, folder: "/opt/node-v24.24.0", managed: true, problem: null, npm: "11.21.3", globals: [] }, beside: [], kept: [], switch: null },
+  php: { lines: [phpLine], offered: "8.5", offeredVersion: "2:8.5+99ubuntu1" }, python: { lines: [] }, ubuntuNode: null, docker: engine,
+  packages: [{ name: "openssl", security: true }, { name: "tzdata", security: false }, { name: "php8.5-cli", security: true }], listsReadAt: "2026-12-23T13:30:00.000Z", problems: [], ...more,
+});
+const quiet = () => report({ packages: [], php: { lines: [{ ...phpLine, updates: [], security: false }], offered: "8.5", offeredVersion: null } });
+const release = (more = {}) => ({ current: { version: "1.271.0" }, latest: { tag: "v1.271.0", version: "1.271.0", url: "https://example.test/v1.271.0" }, updateAvailable: false, checkedAt: readAt, error: null, ...more });
+const manifest = (id, tag, more = {}) => ({ id, name: id[0].toUpperCase() + id.slice(1), image: { reference: `ghcr.io/example/${id}:${tag}@sha256:${"a".repeat(64)}`, version: tag }, ...more });
+const live = (id, tag, more = {}) => ({ id, installed: true, installedImage: `ghcr.io/example/${id}:${tag}`, updateAvailable: false, newerInCatalog: false, updateHold: null, skippedVersion: null, ...more });
+const apps = (more = {}) => ({ live: [live("wiki", "1.0")], manifests: [manifest("wiki", "1.0")], ...more });
+const overview = (parts = {}) => describeOverview({ server: { report: report(), releases }, release: release(), apps: apps(), automatic: false, schedules: [], now, ...parts });
+const row = (result, id) => result.groups.flatMap((group) => group.rows).find((entry) => entry.id === id);
+
+describe("everything on this server that can be out of date", () => {
+  it("counts a package once: PHP's own is in PHP's row, not among Ubuntu's others", () => {
+    const result = overview();
+    expect(row(result, "packages")).toMatchObject({ state: "behind", waiting: 2, securityCount: 1, elsewhere: 1, security: true });
+    expect(row(result, "php8.5")).toMatchObject({ state: "behind", security: true, open: { view: "updates", tab: "runtimes" } });
+    expect(row(result, "docker")).toMatchObject({ name: "Docker Engine", installed: "29.1.3", newest: "29.1.3", state: "current" });
+    expect(result.counts).toEqual({ behind: 2, held: 0, unknown: 0, current: 4, total: 6, security: 2 });
+    // What waits comes first.
+    expect(result.groups[0].rows.map((entry) => entry.state)).toEqual(["behind", "behind", "current", "current", "current"]);
+  });
+
+  it("is all up to date only when every part was read", () => {
+    const fine = { server: { report: quiet(), releases } };
+    expect(overview(fine).counts).toMatchObject({ behind: 0, unknown: 0, current: 6 });
+    expect(overview({ ...fine, server: { error: "the admin service is not answering" } }).counts).toMatchObject({ unknown: 1 });
+    expect(row(overview({ ...fine, apps: { error: "timed out" } }), "apps")).toMatchObject({ state: "unknown", reason: "The installed apps could not be read: timed out" });
+    expect(row(overview({ ...fine, release: release({ latest: null, error: "it answered 503" }) }), "boxpilot")).toMatchObject({ state: "unknown", reason: "GitHub could not be read: it answered 503" });
+    const stale = overview({ server: { report: { ...quiet(), listsReadAt: "2026-12-21T06:00:00.000Z" }, releases } });
+    expect(["packages", "php8.5", "docker"].map((id) => row(stale, id).state)).toEqual(["unknown", "unknown", "unknown"]);
+    const refused = overview({ server: { report: { ...quiet(), problems: [{ source: "lists", message: "Ubuntu's package lists could not be read: no route" }] }, releases } });
+    expect(row(refused, "packages")).toMatchObject({ state: "unknown", reason: expect.stringContaining("no route") });
+  });
+
+  it("shows apps behind, held and skipped, each with why and where to act", () => {
+    const newer = { newerInCatalog: true };
+    const result = overview({ apps: {
+      live: [live("photos", "2.4.0", { ...newer, updateAvailable: true }), live("dns", "2026.10.0", { ...newer, updateHold: { at: readAt } }), live("feeds", "1.0", { ...newer, skippedVersion: { version: "1.1", why: "it did not become healthy" } }), live("wiki", "1.0", { updateHold: { at: readAt } })],
+      manifests: [manifest("photos", "2.5.0"), manifest("dns", "2026.12.1"), manifest("feeds", "1.1"), manifest("wiki", "1.0"), manifest("unused", "1")],
+    } });
+    expect(row(result, "app:photos")).toMatchObject({ name: "Photos", state: "behind", installed: "2.4.0", newest: "2.5.0", next: { by: "you" }, open: { view: "catalog", app: "photos" } });
+    expect(row(result, "app:dns")).toMatchObject({ state: "held", reason: "You hold it at its version", next: null });
+    expect(row(result, "app:feeds")).toMatchObject({ state: "held", reason: "BoxPilot skips 1.1: it did not become healthy" });
+    // Held with nothing newer is simply up to date.
+    expect(row(result, "app:wiki").state).toBe("current");
+    expect(row(result, "app:unused")).toBeUndefined();
+  });
+
+  it("names an app of the owner's own apart: nobody looked for a newer one", () => {
+    const own = { live: [live("mine", "1.0"), live("other", "1.0", { newerInCatalog: true, updateAvailable: true })], manifests: [manifest("mine", "1.0", { source: "private" }), manifest("other", "1.1", { source: "private" })] };
+    const result = overview({ apps: own });
+    expect(result.groups[1].unwatched).toEqual([{ id: "mine", name: "Mine" }]);
+    expect(result.groups[1].rows.map((entry) => [entry.id, entry.state])).toEqual([["app:other", "behind"]]);
+  });
+
+  it("says what happens by itself, from the settings and schedules that do it", () => {
+    const due = { live: [live("photos", "2.4.0", { newerInCatalog: true, updateAvailable: true }), live("wiki", "1.0", { newerInCatalog: true, updateAvailable: true })], manifests: [manifest("photos", "2.5.0"), manifest("wiki", "1.1")] };
+    const nightly = { enabled: true, operationId: "app.update.available", parameters: { exclude: ["wiki"] }, frequency: "daily", hour: 4, minute: 0 };
+    const result = overview({ apps: due, automatic: true, schedules: [nightly] });
+    expect(row(result, "app:photos").next).toEqual({ by: "itself", when: "daily at 04:00", only: null });
+    expect(row(result, "app:wiki").next.by).toBe("you");
+    // Ubuntu's own nightly run takes the security ones only.
+    expect(row(result, "packages").next).toEqual({ by: "itself", when: "every night", only: "security" });
+    expect(row(overview({ apps: due, schedules: [{ ...nightly, enabled: false }] }), "app:photos").next.by).toBe("you");
+    expect(row(overview({ automatic: true, schedules: [{ enabled: true, operationId: "apt.upgrade", parameters: {}, frequency: "weekly", weekday: 0, hour: 5, minute: 30 }] }), "packages").next).toEqual({ by: "itself", when: "Sundays at 05:30", only: null });
+  });
+
+  it("says when a newer BoxPilot may know newer apps", () => {
+    const behind = release({ latest: { tag: "v1.272.0", version: "1.272.0", url: "https://example.test/v1.272.0" } });
+    expect(overview({ release: behind }).catalog).toEqual({ version: "1.271.0", newerBoxPilot: "1.272.0" });
+    expect(row(overview({ release: behind }), "boxpilot")).toMatchObject({ state: "behind", newest: "1.272.0", open: { view: "system", tab: "updates" } });
+    expect(overview().catalog.newerBoxPilot).toBeNull();
+  });
+
+  it("reads an image's tag past a registry's port and a digest", () => {
+    expect(imageTag(`localhost:5000/team/app:1.2@sha256:${"b".repeat(64)}`)).toBe("1.2");
+    expect(imageTag("localhost:5000/team/app")).toBeNull();
+    expect(imageTag(null)).toBeNull();
+  });
+});
+
+describe("reading everything", () => {
+  const service = ({ look = async () => ({ report: report(), releases }), inspect = async () => release(), request = null, lists = null } = {}) => createUpdatesOverview(/** @type {any} */ ({
+    now: () => now, runtimes: { look }, releaseUpdates: { inspect }, catalogService: { all: async () => ({ manifests: [manifest("wiki", "1.0")] }) }, store: { listSchedules: () => [] }, lists,
+    helper: { request: request ?? (async (operation) => (operation === "app.inspect" ? { applications: [live("wiki", "1.0")] } : { enabled: true })) },
+  }));
+
+  it("answers with the parts that were read when another failed", async () => {
+    const result = await service({ request: async (operation) => { throw new Error(`${operation} timed out`); } }).inspect();
+    expect(row(result, "apps").reason).toContain("app.inspect timed out");
+    expect(row(result, "packages")).toMatchObject({ state: "behind", next: { by: "you" } });
+    expect(row(await service({ look: async () => { throw new Error("no socket"); } }).inspect(), "server").reason).toContain("no socket");
+  });
+
+  it("keeps saying BoxPilot is behind when a later check of GitHub fails", async () => {
+    const answers = [release({ latest: { version: "1.272.0", url: "https://example.test/v1.272.0" } }), release({ latest: null, error: "it answered 503" })];
+    const overviewOf = service({ inspect: async () => answers.shift() });
+    expect(row(await overviewOf.inspect(), "boxpilot").state).toBe("behind");
+    expect(row(await overviewOf.inspect(), "boxpilot")).toMatchObject({ state: "behind", newest: "1.272.0" });
+  });
+
+  it("reads Ubuntu's lists first when somebody asked", async () => {
+    const said = [];
+    const lists = { ask: vi.fn(async () => { said.push("lists"); }) };
+    const asked = service({ lists, look: async (options) => { said.push(options); return { report: report(), releases }; } });
+    await asked.inspect();
+    await asked.inspect({ refresh: true });
+    expect(said).toEqual([{ refresh: false }, "lists", { refresh: true }]);
+  });
+});

@@ -28,6 +28,7 @@ import { applyLedger } from "../server/repair-ledger.mjs";
 import { setupProfiles } from "../server/setup-profiles.mjs";
 import { productVersion } from "../server/version.mjs";
 import { describeRuntimes } from "../server/runtimes.mjs";
+import { describeOverview } from "../server/updates-overview.mjs";
 import { cloudCopyGuide, externalItems, recoveryOrder } from "../server/recovery-kit.mjs";
 import { securityHeaders } from "../server/security-headers.mjs";
 import { databaseCopyReport, databaseCopyRule, describeDatabaseCopy, humanBytes } from "../server/housekeeping.mjs";
@@ -364,10 +365,11 @@ export const inspections = {
     packages: { exfatprogs: { installedVersion: "1.2.2-1build1", candidateVersion: "1.2.2-1build1" }, smartmontools: { installedVersion: "7.4-2build1", candidateVersion: "7.4-2build1" } },
     installed: true, missing: [], broken: [], candidatePackages: { exfatprogs: "1.2.2-1build1", smartmontools: "7.4-2build1" }, repairAvailable: false, source: "installed-tools", mutationPerformed: false, arbitraryPackageAccepted: false },
   "apt.health.inspect": { checkedAt: "2026-09-07T12:00:00Z", status: "needs-repair", repairAvailable: true, locks: { available: true, holders: [] }, audit: { ok: true, detail: "The following packages have been unpacked but not configured:\n example-tool" }, simulation: { ok: true, detail: "Conf example-tool (1.0 Ubuntu)" } },
-  "apt.upgradable.inspect": { count: 4, securityCount: 1, rebootRequired: false, needrestartPresent: true, servicesNeedingRestart: [], upgradable: [
+  "apt.upgradable.inspect": { count: 7, securityCount: 4, rebootRequired: false, needrestartPresent: true, servicesNeedingRestart: [], upgradable: [
     { name: "openssl", suite: "noble-security", candidate: "3.0.13-0ubuntu3.6", installed: "3.0.13-0ubuntu3.5", architecture: "amd64", source: "security" },
     { name: "curl", suite: "noble-updates", candidate: "8.5.0-2ubuntu10.7", installed: "8.5.0-2ubuntu10.6", architecture: "amd64" },
     { name: "libcurl4t64", suite: "noble-updates", candidate: "8.5.0-2ubuntu10.7", installed: "8.5.0-2ubuntu10.6", architecture: "amd64" },
+    ...["php8.3-cli", "php8.3-common", "php8.3-opcache"].map((name) => ({ name, suite: "noble-security", candidate: "8.3.6-0ubuntu0.24.04.9", installed: "8.3.6-0ubuntu0.24.04.8", architecture: "amd64", source: "php8.3" })),
     { name: "tailscale", suite: "stable", candidate: "1.92.1", installed: "1.90.4", architecture: "amd64" },
   ] },
   "apt.unattended.inspect": { installed: true, enabled: true, config: { updatePackageLists: "1", unattendedUpgrade: "1" } },
@@ -1095,8 +1097,8 @@ const demoReleases = () => {
   return {
     node: read([{ line: 26, newest: "26.15.1", date: "2026-12-17", npm: "11.21.3", lts: true, security: [] }, { line: 24, newest: "24.24.0", date: "2026-12-07", npm: "11.21.3", lts: true, security: ["24.24.0"] }, { line: 22, newest: "22.24.0", date: "2026-12-07", npm: "10.9.9", lts: true, security: ["22.24.0"] }]),
     nodeSupport: read([{ line: "26", supportedUntil: "2029-04-30" }, { line: "24", supportedUntil: "2028-04-30" }, { line: "22", supportedUntil: "2027-04-30" }]),
-    php: read([{ line: "8.5", newest: "8.5.14", supportedUntil: "2029-12-31" }]),
-    python: read([{ line: "3.14", newest: "3.14.11", supportedUntil: "2030-10-31" }], { readAt: ago(1.3), error: "it did not answer in time", failedAt: ago(0.3) }),
+    php: read([{ line: "8.3", newest: "8.3.30", supportedUntil: "2027-12-31" }]),
+    python: read([{ line: "3.12", newest: "3.12.12", supportedUntil: "2028-10-31" }], { readAt: ago(1.3), error: "it did not answer in time", failedAt: ago(0.3) }),
   };
 };
 const demoRuntimes = () => ({
@@ -1106,9 +1108,11 @@ const demoRuntimes = () => ({
     beside: [{ line: 26, version: "26.15.1", folder: "/opt/node-v26.15.1", npm: "11.21.3", globals: [] }],
     kept: [], switch: null,
   },
-  php: { lines: [{ line: "8.5", package: "php8.5-cli", version: "8.5.4-0ubuntu1.8", upstream: "8.5.4", candidate: "8.5.4-0ubuntu1.9", inUse: true, updates: ["php8.5-cli", "php8.5-common", "php8.5-opcache"], security: true }], offered: "8.5", offeredVersion: "2:8.5+99ubuntu1" },
-  python: { lines: [{ line: "3.14", package: "python3.14", version: "3.14.4-1ubuntu0.2", upstream: "3.14.4", candidate: "3.14.4-1ubuntu0.2", inUse: true, updates: [], security: false }] },
-  ubuntuNode: null, listsReadAt: ago(6), problems: [],
+  php: { lines: [{ line: "8.3", package: "php8.3-cli", version: "8.3.6-0ubuntu0.24.04.8", upstream: "8.3.6", candidate: "8.3.6-0ubuntu0.24.04.9", inUse: true, updates: ["php8.3-cli", "php8.3-common", "php8.3-opcache"], security: true }], offered: "8.3", offeredVersion: "2:8.3+93ubuntu2" },
+  python: { lines: [{ line: "3.12", package: "python3.12", version: "3.12.3-1ubuntu0.8", upstream: "3.12.3", candidate: "3.12.3-1ubuntu0.8", inUse: true, updates: [], security: false }] },
+  ubuntuNode: null, listsReadAt: ago(0.4), problems: [],
+  docker: { package: "docker-ce", version: "5:29.1.3-1~ubuntu.24.04~noble", upstream: "29.1.3", candidate: "5:29.1.3-1~ubuntu.24.04~noble", updates: [], security: false },
+  packages: inspections["apt.upgradable.inspect"].upgradable.map((item) => ({ name: item.name, security: /security/.test(item.suite) })),
 });
 api.get("/runtimes", (_request, response) => json(response, describeRuntimes({ report: demoRuntimes(), releases: demoReleases(), now: now() })));
 // Where this BoxPilot came from (the GitHub page, M33.10): the public metadata the server reads,
@@ -1320,6 +1324,21 @@ function updatePolicyOf(manifest) {
     trial: manifest.id === "homepage" ? { since: ago(3), until: ago(-21), reference: manifest.image.reference, version, from: "ghcr.io/gethomepage/homepage:v1.12.0", restarts: 0 } : null,
   };
 }
+// Updates, Everything: the server's own join of the fictional server, its apps and its releases.
+api.get("/updates/overview", async (request, response) => {
+  const { manifests } = await loadCatalog();
+  const scenario = scenarioOf(request.get("referer"));
+  const present = installedFor(scenario);
+  // The same packages and automatic updates as this world's Packages tab.
+  const world = fixturesFor(scenario);
+  const report = { ...demoRuntimes(), packages: (world["apt.upgradable.inspect"].upgradable ?? []).map((item) => ({ name: item.name, security: /security/.test(item.suite) })) };
+  json(response, describeOverview({
+    server: { report: scenario === "trouble" ? { ...report, listsReadAt: ago(31), problems: [{ source: "lists", message: "Ubuntu's package lists could not be read: Temporary failure resolving 'archive.ubuntu.com'" }] } : report, releases: demoReleases() },
+    release: { current: { version: productVersion }, latest: { version: productVersion, url: "https://github.com/AES256Afro/BoxPilot/releases" }, checkedAt: ago(0.2), error: null },
+    apps: { manifests, live: manifests.filter(({ id }) => id in present || (scenario !== "fresh" && installedWithoutPorts.has(id))).map((manifest) => ({ id: manifest.id, installed: true, installedImage: manifest.image.reference, ...updatePolicyOf(manifest) })) },
+    automatic: Boolean(world["apt.unattended.inspect"].enabled), schedules: [], now: now(),
+  }));
+});
 api.get("/catalog/:id/release-notes", async (request, response) => {
   const { manifests } = await loadCatalog();
   const manifest = manifests.find((entry) => entry.id === request.params.id);
