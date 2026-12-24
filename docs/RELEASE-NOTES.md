@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.271.1 (2026-12-24)
+
 - Patch releases of apps from other publishers, and of the databases beside them, are looked for once a day and offered sooner. Until now each was moved by hand. Bigger versions still are.
 - Suwayomi and Mumble install the publisher's stable version: Suwayomi 2.4.2373, which has a Java security fix, and Mumble 1.5.939. Both were on pre-release builds. A Mumble server that already runs 1.6 stays on it, because 1.5 cannot read its data.
 - An installed app is never taken back to an older version. When BoxPilot's version of an app is older than the one you run, an update, a settings change or a new install over its data keeps yours, and Updates says so.
