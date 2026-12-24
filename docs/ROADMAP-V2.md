@@ -4616,6 +4616,69 @@ getting popular.
 - **M118.2 Left.** A notice when a site turns busier than usual; the figures in the weekly report and
   as a tool for the agents; BaselineWatch's own visit counts beside Cloudflare's; the demo.
 
+## M119: A browser extension that reads and links
+
+Asked for 2026-12-24: a browser extension for BoxPilot. M119.1 to M119.5 are the first release and
+follow the rule M25.2 set for a push: the extension changes nothing. It reads with a read-only API
+token (M64) and opens BoxPilot at a link, where the ordinary dialog asks what the tier asks. It
+holds no session, no password and no CSRF token, and it asks the browser for one address only: the
+server's. M119.6 and M119.7 each move a limit that was set on purpose, so each starts with an ADR.
+
+- **M119.1 The toolbar button.** `packages/extension`, Manifest V3, built for Chrome, Edge and
+  Firefox from one source, with no content script and no `<all_urls>`: the server's origin is an
+  optional host permission the browser asks for when the address is saved. Its options page takes
+  two things, BoxPilot's address and a read-only token, and tests them against
+  `GET /api/v1/read/status` before keeping them (`storage.local`, never `storage.sync`, so the token
+  stays on this computer). An alarm reads the status once a minute, one of the token's 60 reads. The
+  badge shows the number of alert kinds, nothing when all is clear, and a mark of its own when the
+  server did not answer: unknown is not clear. The popup lists the alerts by kind, each container
+  with its state and health (`/read/apps`), each filesystem's free space and each disk's health
+  (`/read/storage`), when the server last answered, and **Open BoxPilot** at Today. Pure parts
+  (summarising an answer, the badge's text, the address check) are tested without a browser; the
+  manifest's version comes from `package.json` through `scripts/sync-version.mjs`.
+- **M119.2 Set up from inside BoxPilot.** Settings → Credentials → API tokens gains **Connect a
+  browser**: it makes a token named for the browser, shows it once beside this server's address,
+  each with a copy button, and links to where the extension is installed. The extension's options
+  page links back to that tab (`/?view=settings&tab=credentials`) once it knows the address, so nobody has to
+  find either end. A token the extension uses shows its last use like any other and is revoked the
+  same way.
+- **M119.3 Approvals waiting.** The read API tells a token nothing about jobs. `/read/status` gains
+  `approvalsWaiting`, a count and nothing else (no title, no parameters, no account), `null` when it
+  cannot be read. The badge then shows approvals before alerts and the popup's first row is **Review**,
+  opening `/?view=today`. `docs/READ-API.md` says so in the same change.
+- **M119.4 This page is in the catalog.** When the button is clicked on a page of a catalog app's
+  own website (the manifest's `website`, compared by host and path), the popup's first row names the
+  app and opens its sheet at `/?view=catalog&app=<id>`, saying **Installed** instead when
+  `/read/apps` lists a container of that app. The list of ids, names and websites is built into the
+  extension from `catalog/*.yaml`, so it reads nothing new from the server, and it uses `activeTab`,
+  which gives the address of the tab only on a click.
+- **M119.5 Getting it.** A zip per browser as a release asset, with the steps to load it by hand, is
+  enough for the first release. The Chrome Web Store and addons.mozilla.org listings need the
+  owner's accounts and are the owner's to open, each linked from the release notes with what the
+  listing form asks for. Safari needs an Xcode wrapper and an Apple developer account, and is not
+  part of this milestone.
+- **M119.6 Send a link to an app on the server.** Right-click a link, or the page itself, and send
+  it to an installed app that takes links: a magnet or torrent to qBittorrent, a page to a bookmark
+  app. The first automation the owner asked for (M14) needed someone else's extension to do this.
+  Nothing can do it today: a flow's webhook carries nothing from the caller (ADR-002) and a token
+  cannot stage a job. **Decide first, in an ADR**, between two ways. Through BoxPilot: a manifest
+  declares that its app accepts links and how (beside `actions`, which already names an installed
+  app's buttons), one registered operation hands the link
+  over, and a second kind of token, made by Connect a browser, may stage that one operation and
+  nothing else; the link is checked against the manifest's pattern, the job shows in Activity under
+  the token's name, and the tier follows the app (ADR-015). Or directly: the extension calls the
+  app's own API with the app's own sign-in, and BoxPilot only tells it which apps are installed.
+  The first keeps one record and one set of rules and is the one proposed; the second needs no new
+  token but puts each app's password in the browser.
+- **M119.7 Know the server's apps by their tabs.** When the open tab is one of this server's apps,
+  the popup's first row says which app, its state and health, and links to its card and to "Can't
+  reach it?" (M15.2); when such a tab failed to load, the same row is where the reachability check
+  starts. The read API leaves out addresses and ports on purpose. **Decide first, in the same ADR or
+  its own:** an owner's tick on a token, off by default, that lets it read the addresses a browser
+  opens each installed app at (the tailnet name and port, or the LAN address), and nothing else new.
+  The extension compares the tab's address on a click (`activeTab`), as M119.4 does, so it still
+  watches no browsing.
+
 ## App catalogue candidates
 
 Checked against the 164 manifests already in `catalog/`, so nothing here duplicates an existing
