@@ -57,7 +57,7 @@ describe.skipIf(onWindows)("reading the runtimes on a server", () => {
 
   it("names every waiting package, and Docker's as one", async () => {
     const plain = await read();
-    expect(plain.packages).toEqual([{ name: "openssl", security: true }, { name: "php8.5-cli", security: true }, { name: "php8.5-common", security: true }]);
+    expect(plain.packages).toEqual([{ name: "openssl", version: "3.5.6", security: true }, { name: "php8.5-cli", version: "8.5.4-0ubuntu1.9", security: true }, { name: "php8.5-common", version: "8.5.4-0ubuntu1.9", security: true }]);
     expect(plain.docker).toBeNull();
     const result = await read({ answers: {
       list: { ok: true, code: 0, stdout: "docker-ce\tinstall ok installed\t5:29.1.3-1~ubuntu.26.04~resolute\n", stderr: "" },

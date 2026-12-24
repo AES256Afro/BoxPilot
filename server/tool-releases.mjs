@@ -47,6 +47,15 @@ export function readComposer(body) {
   return { latest: newest.version, php: Number.isInteger(php) && php > 0 ? `${Math.floor(php / 10_000)}.${Math.floor(php / 100) % 100}.${php % 100}` : null };
 }
 
+/**
+ * When each release the rows can offer was first seen here. npm's short answer carries no dates, and
+ * the update window lets a release settle before it installs it by itself.
+ */
+function firstSeen(value, before, at) {
+  const versions = [value?.latest, ...Object.values(value?.lines ?? {}).map((line) => line.version)].filter(Boolean);
+  return Object.fromEntries(versions.map((version) => [version, before?.[version] ?? at]));
+}
+
 function sourceFor(id) {
   if (id === "composer") return { url: "https://getcomposer.org/versions", reader: readComposer };
   const name = id.slice(id.indexOf(":") + 1);
@@ -74,7 +83,10 @@ export function createToolReleases({ store, fetchImpl = globalThis.fetch, now = 
       const next = {};
       const queue = [...wanted];
       await Promise.all(Array.from({ length: together }, async () => {
-        for (let id = queue.shift(); id; id = queue.shift()) next[id] = await readKept({ .../** @type {any} */ (sourceFor(id)), before: before[id] ?? null, fetchImpl, now, timeoutMs, limit: maxAnswerBytes });
+        for (let id = queue.shift(); id; id = queue.shift()) {
+          const answer = await readKept({ .../** @type {any} */ (sourceFor(id)), before: before[id] ?? null, fetchImpl, now, timeoutMs, limit: maxAnswerBytes });
+          next[id] = { ...answer, seen: firstSeen(answer.value, before[id]?.seen, now().toISOString()) };
+        }
       }));
       store.setSetting(releasesSetting, next, { updatedBy: null });
       return next;

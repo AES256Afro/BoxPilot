@@ -121,6 +121,11 @@
         {
           "label": "Whether each website runs its newest commit",
           "words": "cloudflare pages workers site deployed live behind"
+        },
+        {
+          "label": "Small updates by themselves at night, and what waits for you",
+          "tab": "schedule",
+          "words": "maintenance window schedule nightly automatic overnight hours update window"
         }
       ]
     },

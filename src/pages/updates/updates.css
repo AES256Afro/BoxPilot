@@ -88,3 +88,20 @@
 .updates-setup h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; color: var(--text-strong); font-size: 14px; font-weight: 600; }
 .updates-setup p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
 .updates-setup ol { display: grid; gap: 8px; margin: 0; padding-left: 1.4em; }
+
+/* The update window: its hours beside each other, its kinds one under the other, and each night as a line that opens. */
+.updates-window__hours { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.updates-window__hours .ui-field { width: 9rem; }
+.updates-window__kinds { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.updates-window__kinds legend { padding: 0 0 6px; color: var(--text-strong); font-weight: 600; }
+.updates-nights, .updates-nights__list { display: grid; margin: 0; padding: 0; list-style: none; }
+.updates-nights__night { border-top: 1px solid var(--border); }
+.updates-nights:first-child > .updates-nights__night:first-child { border-top: 0; }
+.updates-nights__night summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 8px 12px; color: var(--text-strong); cursor: pointer; }
+.updates-nights__night summary:hover { color: var(--accent); }
+.updates-nights__night .updates-note { margin: 0; padding: 0 12px 8px; }
+.updates-nights__list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 4px 12px 8px 24px; overflow-wrap: anywhere; }
+.updates-nights__result { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+@media (pointer: coarse) {
+  .updates-nights__night summary { padding-block: 14px; }
+}

@@ -47,3 +47,14 @@ describe("GET /updates/overview", () => {
     expect(await get("/updates/overview", {})).toMatchObject({ status: 503, body: { code: "updates_unavailable" } });
   });
 });
+
+describe("GET /updates/window", () => {
+  it("answers every role, and says in whose name it runs to the owner only", async () => {
+    const updateNights = { status: vi.fn((_options) => ({ nights: [] })) };
+    await get("/updates/window", { updateNights });
+    await get("/updates/window", { updateNights, role: "operator" });
+    await get("/updates/window", { updateNights, role: "viewer" });
+    expect(updateNights.status.mock.calls.map(([options]) => [options.people, options.owner])).toEqual([[true, true], [true, false], [false, false]]);
+    expect(await get("/updates/window", {})).toMatchObject({ status: 503, body: { code: "updates_unavailable" } });
+  });
+});

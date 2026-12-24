@@ -105,6 +105,32 @@ describe("everything on this server that can be out of date", () => {
     expect(row(overview({ automatic: true, schedules: [{ enabled: true, operationId: "apt.upgrade", parameters: {}, frequency: "weekly", weekday: 0, hour: 5, minute: 30 }] }), "packages").next).toEqual({ by: "itself", when: "Sundays at 05:30", only: null });
   });
 
+  it("says on each row what the update window does with it, and lists what it would install", () => {
+    const patch = (id, from, to) => live(id, from, { newerInCatalog: true, updateAvailable: true, container: { running: true }, imageMoves: [{ service: id, from: `ghcr.io/example/${id}:${from}`, to: `ghcr.io/example/${id}:${to}` }] });
+    const window = { enabled: true, startsAt: "04:30", endsAt: "06:30", kinds: ["security", "tools", "apps", "node"], by: "alex", since: null };
+    const globals = [{ name: "typescript", version: "6.0.2" }, { name: "eslint", version: "10.1.0" }];
+    const seen = "2026-12-01T00:00:00.000Z";
+    const server = {
+      report: report({ node: { ...report().node, boxpilot: { ...report().node.boxpilot, version: "24.23.0", globals } }, docker: { ...engine, updates: ["docker-ce"], security: true }, packages: [{ name: "openssl", version: "3.5.6", security: true }, { name: "docker-ce", version: "5:30", security: true }, { name: "tzdata", version: "1", security: false }] }), releases,
+      toolReleases: { ...npm, "npm:typescript": { value: { latest: "6.0.4", node: null, lines: {} }, seen: { "6.0.4": seen }, readAt, error: null }, "npm:eslint": { value: { latest: "10.1.1", node: null, lines: {} }, seen: { "10.1.1": readAt }, readAt, error: null } },
+    };
+    const parts = { server, window, apps: { live: [patch("photos", "2.4.0", "2.4.1"), patch("wiki", "1.0.0", "1.1.0")], manifests: [manifest("photos", "2.4.1"), manifest("wiki", "1.1.0")] } };
+    const result = overview(parts);
+    expect(result.plan.map((item) => item.id)).toEqual(["security", "tool:npm:boxpilot:typescript", "app:photos", "node"]);
+    // Docker's own security update is not among Ubuntu's: it would restart every app.
+    expect(result.plan[0].parameters).toEqual({ packages: ["openssl"] });
+    expect(result.plan[2]).toMatchObject({ operationId: "app.update", parameters: { id: "photos", checkpoint: true } });
+    expect(row(result, "app:photos").next).toEqual({ by: "window", when: "04:30", only: null });
+    expect(row(result, "app:wiki")).toMatchObject({ next: { by: "you" }, window: { runs: false, why: expect.stringContaining("minor version") } });
+    expect(row(result, "tool:npm:boxpilot:eslint")).toMatchObject({ next: { by: "window" }, window: { runs: true, from: "2026-12-26T14:00:00.000Z" } });
+    expect(row(result, "packages").next).toMatchObject({ by: "window", only: "security" });
+    expect(row(result, "docker").window.runs).toBe(false);
+    // Off, the rows still say what it would do, and the owner does it.
+    const off = overview({ ...parts, window: { ...window, enabled: false } });
+    expect(row(off, "app:photos")).toMatchObject({ next: { by: "you" }, window: { runs: true } });
+    expect(off.window).toEqual({ enabled: false, startsAt: "04:30", endsAt: "06:30" });
+  });
+
   it("says when a newer BoxPilot may know newer apps", () => {
     const behind = release({ latest: { tag: "v1.272.0", version: "1.272.0", url: "https://example.test/v1.272.0" } });
     expect(overview({ release: behind }).catalog).toEqual({ version: "1.271.0", newerBoxPilot: "1.272.0" });
@@ -121,7 +147,7 @@ describe("everything on this server that can be out of date", () => {
 
 describe("reading everything", () => {
   const service = ({ look = async () => ({ report: report(), releases }), inspect = async () => release(), request = null, lists = null } = {}) => createUpdatesOverview(/** @type {any} */ ({
-    now: () => now, runtimes: { look }, releaseUpdates: { inspect }, catalogService: { all: async () => ({ manifests: [manifest("wiki", "1.0")] }) }, store: { listSchedules: () => [] }, lists,
+    now: () => now, runtimes: { look }, releaseUpdates: { inspect }, catalogService: { all: async () => ({ manifests: [manifest("wiki", "1.0")] }) }, store: { listSchedules: () => [], getSetting: (_key, fallback) => fallback }, lists,
     helper: { request: request ?? (async (operation) => (operation === "app.inspect" ? { applications: [live("wiki", "1.0")] } : { enabled: true })) },
   }));
 

@@ -10,13 +10,14 @@ import { useOptionalFacts } from "../../home/facts";
 import EverythingTab, { overviewVerdict } from "./EverythingTab";
 import type { OverviewReport, OverviewTarget } from "./everything";
 import RuntimesTab, { type RuntimesReport } from "./RuntimesTab";
+import ScheduleTab, { useUpdateWindow, WindowOffer, type OwnSchedule } from "./ScheduleTab";
 import "./updates.css";
 
 /*
  * Updates (M33.11), rebuilt in the console on the kit. Facts first: how much is behind, a reboot,
  * and automatic updates, in the header and the strip under it; then the services still running old
- * libraries, when there are any; then a tab each: everything that can be out of date, the upgradable
- * packages, the runtimes (Node.js, PHP, Python), the common tools, and installing anything else.
+ * libraries, when there are any; then a tab each: everything that can be out of date, the hours in
+ * which small updates install themselves, the upgradable packages, the runtimes (Node.js, PHP, Python), the common tools, and installing anything else.
  * Every button that runs something carries its tier and goes through the approval dialog, as before.
  */
 
@@ -33,7 +34,9 @@ interface UpgradableReport {
 interface UnattendedReport { installed: boolean; enabled: boolean }
 interface CuratedTool { name: string; installed: boolean; version: string | null }
 interface CuratedReport { packages: CuratedTool[] }
-const tabIds = ["everything", "packages", "runtimes", "tools", "install"] as const;
+const tabIds = ["everything", "schedule", "packages", "runtimes", "tools", "install"] as const;
+/** What a schedule of the owner's can update by itself, beside the update window. */
+const updating = new Set(["apt.upgrade", "apt.refresh", "app.update", "system.reboot.when-needed"]);
 type Tab = (typeof tabIds)[number];
 
 const curatedDescriptions: Record<string, string> = {
@@ -136,6 +139,8 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
     }
   }, [accept]);
   useEffect(() => { void readOverview(); }, [readOverview]);
+  const updateWindow = useUpdateWindow(csrfToken, useCallback(() => void readOverview({ quiet: true }), [readOverview]));
+  const readWindow = updateWindow.read;
   // The repositories and websites are read in the background: the list is asked for again until that is done.
   useEffect(() => {
     if (!overview?.running) return;
@@ -147,8 +152,8 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
 
   // The bar's Refresh is Check again; a job ending anywhere (Activity, the command bar, a schedule) reads it again quietly.
   // Everything asks Ubuntu, GitHub and nodejs.org anew; the tabs then read what that brought.
-  const checkAgain = useCallback(async () => { setLoading(true); await readOverview({ fresh: true }); await Promise.all([refresh(), readRuntimes()]); }, [refresh, readRuntimes, readOverview]);
-  useEffect(() => onPageRefresh({ asked: checkAgain, job: () => Promise.all([refresh({ quiet: true }), readRuntimes({ quiet: true }), readOverview({ quiet: true })]) }), [checkAgain, refresh, readRuntimes, readOverview]);
+  const checkAgain = useCallback(async () => { setLoading(true); await readOverview({ fresh: true }); await Promise.all([refresh(), readRuntimes(), readWindow()]); }, [refresh, readRuntimes, readOverview, readWindow]);
+  useEffect(() => onPageRefresh({ asked: checkAgain, job: () => Promise.all([refresh({ quiet: true }), readRuntimes({ quiet: true }), readOverview({ quiet: true }), readWindow()]) }), [checkAgain, refresh, readRuntimes, readOverview, readWindow]);
 
   const { start, dialog } = useOperation(csrfToken, () => { void refresh(); void readRuntimes(); void readOverview(); });
   const may = (operationId: KnownOperation) => mayStart(role, operationId);
@@ -157,14 +162,16 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
   // undefined: not read (or not the owner's to set); null: there is none.
   const ownsRebootNight = mayStart(role, "system.reboot.when-needed");
   const [rebootNight, setRebootNight] = useState<{ cadence: string; enabled: boolean } | null | undefined>(undefined);
+  const [ownSchedules, setOwnSchedules] = useState<OwnSchedule[]>([]);
   const [rebootNightError, setRebootNightError] = useState<string | null>(null);
   const [settingRebootNight, setSettingRebootNight] = useState(false);
   const readRebootNight = useCallback(async () => {
     try {
       const response = await fetch("/api/v1/schedules");
-      const body = (await response.json().catch(() => ({}))) as { schedules?: Array<{ operationId?: string; cadence?: string; enabled?: boolean }> };
+      const body = (await response.json().catch(() => ({}))) as { schedules?: Array<{ id?: string; operationId?: string; title?: string; cadence?: string; enabled?: boolean; parameters?: { subject?: string } }> };
       if (!response.ok) throw new Error("Could not read the schedules");
       const found = (body.schedules ?? []).find((schedule) => schedule.operationId === "system.reboot.when-needed");
+      setOwnSchedules((body.schedules ?? []).filter((schedule) => updating.has(schedule.operationId ?? "")).map((schedule) => ({ id: schedule.id ?? "", operationId: schedule.operationId!, title: schedule.title ?? schedule.operationId!, cadence: schedule.cadence ?? "on a schedule", subject: schedule.parameters?.subject ?? null, enabled: schedule.enabled !== false })));
       setRebootNight(found ? { cadence: found.cadence ?? "on a schedule", enabled: found.enabled !== false } : null);
     } catch {
       setRebootNight(undefined);
@@ -254,6 +261,7 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
 
   const tabs = [
     { id: "everything" as const, label: "Everything", count: counts ? counts.behind : undefined, status: counts?.behind ? "warning" as const : undefined, statusLabel: counts?.behind ? `${counts.behind} behind` : undefined },
+    { id: "schedule" as const, label: "Schedule", count: updateWindow.status ? (updateWindow.status.settings.enabled ? "on" : "off") : undefined },
     { id: "packages" as const, label: "Packages", count: report ? report.count : undefined, status: securityCount ? "warning" as const : undefined, statusLabel: securityCount ? countOf(securityCount, "security update") : undefined },
     { id: "runtimes" as const, label: "Runtimes", count: runtimes ? runtimes.rows.length + runtimes.tools.rows.length : undefined, ...runtimesMark(runtimes) },
     { id: "tools" as const, label: "Common tools", count: curated ? `${toolsInstalled}/${curated.packages.length}` : undefined },
@@ -271,6 +279,7 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
         about={<>
           <p>Everything lists what can be out of date on this server: Ubuntu, Docker, Node.js, PHP, Python, BoxPilot and your apps, each with the version it runs, the newest one, and what happens next. "Up to date" is said only when both were read within the day.</p>
           <p>The owner also sees their GitHub repositories (what Dependabot found, and whether it looks at all) and their websites on Cloudflare (whether the newest commit is live), once the Audit has its read-only tokens.</p>
+          <p>Schedule is the update window: the hours in which security updates, patch releases and Node.js install themselves, what waits for you and why, and what the last nights did. It is off until the owner turns it on.</p>
           <p>Packages is what Ubuntu wants to update, and a way to install it: all of it, or the packages you tick. Automatic updates install security fixes every night by themselves.</p>
           <p>Runtimes lists the Node.js, PHP and Python on this server beside their newest releases, and says until when each is supported. BoxPilot's own Node.js is updated there too.</p>
           <p>Common tools installs the packages most servers want with one confirmation; Install takes any other package by name, without its recommends.</p>
@@ -341,8 +350,10 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
 
       <Tabs<Tab> label="Updates" value={tab} onChange={setTab} tabs={tabs} className="updates-tabs">
         {(current) => (
-          current === "everything" ? (
-            <EverythingTab report={overview} error={overviewError} loading={readingOverview} retry={() => void readOverview()} open={openTarget} csrfToken={csrfToken} reread={() => void readOverview({ quiet: true })} />
+          current === "schedule" ? (
+            <ScheduleTab window={updateWindow} report={overview} loading={readingOverview} owner={role === "owner"} schedules={ownSchedules} open={openTarget} />
+          ) : current === "everything" ? (
+            <EverythingTab offer={role === "owner" ? <WindowOffer report={overview} window={updateWindow} open={() => setTab("schedule")} /> : null} report={overview} error={overviewError} loading={readingOverview} retry={() => void readOverview()} open={openTarget} csrfToken={csrfToken} reread={() => void readOverview({ quiet: true })} />
           ) : current === "packages" ? (
             <Panel className="updates-packages" title="Upgradable" count={report ? report.count : undefined} meta={report ? `${securityCount} security · ${selectedList.length} selected` : undefined}>
               {(may("apt.upgrade") || may("apt.refresh")) && (

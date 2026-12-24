@@ -1712,3 +1712,54 @@ private ones too, so root on the server could. The path list allows the list of 
 newest commit, the commit of a leaked key and `.github/dependabot.yml`, and no other file. Whoever
 wants less gives the token only some repositories. The exact names of a repository's folders are
 stored with the result (the folders that hold a package list), and nothing else of its contents.
+
+---
+
+## ADR-022: small updates install themselves in a nightly window, one at a time, in the owner's name
+
+**Date:** 2026-12-23 · **Status:** Accepted · **Settles:** which updates run without anybody pressing a button, and what stops them
+
+### Context
+
+The owner wanted everything on the server kept up to date without lag, on a schedule, with checks
+and nothing disrupted. A schedule per app and Ubuntu's own nightly security updates existed; Node.js,
+the command-line tools and most apps waited for a person. Schedules also start at their minute
+whatever else is running, and each one says by itself how it went.
+
+### Decision
+
+- **One window, off until the owner turns it on.** 04:30 to 06:30 by default, after BoxPilot's own
+  03:00 backup. Turning it on is the approval: each update is an ordinary registry operation, staged
+  and approved in that owner's name. When that account is no longer an owner, or approvals are set to
+  always ask for the password, nothing starts and the page says so.
+- **Small means patch.** Ubuntu's security updates; the newest Node.js of each line already there;
+  patch releases of apps, npm packages, Composer and pipx tools. An app's patch counts only when
+  every image it moves is a patch, read from the tags; tags that do not say are not guessed at. What
+  waits for the owner carries the reason: bigger steps, Docker Engine (it restarts every app),
+  BoxPilot itself, apps devices depend on for DNS or people for the way in, a stopped app.
+- **A release from npm or PyPI settles for three days first,** counted from when BoxPilot first saw
+  it. Both have handed out stolen releases that were taken back within that time.
+- **One at a time, and never beside other work.** Before each update the window reads what is behind
+  again and checks for a running job, a flow, an approval somebody has open, a root task, BoxPilot's
+  own upgrade or restart, and Ubuntu's nightly run. A question that could not be answered counts as
+  busy. It looks once more between staging and approving, and steps back if a person was faster.
+- **Nothing is cut short.** An update starts only if its kind's time still fits before the window
+  ends. BoxPilot's own Node.js is last, because BoxPilot restarts for it.
+- **The way back is the operation's own.** Apps are backed up first and return to the image before,
+  a tool or Node.js returns to the release before. Ubuntu's packages have no way back, as when a
+  person installs them. A version that did not hold twice, or a Node.js that was put back once, is
+  left to the owner. Two failures end the night.
+- **Not while the server is unwell:** a full system disk, a read-only or missing drive, or running on
+  battery, as the health checks last read them.
+- **One message a night,** and only when something was updated, failed or could not start.
+- **Where a night stands is in the database,** because updates restart BoxPilot. The state is one
+  setting of fourteen nights, not a table.
+- **Repositories are GitHub's to merge.** BoxPilot has no token that can write there.
+
+### Consequences
+
+- Someone who can sign in as the owner can turn on nightly changes; they could already start each one.
+- A minor release that fixes a security hole in an app waits for the owner, because an image's tag
+  does not say what it fixes.
+- An app whose tags carry no version is never updated by the window.
+- The flows and schedules stay as they are; a row one of them already takes says so.

@@ -52,6 +52,7 @@ export const featureDetails: Partial<Record<ViewName, Record<string, { tab?: str
   },
   updates: {
     "Everything that is behind, in one list": { keywords: "outdated behind up to date check apps docker" },
+    "Small updates by themselves at night, and what waits for you": { tab: "schedule", keywords: "maintenance window schedule nightly automatic overnight hours update window" },
     "Automatic security updates": { keywords: "unattended upgrades unattended-upgrades auto patch" },
     "Common tools with one click": { tab: "tools" },
     "Install and remove packages": { tab: "install", keywords: "apt package" },

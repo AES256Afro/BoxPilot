@@ -38,7 +38,7 @@ function npmRow(node, { name, version }, releases, now) {
   // npm comes with its Node.js, and BoxPilot's own update builds with it: it moves within its major.
   const major = name === "npm" ? null : nextMajor;
   const note = name === "npm" && nextMajor ? `npm ${nextMajor.version} is out; npm keeps to the major that came with its Node.js` : null;
-  if (newer(inLine) && fits(inLine)) return { ...base, note, newest: inLine.version, state: "behind", reason: null, step: stepBetween(version, inLine.version), action: operation(inLine.version), major: major && fits(major) ? { version: major.version, action: operation(major.version) } : null };
+  if (newer(inLine) && fits(inLine)) return { ...base, note, newest: inLine.version, seenAt: known.seen?.[inLine.version] ?? null, state: "behind", reason: null, step: stepBetween(version, inLine.version), action: operation(inLine.version), major: major && fits(major) ? { version: major.version, action: operation(major.version) } : null };
   if (major && fits(major)) return { ...base, newest: major.version, state: "behind", reason: null, step: "major", action: operation(major.version) };
   const unfit = newer(inLine) ? inLine : major;
   if (unfit) return { ...base, note, newest: unfit.version, state: "held", reason: `${unfit.version} needs Node.js ${unfit.node}`, step: stepBetween(version, unfit.version) };
@@ -55,7 +55,7 @@ function pipxRow(owner, tool, releases, now) {
   return {
     id: `pipx:${owner ?? ""}:${tool.venv}`, kind: "pipx", name: tool.venv, target: null, owner, where: owner ? `pipx, for ${owner}` : "pipx, for everyone", installed: tool.version, newest,
     page: `https://pypi.org/project/${tool.name}/#history`, major: null, note: null, step: behind ? stepBetween(tool.version, newest) : null,
-    state: held ? "held" : judged.state, reason: held ? (tool.pinned ? "It is pinned in pipx" : `${newest} needs Python ${known.value.python}, and it runs on ${tool.python}`) : judged.reason,
+    seenAt: known?.seen?.[newest] ?? null, state: held ? "held" : judged.state, reason: held ? (tool.pinned ? "It is pinned in pipx" : `${newest} needs Python ${known.value.python}, and it runs on ${tool.python}`) : judged.reason,
     action: behind && !held ? { operationId: "runtime.pipx.update", parameters: { ...(owner ? { owner } : {}), name: tool.venv, version: newest } } : null,
   };
 }
