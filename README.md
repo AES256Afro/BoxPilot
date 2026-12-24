@@ -341,7 +341,7 @@ flowchart LR
 BoxPilot needs Ubuntu Server 22.04, 24.04, or 26.04 LTS, the three releases CI tests on (most host tests run on 24.04 and 26.04 only). It runs on 64-bit Intel, AMD, and ARM processors, and needs 1 GB of memory to install (2 GB or more once apps run) and 2 GB of free space before any apps.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/AES256Afro/BoxPilot/main/scripts/boxpilot-install.sh | sudo sh -s -- --ref v1.271.0
+curl -fsSL https://raw.githubusercontent.com/AES256Afro/BoxPilot/main/scripts/boxpilot-install.sh | sudo sh -s -- --ref v1.271.1
 ```
 
 The installer checks the machine first (release, processor, memory, free space, the port) and stops before changing anything if one of them will not do. Add `--check` to run only that, without `sudo`. It then sets up Node 24, builds BoxPilot in `/opt/boxpilot`, starts its services, and prints the address to open with a one-time setup code.

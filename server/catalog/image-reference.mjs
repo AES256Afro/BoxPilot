@@ -22,6 +22,21 @@ export function imageRepository(reference) {
   return `${registry}/${parts.join("/")}`.toLowerCase();
 }
 
+const tagPattern = /^(?:version-)?v?(\d+(?:\.\d+){1,3})(.*)$/;
+/** What a packager adds for the same release: linuxserver's build, Alpine's revision, a commit. */
+const buildPattern = /(?:-ls\d+|-r\d+|-[0-9a-f]{7,})+$/;
+
+/**
+ * The version numbers of two images of one repository and one tag style, and whether the second is
+ * the older; null when their tags do not say.
+ */
+export function compareImages(from, to) {
+  const [before, after] = [imageParts(from), imageParts(to)];
+  const [one, two] = [before.tag, after.tag].map((tag) => tagPattern.exec(tag ?? ""));
+  if (before.repository !== after.repository || !one || !two || one[2].replace(buildPattern, "") !== two[2].replace(buildPattern, "")) return null;
+  return { from: one[1], to: two[1], older: one[1].localeCompare(two[1], "en", { numeric: true }) > 0 };
+}
+
 /** The repository and tag of an image: `ghcr.io/owner/app:1.2@sha256:…` is `ghcr.io/owner/app` and `1.2`. */
 export function imageParts(reference) {
   const name = String(reference ?? "").replace(/@sha256:[a-f0-9]+$/, "");

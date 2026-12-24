@@ -101,6 +101,13 @@ function appRow({ live, manifest, schedules }) {
       reason: `${newest ?? "The new version"} needs settings that come with an update of BoxPilot`, next: null, open: { view: "catalog", app: live.id }, notes: null,
     };
   }
+  if (live.pastCatalog) {
+    return {
+      id: `app:${live.id}`, kind: "app", app: live.id, name: manifest.name ?? live.id, installed: imageTag(live.installedImage), newest: imageTag(manifest.image?.reference) ?? live.pastCatalog.version, state: "held", security: false,
+      reason: `It is past ${live.pastCatalog.version}, the version BoxPilot installs now, and its data may not work with an older one. It stays as it is until BoxPilot has a newer version`,
+      next: null, open: { view: "catalog", app: live.id }, notes: null,
+    };
+  }
   const state = !newerInCatalog ? "current" : updateHold || skippedVersion ? "held" : "behind";
   const cadence = state === "behind" ? appCadence(live.id, schedules) : null;
   return {

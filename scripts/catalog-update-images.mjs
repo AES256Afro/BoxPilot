@@ -32,6 +32,9 @@ const commitSuffix = /-(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}$/;
 // PostgreSQL has numbered its bug-fix releases second since version 10: 16.15 to 16.16 keeps the data
 // directory as it is, and only the first number asks for an upgrade of it.
 const patchIsSecondNumber = new Set(["registry-1.docker.io/library/postgres"]);
+// Publishers that give their preview builds version tags like a release's: only the version that this
+// tag of theirs names is one.
+const releaseTag = new Map([["ghcr.io/suwayomi/tachidesk", "stable"]]);
 
 /** `repo:tag`, with the digest after it when there is one, or null when the reference has no tag. */
 export function splitReference(reference) {
@@ -355,6 +358,15 @@ function releaseMates(update, manifests) {
     .filter((other) => other && other.repo !== update.repo && other.tag === update.from && publisher(update.repo) && publisher(other.repo) === publisher(update.repo));
 }
 
+/** The one tag newer than `from` that `channel` names too, as a list: empty when that is no newer one. */
+async function releasedTags(client, tags, from, channel) {
+  const newer = tags.filter((tag) => Object.values(newerTags([tag], from) ?? {}).some(Boolean));
+  if (!newer.length) return [];
+  const released = await client.digest(channel);
+  for (const tag of newer) if (await client.digest(tag) === released) return [tag];
+  return [];
+}
+
 /**
  * Patch releases of the images other publishers own.
  *   `updates`     moves to write, in the form `applyUpdates` takes: one per app and image
@@ -372,7 +384,9 @@ export async function findUpstreamPatches(manifests, owner, { clientFor = regist
   const failures = await readByRegistry(images, async (image) => {
     if (!tagLists.has(image.repo)) tagLists.set(image.repo, await clientFor(image.reference).tags());
     const { host, path: repository } = parseReference(image.reference);
-    const { patch, minor, major } = newerTags(tagLists.get(image.repo), image.from, { secondIsPatch: patchIsSecondNumber.has(`${host}/${repository}`) });
+    const channel = releaseTag.get(`${host}/${repository}`);
+    const tags = channel ? await releasedTags(clientFor(image.reference), tagLists.get(image.repo), image.from, channel) : tagLists.get(image.repo);
+    const { patch, minor, major } = newerTags(tags, image.from, { secondIsPatch: patchIsSecondNumber.has(`${host}/${repository}`) });
     if (minor || major) newer.push({ ...image, minor, major });
     if (patch) candidates.push({ ...image, to: patch });
   });

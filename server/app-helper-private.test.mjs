@@ -186,3 +186,17 @@ describe("a catalog app's docker and compose calls", () => {
     expect(JSON.parse(await readFile(path.join(context.authDirectory, "config.json"), "utf8")).auths).toHaveProperty(["ghcr.io"]);
   });
 });
+
+describe("a private app whose owner saved an older version", () => {
+  it("is offered it, and an update goes there: only the catalog's own apps never go back", async () => {
+    const { apps, privateDirectory } = await setup();
+    await replace(privateDirectory, "private-demo.yaml", manifestText({ id: "private-demo", image: pinned("ghcr.io/example/private-demo", "1.2.0", "a"), port: 8081 }));
+    await apps.install({ id: "private-demo", values: {} });
+    const older = pinned("ghcr.io/example/private-demo", "1.1.0", "b");
+    await replace(privateDirectory, "private-demo.yaml", manifestText({ id: "private-demo", image: older, port: 8081 }));
+    const live = async () => (await apps.inspect({ id: "private-demo" })).applications[0];
+    expect(await live()).toMatchObject({ updateAvailable: true });
+    await apps.update({ id: "private-demo" }, { checkpoint: false });
+    expect(await live()).toMatchObject({ updateAvailable: false, installedImage: older });
+  });
+});

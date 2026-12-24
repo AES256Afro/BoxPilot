@@ -301,7 +301,7 @@ describe("following the images other publishers own", () => {
   const app = (id, reference, sidecars = []) => ({
     id, name: id.toUpperCase(), file: `${id}.yaml`, image: { reference, version: reference.match(/:v?([^@]+)/)[1] }, sidecars: sidecars.map(([sidecar, image]) => ({ id: sidecar, image })),
   });
-  /** Registries as `repo → { tags, shapes, error }`; every read is written to `reads`. */
+  /** Registries as `repo → { tags, digests, shapes, error }`; every read is written to `reads`. */
   const registries = (known, reads = []) => (reference) => {
     const repo = reference.replace(/(:[^/:@]+)?(@.*)?$/, "");
     const entry = known[repo];
@@ -311,7 +311,7 @@ describe("following the images other publishers own", () => {
     };
     return {
       tags: async () => { read("tags"); return entry.tags; },
-      digest: async (tag) => { read(`digest ${tag}`); return digestOf("b"); },
+      digest: async (tag) => { read(`digest ${tag}`); return entry.digests?.[tag] ?? digestOf("b"); },
       shape: async (target) => { read(`shape ${target}`); return entry.shapes?.[target] ?? shape(); },
     };
   };
@@ -336,6 +336,17 @@ describe("following the images other publishers own", () => {
     expect(found.held).toEqual([]);
     expect(found.newer).toEqual([expect.objectContaining({ repo: "upstream/notes", from: "1.2.3", minor: "1.4.1", major: "2.0.0" })]);
     expect(reads).toEqual(["upstream/notes tags"]);
+  });
+
+  it("follows Suwayomi only to the version its publisher calls stable, past newer preview builds", async () => {
+    const repo = "ghcr.io/suwayomi/tachidesk";
+    const manifests = [app("manga", `${repo}:v2.4.2373@${digestOf("a")}`)];
+    const tags = ["stable", "preview", "v2.3.2243", "v2.4.2373", "v2.4.2380", "v2.4.2539"];
+    const known = (stable) => ({ [repo]: { tags, digests: { stable, "v2.4.2380": digestOf("c"), "v2.4.2539": digestOf("d") } } });
+    const moved = await findUpstreamPatches(manifests, "owner", { clientFor: registries(known(digestOf("c"))) });
+    expect(moved.updates).toEqual([expect.objectContaining({ from: "v2.4.2373", to: "v2.4.2380", toDigest: digestOf("c") })]);
+    const current = await findUpstreamPatches(manifests, "owner", { clientFor: registries(known(digestOf("a"))) });
+    expect(current).toMatchObject({ updates: [], held: [], newer: [], failures: [] });
   });
 
   it("moves PostgreSQL to a bug-fix release, however the image is spelled, and no other image with two numbers", async () => {

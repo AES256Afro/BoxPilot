@@ -1817,6 +1817,17 @@ which makes that line enough to say exactly what would run.
   hand. The numbers are read by position, so a project that numbers by date moves within its month.
   PostgreSQL is the one exception: its second number is its bug-fix release (16.15 to 16.16, same data
   directory), so it moves inside its major version. The owner decided that on 2026-12-23.
+- Suwayomi's publisher gives preview builds version tags like a release's (2.3.2333 was one). The
+  daily check follows it only to the version its tag `stable` names.
+- **An installed app never goes back a version.** The catalog can: on 2026-12-23 Mumble went from the
+  1.6 alpha to 1.5.939, which exits with a database error on data that 1.6.870 wrote (tried with both
+  images). A server can also be past its catalog when the list it updated from cannot be read any
+  more. The helper then keeps the app's own image through an update, a settings change and an install
+  over kept data, and Updates names the row as held. It applies to the app's own image, where both
+  tags hold comparable versions, and not to a private app, which runs what its owner saved.
+- BoxPilot 1.271.0 does not have that rule and would offer Mumble 1.5.939 to a server on 1.6. The
+  manifest's note changed together with the image, so the settings hash holds it back there until
+  BoxPilot is updated.
 - A tag that holds no version (a bare date, one number, a digest alone) is named there as not
   followed. A registry that refuses is asked no further in that run: what was read still moves, and
   the run fails with the rest named.

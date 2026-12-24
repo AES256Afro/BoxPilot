@@ -4193,6 +4193,30 @@ describe("updates you can trust (M59)", () => {
     expect(await live()).toMatchObject({ updateAvailable: false, installedImage: "app:2.0" });
   });
 
+  it("never takes an app back a version: no offer, and an update, a settings change and an install over its data keep its image", async () => {
+    const { apps, publish, live, catalogRoot } = await installed();
+    await publish("app:1.6.870", { version: "1.6.870" });
+    await apps.update({ id: "step" }, { checkpoint: false });
+    await publish("app:1.5.939", { version: "1.5.939" });
+    const runs = async () => (await readFile(path.join(catalogRoot, "step", "compose.yaml"), "utf8")).match(/image: "?(app:[^"\s]+)/)[1];
+    expect(await live()).toMatchObject({ installedImage: "app:1.6.870", updateAvailable: false, newerInCatalog: false, pastCatalog: { version: "1.5.939" } });
+    expect((await apps.checkUpdates()).applications[0]).toMatchObject({ updateAvailable: false });
+    await expect(apps.update({ id: "step", image: "app:1.5.939" }, { checkpoint: false })).rejects.toThrow("nothing was changed");
+    await apps.reconfigure({ id: "step", values: { ports: { web: 8090 } } }, { checkpoint: false });
+    expect(await runs()).toBe("app:1.6.870");
+    await apps.uninstall({ id: "step" });
+    await apps.install({ id: "step" });
+    expect(await runs()).toBe("app:1.6.870");
+    await publish("app:1.6.1001", { version: "1.6.1001" });
+    expect(await live()).toMatchObject({ updateAvailable: true });
+    expect(await live()).not.toHaveProperty("pastCatalog");
+    // With its data gone there is nothing to protect.
+    await publish("app:1.5.939", { version: "1.5.939" });
+    await apps.uninstall({ id: "step", purge: true });
+    await apps.install({ id: "step" });
+    expect(await runs()).toBe("app:1.5.939");
+  });
+
   it("names every image an update moves, the parts beside the app included", async () => {
     const { publish, live, catalogDirectory } = await installed();
     expect(await live()).not.toHaveProperty("imageMoves");
