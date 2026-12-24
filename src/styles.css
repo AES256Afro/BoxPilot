@@ -3303,6 +3303,23 @@ body {
   .shell-dock--rail .ui-dock__item:is(:hover, :focus-visible) .ui-dock__label { opacity: 1; }
   .shell-dock--rail .ui-dock__badge { top: 5px; right: 6px; width: 7px; min-width: 0; height: 7px; padding: 0; overflow: hidden; color: transparent; background: var(--cc-amber); box-shadow: 0 0 0 2px var(--cc-rail); font-size: 0; }
   .shell-rail__logo { display: grid; flex: none; width: 34px; height: 34px; margin-bottom: 8px; place-items: center; border-radius: 6px; color: var(--cc-amber-ink); background: var(--cc-amber); font-family: var(--font-mono); font-size: 12.5px; font-weight: 700; }
+  /* A window shorter than the rail (the dock measures its own height, useFit): the icons draw
+     closer in two steps, the second down to 24px, the least a pointer target should be; if that
+     is not enough the less-used areas go behind All areas. Ops and Settings stay: Settings is
+     last, so it was the one a short window cut off, with no way to scroll to it. The list may be
+     shorter than what it holds, or there would be nothing to measure. A look sets its own icon
+     height, more specifically than this could, hence the !important. */
+  .ui-dock.shell-dock--rail ul { min-height: 0; }
+  .shell-dock--rail[data-fit] ul { gap: 1px; }
+  .shell-dock--rail[data-fit] .ui-dock__icon { height: 26px !important; }
+  .shell-dock--rail[data-fit="tight"] ul { gap: 0; }
+  .shell-dock--rail[data-fit="tight"] .ui-dock__icon { height: 24px !important; }
+  .shell-dock--rail[data-fit="tight"] .ui-dock__separator:not([data-before="settings"]) { margin: 2px 0; }
+  .shell-dock--rail[data-fit="tight"] .ui-dock__separator[data-before="settings"] { margin-bottom: 2px; }
+  .shell-dock--rail[data-fit] .shell-rail__logo { width: 30px !important; height: 30px !important; margin-bottom: 4px !important; }
+  .shell-dock.shell-dock--rail:is([data-fit="2"], [data-fit="1"]) [data-priority="3"]:not([data-area="ops"], [data-area="settings"], [data-before="settings"]) { display: none; }
+  .shell-dock.shell-dock--rail:is([data-fit="2"], [data-fit="1"]) [data-priority="overflow"] { display: block; }
+  .shell-dock.shell-dock--rail[data-fit="1"] [data-priority="2"] { display: none; }
 }
 
 @media (min-width: 761px) and (max-height: 820px) {

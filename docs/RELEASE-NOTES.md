@@ -4,6 +4,7 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Command Center and the other looks with a rail down the side (Blueprint, Phosphor, Rack Panel, Quest, Transit Map): Settings no longer falls off the bottom of a window shorter than the rail, where nothing could scroll to it. The icons draw closer, and in a very short window the less-used areas go behind All areas.
 - The public demo: Today no longer says the apps' figures could not be read. The README is rewritten around what BoxPilot does, with pictures of the current pages. Nothing changes on a server.
 
 ## 1.271.1 (2026-12-24)
