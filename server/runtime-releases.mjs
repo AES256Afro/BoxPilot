@@ -60,6 +60,28 @@ export function readSupport(body) {
   return { lines };
 }
 
+/**
+ * Ask one source, keeping its last good answer when it fails. The answer is remembered by its etag, so
+ * a source that has nothing new sends nothing.
+ * @param {{ url: string, reader: (body: any) => any, before?: any, fetchImpl: typeof fetch, now: () => Date, timeoutMs?: number, accept?: string, limit?: number }} options
+ */
+export async function readKept({ url, reader, before = null, fetchImpl, now, timeoutMs = 20_000, accept = "application/json", limit = maxBytes }) {
+  try {
+    const response = await fetchImpl(url, { headers: { Accept: accept, "User-Agent": `BoxPilot/${productVersion}`, ...(before?.etag && before.value ? { "If-None-Match": before.etag } : {}) }, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+    if (response.status === 304 && before?.value) return { ...before, readAt: now().toISOString(), error: null };
+    if (!response.ok) throw Object.assign(new Error(`it answered ${response.status}`), { status: response.status });
+    const text = await response.text();
+    if (text.length > limit) throw new Error("its answer is larger than expected");
+    let body;
+    try { body = JSON.parse(text); } catch { throw new Error("its answer is not JSON"); }
+    const etag = response.headers.get("etag");
+    return { value: reader(body), readAt: now().toISOString(), error: null, etag: etag && etag.length <= 200 ? etag : null };
+  } catch (error) {
+    const timedOut = error?.name === "TimeoutError";
+    return { value: before?.value ?? null, readAt: before?.readAt ?? null, etag: before?.etag ?? null, error: timedOut ? "it did not answer in time" : String(error?.cause?.code ?? error?.message ?? error).slice(0, 160), failedAt: now().toISOString(), ...(error?.status === 404 ? { missing: true } : {}) };
+  }
+}
+
 const readers = { node: readNodeIndex, nodeSupport: readSupport, php: readSupport, python: readSupport };
 
 /**
@@ -73,23 +95,7 @@ export function createRuntimeReleases({ store, fetchImpl = globalThis.fetch, now
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   };
 
-  async function readOne(id, before) {
-    const { url } = releaseSources[id];
-    try {
-      const response = await fetchImpl(url, { headers: { Accept: "application/json", "User-Agent": `BoxPilot/${productVersion}`, ...(before?.etag && before.value ? { "If-None-Match": before.etag } : {}) }, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
-      if (response.status === 304 && before?.value) return { ...before, readAt: now().toISOString(), error: null };
-      if (!response.ok) throw new Error(`it answered ${response.status}`);
-      const text = await response.text();
-      if (text.length > maxBytes) throw new Error("its answer is larger than expected");
-      let body;
-      try { body = JSON.parse(text); } catch { throw new Error("its answer is not JSON"); }
-      const etag = response.headers.get("etag");
-      return { value: readers[id](body), readAt: now().toISOString(), error: null, etag: etag && etag.length <= 200 ? etag : null };
-    } catch (error) {
-      const timedOut = error?.name === "TimeoutError";
-      return { value: before?.value ?? null, readAt: before?.readAt ?? null, etag: before?.etag ?? null, error: timedOut ? "it did not answer in time" : String(error?.cause?.code ?? error?.message ?? error).slice(0, 160), failedAt: now().toISOString() };
-    }
-  }
+  const readOne = (id, before) => readKept({ url: releaseSources[id].url, reader: readers[id], before, fetchImpl, now, timeoutMs });
 
   /** Read every source now; two callers at once share one read. */
   function refresh() {

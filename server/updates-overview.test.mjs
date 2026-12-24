@@ -21,7 +21,11 @@ const release = (more = {}) => ({ current: { version: "1.271.0" }, latest: { tag
 const manifest = (id, tag, more = {}) => ({ id, name: id[0].toUpperCase() + id.slice(1), image: { reference: `ghcr.io/example/${id}:${tag}@sha256:${"a".repeat(64)}`, version: tag }, ...more });
 const live = (id, tag, more = {}) => ({ id, installed: true, installedImage: `ghcr.io/example/${id}:${tag}`, updateAvailable: false, newerInCatalog: false, updateHold: null, skippedVersion: null, ...more });
 const apps = (more = {}) => ({ live: [live("wiki", "1.0")], manifests: [manifest("wiki", "1.0")], ...more });
-const overview = (parts = {}) => describeOverview({ server: { report: report(), releases }, release: release(), apps: apps(), automatic: false, schedules: [], now, ...parts });
+const npm = { "npm:npm": { value: { latest: "11.21.3", node: null, lines: {} }, readAt, error: null } };
+const noTools = { composer: { own: null, ubuntu: { version: null } }, pipx: { ubuntu: { version: "1.8.0-1" }, owners: [] }, problems: [] };
+const withTools = (parts) => (parts.server && !parts.server.error ? { ...parts, server: { tools: noTools, toolReleases: npm, ...parts.server } } : parts);
+const groupOf = (result, id) => result.groups.find((group) => group.id === id);
+const overview = (parts = {}) => describeOverview({ ...withTools({ server: { report: report(), releases } }), release: release(), apps: apps(), automatic: false, schedules: [], now, ...withTools(parts) });
 const row = (result, id) => result.groups.flatMap((group) => group.rows).find((entry) => entry.id === id);
 
 describe("everything on this server that can be out of date", () => {
@@ -30,14 +34,14 @@ describe("everything on this server that can be out of date", () => {
     expect(row(result, "packages")).toMatchObject({ state: "behind", waiting: 2, securityCount: 1, elsewhere: 1, security: true });
     expect(row(result, "php8.5")).toMatchObject({ state: "behind", security: true, open: { view: "updates", tab: "runtimes" } });
     expect(row(result, "docker")).toMatchObject({ name: "Docker Engine", installed: "29.1.3", newest: "29.1.3", state: "current" });
-    expect(result.counts).toEqual({ behind: 2, held: 0, unknown: 0, current: 4, total: 6, security: 2 });
+    expect(result.counts).toEqual({ behind: 2, held: 0, unknown: 0, current: 5, total: 7, security: 2 });
     // What waits comes first.
     expect(result.groups[0].rows.map((entry) => entry.state)).toEqual(["behind", "behind", "current", "current", "current"]);
   });
 
   it("is all up to date only when every part was read", () => {
     const fine = { server: { report: quiet(), releases } };
-    expect(overview(fine).counts).toMatchObject({ behind: 0, unknown: 0, current: 6 });
+    expect(overview(fine).counts).toMatchObject({ behind: 0, unknown: 0, current: 7 });
     expect(overview({ ...fine, server: { error: "the admin service is not answering" } }).counts).toMatchObject({ unknown: 1 });
     expect(row(overview({ ...fine, apps: { error: "timed out" } }), "apps")).toMatchObject({ state: "unknown", reason: "The installed apps could not be read: timed out" });
     expect(row(overview({ ...fine, release: release({ latest: null, error: "it answered 503" }) }), "boxpilot")).toMatchObject({ state: "unknown", reason: "GitHub could not be read: it answered 503" });
@@ -61,11 +65,23 @@ describe("everything on this server that can be out of date", () => {
     expect(row(result, "app:unused")).toBeUndefined();
   });
 
+  it("lists the tools with the same states as Runtimes, and those of people only for who may see them", () => {
+    const owners = [{ owner: "alex", tools: [{ venv: "cowsay", name: "cowsay", version: "6.0", pinned: false, python: "3.14.4", fromPypi: true, apps: [] }] }];
+    const server = { report: report({ packages: [{ name: "composer", security: false }] }), releases, toolReleases: { ...npm, "pypi:cowsay": { value: { latest: "6.1", python: null }, readAt, error: null } }, tools: { ...noTools, composer: { own: null, ubuntu: { version: "2.9.5-1", upstream: "2.9.5", candidate: "2.9.6-1" } }, pipx: { ...noTools.pipx, owners } } };
+    const result = overview({ server });
+    expect(row(result, "tool:pipx:alex:cowsay")).toMatchObject({ kind: "tool", state: "behind", installed: "6.0", newest: "6.1", next: { by: "you" }, open: { view: "updates", tab: "runtimes" } });
+    // Composer from Ubuntu is one waiting package: in its own row, not among the others.
+    expect(row(result, "tool:composer")).toMatchObject({ state: "behind", installed: "2.9.5-1" });
+    expect(row(result, "packages")).toMatchObject({ waiting: 0, elsewhere: 1 });
+    expect(JSON.stringify(overview({ server, people: false }))).not.toContain("cowsay");
+    expect(row(overview({ server: { ...server, tools: { error: "timed out" } } }), "tools")).toMatchObject({ state: "unknown", reason: "They could not be read: timed out" });
+  });
+
   it("names an app of the owner's own apart: nobody looked for a newer one", () => {
     const own = { live: [live("mine", "1.0"), live("other", "1.0", { newerInCatalog: true, updateAvailable: true })], manifests: [manifest("mine", "1.0", { source: "private" }), manifest("other", "1.1", { source: "private" })] };
     const result = overview({ apps: own });
-    expect(result.groups[1].unwatched).toEqual([{ id: "mine", name: "Mine" }]);
-    expect(result.groups[1].rows.map((entry) => [entry.id, entry.state])).toEqual([["app:other", "behind"]]);
+    expect(groupOf(result, "apps").unwatched).toEqual([{ id: "mine", name: "Mine" }]);
+    expect(groupOf(result, "apps").rows.map((entry) => [entry.id, entry.state])).toEqual([["app:other", "behind"]]);
   });
 
   it("says what happens by itself, from the settings and schedules that do it", () => {

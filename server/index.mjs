@@ -80,6 +80,7 @@ import { createRunbookService } from "./runbook-service.mjs";
 import { createReleaseUpdateService } from "./release-updates.mjs";
 import { createRuntimeReleases } from "./runtime-releases.mjs";
 import { createRuntimesService } from "./runtimes.mjs";
+import { createToolReleases } from "./tool-releases.mjs";
 import { createSetupService } from "./setup-profiles.mjs";
 import { createUpdateNotifier } from "./update-notifier.mjs";
 import { createUpdatesOverview } from "./updates-overview.mjs";
@@ -435,7 +436,7 @@ createUpdateNotifier({ releaseUpdates, notifications, alerts: healthAlerts, stor
 // Ubuntu's package lists are read every hour too, for the same page and the one below.
 const aptLists = createAptLists({ helper, store: state });
 aptLists.start();
-const runtimes = createRuntimesService({ helper, releases: runtimeReleases, store: state, alerts: healthAlerts, lists: aptLists });
+const runtimes = createRuntimesService({ helper, releases: runtimeReleases, store: state, alerts: healthAlerts, lists: aptLists, toolReleases: createToolReleases({ store: state }) });
 runtimes.start();
 const updatesOverview = createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store: state, lists: aptLists });
 // Every public name this server answers for (M42.2), checked on the owner's cadence: the tunnel's

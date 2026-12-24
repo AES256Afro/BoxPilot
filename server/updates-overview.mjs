@@ -38,10 +38,22 @@ function packageNext({ security, others }, { automatic, schedules }) {
   return byYou;
 }
 
+/** The command-line tools, from the same rows as the Runtimes tab. */
+function toolRows({ described, automatic, schedules }) {
+  if (described.error) return [unread("tools", "Composer and pipx tools", `They could not be read: ${described.error}`, { view: "updates", tab: "runtimes" }), ...described.rows.map(toolRow)];
+  return described.rows.map(toolRow);
+  function toolRow(row) {
+    return {
+      id: `tool:${row.id}`, kind: "tool", name: row.name, where: row.where, installed: row.installed, newest: row.newest, state: row.state, reason: row.reason ?? row.note, security: false, step: row.step,
+      next: row.state !== "behind" ? null : row.action?.operationId === "apt.upgrade" ? packageNext({ security: 0, others: 1 }, { automatic, schedules }) : byYou, open: { view: "updates", tab: "runtimes" },
+    };
+  }
+}
+
 /** The server's own rows, from the helper's report. */
-function serverRows({ report, releases, automatic, schedules, now }) {
+function serverRows({ report, described, automatic, schedules, now }) {
   const problem = report.problems[0]?.message ?? null;
-  const own = new Set([...report.php.lines, ...report.python.lines, ...(report.docker ? [report.docker] : [])].flatMap((entry) => entry.updates));
+  const own = new Set([...(described.tools.rows.some((row) => row.kind === "composer" && row.action?.operationId === "apt.upgrade") ? ["composer"] : []), ...[...report.php.lines, ...report.python.lines, ...(report.docker ? [report.docker] : [])].flatMap((entry) => entry.updates)]);
   const waiting = report.packages.filter((item) => !own.has(item.name));
   const security = waiting.filter((item) => item.security).length;
   /** @type {any[]} */
@@ -50,7 +62,7 @@ function serverRows({ report, releases, automatic, schedules, now }) {
     ...judgeUbuntu({ waiting: waiting.length > 0, listsReadAt: report.listsReadAt, problem, now }), security: security > 0,
     next: waiting.length ? packageNext({ security, others: waiting.length - security }, { automatic, schedules }) : null, open: { view: "updates", tab: "packages" },
   }];
-  for (const row of describeRuntimes({ report, releases, now }).rows) {
+  for (const row of described.rows) {
     const ubuntu = row.role === "ubuntu";
     rows.push({
       id: row.id, kind: row.kind, role: row.role, name: row.name, installed: row.installed, newest: row.newest, state: row.state, reason: row.reason, security: row.security,
@@ -96,10 +108,11 @@ const order = { behind: 0, held: 1, unknown: 2, current: 3 };
 
 /**
  * Everything the tab shows. Pure; a part that could not be read comes in as `{ error }`.
- * @param {{ server: { report?: any, releases?: any, error?: string }, release: any, apps: { live?: any[], manifests?: any[], error?: string }, automatic: boolean | null, schedules: any[], now: Date }} parts
+ * @param {{ server: { report?: any, releases?: any, tools?: any, toolReleases?: any, error?: string }, people?: boolean, release: any, apps: { live?: any[], manifests?: any[], error?: string }, automatic: boolean | null, schedules: any[], now: Date }} parts
  */
-export function describeOverview({ server, release, apps, automatic, schedules, now }) {
-  const own = server.error ? [unread("server", "Ubuntu, Docker and the runtimes", `The server could not be read: ${server.error}`, { view: "updates", tab: "packages" })] : serverRows({ report: server.report, releases: server.releases, automatic, schedules, now });
+export function describeOverview({ server, people = true, release, apps, automatic, schedules, now }) {
+  const described = server.error ? null : describeRuntimes({ .../** @type {any} */ (server), people, now });
+  const own = server.error ? [unread("server", "Ubuntu, Docker and the runtimes", `The server could not be read: ${server.error}`, { view: "updates", tab: "packages" })] : serverRows({ report: server.report, described, automatic, schedules, now });
   const manifests = new Map((apps.manifests ?? []).map((manifest) => [manifest.id, manifest]));
   const installed = (apps.live ?? []).filter((live) => live.installed && manifests.has(live.id)).map((live) => ({ live, manifest: manifests.get(live.id), schedules }));
   // An app of the owner's own is known only as they saved it: with nothing newer saved, nobody has
@@ -111,21 +124,22 @@ export function describeOverview({ server, release, apps, automatic, schedules, 
   const boxpilot = boxpilotRow(release, now);
   const groups = [
     { id: "server", title: "This server", rows: [boxpilot, ...own] },
+    ...(described && (described.tools.rows.length || described.tools.error) ? [{ id: "tools", title: "Command-line tools", rows: toolRows({ described: described.tools, automatic, schedules }), unwatched: described.tools.unwatched }] : []),
     { id: "apps", title: "Apps", rows: appRows, unwatched: unwatched.map(({ live, manifest }) => ({ id: live.id, name: manifest.name ?? live.id })).sort((left, right) => left.name.localeCompare(right.name)) },
-  ].map((group) => ({ ...group, rows: group.rows.sort((left, right) => order[left.state] - order[right.state] || Number(right.security) - Number(left.security) || (group.id === "apps" ? left.name.localeCompare(right.name) : 0)) }));
+  ].map((group) => ({ ...group, rows: group.rows.sort((left, right) => order[left.state] - order[right.state] || Number(right.security) - Number(left.security) || (group.id !== "server" ? left.name.localeCompare(right.name) : 0)) }));
   const rows = groups.flatMap((group) => group.rows);
   return {
     groups,
     counts: { ...Object.fromEntries(Object.keys(order).map((state) => [state, rows.filter((row) => row.state === state).length])), total: rows.length, security: rows.filter((row) => row.state === "behind" && row.security).length },
     // The apps are compared with the catalog this release carries, so a newer BoxPilot may know newer ones.
     catalog: { version: release.current?.version ?? null, newerBoxPilot: boxpilot.state === "behind" ? boxpilot.newest : null },
-    read: { lists: server.report?.listsReadAt ?? null, boxpilot: release.checkedAt ?? null, node: server.releases?.node?.readAt ?? null },
+    read: { lists: server.report?.listsReadAt ?? null, boxpilot: release.checkedAt ?? null, node: server.releases?.node?.readAt ?? null, tools: described?.tools.readAt ?? null },
     generatedAt: now.toISOString(),
   };
 }
 
 /**
- * @param {{ helper: { request: (operation: string, parameters?: any, options?: any) => Promise<any> }, runtimes: { look: (options?: { refresh?: boolean }) => Promise<{ report: any, releases: any }> }, releaseUpdates: { inspect: (options?: { refresh?: boolean }) => Promise<any> }, catalogService: { all: () => Promise<{ manifests: any[] }> }, store: any, lists?: { ask: () => Promise<any> } | null, now?: () => Date }} dependencies
+ * @param {{ helper: { request: (operation: string, parameters?: any, options?: any) => Promise<any> }, runtimes: { look: (options?: { refresh?: boolean }) => Promise<{ report: any, releases: any, tools?: any, toolReleases?: any }> }, releaseUpdates: { inspect: (options?: { refresh?: boolean }) => Promise<any> }, catalogService: { all: () => Promise<{ manifests: any[] }> }, store: any, lists?: { ask: () => Promise<any> } | null, now?: () => Date }} dependencies
  */
 export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store, lists = null, now = () => new Date() }) {
   // The last release GitHub named: a check that fails later does not make a known update unknown.
@@ -143,15 +157,15 @@ export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalo
     return { live: live.applications, manifests: catalog.manifests };
   }
 
-  /** @param {{ refresh?: boolean }} [options] */
-  async function inspect({ refresh = false } = {}) {
+  /** @param {{ refresh?: boolean, people?: boolean }} [options] */
+  async function inspect({ refresh = false, people = true } = {}) {
     if (refresh) await lists?.ask();
     const failed = (error) => ({ error: message(error) });
     const [server, release, apps, automatic] = await Promise.all([
       runtimes.look({ refresh }).catch(failed), readRelease(refresh), readApps().catch(failed),
       helper.request("apt.unattended.inspect", {}, { timeoutMs: 30_000 }).then((value) => value?.enabled === true, () => null),
     ]);
-    return describeOverview({ server, release, apps, automatic, schedules: store.listSchedules?.() ?? [], now: now() });
+    return describeOverview({ server, people, release, apps, automatic, schedules: store.listSchedules?.() ?? [], now: now() });
   }
 
   return { inspect };

@@ -9,6 +9,7 @@ One section per release, newest first. Changes merged since the last release go 
 - BoxPilot's own Node.js can be updated there. Until now it stayed at the release of the first install. The new one is checked and put beside the old one with your global npm packages, BoxPilot restarts on it once nothing else is running, and it goes back to the old one by itself if it is not well. You are told when that happened.
 - Updates opens on Everything: one row for each thing on this server that can be out of date (Ubuntu, Docker, Node.js, PHP, Python, BoxPilot and every app), with the version it runs, the newest one, and what happens next. "Up to date" is only said when both were read within the day; what could not be read has its own mark and the reason. The number on Updates in the menu now counts these rows.
 - Ubuntu's package lists are read every hour. Ubuntu's own timer does it once or twice a day, so a security fix could be out for hours before Updates said so.
+- Updates, Runtimes lists the command-line tools too: the global npm packages of each Node.js, Composer, and pipx tools, each beside its newest release and updated from there. A new major version is a choice of its own. If a tool's command stops answering after an update, the old release is put back. Composer and pipx can be added from the same place, and PHP is offered with the modules Composer needs.
 - Another Node.js line can be installed beside BoxPilot's, as node26, npm26 and npx26, updated and removed again.
 
 ## 1.270.5 (2026-12-23)

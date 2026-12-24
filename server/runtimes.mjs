@@ -6,9 +6,12 @@
 import { compareNodeVersions, parseNodeVersion } from "./node-runtime.mjs";
 import { logged } from "./logged-loop.mjs";
 import { releaseSources } from "./runtime-releases.mjs";
+import { describeTools, toolNames } from "./tools.mjs";
 import { judgeUbuntu, judgeVersion, supportOf } from "./update-state.mjs";
 
 const toldSetting = "nodeSwitchTold";
+/** A tool with no answer yet is asked about again this much later at the earliest. */
+const askAgainMs = 5 * 60_000;
 /** A switch takes a couple of minutes: one still under way after this was cut off by something. */
 const switchCutOffMs = 45 * 60_000;
 /** The job stages it a moment before it asks for the restart. */
@@ -37,6 +40,9 @@ function nodeRow({ version, line, npm, globals, folder, role, managed, problem }
     remove: role === "beside" ? { operationId: "runtime.node.remove", parameters: { line } } : null,
   };
 }
+
+/** PHP for the command line, with the modules Composer and most projects ask for. */
+const phpPackages = Object.freeze(["php-cli", "php-curl", "php-mbstring", "php-xml", "php-zip", "unzip"]);
 
 /** Lines still supported for the long term that are not on the server: what could be installed beside. */
 function nodeOffers(report, releases, now) {
@@ -71,8 +77,11 @@ function switchState(last, now) {
   return last.state;
 }
 
-/** Everything the page shows, from one read of the server and the kept releases. Pure. */
-export function describeRuntimes({ report, releases, now }) {
+/**
+ * Everything the page shows, from one read of the server and the kept releases. Pure.
+ * @param {{ report: any, releases: any, tools?: any, toolReleases?: any, people?: boolean, now: Date }} parts
+ */
+export function describeRuntimes({ report, releases, tools = null, toolReleases = {}, people = true, now }) {
   const own = report.node.boxpilot;
   const rows = [nodeRow({ ...own, role: "boxpilot" }, releases, now), ...report.node.beside.map((entry) => nodeRow({ ...entry, role: "beside", managed: true, problem: null }, releases, now))];
   for (const entry of report.php.lines) rows.push(ubuntuRow("php", "PHP", entry, report, releases, now));
@@ -80,7 +89,7 @@ export function describeRuntimes({ report, releases, now }) {
   const offers = nodeOffers(report, releases, now);
   // "Not installed" only when dpkg answered: a list that could not be read is a problem, said above.
   if (!report.php.lines.length && report.php.offered && !report.problems.some((problem) => problem.source === "dpkg")) {
-    offers.push({ id: "php", kind: "php", role: "offer", line: report.php.offered, name: `PHP ${report.php.offered}`, newest: report.php.offeredVersion, newestDate: null, support: supportOf(lineIn(releases, "php", report.php.offered)?.supportedUntil, now), action: { operationId: "apt.install", parameters: { packages: ["php-cli"] } } });
+    offers.push({ id: "php", kind: "php", role: "offer", line: report.php.offered, name: `PHP ${report.php.offered}`, newest: report.php.offeredVersion, newestDate: null, support: supportOf(lineIn(releases, "php", report.php.offered)?.supportedUntil, now), action: { operationId: "apt.install", parameters: { packages: [...phpPackages] } } });
   }
   const newestLine = { node: (releases?.node?.value?.lines ?? []).find((entry) => entry.lts)?.newest ?? null, php: releases?.php?.value?.lines?.[0]?.newest ?? null, python: releases?.python?.value?.lines?.[0]?.newest ?? null };
   const last = report.node.switch;
@@ -89,28 +98,51 @@ export function describeRuntimes({ report, releases, now }) {
     switch: last ? { state: switchState(last, now), waiting: last.waiting === true, from: last.from?.version ?? null, to: last.to?.version ?? null, at: last.at ?? last.stagedAt ?? null, reason: last.reason ?? null, after: last.after ?? null } : null,
     sources: Object.entries(releaseSources).map(([id, { name, about, page }]) => ({ id, name, about, page, ...sourceOf(releases, id), failedAt: releases?.[id]?.error ? releases[id].failedAt ?? null : null })),
     counts: Object.fromEntries(["current", "behind", "held", "unknown"].map((state) => [state, rows.filter((row) => row.state === state).length])),
+    tools: describeTools({ report, tools, releases: toolReleases, now, people }),
     generatedAt: now.toISOString(),
   };
 }
 
 /**
- * @param {{ helper: { request: (operation: string, parameters?: any, options?: any) => Promise<any> }, releases: ReturnType<typeof import("./runtime-releases.mjs").createRuntimeReleases>, store: any, alerts?: any, lists?: ReturnType<typeof import("./apt-lists.mjs").createAptLists> | null, now?: () => Date }} dependencies
+ * @param {{ helper: { request: (operation: string, parameters?: any, options?: any) => Promise<any> }, releases: ReturnType<typeof import("./runtime-releases.mjs").createRuntimeReleases>, store: any, alerts?: any, lists?: ReturnType<typeof import("./apt-lists.mjs").createAptLists> | null, toolReleases?: ReturnType<typeof import("./tool-releases.mjs").createToolReleases> | null, now?: () => Date }} dependencies
  */
-export function createRuntimesService({ helper, releases, store, alerts = null, lists = null, now = () => new Date() }) {
+export function createRuntimesService({ helper, releases, store, alerts = null, lists = null, toolReleases = null, now = () => new Date() }) {
+  let toolsAskedAt = 0;
   const read = async () => {
     const report = await helper.request("runtimes.inspect", {}, { timeoutMs: 2 * 60_000 });
     return lists ? lists.dated(report) : report;
   };
 
-  /** The server's read and the kept releases, for this page and for the overview of everything. @param {{ refresh?: boolean }} [options] */
-  async function look({ refresh = false } = {}) {
-    const [report, known] = await Promise.all([read(), refresh ? releases.refresh() : releases.current()]);
-    return { report, releases: known };
+  const readTools = () => helper.request("runtimes.tools.inspect", {}, { timeoutMs: 60_000 }).catch((error) => ({ error: String(error?.message ?? error).slice(0, 300) }));
+
+  /** The newest release of each tool: asked for now, or as last read. A tool nobody has asked about yet is asked about behind the answer. */
+  async function newestTools(report, tools, refresh) {
+    if (!toolReleases) return {};
+    const known = toolReleases.current();
+    // Homes that could not be read this time keep what was known of their tools.
+    const names = [...toolNames({ report, tools }), ...(tools.error ? Object.keys(known).filter((id) => id.startsWith("pypi:")) : [])];
+    if (refresh) { toolsAskedAt = now().getTime(); return toolReleases.refresh(names); }
+    if (names.some((id) => !known[id]) && now().getTime() - toolsAskedAt > askAgainMs) {
+      toolsAskedAt = now().getTime();
+      toolReleases.refresh(names).catch(logged("tool releases"));
+    }
+    return known;
   }
 
-  /** @param {{ refresh?: boolean }} [options] */
-  async function inspect({ refresh = false } = {}) {
-    return describeRuntimes({ ...(await look({ refresh })), now: now() });
+  /** The server's read and the kept releases, for this page and for the overview of everything. @param {{ refresh?: boolean }} [options] */
+  async function look({ refresh = false } = {}) {
+    const [report, tools, known] = await Promise.all([read(), readTools(), refresh ? releases.refresh() : releases.current()]);
+    return { report, tools, releases: known, toolReleases: await newestTools(report, tools, refresh) };
+  }
+
+  /** @param {{ refresh?: boolean, people?: boolean }} [options] */
+  async function inspect({ refresh = false, people = true } = {}) {
+    return describeRuntimes({ ...(await look({ refresh })), people, now: now() });
+  }
+
+  async function refreshTools() {
+    const [report, tools] = await Promise.all([read(), readTools()]);
+    await newestTools(report, tools, true);
   }
 
   /**
@@ -135,14 +167,17 @@ export function createRuntimesService({ helper, releases, store, alerts = null, 
     return { told: true };
   }
 
-  /** @param {{ intervalMs?: number, firstAfterMs?: number }} [options] */
-  function start({ intervalMs = 15 * 60_000, firstAfterMs = 90_000 } = {}) {
+  /** @param {{ intervalMs?: number, firstAfterMs?: number, toolsEveryMs?: number }} [options] */
+  function start({ intervalMs = 15 * 60_000, firstAfterMs = 90_000, toolsEveryMs = 60 * 60_000 } = {}) {
     const stopReleases = releases.start();
     const round = () => tellSwitch().catch(logged("Node.js switch"));
     const first = setTimeout(round, firstAfterMs);
     const timer = setInterval(round, intervalMs);
-    first.unref?.(); timer.unref?.();
-    return () => { stopReleases(); clearTimeout(first); clearInterval(timer); };
+    const toolRound = () => { if (toolReleases) refreshTools().catch(logged("tool releases")); };
+    const firstTools = setTimeout(toolRound, firstAfterMs + 30_000);
+    const toolTimer = setInterval(toolRound, toolsEveryMs);
+    for (const waiting of [first, timer, firstTools, toolTimer]) waiting.unref?.();
+    return () => { stopReleases(); for (const waiting of [first, firstTools]) clearTimeout(waiting); for (const waiting of [timer, toolTimer]) clearInterval(waiting); };
   }
 
   return { inspect, look, tellSwitch, start };

@@ -76,7 +76,7 @@
       "menu": "Updates",
       "inMenu": true,
       "title": "Updates",
-      "description": "See what is behind on this server, install Ubuntu's updates, keep Node.js, PHP and Python current, and add or remove packages.",
+      "description": "See what is behind on this server, install Ubuntu's updates, keep Node.js, PHP, Python and their tools current, and add or remove packages.",
       "features": [
         {
           "label": "Everything that is behind, in one list",
@@ -108,6 +108,11 @@
           "label": "Node.js, PHP and Python",
           "tab": "runtimes",
           "words": "runtimes nodejs node npm php python end of life support"
+        },
+        {
+          "label": "npm packages, Composer and pipx tools",
+          "tab": "runtimes",
+          "words": "npm global composer pipx command line cli typescript pypi outdated"
         }
       ]
     },
