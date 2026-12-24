@@ -147,6 +147,10 @@
     :root[data-look="transit"] .shell-dock--rail .ui-dock__item { width: 48px; }
     :root[data-look="transit"] .shell-dock--rail .ui-dock__icon { width: 34px; height: 34px; border: 3.5px solid var(--line, #9b9b9b); border-radius: 50%; color: #ffffff; background: #13233f; }
     :root[data-look="transit"] .shell-dock--rail .ui-dock__icon svg { width: 16px; height: 16px; }
+    /* A rail drawn closer for a short window (data-fit, src/styles.css) keeps its stops round. */
+    :root[data-look="transit"] .shell-dock--rail[data-fit] .ui-dock__icon { width: 26px; border-width: 3px; }
+    :root[data-look="transit"] .shell-dock--rail[data-fit="tight"] .ui-dock__icon { width: 24px; }
+    :root[data-look="transit"] .shell-dock--rail[data-fit] .ui-dock__icon svg { width: 13px; height: 13px; }
     :root[data-look="transit"] .shell-dock--rail .ui-dock__item:hover .ui-dock__icon { color: #13233f; background: #ffffff; }
     :root[data-look="transit"] .shell-dock--rail .ui-dock__item[aria-current="page"] .ui-dock__icon { border-color: #ffffff; color: #ffffff; background: var(--line, #9b9b9b); box-shadow: 0 0 0 2px var(--line, #9b9b9b); }
     :root[data-look="transit"] .shell-dock--rail .ui-dock__separator { width: 30px; height: 3px; margin: 4px 0; border-radius: 2px; background: rgba(255, 255, 255, 0.25); }
