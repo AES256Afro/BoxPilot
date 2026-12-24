@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
+import { alertClick } from "./alert-links.mjs";
 import { fetchGuarded, isLinkLocalAddress } from "./outbound-guard.mjs";
 import { heldKey, heldLimit, holds, isQuiet, normalizeQuietHours, quietHoursKey, summaryOf } from "./quiet-hours.mjs";
 import { logged } from "./logged-loop.mjs";
@@ -324,7 +325,7 @@ export function createNotificationService({ store, fetcher = fetch, lookup = dns
     const message = (job.error ?? "The job failed; open Activity for the log.").slice(0, 500);
     // The notification centre's record of it (M36): what was pushed, and whether it arrived.
     const said = (delivered) => history?.record({ key: `job.failed:${job.id}`, kind: "job", title: `${job.title} failed`, message, priority: "high", delivered, reason: delivered ? null : "failed" });
-    void send({ title: `BoxPilot: ${job.title} failed`, message, priority: "high" }, { key: `job.failed:${job.id}`, kind: "job" })
+    void send({ title: `BoxPilot: ${job.title} failed`, message, priority: "high", ...alertClick(store, `job.failed:${job.id}`) }, { key: `job.failed:${job.id}`, kind: "job" })
       .then((result) => {
         if (result && "held" in result && result.held) { history?.record({ key: `job.failed:${job.id}`, kind: "job", title: `${job.title} failed`, message, priority: "high", delivered: false, reason: "held" }); return; }
         store.recordAudit("notifications.sent", { subjectId: job.id, details: { title: job.title } }); said(true);

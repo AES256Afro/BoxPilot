@@ -285,4 +285,19 @@ describe("when the weekly report goes", () => {
     expect(ledger()).toEqual({}); // the newer report superseded the one waiting
     expect(report.status()).toMatchObject({ lastResult: "sent", lastSentAt: "2026-09-27T13:00:30.000Z", targetConfigured: true });
   }));
+
+  it("links the report to BoxPilot's saved address, sent now or on its Sunday, and sends none when no address is saved", withZone("America/New_York", async () => {
+    const { store, at, report, send } = await service({ start: "2026-09-27T12:59:00Z" });
+    await report.tick(); // schedules the first one
+    await report.sendNow({ actorId: "owner-1" });
+    expect(send.mock.calls.at(-1)[0]).not.toHaveProperty("click");
+
+    store.setSetting("pushApprovals", { openAt: "https://homebox.example.ts.net" }, { updatedBy: null });
+    await report.sendNow({ actorId: "owner-1" });
+    expect(send.mock.calls.at(-1)[0]).toMatchObject({ title: "BoxPilot: Weekly report, nothing failed", click: "https://homebox.example.ts.net/?view=settings&tab=notifications" });
+    at("2026-09-27T13:00:30Z");
+    expect(await report.tick()).toMatchObject({ sent: true });
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send.mock.calls.at(-1)[0]).toMatchObject({ click: "https://homebox.example.ts.net/?view=settings&tab=notifications" });
+  }));
 });

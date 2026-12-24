@@ -4,6 +4,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRecoveryKitService } from "./recovery-kit.mjs";
 import { renderRcloneConfig } from "./backup-cloud.mjs";
+import { releaseSignersPath } from "./release-signer.mjs";
+import { exportsPath } from "./tasks/nfs.mjs";
+import { smbConfPath } from "./tasks/samba.mjs";
 import { createStateStore } from "./state.mjs";
 
 const directories = [];
@@ -58,7 +61,7 @@ describe("secret-free disaster recovery kit", () => {
       expect.objectContaining({ id: "applications.backup", state: "action-required", evidence: expect.stringContaining("uptime-kuma") }),
       expect.objectContaining({ id: "virtualization.backup", state: "action-required" }),
     ]));
-    expect(kit.recoveryOrder.map((item) => item.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(kit.recoveryOrder.map((item) => item.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect(kit.runbookMarkdown).toContain("It is evidence and guidance, not a backup");
     store.close();
   });
@@ -204,7 +207,7 @@ describe("the rebuild the kit prints", () => {
     const kit = await service.inspect();
     expect(kit.recoveryOrder.map((item) => item.title)).toEqual([
       "Get the server back", "Get back in privately", "Bring the backups back", "Restore the machine snapshot",
-      "Put BoxPilot's database back", "Check each app's data", "Restore virtual machines", "Check it, then make a new kit",
+      "Put BoxPilot's database back", "Set up again what the backups do not hold", "Check each app's data", "Restore virtual machines", "Check it, then make a new kit",
     ]);
     const database = kit.recoveryOrder.find((item) => item.title === "Put BoxPilot's database back").instruction;
     expect(database).toContain("Backups, This server, Restore the database copy");
@@ -229,6 +232,40 @@ describe("the rebuild the kit prints", () => {
     expect(doc).not.toMatch(/newest archive the\s+snapshot lists/);
     expect(doc).not.toMatch(/brings back the archive it lists/);
     expect(doc).toMatch(/newest verified backup/);
+    store.close();
+  });
+
+  // 2026-12-24 review, M2: the snapshot takes each app's files, netplan, ufw, fstab, the VM definitions
+  // and the database. Nothing said that accounts, shares, the certificate authority, the saved
+  // credentials and the release key are in none of it, so a rebuild by the book came up without them.
+  it("names what no backup holds and what to do about each, after the database is back, as docs/RECOVERY.md does", async () => {
+    const { service, store } = await setup();
+    const kit = await service.inspect();
+    const step = kit.recoveryOrder.find((item) => item.title === "Set up again what the backups do not hold");
+    expect(step.order).toBe(kit.recoveryOrder.find((item) => item.title === "Put BoxPilot's database back").order + 1);
+    // One phrase per thing lost, and the place or act that answers it.
+    const answers = [
+      [/Linux accounts/, /Users & SSH/], [/SSH public key/, /whether SSH takes passwords/], [/Windows share/, /Storage, File sharing/], [/NFS export/, /new share password/],
+      [/HTTPS on your network/, /new certificate authority on every phone and computer/], [/answers on your network/, /Network page/],
+      [/connect Cloudflare again/, /Tunnel tab/], [/heartbeat address/, /Settings/], [/audit and the agents' Zulip bot/, /Settings, Credentials/],
+      [/release key/, /System, BoxPilot update, Release key/], [/without checking who signed it/, /Until then/], [/Sign in with BoxPilot/, /sign in again/],
+    ];
+    for (const [lost, answer] of answers) { expect(step.instruction).toMatch(lost); expect(step.instruction).toMatch(answer); }
+    expect(kit.recoveryOrder.find((item) => item.title === "Get back in privately").instruction).toMatch(/joins as a new machine: remove the old one in Tailscale's admin console first/);
+    // The printed kit and the Markdown one carry the step whole.
+    expect(kit.runbookMarkdown).toContain(`6. ${step.title}: ${step.instruction}`);
+    expect(kit.externalItems.some((item) => /Cloudflare, the heartbeat address, the audit's tokens/.test(item) && /release key/.test(item))).toBe(true);
+    expect(kit.externalItems.some((item) => /SSH public key/.test(item) && /Linux accounts, Windows shares and NFS exports/.test(item))).toBe(true);
+    // Nothing in it is a secret or a path into this server's own files.
+    expect(JSON.stringify([step, kit.externalItems])).not.toMatch(/\/etc\/|\/var\/lib\//);
+
+    const doc = await readFile(new URL("../docs/RECOVERY.md", import.meta.url), "utf8");
+    expect(doc).toContain("6. **Set up again what the backups do not hold.**");
+    expect(doc).toContain("9. **Check everything is healthy**");
+    const table = doc.slice(doc.indexOf("## What a rebuild does not bring back"), doc.indexOf("## Keep these somewhere else"));
+    // Where each lives, held to the code that writes it where that code exports the path.
+    for (const file of [smbConfPath, exportsPath, releaseSignersPath, "/var/lib/boxpilot-managed/credentials.json", "/etc/passwd", "/etc/ssh/sshd_config.d/00-boxpilot.conf", "/etc/boxpilot/tls", "/etc/boxpilot/boxpilot.env", "/var/lib/boxpilot/oidc/signing.key"]) expect(table, file).toContain(file);
+    expect(table).toMatch(/Tailscale's admin console/);
     store.close();
   });
 

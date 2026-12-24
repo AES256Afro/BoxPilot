@@ -680,6 +680,43 @@ all, which is enough to read a file root owns; its status file holds no address.
 drop-in (`boxpilot-heartbeat.timer.d/interval.conf`, five minutes unless changed); one try per
 tick, ten seconds at most, never retried in a loop.
 
+### Addendum, 2026-12-24: the heartbeat also stops when BoxPilot itself stays down
+
+As decided above, a ping meant "the server is up" whatever BoxPilot did. The 2026-12-24 review found
+what that leaves out: scheduled backups, the update window, health alerts and the overdue-schedule
+check are all loops in the web service, so when it has crashed and stays down nothing runs, nothing is pushed, and the dead man's
+switch stays quiet too. That is the 2026-09-29 failure again one layer down: the thing that tells the
+owner is the thing that is broken.
+
+So each tick now asks the web service's health check on this machine first (`/api/v1/health`, on the
+port and address in `/etc/boxpilot/boxpilot.env`, which it always listens on whether or not the LAN
+certificate's port or Tailscale Serve's socket is in use too), five seconds at most. The ping is
+still a timer's, not BoxPilot's, and what it carries is unchanged.
+
+- **One tick with no answer still pings.** A restart or an upgrade must not trip the owner's alarm,
+  which is why the heartbeat was a timer in the first place.
+- **From the second tick in a row the ping is withheld** until the health check answers again, so
+  the switch alerts as it would for a server that is off. The count of misses is kept in the unit's
+  status file (`/var/lib/boxpilot-heartbeat/last.json`), since each tick is a new process, with
+  what the last tick did; Settings shows "withheld" and why.
+- **Not covered: a BoxPilot that starts, answers for a few seconds and dies again.** Any tick that
+  finds it answering counts as up and resets the count, so a restart loop of that kind is caught
+  only when two ticks in a row happen to miss. The health check would have to say how long the
+  service has been up for the heartbeat to tell.
+- **The owner can turn this part off** ("Also report when BoxPilot itself is down" in Settings,
+  `watchBoxPilot` on `heartbeat.set`). It is on by default wherever the heartbeat is on, including
+  servers that turned the heartbeat on before this. The choice is one small root-only file beside
+  the credential store (`/var/lib/boxpilot-managed/heartbeat.json`), which the helper writes and the
+  heartbeat's unit can read.
+- **A check that could not be made is not a miss.** If the env file is there and cannot be read,
+  the port is not known and the ping goes out as before.
+
+A BoxPilot that is away for longer than one interval (a long upgrade on a one-minute heartbeat)
+can miss two ticks and withhold one ping. That leaves two intervals between pings, which is exactly
+the period plus the shortest grace time the panel advises, so a switch set that tightly may alert
+once. Not changed here: the units' restart settings. `tests/ubuntu/heartbeat.sh` runs all of this on
+real systemd with a stand-in for BoxPilot's port.
+
 ### Consequences
 
 - Two new units ship with every install and upgrade and are never enabled by either; only

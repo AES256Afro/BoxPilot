@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import express from "express";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStreamBudget } from "../event-stream.mjs";
 import { createStateStore } from "../state.mjs";
 import { createJobsRouter, outputTailFrom } from "./jobs.mjs";
@@ -35,6 +35,76 @@ describe("a job's output stream while the job prints nothing", () => {
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+});
+
+describe("a stream left open by an account that may no longer read it", () => {
+  // The real store and the real router; only the session check's timer is held, so the test says
+  // when 15 seconds have gone by. The session is attached as security.mjs attaches it: the row and
+  // the cookie's token.
+  const cleanup = [];
+  afterEach(async () => { vi.useRealTimers(); for (const fn of cleanup.splice(0).reverse()) await fn(); });
+
+  async function open(pathOf) {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const directory = await mkdtemp(path.join(os.tmpdir(), "boxpilot-stream-session-"));
+    cleanup.push(() => rm(directory, { recursive: true, force: true }));
+    const state = createStateStore({ stateDirectory: directory });
+    cleanup.push(() => state.close());
+    const alex = state.consumeBootstrapToken(state.createBootstrapToken().token, { username: "alex", passwordHash: "x" });
+    const sam = state.createOwnerAccount({ username: "sam", passwordHash: "x", role: "owner", createdBy: alex.id });
+    const { token } = state.createSession(sam.id);
+    const stage = (title) => state.createJob({ type: "op:system.reboot", title, risk: "high", parameters: {}, createdBy: alex.id, initialSteps: [] });
+    const budget = createStreamBudget({ perAccount: 8, total: 32 });
+    const app = express();
+    app.use((request, response, next) => { const session = state.getSession(token); if (!session) return response.status(401).end(); request.boxpilotSession = { ...session, token }; return next(); });
+    app.use("/api/v1", createJobsRouter({ state, jobs: {}, scheduler: {}, jobLogReader: { read: async (_id, offset) => ({ text: "", offset, exists: false }) }, auth: { requireCsrf: (_request, _response, next) => next() }, streamBudget: budget }));
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    cleanup.push(() => { server.closeAllConnections?.(); return new Promise((resolve) => server.close(resolve)); });
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1${pathOf(stage)}`);
+    const reader = response.body.getReader();
+    const seen = { text: "", ended: false };
+    (async () => { for (;;) { const { value, done } = await reader.read(); if (done) break; seen.text += new TextDecoder().decode(value); } seen.ended = true; })().catch(() => { seen.ended = true; });
+    return { state, alex, sam, token, stage, seen, budget };
+  }
+
+  it.each([
+    ["is disabled", ({ state, alex, sam }) => state.disableOwner(sam.id, { actorId: alex.id })],
+    ["is lowered to operator", ({ state, alex, sam }) => state.setOwnerRole(sam.id, "operator", { actorId: alex.id })],
+    ["signs out", ({ state, token }) => state.deleteSession(token)],
+    ["has its password set by someone else", ({ state, alex, sam }) => state.setOwnerPassword(sam.id, "y", { actorId: alex.id, auditType: "people.password.set" })],
+  ])("ends /events within one check once the account %s, and sends it no job staged after that", async (_what, revoke) => {
+    const opened = await open(() => "/events");
+    const { seen, stage, budget } = opened;
+    stage("Restart homebox");
+    await expect.poll(() => seen.text, { timeout: 4_000 }).toContain("Restart homebox");
+    revoke(opened);
+    vi.advanceTimersByTime(15_000);
+    await expect.poll(() => seen.ended, { timeout: 4_000 }).toBe(true);
+    stage("Restart homebox again");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(seen.text).not.toContain("Restart homebox again");
+    expect(budget.stats().active).toBe(0);
+  });
+
+  it("keeps /events open while the session and the role are as they were", async () => {
+    const { seen, stage } = await open(() => "/events");
+    vi.advanceTimersByTime(60_000);
+    stage("Restart homebox");
+    await expect.poll(() => seen.text, { timeout: 4_000 }).toContain("Restart homebox");
+    expect(seen.ended).toBe(false);
+  });
+
+  it("ends a job's output stream the same way", async () => {
+    const opened = await open((stage) => `/jobs/${stage("Restart homebox").id}/stream`);
+    const { seen, state, alex, sam, budget } = opened;
+    await expect.poll(() => seen.text, { timeout: 4_000 }).toContain(": connected");
+    state.disableOwner(sam.id, { actorId: alex.id });
+    vi.advanceTimersByTime(15_000);
+    await expect.poll(() => seen.ended, { timeout: 4_000 }).toBe(true);
+    expect(seen.text).not.toContain("event: state");
+    await expect.poll(() => budget.stats().active, { timeout: 4_000 }).toBe(0);
   });
 });
 

@@ -247,7 +247,9 @@ What is sent: one `GET` to that address, no body, no header of BoxPilot's, no ho
 switch sees the time and the address it came from. One try each tick, ten seconds at most, never
 retried in a loop. The address is kept in the root-only credential store and never shown again, only
 its host. It runs from `boxpilot-heartbeat.timer`, so a BoxPilot restart or upgrade does not trip
-your alarm. **Send a test ping** sends one at once, through the same unit.
+your alarm. Each tick first asks BoxPilot's own health check on this server: after two ticks in a row
+with no answer the ping is withheld until BoxPilot answers again, so the switch also alerts you when
+BoxPilot itself has crashed. **Also report when BoxPilot itself is down** turns that part off. **Send a test ping** sends one at once, through the same unit.
 
 Tailscale cannot do this: its webhooks have no "device offline" event. Its admin console does show
 when this server was last seen, and Network, Tailnet shows the same for your other devices.

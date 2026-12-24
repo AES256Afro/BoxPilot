@@ -16,6 +16,7 @@
 import { registry as defaultRegistry } from "./ops/index.mjs";
 import { computeNextRun, describeCadence, scheduleOutcome } from "./scheduler.mjs";
 import { overdueScheduleIds } from "./schedule-freshness.mjs";
+import { alertClick } from "./alert-links.mjs";
 import { isNotice } from "./health-alerts.mjs";
 import { logged } from "./logged-loop.mjs";
 
@@ -222,7 +223,7 @@ export function createWeeklyReport({ store, alerts, notifications, registry = de
   async function sendNow({ actorId = null } = {}) {
     const report = await preview();
     // Asked for just now, so not held for quiet hours.
-    await notifications.send({ title: `BoxPilot: ${report.title}`, message: report.message, priority: "default" }, { immediate: true });
+    await notifications.send({ title: `BoxPilot: ${report.title}`, message: report.message, priority: "default", ...alertClick(store, reportKey) }, { immediate: true });
     // The newest report reached the target; an older one still waiting has nothing left to say.
     await alerts.clear(reportKey, { quietly: true });
     write({ lastSentAt: now().toISOString(), lastResult: "sent" }, actorId);
