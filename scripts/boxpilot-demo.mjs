@@ -27,6 +27,7 @@ import { judgeResilience } from "../server/dns-resilience.mjs";
 import { applyLedger } from "../server/repair-ledger.mjs";
 import { setupProfiles } from "../server/setup-profiles.mjs";
 import { productVersion } from "../server/version.mjs";
+import { describeRuntimes } from "../server/runtimes.mjs";
 import { cloudCopyGuide, externalItems, recoveryOrder } from "../server/recovery-kit.mjs";
 import { securityHeaders } from "../server/security-headers.mjs";
 import { databaseCopyReport, databaseCopyRule, describeDatabaseCopy, humanBytes } from "../server/housekeeping.mjs";
@@ -1086,6 +1087,30 @@ api.get("/drives/auto-reconnect", (_request, response) => json(response, { limit
   media: { flowId: "flow-3", flowName: "Reconnect /mnt/media when it drops", enabled: true, held: false, heldSince: null, heldBecause: null, attempts: 1, lastAttemptAt: ago(40), lastOutcome: "reconnected", lastCheckFoundErrors: false },
 } }));
 api.get("/system/update", (_request, response) => json(response, { current: { version: productVersion, tag: `v${productVersion}` }, latest: { tag: `v${productVersion}`, version: productVersion, publishedAt: ago(30), url: "https://github.com/AES256Afro/BoxPilot/releases" }, updateAvailable: false, checkedAt: now().toISOString(), error: null }));
+// Node.js, PHP and Python (Updates, Runtimes): BoxPilot's own Node behind a security release, PHP
+// with Ubuntu's fix waiting, Python current, and a second Node beside. The page's own code joins
+// the fictional server to fictional releases, so its states are the ones a real server shows.
+const demoReleases = () => {
+  const read = (lines, more = {}) => ({ value: { lines }, readAt: ago(0.3), error: null, ...more });
+  return {
+    node: read([{ line: 26, newest: "26.15.1", date: "2026-12-17", npm: "11.21.3", lts: true, security: [] }, { line: 24, newest: "24.24.0", date: "2026-12-07", npm: "11.21.3", lts: true, security: ["24.24.0"] }, { line: 22, newest: "22.24.0", date: "2026-12-07", npm: "10.9.9", lts: true, security: ["22.24.0"] }]),
+    nodeSupport: read([{ line: "26", supportedUntil: "2029-04-30" }, { line: "24", supportedUntil: "2028-04-30" }, { line: "22", supportedUntil: "2027-04-30" }]),
+    php: read([{ line: "8.5", newest: "8.5.14", supportedUntil: "2029-12-31" }]),
+    python: read([{ line: "3.14", newest: "3.14.11", supportedUntil: "2030-10-31" }], { readAt: ago(1.3), error: "it did not answer in time", failedAt: ago(0.3) }),
+  };
+};
+const demoRuntimes = () => ({
+  architecture: "x64",
+  node: {
+    boxpilot: { link: "/usr/local/bin/node", path: "/opt/node-v24.19.0/bin/node", version: "24.19.0", line: 24, folder: "/opt/node-v24.19.0", managed: true, problem: null, npm: "11.17.0", globals: [{ name: "pnpm", version: "11.2.0" }, { name: "typescript", version: "6.0.2" }] },
+    beside: [{ line: 26, version: "26.15.1", folder: "/opt/node-v26.15.1", npm: "11.21.3", globals: [] }],
+    kept: [], switch: null,
+  },
+  php: { lines: [{ line: "8.5", package: "php8.5-cli", version: "8.5.4-0ubuntu1.8", upstream: "8.5.4", candidate: "8.5.4-0ubuntu1.9", inUse: true, updates: ["php8.5-cli", "php8.5-common", "php8.5-opcache"], security: true }], offered: "8.5", offeredVersion: "2:8.5+99ubuntu1" },
+  python: { lines: [{ line: "3.14", package: "python3.14", version: "3.14.4-1ubuntu0.2", upstream: "3.14.4", candidate: "3.14.4-1ubuntu0.2", inUse: true, updates: [], security: false }] },
+  ubuntuNode: null, listsReadAt: ago(6), problems: [],
+});
+api.get("/runtimes", (_request, response) => json(response, describeRuntimes({ report: demoRuntimes(), releases: demoReleases(), now: now() })));
 // Where this BoxPilot came from (the GitHub page, M33.10): the public metadata the server reads,
 // with a fictional commit and fictional digests.
 const demoCommit = (sha, hours) => ({ sha, url: `https://github.com/AES256Afro/BoxPilot/commit/${sha}`, committedAt: ago(hours), verification: { reportedBy: "github-api", verified: true, reason: "valid", verifiedAt: ago(hours) } });

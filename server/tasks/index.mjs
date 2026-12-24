@@ -50,6 +50,7 @@ import { heartbeatConfigure, heartbeatPing } from "./heartbeat.mjs";
 import { cloudflareCheck, cloudflareConnect, cloudflarePublish, cloudflareUnpublish } from "./cloudflare.mjs";
 import { modelGatewayCap, modelGatewayConnect, modelGatewayDisconnect } from "./model-gateway.mjs";
 import { databaseCopyRestore } from "./database-restore.mjs";
+import { nodeInstall, nodeRemove, nodeStage } from "./runtimes.mjs";
 
 export const tasks = Object.freeze({
   "apt.update": aptUpdate,
@@ -59,6 +60,9 @@ export const tasks = Object.freeze({
   "apt.remove": aptRemove,
   "apt.autoremove": aptAutoremove,
   "apt.unattended": aptUnattendedSet,
+  "runtime.node.stage": nodeStage,
+  "runtime.node.install": nodeInstall,
+  "runtime.node.remove": nodeRemove,
   "system.reboot": systemReboot,
   "system.poweroff": systemPowerOff,
   "system.poweroff-check": powerOffCheck,

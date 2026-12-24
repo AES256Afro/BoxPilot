@@ -5,13 +5,15 @@ import SnapshotFirstButton from "../../SnapshotFirstButton";
 import { countOf } from "../../data";
 import { inspectOperation } from "../../operations";
 import { Button, Checkbox, EmptyState, Field, MetricStrip, MetricTile, Notice, PageHeader, Panel, Table, Tabs, Tag, TextInput, Toolbar, mayStart, type KnownOperation, riskOf, type Status, type TableColumn } from "../../ui";
+import RuntimesTab, { type RuntimesReport } from "./RuntimesTab";
 import "./updates.css";
 
 /*
  * Updates and packages (M33.11), rebuilt in the console on the kit. Facts first: whether anything
  * waits, a reboot, and automatic updates, in the header and the strip under it; then the services
  * still running old libraries, when there are any; then the three jobs the page does, one tab
- * each: the upgradable packages, the common tools, and installing anything else. Every button
+ * each: the upgradable packages, the runtimes (Node.js, PHP, Python), the common tools, and
+ * installing anything else. Every button
  * that runs something carries its tier and goes through the approval dialog, as before.
  */
 
@@ -28,7 +30,7 @@ interface UpgradableReport {
 interface UnattendedReport { installed: boolean; enabled: boolean }
 interface CuratedTool { name: string; installed: boolean; version: string | null }
 interface CuratedReport { packages: CuratedTool[] }
-type Tab = "packages" | "tools" | "install";
+type Tab = "packages" | "runtimes" | "tools" | "install";
 
 const curatedDescriptions: Record<string, string> = {
   htop: "interactive process viewer", btop: "modern resource monitor", tmux: "terminal multiplexer",
@@ -40,6 +42,13 @@ const curatedDescriptions: Record<string, string> = {
 };
 
 const isSecurity = (item: UpgradablePackage) => /security/i.test(item.suite);
+/** What the Runtimes tab's own mark says: something behind or unwell, never a plain "fine". */
+function runtimesMark(report: RuntimesReport | null): { status?: Status; statusLabel?: string } {
+  const behind = report?.counts.behind ?? 0;
+  const unknown = report?.counts.unknown ?? 0;
+  if (behind) return { status: "warning", statusLabel: `${behind} behind` };
+  return unknown ? { status: "unknown", statusLabel: `${unknown} could not be checked` } : {};
+}
 /** A unit systemctl can restart by name; anything else is refreshed by a reboot. */
 const restartable = (unit: string) => /^[A-Za-z0-9:._@\\-]{1,200}\.service$/.test(unit);
 
@@ -81,10 +90,32 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
     }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
-  // The bar's Refresh is Check again; a job ending anywhere (Activity, the command bar, a schedule) reads it again quietly.
-  useEffect(() => onPageRefresh({ asked: () => refresh(), job: () => refresh({ quiet: true }) }), [refresh]);
 
-  const { start, dialog } = useOperation(csrfToken, () => { void refresh(); });
+  // The runtimes answer by themselves: a package list that cannot be read says nothing about them.
+  const [runtimes, setRuntimes] = useState<RuntimesReport | null>(null);
+  const [runtimesError, setRuntimesError] = useState<string | null>(null);
+  const [readingRuntimes, setReadingRuntimes] = useState(true);
+  const readRuntimes = useCallback(async ({ fresh = false }: { fresh?: boolean } = {}) => {
+    setReadingRuntimes(true);
+    try {
+      const response = await fetch(`/api/v1/runtimes${fresh ? "?refresh=1" : ""}`);
+      const body = (await response.json().catch(() => ({}))) as RuntimesReport & { error?: string };
+      if (!response.ok || !Array.isArray(body.rows)) throw new Error(body.error ?? "The runtimes could not be read");
+      setRuntimes(body);
+      setRuntimesError(null);
+    } catch (requestError) {
+      setRuntimesError(requestError instanceof Error ? requestError.message : "The runtimes could not be read");
+    } finally {
+      setReadingRuntimes(false);
+    }
+  }, []);
+  useEffect(() => { void readRuntimes(); }, [readRuntimes]);
+
+  // The bar's Refresh is Check again; a job ending anywhere (Activity, the command bar, a schedule) reads it again quietly.
+  const checkAgain = useCallback(() => Promise.all([refresh(), readRuntimes({ fresh: true })]), [refresh, readRuntimes]);
+  useEffect(() => onPageRefresh({ asked: checkAgain, job: () => Promise.all([refresh({ quiet: true }), readRuntimes()]) }), [checkAgain, refresh, readRuntimes]);
+
+  const { start, dialog } = useOperation(csrfToken, () => { void refresh(); void readRuntimes(); });
   const may = (operationId: KnownOperation) => mayStart(role, operationId);
 
   // The reboot night (M59): a schedule that restarts the server only when an update asked for it.
@@ -191,6 +222,7 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
 
   const tabs = [
     { id: "packages" as const, label: "Packages", count: report ? report.count : undefined, status: securityCount ? "warning" as const : undefined, statusLabel: securityCount ? countOf(securityCount, "security update") : undefined },
+    { id: "runtimes" as const, label: "Runtimes", count: runtimes ? runtimes.rows.length : undefined, ...runtimesMark(runtimes) },
     { id: "tools" as const, label: "Common tools", count: curated ? `${toolsInstalled}/${curated.packages.length}` : undefined },
     { id: "install" as const, label: "Install" },
   ];
@@ -202,9 +234,10 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
         title="Updates"
         status={verdict}
         meta={report ? <><b>{report.count}</b> upgradable · <b>{securityCount}</b> security · restart <b>{report.rebootRequired ? "required" : "not needed"}</b>{unattended ? <> · automatic updates <b>{unattended.enabled ? "on" : "off"}</b></> : null}</> : undefined}
-        actions={<Button variant="ghost" onClick={() => void refresh()} busy={loading && Boolean(report)}>Check again</Button>}
+        actions={<Button variant="ghost" onClick={() => void checkAgain()} busy={(loading && Boolean(report)) || (readingRuntimes && Boolean(runtimes))}>Check again</Button>}
         about={<>
           <p>What Ubuntu wants to update, and a way to install it: all of it, or the packages you tick. Automatic updates install security fixes every night by themselves.</p>
+          <p>Runtimes lists the Node.js, PHP and Python on this server beside their newest releases, and says until when each is supported. BoxPilot's own Node.js is updated there too.</p>
           <p>Common tools installs the packages most servers want with one confirmation; Install takes any other package by name, without its recommends.</p>
         </>}
       />
@@ -299,6 +332,8 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
                   : <EmptyState title="Everything is up to date">Refresh lists asks Ubuntu's mirrors again.</EmptyState>}
               />
             </Panel>
+          ) : tab === "runtimes" ? (
+            <RuntimesTab report={runtimes} error={runtimesError} loading={readingRuntimes} may={may} start={start} retry={() => void readRuntimes()} />
           ) : tab === "tools" ? (
             <Panel className="updates-tools" title="Common tools" count={curated ? `${toolsInstalled} of ${curated.packages.length} installed` : undefined}>
               <Table

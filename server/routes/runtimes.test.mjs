@@ -1,0 +1,38 @@
+import express from "express";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { helperError } from "../helper-errors.mjs";
+import { createHostRouter } from "./host.mjs";
+
+const servers = [];
+afterEach(async () => { await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => { server.close(resolve); }))); });
+
+async function get(pathname, { role = "owner", runtimes }) {
+  const app = express();
+  app.use((request, _response, next) => { /** @type {any} */ (request).boxpilotSession = { owner: { id: "o1", role } }; next(); });
+  const pass = (_request, _response, next) => next();
+  const auth = { requireCsrf: pass, requireRole: () => pass };
+  app.use(createHostRouter(/** @type {any} */ ({ auth, helper: {}, runtimes })));
+  const server = await new Promise((resolve) => { const started = app.listen(0, "127.0.0.1", () => resolve(started)); });
+  servers.push(server);
+  const response = await fetch(`http://127.0.0.1:${server.address().port}${pathname}`);
+  return { status: response.status, body: await response.json() };
+}
+
+describe("GET /runtimes", () => {
+  it("reads nodejs.org again for someone who may change things, never for a viewer", async () => {
+    const runtimes = { inspect: vi.fn(async () => ({ rows: [] })) };
+    await get("/runtimes", { runtimes });
+    await get("/runtimes?refresh=1", { runtimes, role: "operator" });
+    await get("/runtimes?refresh=1", { runtimes, role: "viewer" });
+    expect(runtimes.inspect.mock.calls.map(([options]) => options)).toEqual([{ refresh: false }, { refresh: true }, { refresh: false }]);
+  });
+
+  it("says in plain words when the admin service does not answer, and keeps other errors to itself", async () => {
+    const down = await get("/runtimes", { runtimes: { inspect: async () => { throw helperError("helper_unavailable", "connect ENOENT /run/boxpilot/helper.sock"); } } });
+    expect(down).toMatchObject({ status: 503, body: { code: "helper_unavailable" } });
+    expect(JSON.stringify(down.body)).not.toContain("ENOENT");
+    const other = await get("/runtimes", { runtimes: { inspect: async () => { throw new TypeError("x is undefined"); } } });
+    expect(other).toMatchObject({ status: 503, body: { code: "runtimes_unreadable" } });
+    expect(JSON.stringify(other.body)).not.toContain("undefined");
+  });
+});
