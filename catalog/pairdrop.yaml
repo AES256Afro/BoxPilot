@@ -7,8 +7,8 @@ description: Send files and text between any two devices on your network from a 
 website: https://github.com/schlagmichdoch/PairDrop
 risk: low
 image:
-  reference: lscr.io/linuxserver/pairdrop:1.11.2@sha256:60daccfe8b940964fecac81995fda0d9d28f7b983ec50c0dfd56aec65db3cf12
-  version: 1.11.2
+  reference: lscr.io/linuxserver/pairdrop:1.11.3@sha256:e8b4f12dd28a89277916014e8a579b5ad94c87baec28b859ee45bbea2608021f
+  version: 1.11.3
 ports:
   - id: web
     label: Web UI

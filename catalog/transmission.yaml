@@ -7,8 +7,8 @@ description: Light, plain torrent client with a web interface. A quieter alterna
 website: https://transmissionbt.com
 risk: medium
 image:
-  reference: lscr.io/linuxserver/transmission:version-4.1.3-r0@sha256:ebefa8cb3e36a8ce667b7739f51b86c24e9fd07f367e9fee9f21df48ea4e6542
-  version: 4.1.3
+  reference: lscr.io/linuxserver/transmission:version-4.1.5-r0@sha256:4b6f09cc5c6664182f957b8fa2096e80e56f53cc9fde2da6ea2ea10a848fd582
+  version: 4.1.5
 ports:
   - id: web
     label: Web UI

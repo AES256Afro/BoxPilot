@@ -7,8 +7,8 @@ description: ChatGPT-style chat that runs entirely on this server. Ollama serves
 website: https://docs.openwebui.com
 risk: medium
 image:
-  reference: ghcr.io/open-webui/open-webui:v0.11.0@sha256:72c0ba641ba75e7aa52655cb242570906ececd09b1140fb736483038a22b3228
-  version: v0.11.0
+  reference: ghcr.io/open-webui/open-webui:v0.11.4@sha256:9591b13f13843c7721c2b8eaf7382846c81b3ffe126526d1888d1fed50c6a33f
+  version: v0.11.4
 ports:
   - id: web
     label: Chat UI

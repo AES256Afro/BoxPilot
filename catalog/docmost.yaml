@@ -46,7 +46,7 @@ env:
     generate: true
 sidecars:
   - id: database
-    image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     env:
       POSTGRES_DB: docmost
       POSTGRES_USER: docmost
@@ -56,7 +56,7 @@ sidecars:
         container: /var/lib/postgresql/data
         path: postgres
   - id: redis
-    image: valkey/valkey:8.1.9-alpine@sha256:4934d214fd7e091d4ee77b398945b3fd62c6dd0ac71d8b79e2e3cbad8364f3b1
+    image: valkey/valkey:8.1.13-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
 health:
   kind: running
   stableSeconds: 15

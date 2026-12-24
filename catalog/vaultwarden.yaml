@@ -7,8 +7,8 @@ description: Lightweight Bitwarden-compatible password manager server; use the o
 website: https://github.com/dani-garcia/vaultwarden
 risk: medium
 image:
-  reference: vaultwarden/server:1.37.1-alpine@sha256:b094afed4ed5ea353821c6efcedca446f30c6654ba2bc441db6089b0c2b94ac8
-  version: 1.37.1
+  reference: vaultwarden/server:1.37.5-alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191
+  version: 1.37.5
   releaseNotes: https://github.com/dani-garcia/vaultwarden/releases/tag/{version}
 ports:
   - id: web

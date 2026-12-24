@@ -7,8 +7,8 @@ description: Torrent client that only ever talks through a VPN tunnel (Gluetun).
 website: https://github.com/qdm12/gluetun-wiki
 risk: medium
 image:
-  reference: lscr.io/linuxserver/qbittorrent:5.2.3_v2.0.14-ls472@sha256:212b86dff59e3962b4082b5ef20a577e76c8f8527d2ab505cfa887b4bcecb0b0
-  version: 5.2.3
+  reference: lscr.io/linuxserver/qbittorrent:5.2.4_v2.0.15-ls481@sha256:1ea873647c43d566f251a7122aee330b184509c57ee3257ed19f62dac0f8f24b
+  version: 5.2.4
 networkVia: vpn
 usesVpnProfile: true
 ports:

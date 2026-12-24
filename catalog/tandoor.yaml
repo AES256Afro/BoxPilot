@@ -7,8 +7,8 @@ description: "Recipe manager with import from almost any recipe site, meal plann
 website: https://tandoor.dev
 risk: low
 image:
-  reference: vabene1111/recipes:2.6.13@sha256:f6c58afdea7a721d079ebd6ee5483f2c9da77dd1e709e16d60a82c218e80a451
-  version: "2.6.13"
+  reference: vabene1111/recipes:2.6.15@sha256:2e759dd1478a2ed119ee474e28522079fb1cfa50b3fd25cba89f6b9a67abad72
+  version: "2.6.15"
 ports:
   - id: web
     label: Web UI
@@ -57,7 +57,7 @@ env:
     default: Etc/UTC
 sidecars:
   - id: database
-    image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     env:
       POSTGRES_DB: recipes
       POSTGRES_USER: recipes

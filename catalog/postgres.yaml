@@ -7,8 +7,8 @@ description: "PostgreSQL database server, for your own projects or apps that nee
 website: https://www.postgresql.org
 risk: low
 image:
-  reference: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
-  version: "16.15"
+  reference: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+  version: "16.16"
 ports:
   - id: sql
     label: PostgreSQL protocol

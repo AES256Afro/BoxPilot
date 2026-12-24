@@ -7,8 +7,8 @@ description: "Wiki organized as shelves, books, chapters, and pages with a WYSIW
 website: https://www.bookstackapp.com
 risk: low
 image:
-  reference: lscr.io/linuxserver/bookstack:v26.05.3-ls280@sha256:f1cf8be89e7480a5cb9ca9571e1a3d9815a7ee44c8ad94a2eed4faf1fe8122da
-  version: "26.05.3"
+  reference: lscr.io/linuxserver/bookstack:v26.05.5-ls284@sha256:189c796273469115cf810e53f450e15b93184018e4728cd65fcaef8aa93584bc
+  version: "26.05.5"
 ports:
   - id: web
     label: Web UI
@@ -62,7 +62,7 @@ env:
     default: Etc/UTC
 sidecars:
   - id: database
-    image: mariadb:11.8.8@sha256:24e76fcec8c003a0362d0dd53f4806e7e79458d7fdeaf47437760e19496f5a9c
+    image: mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
     env:
       MARIADB_DATABASE: bookstack
       MARIADB_USER: bookstack

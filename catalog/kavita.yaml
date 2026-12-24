@@ -7,8 +7,8 @@ description: "Ebook, manga, and comic library with a fast reader in the browser 
 website: https://www.kavitareader.com
 risk: low
 image:
-  reference: jvmilazz0/kavita:0.9.0.2@sha256:ca6af7a18d7124d014702983c2364e485294f808c1552e9555f2595b7cda7982
-  version: "0.9.0.2"
+  reference: jvmilazz0/kavita:0.9.2.0@sha256:699638256eaf484bb634deb9a68dbf93b9aeb77562bfe2f90c9b57dbdfff2571
+  version: "0.9.2.0"
 ports:
   - id: web
     label: Web UI

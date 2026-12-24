@@ -7,8 +7,8 @@ description: "The standard Matrix chat client as a web app, hosted on this serve
 website: https://element.io
 risk: low
 image:
-  reference: vectorim/element-web:v1.12.26@sha256:a9be04cef41ed94cba0dcaeca5a81f89826d4f8be3d57ba5a6fa988f34eda703
-  version: "1.12.26"
+  reference: vectorim/element-web:v1.12.38@sha256:12705b22eedb9345ea42b882e6296730b4c335e4dc02b7831ca2abeb79a9b99f
+  version: "1.12.38"
 ports:
   - id: web
     label: Web UI

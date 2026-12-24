@@ -76,7 +76,7 @@ env:
     default: "1024"
 sidecars:
   - id: mongo
-    image: mongo:7.0.14@sha256:0032d2ca20db5fa34926f196c8a43b74e34ed239a7f2453ff1505b6f12ba8ea6
+    image: mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
     env:
       MONGO_INITDB_ROOT_USERNAME: unifi
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASS}

@@ -7,8 +7,8 @@ description: A private search engine for your household. Queries go to Google, B
 website: https://docs.searxng.org
 risk: low
 image:
-  reference: searxng/searxng:2026.11.6-ac11e14c5@sha256:c750ee1d859b26d3aeae51c07f6a48c3a0bfbaa9195d71a18b258862d88c4c3c
-  version: 2026.11.6
+  reference: searxng/searxng:2026.11.30-ac80ddb03@sha256:7d1e975e820c560e7779ed6b6e60d813027211b43114f2cc2b41ce4b065f5f23
+  version: 2026.11.30
 # The image's own `searxng` account. Upstream's container starts as root and chowns its volumes
 # itself; BoxPilot already hands managed folders to the app's user, so nothing here needs root
 # (and the CAP_CHOWN/SETUID/SETGID the old uWSGI image wanted for that are gone with it).
@@ -56,7 +56,7 @@ env:
     fixed: true
 sidecars:
   - id: valkey
-    image: valkey/valkey:9.1.1@sha256:64e361b630ecf18dff7ca4df6a88e6eafc193687eb48cff2c7e0a293ab67d29a
+    image: valkey/valkey:9.1.5@sha256:9ab374a75bc29ec827307db7fb922365ce1e0af211366a886cbf4cc1aa74d93b
 health:
   kind: running
   stableSeconds: 10
