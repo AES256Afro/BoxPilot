@@ -8,7 +8,9 @@
  *
  *   npm run build && npm run demo &
  *   npm run demo:screenshots                  # README pages, dark and light: <page>-<scheme>
- *   SCHEMES=dark npm run demo:screenshots     # the README images themselves: docs/screenshots/<page>.jpg
+ *   LOOK=console LOOK_PREFIX=0 SCHEMES=light WIDTH=1440 npm run demo:screenshots
+ *                                             # the README images themselves: docs/screenshots/<page>.jpg,
+ *                                             # in the look and mode the hosted demo opens in
  *
  * Environment:
  *   CHROME       browser binary (found in the usual places otherwise)
@@ -21,7 +23,7 @@
  *                files are named <page>, with more <page>-<scheme>.
  *   FULL_PAGE    1 to capture each page's full height instead of the first screen
  *   SCALE        device pixel ratio, default 2
- *   WIDTH        the stored JPEG width on macOS, default 1600
+ *   WIDTH        the stored JPEG width on macOS, default 1600, and never more than was captured
  *   FORMAT       jpg to store JPEGs straight from Chrome elsewhere (macOS always stores JPEGs)
  *   VIEWPORT     the window, as WIDTHxHEIGHT, default 1440x960. Under 768 px wide the page is
  *                emulated as a phone (VIEWPORT=375x812 is an iPhone's portrait width).
@@ -29,6 +31,7 @@
  *   LOOK         the look every page is drawn in (src/looks/looks.ts), as if chosen in Settings →
  *                Appearance: blend, launcher, console, aqua, … Files get the look as a prefix.
  *   LOOK_SCOPE   with LOOK: "not-home" keeps today's Launcher on Home, as the setting does.
+ *   LOOK_PREFIX  with LOOK: 0 leaves the look out of the file names.
  *   SETTLE_MS    how long each page settles before its picture, default 2500.
  *   QUALITY      JPEG quality, default 85.
  *   STATES       extra captures of states a page only reaches by clicking, separated by ";":
@@ -77,7 +80,8 @@ const readmePages = [
   ["overview", "?view=home"], ["today", "?view=today"], ["agents", "?view=agents"], ["ops", "?view=ops"], ["performance", "?view=performance"],
   ["catalog", "?view=catalog"], ["automations", "?view=automations"], ["firewall", "?view=firewall"],
   ["storage", "?view=storage"], ["backups", "?view=backups"], ["network", "?view=network"], ["updates", "?view=updates"], ["system", "?view=system"],
-  ["repairs", "?view=repairs"],
+  ["repairs", "?view=repairs"], ["setup", "?view=setup"], ["virtualization", "?view=virtualization"], ["hosted", "?view=hosted"],
+  ["traffic", "?view=traffic"], ["audit", "?view=audit"],
 ];
 
 /**
@@ -139,7 +143,11 @@ const clickScript = (target) => `(() => {
   return true;
 })()`;
 
-/** Write one capture, as PNG, or as a 1600 px JPEG on macOS (a fifth of the size, still crisp). */
+/**
+ * Write one capture, as PNG, or as a JPEG on macOS (a fifth of the size, still crisp): WIDTH wide
+ * at most, never wider than it was captured, since a gallery picture drawn at 0.6 came out
+ * stretched to 1600 px and seven times the size it has from Chrome.
+ */
 function store(name, data) {
   if (jpegFromChrome) {
     const file = path.join(outDir, `${name}.jpg`);
@@ -150,7 +158,8 @@ function store(name, data) {
   writeFileSync(capture, Buffer.from(data, "base64"));
   if (process.platform !== "darwin") return capture;
   const file = path.join(outDir, `${name}.jpg`);
-  execFileSync("sips", ["--resampleWidth", String(storedWidth), "-s", "format", "jpeg", "-s", "formatOptions", "85", capture, "--out", file], { stdio: "ignore" });
+  const width = Math.min(storedWidth, Math.round(viewportWidth * scale));
+  execFileSync("sips", ["--resampleWidth", String(width), "-s", "format", "jpeg", "-s", "formatOptions", String(jpegQuality), capture, "--out", file], { stdio: "ignore" });
   unlinkSync(capture);
   return file;
 }
@@ -198,6 +207,9 @@ async function main() {
     const devtools = new Devtools(socket);
     await devtools.send("Page.enable");
     await devtools.send("Emulation.setDeviceMetricsOverride", viewport);
+    // The demo gives a browser's first visit a look and light mode of its own. Marked as already
+    // given, so the look and the scheme asked for here are the ones photographed.
+    await devtools.send("Page.addScriptToEvaluateOnNewDocument", { source: "try { localStorage.setItem('boxpilot-demo-defaults', '1'); } catch {}" });
     // The look, stored before any page script runs, as Settings → Appearance keeps it (M41).
     if (look) {
       const stored = { "boxpilot-look": look, ...(lookScope ? { "boxpilot-look-scope": lookScope } : {}) };
@@ -211,7 +223,7 @@ async function main() {
     // Pages in the chosen world, then the states, each reached from its page by its clicks.
     const inWorld = (query) => (scenario && scenario !== "default" ? `${query}${query.includes("?") ? "&" : "?"}scenario=${scenario}` : query);
     const suffix = scenario && scenario !== "default" ? `-${scenario}` : "";
-    const prefix = look ? `${look}-` : "";
+    const prefix = look && process.env.LOOK_PREFIX !== "0" ? `${look}-` : "";
     const captures = [...pages.map(([name, query]) => [`${prefix}${name}${suffix}`, inWorld(query), []]), ...states.map(([name, query, clicks]) => [`${prefix}${name}`, query, clicks])];
     for (const [name, query, clicks] of captures) {
       try {
