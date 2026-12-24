@@ -148,6 +148,8 @@ describe("everything on this server that can be out of date", () => {
   });
 
   it("holds an app back whose new version needs settings from a newer BoxPilot", () => {
+    const past = overview({ apps: { live: [live("voice", "1.6.870", { pastCatalog: { version: "1.5.939" } })], manifests: [manifest("voice", "1.5.939")] } });
+    expect(row(past, "app:voice")).toMatchObject({ state: "held", installed: "1.6.870", newest: "1.5.939", next: null, reason: expect.stringContaining("It is past 1.5.939") });
     const waiting = { waiting: { version: "2.0" } };
     const result = overview({ apps: { live: [live("wiki", "1.0"), live("photos", "2.4.0", { newerInCatalog: true })], manifests: [manifest("wiki", "1.0", waiting), manifest("photos", "2.5.0", waiting)] } });
     expect(row(result, "app:wiki")).toMatchObject({ state: "held", installed: "1.0", newest: "2.0", needs: "boxpilot", next: null, reason: "2.0 needs settings that come with an update of BoxPilot", open: { view: "catalog", app: "wiki" } });
