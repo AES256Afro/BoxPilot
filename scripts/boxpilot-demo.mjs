@@ -1780,6 +1780,14 @@ api.post("/operations/:id/jobs", (request, response) => {
     approval: { tier, passwordRequired: tier === "high", elevated: false, mode: "tiered", reason: "demo: jobs never run here", confirmText, expiresAt: null, expired: false },
   });
 });
+/**
+ * The same for the hosted demo (demo-site/worker.js), which cannot load the registry: each
+ * operation's title, tier and description, and its typed confirmation with every parameter in it
+ * left as {name}.
+ */
+const asWritten = new Proxy({}, { get: (_target, name) => `{${String(name)}}` });
+export const stagedOperations = () => Object.fromEntries(operationRegistry.list().filter((operation) => !operation.readOnly)
+  .map(({ id, title, risk, description, confirm }) => [id, { title, risk, description, confirm: confirm ? confirm(asWritten) : null }]));
 // "Try again with more time" (M30.3) stages the timed-out job again, like the product, and never runs it.
 api.post("/jobs/:id/more-time", (request, response) => {
   const timedOut = troubleJobs.find((job) => job.id === request.params.id && job.timeout);

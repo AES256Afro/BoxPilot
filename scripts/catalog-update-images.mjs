@@ -217,7 +217,8 @@ export function registryClient(reference, { fetchImpl = fetch, sleep = (ms) => n
   }
   return {
     async digest(tag) {
-      const { status, digest } = await waitOutRefusal(() => headTag(`${splitReference(reference)?.repo ?? reference}:${tag}`, { fetchImpl }), sleep);
+      // `refused` names the host so that headTag passes a refusal on: it would wait a minute of its own.
+      const { status, digest } = await waitOutRefusal(() => headTag(`${splitReference(reference)?.repo ?? reference}:${tag}`, { fetchImpl, refused: new Set([host]) }), sleep);
       if (!digest) throw registryError(`${host}/${repository}:${tag} gave no digest (HTTP ${status})`, status);
       return digest;
     },

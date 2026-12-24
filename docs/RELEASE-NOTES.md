@@ -4,6 +4,11 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Patch releases of apps from other publishers, and of the databases beside them, are looked for once a day and offered sooner. Until now each was moved by hand. Bigger versions still are.
+
+## 1.271.0 (2026-12-24)
+
+- The public demo: an approval shows the operation's real risk, with the password and typed confirmation a server asks for. Every one said medium, so "Delete data" looked like a single click. Nothing changes on a server.
 - Updates has a Runtimes tab: the Node.js, PHP and Python on this server, each beside the newest release of its line, with how long that line is supported. The newest releases are read every hour, and what could not be read says so instead of looking up to date.
 - BoxPilot's own Node.js can be updated there. Until now it stayed at the release of the first install. The new one is checked and put beside the old one with your global npm packages, BoxPilot restarts on it once nothing else is running, and it goes back to the old one by itself if it is not well. You are told when that happened.
 - Updates opens on Everything: one row for each thing on this server that can be out of date (Ubuntu, Docker, Node.js, PHP, Python, BoxPilot and every app), with the version it runs, the newest one, and what happens next. "Up to date" is only said when both were read within the day; what could not be read has its own mark and the reason. The number on Updates in the menu now counts these rows.
@@ -15,7 +20,10 @@ One section per release, newest first. Changes merged since the last release go 
 - A repository where nothing looks for new versions gets a ready `dependabot.yml` for its packages, opened on GitHub already filled in, or one script that opens a pull request in each. Where a check has to pass before merging, a workflow that lets GitHub merge patch releases by itself is offered as well. BoxPilot itself changes nothing on GitHub.
 - Updates has a Schedule tab: an update window, 04:30 to 06:30 unless you change it, in which security updates, patch releases of apps and command-line tools, and Node.js install themselves. One at a time, never while another job runs, with a backup before an app is touched. It is off until you turn it on. Bigger versions, Docker and BoxPilot itself wait for you, each with the reason beside it, and you get one message afterwards when something was updated or went wrong.
 - An app's new version no longer waits for BoxPilot's next release. BoxPilot reads the list of app images from its GitHub repository every hour and offers the newer ones in Apps and Updates. The list can only name another build from the same publisher, pinned by its digest. An app that needs other settings too still comes with BoxPilot's own update, and its row says so.
-- Patch releases of apps from other publishers, and of the databases beside them, are looked for once a day and offered sooner. Until now each was moved by hand. Bigger versions still are.
+
+## 1.270.5 (2026-12-23)
+
+- Forgejo can be installed again. The 16.0.2 image had been deleted from its registry, so a new install stopped with "manifest unknown". It is 16.0.7 now, which also closes two critical holes: a crafted template repository or a crafted patch could run commands where Forgejo runs. If you have Forgejo, update it from Apps.
 
 ## 1.270.4 (2026-12-23)
 

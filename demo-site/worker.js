@@ -42,6 +42,37 @@ function scenarioOf(request, worlds) {
   } catch { return "default"; }
 }
 
+/** An LVM snapshot's own name, out of its device path. */
+const snapshotName = ({ path }) => {
+  const base = String(path ?? "").split("/").pop();
+  const index = base.search(/(?<!-)-(?!-)/);
+  return (index >= 0 ? base.slice(index + 1) : base).replaceAll("--", "-");
+};
+
+/** The typed confirmations that are more than a parameter filled in. worker.test.mjs holds every one to the product's. */
+const confirmations = {
+  "app.backup.restore": ({ id, allowCompose }) => (allowCompose ? `allow ${id}` : null),
+  "host.snapshot.restore": ({ allowCompose }) => {
+    const apps = allowCompose && typeof allowCompose === "object" ? Object.keys(allowCompose).sort() : [];
+    return apps.length ? `allow ${apps.join(" ")}` : "restore";
+  },
+  "storage.lvm.snapshot.delete": snapshotName,
+  "storage.lvm.snapshot.rollback": snapshotName,
+  "system.update.signer.set": ({ publicKey }) => (publicKey ? "require signed releases" : "stop checking signatures"),
+  "vm.backup.snapshot.forget": ({ snapshotId }) => String(snapshotId ?? "").slice(0, 8),
+};
+
+/** A job staged at the operation's own tier, with what approving it asks, as the demo server answers. */
+function stage(id, operation, parameters) {
+  const tier = operation?.risk ?? "high";
+  const confirmText = Object.hasOwn(confirmations, id) ? confirmations[id](parameters)
+    : operation?.confirm?.replace(/\{(\w+)\}/g, (_match, name) => String(parameters[name] ?? ""));
+  return {
+    job: { id: "demo-job", type: `op:${id}`, title: operation?.title ?? id, state: "awaiting_approval", risk: tier, error: null, result: null, parameters, steps: [], approvals: [], createdAt: new Date().toISOString(), recovery: { reason: operation?.description ?? "" } },
+    approval: { tier, passwordRequired: tier === "high", elevated: false, mode: "tiered", reason: "demo: jobs never run here", confirmText: confirmText || null, expiresAt: null, expired: false },
+  };
+}
+
 async function api(request, env, url) {
   const data = await bundle(env);
   const worlds = Object.keys(data.scenarios);
@@ -60,10 +91,9 @@ async function api(request, env, url) {
   // Staging a job is answered the way the demo answers it: nothing here ever runs.
   const staged = route.match(/^\/operations\/([a-z][\w.-]+)\/jobs$/);
   if (staged && request.method === "POST") {
-    return json({
-      job: { id: "demo-job", type: `op:${staged[1]}`, title: staged[1], state: "awaiting_approval", risk: "medium", error: null, result: null, steps: [], approvals: [], createdAt: new Date().toISOString() },
-      approval: { tier: "medium", passwordRequired: false, elevated: false, mode: "tiered", reason: "demo: jobs never run here" },
-    }, 201);
+    const operation = Object.hasOwn(data.staged, staged[1]) ? data.staged[staged[1]] : null;
+    const body = await request.json().catch(() => null);
+    return json(stage(staged[1], operation, body?.parameters ?? {}), 201);
   }
   if (route === "/auth/logout" && request.method === "POST") return json({ ok: true });
   // The audit's results are made up (scripts/demo-audit.mjs): running it or changing it is refused, as the demo server does.

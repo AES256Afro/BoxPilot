@@ -16,7 +16,7 @@ import { buildPins, openPins } from "../server/catalog/pins.mjs";
 import { fixedRun } from "../server/exec.mjs";
 import { pinsNamespace } from "../server/tasks/catalog-pins.mjs";
 import { productVersion } from "../server/version.mjs";
-import { checkImage, checkLine } from "./catalog-check-images.mjs";
+import { checkImage, checkImages, checkLine } from "./catalog-check-images.mjs";
 
 const imagesOf = (entry) => [entry.image, ...Object.values(entry.sidecars)];
 
@@ -50,8 +50,10 @@ export async function pinsFile({ catalog, previous = null, version = productVers
   if (catalog.problems.length) throw new Error(`the catalog does not validate: ${catalog.problems.map((problem) => `${problem.file}: ${problem.errors.join("; ")}`).join(" | ")}`);
   const list = buildPins({ manifests: catalog.manifests, raws: catalog.raws, version, commit, now });
   const failed = [];
-  for (const { id, reference } of newImages(list, previous)) {
-    const result = await check(reference);
+  const images = newImages(list, previous);
+  const results = await checkImages(images.map(({ reference }) => reference), check);
+  for (const { id, reference } of images) {
+    const result = results.get(reference);
     say(checkLine(id, result));
     if (!result.ok) failed.push(id);
   }
