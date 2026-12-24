@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { checkImage, checkLine, comparePlatforms, hasTag, pinnedDigest, platformDigests } from "./catalog-check-images.mjs";
+import { checkImage, checkImages, checkLine, comparePlatforms, hasTag, pinnedDigest, platformDigests } from "./catalog-check-images.mjs";
 
 const sha = (character) => `sha256:${character.repeat(64)}`;
 const [pinned, other] = [sha("a"), sha("b")];
@@ -281,5 +281,21 @@ describe("the images under a pinned index", () => {
       expect(await checkImage(hubReference, { fetchImpl, wait: noWait })).toMatchObject({ ok: false, gone: [], unread: ["the list of platforms under the pin (429)"] });
       expect(countedReads(asked)).toEqual([]);
     });
+  });
+});
+
+describe("checking a list of images", () => {
+  it("asks once for each image, with one record of the hosts that refuse, and reports one it could not reach", async () => {
+    const asked = [];
+    const check = async (reference, { refused }) => {
+      asked.push({ reference, refused });
+      if (reference === "ghcr.io/o/away:1") throw new Error("fetch failed");
+      return { reference, ok: true, status: 200 };
+    };
+    const results = await checkImages(["ghcr.io/o/app:1", "redis:8", "ghcr.io/o/away:1", "redis:8"], /** @type {any} */ (check));
+    expect(asked.map(({ reference }) => reference)).toEqual(["ghcr.io/o/app:1", "redis:8", "ghcr.io/o/away:1"]);
+    expect(new Set(asked.map(({ refused }) => refused)).size).toBe(1);
+    expect(results.get("redis:8")).toMatchObject({ ok: true });
+    expect(results.get("ghcr.io/o/away:1")).toMatchObject({ ok: false, unread: ["the tag (fetch failed)"] });
   });
 });

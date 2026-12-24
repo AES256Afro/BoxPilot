@@ -26,7 +26,7 @@ describe("publishing the catalog's pins", () => {
     passes.mockClear();
     const next = catalog(raw("wiki", "1.0.1", "d"), raw("photos", "2.0.0", "b"));
     const published = openPins(await pinsFile({ catalog: next, previous: first, commit, now, check: passes })).list;
-    expect(passes.mock.calls).toEqual([[reference("ghcr.io/example/wiki", "1.0.1", "d")]]);
+    expect(passes.mock.calls.map(([image]) => image)).toEqual([reference("ghcr.io/example/wiki", "1.0.1", "d")]);
     expect(published.apps.wiki.version).toBe("1.0.1");
     expect(newImages(published, published)).toEqual([]);
   });
