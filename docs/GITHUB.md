@@ -80,3 +80,15 @@ tag is built from source. To sign a release's tree on your own machine:
 The workflow signs it itself when the repository has a `BOXPILOT_RELEASE_SIGNING_KEY` secret (an
 SSH private key with no passphrase). That key is only as safe as the GitHub account, which is the
 boundary a release key is there to move: keep the one a server trusts off GitHub.
+
+### The list of newer app versions
+
+Servers read `catalog-pins.json` from the branch `catalog-pins` every hour, so an app's new version is
+offered before BoxPilot's next release (ADR-023). The Catalog pins workflow writes it from `main` and
+signs it with the same `BOXPILOT_RELEASE_SIGNING_KEY` secret, in the `boxpilot-catalog` namespace. Add
+the secret under
+[Settings → Secrets and variables → Actions](https://github.com/AES256Afro/BoxPilot/settings/secrets/actions).
+
+A server with a release key set takes the list only with that key's signature. When the key is kept
+off GitHub, as recommended above, there is no such list: Updates holds "Newer app versions" back, and
+those servers get new app versions with BoxPilot's own updates, as before.

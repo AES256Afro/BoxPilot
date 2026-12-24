@@ -402,3 +402,23 @@ describe("app reads nothing had tested", () => {
     expect(read).toEqual({ available: false, stats: {} });
   });
 });
+
+describe("the list of newer app versions (ADR-023)", () => {
+  it("is read by a root task that is told nothing: the web service cannot name an image through it", async () => {
+    const read = operations["catalog.pins.read"];
+    expect(read).toMatchObject({ risk: "low", internal: true });
+    expect(validateParameters(read.parameters, { url: "https://elsewhere.example" })).toContain("accepts no parameters");
+    const runTask = vi.fn(async () => ({ changed: true }));
+    await read.run({}, { runUnit: { runTask } });
+    expect(runTask).toHaveBeenCalledWith("catalog.pins.read", {}, expect.any(Object));
+  });
+
+  it("hands the image a person approved to the update", async () => {
+    const image = `ghcr.io/example/wiki:1.0.1@sha256:${"a".repeat(64)}`;
+    const update = vi.fn(async () => ({}));
+    await operations["app.update"].run({ id: "wiki", image }, { apps: { update } });
+    expect(update).toHaveBeenCalledWith({ id: "wiki", devices: null, image }, expect.any(Object));
+    expect(validateParameters(operations["app.update"].parameters, { id: "wiki", image })).toBeNull();
+    expect(validateParameters(operations["app.update"].parameters, { id: "wiki", image: "wiki:1 --privileged" })).toContain("image");
+  });
+});

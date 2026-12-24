@@ -87,6 +87,7 @@ import { createUpdateNights, windowOwns } from "./update-nights.mjs";
 import { createUpdatesOverview } from "./updates-overview.mjs";
 import { createSourceUpdates } from "./source-updates.mjs";
 import { createAptLists } from "./apt-lists.mjs";
+import { createKeptRead } from "./kept-read.mjs";
 import { createHealthAlerts, jobNoticeKey, tellInterrupted } from "./health-alerts.mjs";
 import { createPowerLossWatch } from "./power-loss.mjs";
 import { createWeeklyReport } from "./weekly-report.mjs";
@@ -447,7 +448,13 @@ audit.start();
 // What waits in those repositories and on the websites, for Updates: the same tokens, read every six hours.
 const sourceUpdates = createSourceUpdates({ helper, store: state, settings: audit.settings });
 sourceUpdates.start();
-const updatesOverview = createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store: state, lists: aptLists, sources: sourceUpdates });
+// The app images published since this release (ADR-023), read hourly; the catalog service picks them up.
+const catalogPins = createKeptRead({
+  store: state, setting: "catalogPinsRead", name: "newer app versions", firstAfterMs: 2 * 60_000,
+  request: () => helper.request("catalog.pins.read", {}, { timeoutMs: 2 * 60_000 }), keep: ({ publishedAt }) => ({ publishedAt }),
+});
+catalogPins.start();
+const updatesOverview = createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store: state, lists: aptLists, sources: sourceUpdates, pins: catalogPins });
 // The hours in which small updates install themselves (ADR-022): off until the owner turns it on.
 const updateNights = createUpdateNights({ store: state, jobs, helper, overview: updatesOverview, runtimes, alerts: healthAlerts, conditions: () => lastActiveAlerts });
 updateNights.start();

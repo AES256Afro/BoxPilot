@@ -26,7 +26,7 @@ import { dataScanCommand } from "./scan-resources.mjs";
 import { shared } from "./cache.mjs";
 import { formatDuration, keepTimeout, timedOut } from "./timeouts.mjs";
 import { catalogImagePin, createAppBackups } from "./app-backups.mjs";
-import { imageRepository } from "./catalog/compose-review.mjs";
+import { imageRepository } from "./catalog/image-reference.mjs";
 export { catalogImagePin };
 import { createAppHomepage } from "./app-homepage.mjs";
 import { serverIdentity } from "./server-identity.mjs";
@@ -1297,12 +1297,13 @@ export function createAppHelper({
     }
   }
 
-  async function update({ id, devices = null }, { progress = null, checkpoint: takeCheckpoint = true, timeScale = 1 } = {}) {
+  async function update({ id, devices = null, image = null }, { progress = null, checkpoint: takeCheckpoint = true, timeScale = 1 } = {}) {
     const manifest = await ensureManifest(id);
     const state = await readState(id);
     if (!state?.installed) throw new Error(`${manifest.name} is not installed`);
     // Held at its version (M59): nothing moves it, not a click and not the nightly run, until released.
     if (state.updateHold) throw new Error(`${manifest.name} is held at its version, so it was not updated. Release the hold on its page to update it.`);
+    if (image && image !== manifest.image.reference) throw new Error(`The newest version of ${manifest.name} is now ${manifest.image.version ?? manifest.image.reference}, not the one this update was approved for, so nothing was changed. Look at it again and update.`);
     const before = await containerStatus(id);
     // A catalog release can move a sidecar's tag too (a database major version, say). Rolling back
     // only the app image would leave the new database refusing the old data directory, while the

@@ -9,6 +9,8 @@ export interface OverviewRow {
   /** Ubuntu's packages are counted, not versioned: how many wait, and how many more are in the rows beside it. In a repository, how many updates wait. */
   waiting?: number; securityCount?: number; elsewhere?: number;
   next: { by: "you" | "itself" | "window"; when: string | null; only: "security" | "patch" | null } | null;
+  /** Held until BoxPilot itself is updated: the new version needs settings this release does not have. */
+  needs?: "boxpilot";
   /** What the update window does with it (server/update-window.mjs), on or off: only on what is behind. */
   window?: { runs: boolean; from?: string; why?: string };
   open: OverviewTarget; notes?: string | null; role?: string; where?: string; step?: "major" | "minor" | "patch" | null;
@@ -25,8 +27,8 @@ export interface OverviewGroup {
 export interface OverviewReport {
   groups: OverviewGroup[];
   counts: Record<RowState | "total" | "security", number>;
-  catalog: { version: string | null; newerBoxPilot: string | null };
-  read: { lists: string | null; boxpilot: string | null; node: string | null; tools?: string | null };
+  catalog: { version: string | null };
+  read: { lists: string | null; boxpilot: string | null; node: string | null; tools?: string | null; apps?: string | null };
   window?: { enabled: boolean; startsAt: string; endsAt: string } | null;
   /** Only in the owner's answer: the sources with no token, and whether a read of them runs now. */
   connect?: Array<"github" | "cloudflare">; running?: boolean;

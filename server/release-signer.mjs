@@ -51,6 +51,19 @@ export async function readReleaseSigner({ file = releaseSignersPath, read = read
   return key ? { type: key.type, fingerprint: key.fingerprint } : { type: null, fingerprint: null, unreadable: true };
 }
 
+/**
+ * An allowed-signers line for something else the same key signs, in a namespace of its own; null when
+ * no key is set. A file that is there and cannot be read stops the caller: it is not "no key".
+ */
+export async function signersLine({ file = releaseSignersPath, namespace, read = readFile }) {
+  const text = await read(file, "utf8").catch((error) => { if (error?.code === "ENOENT") return ""; throw error; });
+  if (!text.trim()) return null;
+  const line = text.split("\n").find((entry) => entry.trim() && !entry.trim().startsWith("#")) ?? "";
+  const key = parseSignerKey(line.replace(/^\S+\s+namespaces="git"\s+/, ""));
+  if (!key) throw new Error(`The release key in ${file} could not be read`);
+  return `boxpilot-release namespaces="${namespace}" ${key.type} ${key.blob}\n`;
+}
+
 /** Set the key (a public key line), or clear it (null), and return what is now set. */
 export async function setReleaseSigner({ publicKey }, { file = releaseSignersPath, write = replaceFileWithoutFollowing, remove = rm } = {}) {
   if (publicKey === null || publicKey === undefined || publicKey === "") {

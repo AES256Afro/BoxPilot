@@ -22,7 +22,7 @@ async function world(name: "default" | "fresh" | "trouble" = "default") {
 function reportOf(groups: OverviewGroup[], more: Partial<OverviewReport> = {}): OverviewReport {
   const rows = groups.flatMap((group) => group.rows);
   const of = (state: OverviewRow["state"]) => rows.filter((row) => row.state === state).length;
-  return { groups, counts: { behind: of("behind"), held: of("held"), unknown: of("unknown"), current: of("current"), total: rows.length, security: rows.filter((row) => row.state === "behind" && row.security).length }, catalog: { version: "1.271.0", newerBoxPilot: null }, read: { lists: null, boxpilot: null, node: null }, generatedAt: now.toISOString(), ...more };
+  return { groups, counts: { behind: of("behind"), held: of("held"), unknown: of("unknown"), current: of("current"), total: rows.length, security: rows.filter((row) => row.state === "behind" && row.security).length }, catalog: { version: "1.271.0" }, read: { lists: null, boxpilot: null, node: null }, generatedAt: now.toISOString(), ...more };
 }
 function serve(report: () => OverviewReport, service?: { setup: (name: string) => unknown; script: () => string }) {
   const sent: Array<{ url: string; method: string; body: unknown }> = [];

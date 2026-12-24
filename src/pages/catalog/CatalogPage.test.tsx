@@ -716,7 +716,8 @@ describe("App catalog: an installed app's sheet", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: "Update now" }));
     expect(await screen.findByText("Medium risk")).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "Jellyfin" })).toBeNull();
-    expect(JSON.parse(staged ?? "{}")).toEqual({ parameters: { id: "jellyfin" } });
+    // The image it showed goes along: the catalog can move on before this is approved.
+    expect(JSON.parse(staged ?? "{}")).toEqual({ parameters: { id: "jellyfin", image: manifest.image.reference } });
   });
 
   it("puts the new version's release notes in the update preview, as plain text from the server", async () => {

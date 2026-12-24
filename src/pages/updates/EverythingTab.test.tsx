@@ -24,7 +24,7 @@ function report(server = [rows.packages, rows.node, rows.python, rows.boxpilot],
   return {
     groups: [{ id: "server", title: "This server", rows: server }, { id: "apps", title: "Apps", rows: apps, unwatched: [{ id: "mine", name: "Mine" }] }],
     counts: { behind: of("behind"), held: of("held"), unknown: of("unknown"), current: of("current"), total: all.length, security: all.filter((entry) => entry.state === "behind" && entry.security).length },
-    catalog: { version: "1.271.0", newerBoxPilot: null }, read: { lists: "2026-12-23T13:30:00.000Z", boxpilot: "2026-12-23T14:00:00.000Z", node: "2026-12-23T14:00:00.000Z" }, generatedAt: "2026-12-23T14:10:00.000Z", ...more,
+    catalog: { version: "1.271.0" }, read: { lists: "2026-12-23T13:30:00.000Z", boxpilot: "2026-12-23T14:00:00.000Z", node: "2026-12-23T14:00:00.000Z" }, generatedAt: "2026-12-23T14:10:00.000Z", ...more,
   };
 }
 function serve(answer: () => Response) {
@@ -52,6 +52,22 @@ describe("Updates, Everything", () => {
     expect(within(await rowOf("Python 3.12")).getByText("Could not be checked").closest(".ui-chip")?.getAttribute("data-status")).toBe("unknown");
     // An app nobody compared is named, not counted.
     expect(screen.getByText(/Not compared, because BoxPilot knows only the version you saved/).textContent).toContain("Mine");
+  });
+
+  it("says when the newer app versions were read, and what an app waiting for BoxPilot needs", async () => {
+    const opened: unknown[] = [];
+    const listen = (event: Event) => opened.push((event as CustomEvent).detail);
+    window.addEventListener(openViewEvent, listen);
+    const waiting = row({ id: "app:notes", name: "Notes", installed: "1.0", newest: "2.0", state: "held", reason: "2.0 needs settings that come with an update of BoxPilot", needs: "boxpilot", open: { view: "catalog", app: "notes" } });
+    const unsigned = row({ id: "app-versions", kind: "unread", name: "Newer app versions", installed: null, newest: null, state: "held", reason: "The published list is not signed", problemUrl: "https://example.test/signing", open: { view: "catalog" } });
+    const base = report([rows.boxpilot], [waiting, unsigned]);
+    serve(() => json({ ...base, read: { ...base.read, apps: "2026-12-23T13:40:00.000Z" } }));
+    render(<UpdatesPage csrfToken="csrf-token" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Update BoxPilot for Notes" }));
+    window.removeEventListener(openViewEvent, listen);
+    expect(opened).toEqual([{ view: "system", options: { tab: "updates" } }]);
+    expect(screen.getByRole("link", { name: "How to sign the list" }).getAttribute("href")).toBe("https://example.test/signing");
+    expect(screen.getByText(/the newer ones published since, read/).textContent).toContain("read 30 minutes ago");
   });
 
   it("folds what is up to date, and shows one state when its count is chosen", async () => {

@@ -1,0 +1,70 @@
+# Publishes which image each catalog app is pinned to on main, as catalog-pins.json on the branch
+# catalog-pins. Servers read it every hour and offer an app's new version without waiting for a
+# BoxPilot release (ADR-023). Images that are new in the list pass the image check first.
+#
+# It runs when the catalog or the version changes on main, and once a day so that servers can tell a
+# quiet catalog from a workflow that stopped. The branch holds that one file and is never merged; each
+# commit on it names the commit of main it was made from.
+#
+# Signed when the repository has a BOXPILOT_RELEASE_SIGNING_KEY secret (docs/GITHUB.md): a server with
+# a release key set takes the list only with that key's signature.
+name: Catalog pins
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "catalog/**"
+      - "package.json"
+      - "server/catalog/pins.mjs"
+      - "scripts/catalog-pins.mjs"
+      - ".github/workflows/catalog-pins.yml"
+  schedule:
+    - cron: "23 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: catalog-pins
+  cancel-in-progress: false
+
+env:
+  BRANCH: catalog-pins
+  FILE: catalog-pins.json
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Check the new images and write the list
+        env:
+          BOXPILOT_RELEASE_SIGNING_KEY: ${{ secrets.BOXPILOT_RELEASE_SIGNING_KEY }}
+        run: |
+          if git fetch -q --depth=1 origin "$BRANCH" 2>/dev/null; then
+            git show "FETCH_HEAD:$FILE" > "$RUNNER_TEMP/previous.json"
+          fi
+          node scripts/catalog-pins.mjs --commit "$(git rev-parse HEAD)" --previous "$RUNNER_TEMP/previous.json" --out "$RUNNER_TEMP/$FILE"
+
+      # A commit of that one file on top of the branch, made without checking it out.
+      - name: Push it to its branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          parent=""
+          if git fetch -q --depth=1 origin "$BRANCH" 2>/dev/null; then parent="$(git rev-parse FETCH_HEAD)"; fi
+          blob="$(git hash-object -w "$RUNNER_TEMP/$FILE")"
+          tree="$(printf '100644 blob %s\t%s\n' "$blob" "$FILE" | git mktree)"
+          commit="$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "Catalog pins from $(git rev-parse --short HEAD)")"
+          git push -q origin "${commit}:refs/heads/${BRANCH}"
+          echo "Published the pins of $(git rev-parse --short HEAD)." >> "$GITHUB_STEP_SUMMARY"

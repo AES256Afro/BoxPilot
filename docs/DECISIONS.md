@@ -1763,3 +1763,51 @@ whatever else is running, and each one says by itself how it went.
   does not say what it fixes.
 - An app whose tags carry no version is never updated by the window.
 - The flows and schedules stay as they are; a row one of them already takes says so.
+
+## ADR-023: newer app images reach a server between BoxPilot releases, as a list that can only move images
+
+**Date:** 2026-12-23 · **Status:** Accepted · **Settles:** how an app's new version gets to a server before BoxPilot's next release, and what is trusted for it
+
+### Context
+
+A manifest ships inside a BoxPilot release. So a new version of an app reached a server after a
+catalog change on `main`, a release of BoxPilot, and that release's installation: the longest wait
+of anything on the Updates page, and for a change of one line. ADR-016 pins every image by digest,
+which makes that line enough to say exactly what would run.
+
+### Decision
+
+- **`main` publishes its pins.** The Catalog pins workflow writes one file, `catalog-pins.json`, to
+  the branch `catalog-pins`: each app's image, version and sidecar images. It runs when the catalog
+  or the version changes on `main`, and once a day. An image that is new in the list passes the image
+  check first; when one fails, nothing is published.
+- **The list can move an image and nothing else.** Each entry carries a hash of the rest of the
+  manifest it was made from. A server uses the entry only where that is the manifest its own release
+  brought. An app whose ports, folders or settings changed too waits for BoxPilot's update, and its
+  row says so.
+- **Same publisher, always a digest.** The server compares the image's repository with its own
+  manifest's and refuses another, whatever the hash says. A reference without a digest makes the
+  whole list unreadable.
+- **The root helper's side reads it.** A root task fetches one fixed address, checks the list and
+  stores it as root. The web service says when to look and can hand over nothing. Both processes lay
+  the list over the catalog in one place, the catalog service.
+- **Never backwards.** A list older than the one kept is refused, one made for an older BoxPilot than
+  the one installed is ignored, and one dated in the future is refused.
+- **With a release key set, only that key's list.** The signature is over the list's exact text in a
+  namespace of its own (`boxpilot-catalog`), so one made for a release or a tag does not count. An
+  unsigned list is then held back and the page says why.
+- **Nothing updates by itself because of the list.** It changes what is offered. A person, a schedule
+  or the update window (ADR-022) still does the update, with its backup and its way back. `app.update`
+  takes the image that was shown, and refuses when the catalog has moved on since.
+- **A failed read shows.** While the list cannot be read, or was last published more than three days
+  ago, the page has a row for it, so the header does not say that everything is up to date.
+
+### Consequences
+
+- Without a release key, whoever controls the GitHub repository can offer another build of an app
+  between releases, from the same image repository. Until now they needed a release for that.
+- A catalog change to an image counts as published once it is on `main`: its review is the pull
+  request's.
+- Third-party images still move by hand or by a re-pin in a pull request. The list carries what
+  `main` pins and looks for nothing itself.
+- BoxPilot asks GitHub for one more file every hour. The request names no app and no server.

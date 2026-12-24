@@ -261,6 +261,23 @@ export async function checkImage(reference, /** @type {RegistryOptions} */ given
   return { ...result, ok: status === 200 && !result.moved && !unverified && !result.gone.length && !result.unread.length };
 }
 
+/**
+ * Every reference's result, keyed by it. Sidecars share images, so each is asked about once, eight at
+ * a time, and a host that refuses is waited for once in the whole run.
+ */
+export async function checkImages(references, check = checkImage) {
+  const waiting = [...new Set(references)];
+  const results = new Map();
+  const refused = new Set();
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    for (let reference = waiting.shift(); reference; reference = waiting.shift()) {
+      const unreached = (error) => ({ reference, ok: false, unread: [`the tag (${error.message})`] });
+      results.set(reference, await check(reference, { refused }).catch(unreached));
+    }
+  }));
+  return results;
+}
+
 export function checkLine(id, result) {
   const word = result.moved ? "MOVED  " : result.gone?.length ? "NOIMAGE" : result.unread?.length ? "UNREAD " : result.restacked ? "RESTACK" : result.unverified ? "NODIGST" : result.ok ? "ok     " : "MISSING";
   const rebuilt = result.platforms?.rebuilt?.length ? result.platforms.rebuilt.join(", ") : "no platform";
@@ -281,16 +298,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop()
   for (const problem of problems) console.log(`INVALID ${problem.file}: ${problem.errors.join("; ")}`);
   const images = manifests.flatMap((manifest) => [manifest.image.reference, ...(manifest.sidecars ?? []).map((sidecar) => sidecar.image)]
     .map((reference) => ({ id: manifest.id, reference })));
-  // Sidecars share images, so each reference is asked about once, eight at a time.
-  const waiting = [...new Set(images.map(({ reference }) => reference))];
-  const results = new Map();
-  const refused = new Set();
-  await Promise.all(Array.from({ length: 8 }, async () => {
-    for (let reference = waiting.shift(); reference; reference = waiting.shift()) {
-      const unreached = (error) => ({ reference, ok: false, unread: [`the tag (${error.message})`] });
-      results.set(reference, await checkImage(reference, { refused }).catch(unreached));
-    }
-  }));
+  const results = await checkImages(images.map(({ reference }) => reference));
   for (const { id, reference } of images) {
     const result = results.get(reference);
     console.log(checkLine(id, result));

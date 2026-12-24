@@ -165,7 +165,8 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
     : held ? (live?.newerInCatalog ? `held at this version; ${catalogVersion} is out` : "held at this version")
       : skipped ? `${skipped.version ?? catalogVersion} skipped`
         : live?.updateAvailable ? `update ready: ${live.installedImage ? shortImage(live.installedImage) : "installed image"} → ${shortImage(manifest.image.reference)}`
-          : "up to date";
+          : manifest.waiting ? `${manifest.waiting.version ?? "a newer version"} needs an update of BoxPilot first`
+            : "up to date";
 
   const facts: KeyValueItem[] = [
     // The container's own state here; a folder it cannot write to is said above, in its notice.
@@ -237,7 +238,7 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
             </>
             : <Button risk={riskOf("app.action")} onClick={() => lifecycle("start", `Start ${name}`)}>Start</Button>)}
         {installed && !held && may("app.update") && (
-          <Button variant={live?.updateAvailable ? "primary" : "secondary"} risk={riskOf("app.update")} onClick={() => act({ operationId: "app.update", title: `Update ${name}`, parameters: { id: manifest.id }, preview: <div><p>{live?.updateAvailable ? <>Updates from <code title={live.installedImage ?? undefined}>{shortImage(live.installedImage)}</code> to <code title={manifest.image.reference}>{shortImage(manifest.image.reference)}</code>. </> : null}Pulls the image and recreates the container. The previous image is restored if the new one fails to become healthy, and for a day after, BoxPilot puts it back by itself if it keeps restarting or stops.</p>{live?.updateAvailable ? <ReleaseNotes id={manifest.id} version={manifest.image.version} /> : null}</div> })}>
+          <Button variant={live?.updateAvailable ? "primary" : "secondary"} risk={riskOf("app.update")} onClick={() => act({ operationId: "app.update", title: `Update ${name}`, parameters: { id: manifest.id, ...(live?.updateAvailable ? { image: manifest.image.reference } : {}) }, preview: <div><p>{live?.updateAvailable ? <>Updates from <code title={live.installedImage ?? undefined}>{shortImage(live.installedImage)}</code> to <code title={manifest.image.reference}>{shortImage(manifest.image.reference)}</code>. </> : null}Pulls the image and recreates the container. The previous image is restored if the new one fails to become healthy, and for a day after, BoxPilot puts it back by itself if it keeps restarting or stops.</p>{live?.updateAvailable ? <ReleaseNotes id={manifest.id} version={manifest.image.version} /> : null}</div> })}>
             {live?.updateAvailable ? "Update now" : "Update"}
           </Button>
         )}

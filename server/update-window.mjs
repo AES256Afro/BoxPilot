@@ -3,6 +3,7 @@
  * as small (ADR-022). Its settings, its clock and its rules, all pure; update-nights.mjs runs it and
  * updates-overview.mjs asks the rules about each row, so the page and the night go by the same ones.
  */
+import { imageParts } from "./catalog/image-reference.mjs";
 import { stepBetween } from "./tool-versions.mjs";
 
 const windowSetting = "updateWindow";
@@ -64,13 +65,6 @@ export function windowAt({ startsAt, endsAt, since = null }, at) {
     if (window.endsAt <= at || window.startsAt.getTime() < from) continue;
     return { ...window, key: window.startsAt.toISOString(), open: window.startsAt <= at };
   }
-}
-
-/** The repository and tag of an image: `ghcr.io/owner/app:1.2@sha256:…` is `ghcr.io/owner/app` and `1.2`. */
-export function imageParts(reference) {
-  const name = String(reference ?? "").replace(/@sha256:[a-f0-9]+$/, "");
-  const colon = name.indexOf(":", name.lastIndexOf("/") + 1);
-  return colon === -1 ? { repository: name, tag: null } : { repository: name.slice(0, colon), tag: name.slice(colon + 1) };
 }
 
 const tagPattern = /^(?:version-)?v?(\d+(?:\.\d+){1,3})(.*)$/;

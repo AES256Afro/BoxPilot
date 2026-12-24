@@ -8,7 +8,8 @@
  */
 import { describe, expect, it } from "vitest";
 import YAML from "yaml";
-import { appFolderMounts, composeFindingsText, composeSha256, imageRepository, isSystemLocation, powerfulComposeSettings, sameCompose } from "./compose-review.mjs";
+import { appFolderMounts, composeFindingsText, composeSha256, isSystemLocation, powerfulComposeSettings, sameCompose } from "./compose-review.mjs";
+import { imageRepository } from "./image-reference.mjs";
 import { renderCompose } from "./compose.mjs";
 import { loadCatalog } from "./index.mjs";
 import { resolveValues, validateManifest } from "./schema.mjs";
