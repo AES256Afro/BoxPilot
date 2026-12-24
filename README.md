@@ -4,7 +4,7 @@ BoxPilot is a web control panel for an Ubuntu server you own. It installs self-h
 
 ![Home: the machine's numbers, the installed apps with their health, today's jobs, and an inbox of fixes marked by risk](docs/screenshots/overview.jpg)
 
-Try it without installing: the [demo](https://boxpilot.getnerp.com/) is the real interface on made-up data. The bar at its bottom switches between three made-up servers (one in use, one with nothing set up, one with problems). Every approval there is refused, so nothing runs. The [presentation demo](https://getnerp.com/guides/boxpilot/) walks through the main pages.
+Try it without installing: the [demo](https://boxpilot.getnerp.com/) is the real interface on made-up data. The bar at its bottom switches between three made-up servers (one in use, one with nothing set up, one with problems) and between all thirteen looks. Every approval there is refused, so nothing runs. The [presentation demo](https://getnerp.com/guides/boxpilot/) walks through the main pages.
 
 *Pictures show the real interface on made-up data, in the Command Center look and light mode, which is how the demo opens. A new install starts in the Home + Ops look. All thirteen looks are under [Looks](#looks), and most pictures have an "in every look" gallery below them.*
 
@@ -460,7 +460,7 @@ Apps run in Docker. Beyond Node 24, BoxPilot, and four small tools the installer
 
 ## Looks
 
-Settings → Appearance changes every page at once. Pick a look and it applies straight away, with Keep this look or Go back. Each look below is its Home on a made-up server; every other page follows it.
+Settings → Appearance changes every page at once. Pick a look and it applies straight away, with Keep this look or Go back. Each look below is its Home on a made-up server; every other page follows it. To try one, pick it from the Look menu in the demo's bar, or open the demo in it directly, as in [boxpilot.getnerp.com/?look=phosphor](https://boxpilot.getnerp.com/?look=phosphor).
 
 <table>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/looks/blend.jpg" alt="Home + Ops: Glass over a wallpaper, with the console's numbers inside. The default."><br><b>Home + Ops</b><br>Glass over a wallpaper, with the console's numbers inside. The default.</td><td width="33%" valign="top"><img src="docs/screenshots/looks/launcher.jpg" alt="Launcher: Home's wallpaper, frosted glass and dock on every page."><br><b>Launcher</b><br>Home's wallpaper, frosted glass and dock on every page.</td><td width="33%" valign="top"><img src="docs/screenshots/looks/console.jpg" alt="Command Center: The Ops console on every page, Home included."><br><b>Command Center</b><br>The Ops console on every page, Home included.</td></tr>

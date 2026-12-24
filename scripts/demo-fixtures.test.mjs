@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { inspections, scenarios, scenarioNames, freshRest, troubleRest, app, switcher } from "./boxpilot-demo.mjs";
+import { inspections, scenarios, scenarioNames, freshRest, troubleRest, app, switcher, demoLooks } from "./boxpilot-demo.mjs";
 import { operationModules } from "../server/ops/index.mjs";
 import { portConflicts } from "../server/remediations.mjs";
 import { bindingFor } from "../server/catalog/compose.mjs";
@@ -298,6 +298,76 @@ describe("the bar that names the world", () => {
     class ResizeObserver { constructor(seen) { this.seen = seen; } observe(target) { this.seen([{ target }]); } }
     new Function("document", "ResizeObserver", script)(document, ResizeObserver);
     expect(set).toEqual({ "--shell-bottom-inset": "57px" });
+  });
+
+  it("offers every look the interface has, by the name Settings gives it", async () => {
+    const source = await readFile(new URL("../src/looks/looks.ts", import.meta.url), "utf8");
+    const ids = [...source.matchAll(/^ {2}\{ id: "([a-z]+)", name: "/gm)].map((match) => match[1]);
+    expect(ids.length).toBeGreaterThanOrEqual(13);
+    expect(demoLooks.map((look) => look.id)).toEqual(ids);
+    const menu = switcher("trouble").match(/<select id="demo-look"[\s\S]*?<\/select>/)[0];
+    for (const look of demoLooks) expect(menu).toContain(`<option value="${look.id}">${look.name}</option>`);
+    expect(menu).toContain('<option value="console">Command Center</option>');
+  });
+
+  // The bar's script with a look menu on the page, a store and a window that says what was asked of it.
+  const menuOn = (stored) => {
+    const script = switcher("default").match(/<div id="demo-worlds">[\s\S]*<script>([\s\S]*?)<\/script>/)[1];
+    const store = new Map(Object.entries(stored));
+    const menu = { value: "", listeners: {}, addEventListener(type, listener) { this.listeners[type] = listener; } };
+    const bar = { offsetHeight: 40, addEventListener: () => {} };
+    const window = { reloads: 0, location: { reload() { window.reloads += 1; } } };
+    const document = { getElementById: (id) => ({ "demo-worlds": bar, "demo-look": menu })[id] ?? null, documentElement: { style: { setProperty: () => {} } } };
+    class ResizeObserver { observe() {} }
+    new Function("document", "ResizeObserver", "localStorage", "window", script)(document, ResizeObserver, { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) }, window);
+    return { menu, store, window };
+  };
+
+  it("shows the look this browser is in, and the interface's own default when none is stored", () => {
+    expect(menuOn({ "boxpilot-look": "console" }).menu.value).toBe("console");
+    expect(menuOn({}).menu.value).toBe("blend");
+  });
+
+  it("stores a look chosen from the menu as Settings stores it, and loads the page again", () => {
+    const { menu, store, window } = menuOn({ "boxpilot-look": "console" });
+    menu.value = "phosphor";
+    menu.listeners.change();
+    expect(store.get("boxpilot-look")).toBe("phosphor");
+    expect(window.reloads).toBe(1);
+  });
+
+  // The first script, which runs before the page draws: the address, the store, and where it went.
+  const arriveAt = (address, stored = {}) => {
+    const script = switcher("default").match(/^<script>([\s\S]*?)<\/script>/)[1];
+    const store = new Map(Object.entries(stored));
+    const attributes = {};
+    const window = { went: null, location: { href: address, replace(url) { window.went = String(url); } } };
+    const document = { documentElement: { setAttribute: (name, value) => { attributes[name] = value; } } };
+    new Function("document", "localStorage", "window", "URL", script)(document, { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) }, window, URL);
+    return { store, window, attributes };
+  };
+
+  it("opens in the look an address asks for, and takes the look out of the address", () => {
+    const { store, window } = arriveAt("https://demo.example/?view=backups&look=aqua");
+    expect(store.get("boxpilot-look")).toBe("aqua");
+    expect(window.went).toBe("https://demo.example/?view=backups");
+    // Nothing else is decided on that load: the page it goes to makes the first-visit choices.
+    expect(store.has("boxpilot-demo-defaults")).toBe(false);
+  });
+
+  it("stores no look the interface does not have, and still cleans the address", () => {
+    const { store, window } = arriveAt("https://demo.example/?look=%3Cscript%3E", { "boxpilot-look": "console" });
+    expect(store.get("boxpilot-look")).toBe("console");
+    expect(window.went).toBe("https://demo.example/");
+  });
+
+  it("gives a first visit Command Center in light, and keeps a look that is already chosen", () => {
+    const first = arriveAt("https://demo.example/");
+    expect(Object.fromEntries(first.store)).toEqual({ "boxpilot-demo-defaults": "1", "boxpilot-look": "console", "boxpilot-theme": "light" });
+    expect(first.window.went).toBeNull();
+    const chosen = arriveAt("https://demo.example/", { "boxpilot-look": "aqua" });
+    expect(chosen.store.get("boxpilot-look")).toBe("aqua");
+    expect(chosen.attributes["data-look"]).toBeUndefined();
   });
 });
 

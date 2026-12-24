@@ -1903,6 +1903,15 @@ api.all("/{*rest}", (_request, response) => response.status(404).json({ error: "
 app.use("/api/v1", api);
 app.use(express.static(dist, { index: false }));
 /**
+ * The looks the bar offers, read from the interface's own list as scripts/readme-every-look.mjs
+ * reads it, so a new look is offered here without anyone adding it. No list, no menu: this module
+ * is also imported where only its fixtures are wanted.
+ */
+const looksSource = await readFile(path.join(root, "src", "looks", "looks.ts"), "utf8").catch(() => "");
+export const demoLooks = [...looksSource.matchAll(/\{ id: "([a-z]+)", name: "([^"]+)", caption: "[^"]*", modes: "(?:both|light|dark)"/g)].map(([, id, name]) => ({ id, name }));
+const defaultLook = looksSource.match(/export const DEFAULT_LOOK: LookId = "([a-z]+)"/)?.[1] ?? "blend";
+
+/**
  * The page is served with a small bar naming the world it is in, so the empty and broken states are
  * something you can click to rather than a query parameter you have to know about. It is appended
  * to the demo's own copy of the page and never reaches a real build.
@@ -1915,6 +1924,16 @@ export const switcher = (current) => `<script>
   // or the default look removes the key this would otherwise put back.
   (() => {
     try {
+      // ?look=<id> opens the demo in that look, for a link that shows one. Stored like a choice in
+      // Settings, then taken out of the address: left there, every reload would undo a later choice.
+      const address = new URL(window.location.href);
+      const asked = address.searchParams.get("look");
+      if (asked !== null) {
+        if (${JSON.stringify(demoLooks.map((look) => look.id))}.includes(asked)) localStorage.setItem("boxpilot-look", asked);
+        address.searchParams.delete("look");
+        window.location.replace(address);
+        return;
+      }
       if (localStorage.getItem("boxpilot-demo-defaults") === "1") return;
       localStorage.setItem("boxpilot-demo-defaults", "1");
       const root = document.documentElement;
@@ -1931,14 +1950,17 @@ export const switcher = (current) => `<script>
   #demo-worlds b { color: #94a3b8; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; font-size: 11px; }
   #demo-worlds a { color: #cbd5e1; text-decoration: none; padding: .2rem .55rem; border-radius: 999px; border: 1px solid #1e293b; }
   #demo-worlds a[data-current="true"] { background: #34d399; border-color: #34d399; color: #04231a; }
+  #demo-worlds b.look { margin-left: .6rem; }
+  #demo-worlds select { max-width: 11rem; padding: .15rem .4rem; border: 1px solid #1e293b; border-radius: 999px; font: inherit; color: #cbd5e1; background: #0b1220; }
   #demo-worlds span { color: #64748b; margin-left: auto; }
   #demo-worlds a.all-demos { border-color: transparent; text-decoration: underline; }
-  @media (max-width: 620px) { #demo-worlds { flex-wrap: wrap; row-gap: .15rem; } #demo-worlds :is(a, b) { white-space: nowrap; } #demo-worlds span { display: none; } #demo-worlds a.guide-link { margin-left: auto; } }
+  @media (max-width: 1040px) { #demo-worlds { flex-wrap: wrap; row-gap: .15rem; } #demo-worlds :is(a, b) { white-space: nowrap; } }
+  @media (max-width: 620px) { #demo-worlds span, #demo-worlds b.look { display: none; } #demo-worlds select { max-width: 7.25rem; } #demo-worlds a.all-demos { padding-inline: .3rem; } #demo-worlds a.guide-link { margin-left: auto; } }
 </style>
 <div id="demo-worlds"><b>Demo world</b>${scenarioNames.map((name) => {
   const description = { default: "a lived-in server", fresh: "nothing set up yet", trouble: "installed but unwell" }[name];
   return `<a href="#" data-world="${name}" data-current="${name === current}" title="${description}">${name}</a>`;
-}).join("")}<span>Fictional data. Nothing here touches a real machine.</span><a class="all-demos guide-link" href="https://getnerp.com/guides/boxpilot/" title="What BoxPilot is and how it works, step by step">Presentation demo</a><a class="all-demos" href="https://getnerp.com/" title="The index this demo is listed on">All demos</a></div>
+}).join("")}${demoLooks.length ? `<b class="look">Look</b><select id="demo-look" aria-label="Look" title="Every page in another of the ${demoLooks.length} looks">${demoLooks.map((look) => `<option value="${look.id}">${look.name}</option>`).join("")}</select>` : ""}<span>Fictional data. Nothing here touches a real machine.</span><a class="all-demos guide-link" href="https://getnerp.com/guides/boxpilot/" title="What BoxPilot is and how it works, step by step">Presentation demo</a><a class="all-demos" href="https://getnerp.com/" title="The index this demo is listed on">All demos</a></div>
 <script>
   // The links take a second row on a phone, so the bar says how tall it is; the 40px above holds until then.
   new ResizeObserver(([entry]) => {
@@ -1952,6 +1974,16 @@ export const switcher = (current) => `<script>
     chosen.dataset.world === "default" ? url.searchParams.delete("scenario") : url.searchParams.set("scenario", chosen.dataset.world);
     window.location.assign(url);
   });
+  // The look menu: the look this browser is in, and a choice stored as Settings → Appearance
+  // stores it. The page is loaded again, since the look is read before the page draws.
+  const looks = document.getElementById("demo-look");
+  if (looks) {
+    try { looks.value = localStorage.getItem("boxpilot-look") || ${JSON.stringify(defaultLook)}; } catch { /* no storage: the first in the list */ }
+    looks.addEventListener("change", () => {
+      try { localStorage.setItem("boxpilot-look", looks.value); } catch { return; }
+      window.location.reload();
+    });
+  }
 </script>`;
 
 const indexHtml = await readFile(path.join(dist, "index.html"), "utf8");
