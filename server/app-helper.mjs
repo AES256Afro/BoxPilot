@@ -12,7 +12,7 @@ import { mkdirWithoutFollowing, readFileWithoutFollowing, replaceFileWithoutFoll
 import { fixedRun } from "./exec.mjs";
 import { redactLine } from "./redaction.mjs";
 import { parseServeStatus } from "./tailscale-serve.mjs";
-import { createCatalogService } from "./catalog/index.mjs";
+import { createCatalogService, privateIdPrefix } from "./catalog/index.mjs";
 import { createRegistryAuth } from "./registry-auth.mjs";
 import { parseExit, parseForwardedPort } from "./vpn-exit.mjs";
 import { bindingFor, deployedImages, deviceMatchesPattern, hostNetworkPorts, publishedPorts, renderCompose, projectNameFor, resolveDevices, usesTailnetHost, wantsGpu } from "./catalog/compose.mjs";
@@ -26,7 +26,7 @@ import { dataScanCommand } from "./scan-resources.mjs";
 import { shared } from "./cache.mjs";
 import { formatDuration, keepTimeout, timedOut } from "./timeouts.mjs";
 import { catalogImagePin, createAppBackups } from "./app-backups.mjs";
-import { imageRepository } from "./catalog/image-reference.mjs";
+import { compareImages, imageParts, imageRepository } from "./catalog/image-reference.mjs";
 export { catalogImagePin };
 import { createAppHomepage } from "./app-homepage.mjs";
 import { serverIdentity } from "./server-identity.mjs";
@@ -153,6 +153,23 @@ export function isCatalogUpdate(installed, catalog) {
   if (typeof installed !== "string" || !installed || installed === catalog) return false;
   const pinsSameTag = !installed.includes("@") && typeof catalog === "string" && /^sha256:[a-f0-9]{64}$/.test(catalog.slice(installed.length + 1)) && catalog.startsWith(`${installed}@`);
   return !pinsSameTag;
+}
+
+/**
+ * The manifest as an app on this server can use it. An app's data does not go back a version: Mumble
+ * 1.5 stops on a database that 1.6 wrote. An app past the catalog's version (the catalog went back to
+ * a stable line, or the list of newer images can no longer be read) therefore keeps its own image
+ * through an update, a settings change and an install over kept data. An owner's own app runs what
+ * they saved, older or not.
+ * @param {any} manifest @param {any} state
+ */
+function manifestOnServer(manifest, state) {
+  const own = state?.image?.reference;
+  if (manifest.id.startsWith(privateIdPrefix) || !compareImages(own, manifest.image.reference)?.older) return manifest;
+  return {
+    ...manifest, pastCatalog: { version: manifest.image.version ?? imageParts(manifest.image.reference).tag },
+    image: { ...manifest.image, reference: own, version: imageParts(own).tag.replace(/^v(?=\d)/, ""), digestPinned: own.includes("@sha256:"), releaseNotes: null },
+  };
 }
 
 /** Words from an error or a request, as one bounded line for an app's record (M59). */
@@ -427,7 +444,7 @@ export function createAppHelper({
     if (typeof id !== "string" || !idPattern.test(id)) throw new Error("Application id is invalid");
     const manifest = await catalog.get(id);
     if (!manifest) throw new Error(`Application ${id} is not in the catalog`);
-    return manifest;
+    return manifestOnServer(manifest, await readState(id));
   }
 
   /** Containers running now, as the port check needs them: name, published ports, owning app. Null when Docker cannot say. */
@@ -1051,6 +1068,7 @@ export function createAppHelper({
 
   async function describe(manifest, status = null, known = undefined, batch = null) {
     const state = known ? known.state : await readState(manifest.id);
+    manifest = manifestOnServer(manifest, state);
     if (!status && !known) status = await containerStatus(manifest.id);
     if (!status) status = { exists: false, running: false, status: "absent", health: "none", restarts: 0, image: null, startedAt: null };
     // The vpn container restarting IS the app being broken; saying "Running" because the app
@@ -1093,6 +1111,7 @@ export function createAppHelper({
       // A newer catalog version is offered unless the app is held, or this version was skipped (M59).
       ...policy,
       ...(policy.newerInCatalog ? { imageMoves: await imageMovesOf(manifest, state) } : {}),
+      ...(manifest.pastCatalog ? { pastCatalog: manifest.pastCatalog } : {}),
       updateHistory: state?.updateHistory ?? [],
       installedImage: state?.image?.reference ?? null,
       folderProblems: await folderProblems(manifest, state).catch(() => []),
@@ -2028,7 +2047,7 @@ export function createAppHelper({
     for (const manifest of manifests) {
       const state = await readState(manifest.id);
       if (!state?.installed) continue;
-      const policy = updatePolicyOf(manifest, state);
+      const policy = updatePolicyOf(manifestOnServer(manifest, state), state);
       results.push({ id: manifest.id, manifestChanged: state.manifestSha256 !== (manifest.sha256 ?? null), imageReference: manifest.image.reference, installedImage: state.image?.id ?? null, updateAvailable: policy.updateAvailable, held: Boolean(policy.updateHold), skipped: policy.skippedVersion?.reference ?? null });
     }
     return { applications: results };

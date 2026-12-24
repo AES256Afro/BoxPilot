@@ -3,7 +3,7 @@
  * as small (ADR-022). Its settings, its clock and its rules, all pure; update-nights.mjs runs it and
  * updates-overview.mjs asks the rules about each row, so the page and the night go by the same ones.
  */
-import { imageParts } from "./catalog/image-reference.mjs";
+import { compareImages, imageParts } from "./catalog/image-reference.mjs";
 import { stepBetween } from "./tool-versions.mjs";
 
 const windowSetting = "updateWindow";
@@ -67,16 +67,10 @@ export function windowAt({ startsAt, endsAt, since = null }, at) {
   }
 }
 
-const tagPattern = /^(?:version-)?v?(\d+(?:\.\d+){1,3})(.*)$/;
-/** What a packager adds for the same release: linuxserver's build, Alpine's revision, a commit. */
-const buildPattern = /(?:-ls\d+|-r\d+|-[0-9a-f]{7,})+$/;
-
 /** How big a step an image makes, read from its tags; null when they do not say, or it goes back. */
 export function imageStep(from, to) {
-  const [before, after] = [imageParts(from), imageParts(to)];
-  const [one, two] = [before.tag, after.tag].map((tag) => tagPattern.exec(tag ?? ""));
-  if (before.repository !== after.repository || !one || !two || one[2].replace(buildPattern, "") !== two[2].replace(buildPattern, "")) return null;
-  return one[1].localeCompare(two[1], "en", { numeric: true }) > 0 ? null : stepBetween(one[1], two[1]);
+  const compared = compareImages(from, to);
+  return compared && !compared.older ? stepBetween(compared.from, compared.to) : null;
 }
 
 const itself = (more = {}) => ({ runs: true, ...more });

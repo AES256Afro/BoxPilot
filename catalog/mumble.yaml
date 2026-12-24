@@ -7,8 +7,9 @@ description: "Low-latency voice chat for gaming and family calls; the Mumble app
 website: https://www.mumble.info
 risk: low
 image:
-  reference: mumblevoip/mumble-server:v1.6.1001@sha256:5955fdc77ef9f34d078a21f4d109be36da2e52a986da750c731b86b724c76c32
-  version: "1.6.1001"
+  # 1.6 is an alpha, and 1.5 stops on a database that 1.6 wrote.
+  reference: mumblevoip/mumble-server:v1.5.939@sha256:57ba5de7c25697ecec9b8adce72e0bce90e27b0bac1e9702a6aec15266f26101
+  version: "1.5.939"
 user: "10000:10000"
 ports:
   - id: voice
@@ -46,4 +47,4 @@ health:
   kind: running
   stableSeconds: 15
   timeoutSeconds: 300
-notes: "Clients connect to <this server>:64738 with the server password from Secrets (UDP and TCP). Tick the port on the Firewall page or share it over Tailscale."
+notes: "Clients connect to <this server>:64738 with the server password from Secrets (UDP and TCP). Tick the port on the Firewall page or share it over Tailscale. New installs get Mumble's stable line, 1.5; a server that already runs 1.6 stays on it, because 1.5 cannot read its data."
