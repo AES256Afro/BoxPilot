@@ -1808,6 +1808,16 @@ which makes that line enough to say exactly what would run.
   between releases, from the same image repository. Until now they needed a release for that.
 - A catalog change to an image counts as published once it is on `main`: its review is the pull
   request's.
-- Third-party images still move by hand or by a re-pin in a pull request. The list carries what
-  `main` pins and looks for nothing itself.
+- The list carries what `main` pins and looks for nothing itself. The Catalog updates workflow does
+  the looking, once a day, in two pull requests that a person merges. The owner's own images move to
+  their newest release. Images other publishers own, databases and other sidecars included, move only
+  to a newer patch release: the same first two version numbers, the same tag style (`-alpine` stays
+  `-alpine`), and an image with the same platforms, user, exposed ports, volumes and healthcheck. An
+  image whose shape changed, and every newer minor or major version, is listed there and moved by
+  hand. The numbers are read by position, so a project that numbers by date moves within its month.
+  PostgreSQL is the one exception: its second number is its bug-fix release (16.15 to 16.16, same data
+  directory), so it moves inside its major version. The owner decided that on 2026-12-23.
+- A tag that holds no version (a bare date, one number, a digest alone) is named there as not
+  followed. A registry that refuses is asked no further in that run: what was read still moves, and
+  the run fails with the rest named.
 - BoxPilot asks GitHub for one more file every hour. The request names no app and no server.

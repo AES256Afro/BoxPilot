@@ -2,7 +2,12 @@
 # ghcr.io/<owner>/) release often, and every release used to need a hand-made pull request: one
 # day took sixty of them, and the one that waited fell 22 releases behind. Once a day this moves
 # each of those pins to its newest release tag and keeps one pull request open with the result.
-# Third-party images are left alone; an upstream release can change ports, users or data layout.
+#
+# Images other publishers own move too, in a job, a branch and a pull request of their own, so that
+# one odd upstream release does not hold up the owner's. An upstream release can change ports, users or
+# data layout, so only patch releases move, and only when the new image has the shape of the pinned
+# one. Newer minor and major versions are listed in that pull request, or in the run summary while
+# there is nothing to move.
 #
 # A pull request opened with the workflow token starts no other workflows, so CI and the image
 # check are started on the branch explicitly, and their results attach to its head commit.
@@ -24,12 +29,24 @@ concurrency:
   group: catalog-updates
   cancel-in-progress: false
 
-env:
-  BRANCH: catalog/image-updates
-
 jobs:
   update:
+    name: Update (${{ matrix.images }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - images: owned
+            branch: catalog/image-updates
+            current: main already pins the newest release of every owned image.
+          - images: upstream
+            branch: catalog/upstream-patches
+            option: --upstream
+            current: main already pins the newest patch release of every image that can move by itself.
+    env:
+      BRANCH: ${{ matrix.branch }}
+      CURRENT: ${{ matrix.current }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,7 +64,7 @@ jobs:
         id: find
         continue-on-error: true
         run: >-
-          node scripts/catalog-update-images.mjs --owner "${{ github.repository_owner }}" --write
+          node scripts/catalog-update-images.mjs --owner "${{ github.repository_owner }}" ${{ matrix.option }} --write
           --title-file "$RUNNER_TEMP/title.txt" --body-file "$RUNNER_TEMP/body.md"
 
       - name: Open or refresh the pull request
@@ -57,10 +74,18 @@ jobs:
         run: |
           existing="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
           if git diff --quiet -- catalog; then
-            echo "Every owned image is on its newest release." >> "$GITHUB_STEP_SUMMARY"
             # Close a leftover pull request only on a clean run: a crash also leaves no diff.
-            if [ "$FIND_OUTCOME" = success ] && [ -n "$existing" ]; then
-              gh pr close "$existing" --delete-branch --comment "main already pins the newest release of every owned image."
+            if [ "$FIND_OUTCOME" = success ]; then
+              echo "$CURRENT" >> "$GITHUB_STEP_SUMMARY"
+              if [ -n "$existing" ]; then
+                gh pr close "$existing" --delete-branch --comment "$CURRENT"
+              fi
+            else
+              echo "Nothing was moved, and not every image could be checked." >> "$GITHUB_STEP_SUMMARY"
+            fi
+            # The upstream run also lists the newer versions that wait for a person.
+            if [ -s "$RUNNER_TEMP/body.md" ]; then
+              { echo; cat "$RUNNER_TEMP/body.md"; } >> "$GITHUB_STEP_SUMMARY"
             fi
             exit 0
           fi
@@ -78,7 +103,11 @@ jobs:
           { cat "$RUNNER_TEMP/title.txt"; printf '\nMoved by the Catalog updates workflow; details are in the pull request.\n'; } | git commit -q -F -
           # Leave an unchanged branch alone, so a quiet day does not re-run CI for nothing.
           if git fetch -q origin "$BRANCH" 2>/dev/null && git diff --quiet FETCH_HEAD HEAD; then
-            echo "The open pull request already carries these moves."
+            echo "The branch already carries these moves."
+            # The text can still have changed: a newer version to list, or an image that failed.
+            if [ -n "$existing" ]; then
+              gh pr edit "$existing" --body-file "$RUNNER_TEMP/body.md"
+            fi
             exit 0
           fi
           git push -q --force origin "$BRANCH"

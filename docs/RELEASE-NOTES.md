@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Patch releases of apps from other publishers, and of the databases beside them, are looked for once a day and offered sooner. Until now each was moved by hand. Bigger versions still are.
+
 ## 1.271.0 (2026-12-24)
 
 - The public demo: an approval shows the operation's real risk, with the password and typed confirmation a server asks for. Every one said medium, so "Delete data" looked like a single click. Nothing changes on a server.
