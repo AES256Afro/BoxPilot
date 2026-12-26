@@ -1,0 +1,357 @@
+/*
+ * The raygui look's skin (M120): the style of raygui 5.0, the immediate-mode toolkit for tools by
+ * Ramon Santamaria, taken from its "genesis" style. Only the appearance is raygui's: slate
+ * backgrounds, square one-pixel controls that fill light when pointed at, a pixel font and pixel
+ * icons (iconPaths.ts). None of its code runs here. The border is lighter than genesis draws it
+ * (#728095 for #667384), to reach 3:1 on the background. Dark only.
+ * Every selector starts with :root[data-look="raygui"].
+ */
+
+:root[data-look="raygui"] {
+  color-scheme: dark;
+  --rg-base: #292c33;
+  --rg-control: #181b1e;
+  --rg-field: #0f1113;
+  --rg-line: #728095;
+  --rg-hairline: #3e4550;
+  --rg-text: #c2c8d0;
+  --rg-strong: #e6ebf0;
+  --rg-muted: #96a3b4;
+  --rg-fill: #a7afb0;
+  --rg-fill-line: #d3dbdf;
+  --rg-ink: #020202;
+  --rg-warn: #e9b44c;
+  --rg-high: #ac3c3c;
+  --rg-bar: 49px;
+  --rg-status: 30px;
+  /* raygui's ICON_LOCK_CLOSE, for the segment on a high-risk button. */
+  --rg-lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23fff' shape-rendering='crispEdges'%3E%3Cpath d='M6 1h5v1h-5zM5 2h1v1h-1zM11 2h1v1h-1zM5 3h1v1h-1zM11 3h1v1h-1zM5 4h1v1h-1zM11 4h1v1h-1zM3 5h11v1h-11zM3 6h1v1h-1zM13 6h1v1h-1zM3 7h1v1h-1zM7 7h3v1h-3zM13 7h1v1h-1zM3 8h1v1h-1zM7 8h3v1h-3zM13 8h1v1h-1zM3 9h1v1h-1zM8 9h1v1h-1zM13 9h1v1h-1zM3 10h1v1h-1zM8 10h1v1h-1zM13 10h1v1h-1zM3 11h1v1h-1zM13 11h1v1h-1zM3 12h1v1h-1zM13 12h1v1h-1zM4 13h9v1h-9z'/%3E%3C/svg%3E");
+  --sidebar-width: 200px;
+
+  --font-condensed: "Pixel Operator", ui-monospace, monospace;
+  --font-sans: "Pixel Operator", ui-monospace, monospace;
+  --font-mono: "Pixel Operator", ui-monospace, monospace;
+  --font-display: "Pixel Operator", ui-monospace, monospace;
+
+  --cc-canvas: #292c33;
+  --cc-topbar: #292c33;
+  --cc-rail: #292c33;
+  --cc-panel: #292c33;
+  --cc-raised: #181b1e;
+  --cc-inset: #181b1e;
+  --cc-line: #728095;
+  --cc-hairline: #3e4550;
+  --cc-line-strong: #728095;
+  --cc-text: #c2c8d0;
+  --cc-text-strong: #e6ebf0;
+  --cc-muted: #96a3b4;
+  --cc-icon: #96a3b4;
+  /* The console's amber marks what is chosen or pressed: here that is raygui's light grey. */
+  --cc-amber: #d3dbdf;
+  --cc-amber-ink: #020202;
+  --cc-amber-bg: rgba(167, 175, 176, 0.14);
+  --cc-amber-border: #a7afb0;
+  --cc-cyan: #a7afb0;
+  --cc-cyan-fill: rgba(167, 175, 176, 0.16);
+  --cc-green: #a9cf96;
+  --cc-green-bg: rgba(169, 207, 150, 0.1);
+  --cc-green-border: rgba(169, 207, 150, 0.55);
+  --cc-red: #d9635c;
+  --cc-red-text: #f08a84;
+  --cc-red-bg: rgba(172, 60, 60, 0.18);
+  --cc-red-border: #c25049;
+  --cc-track: #181b1e;
+
+  --warn: #e9b44c;
+  --warn-dim: rgba(233, 180, 76, 0.55);
+  --warn-bg: rgba(233, 180, 76, 0.1);
+  --warn-light: #e9b44c;
+  --warn-text: #e9b44c;
+  --warn-text-light: #e9b44c;
+  --warn-text-dim: #e9b44c;
+  --warn-faint: rgba(233, 180, 76, 0.1);
+  --surface-warn: rgba(233, 180, 76, 0.1);
+  --gradient-warn: linear-gradient(rgba(233, 180, 76, 0.1), rgba(233, 180, 76, 0.1));
+  --gradient-warn-panel: linear-gradient(rgba(233, 180, 76, 0.1), rgba(233, 180, 76, 0.1));
+  --gradient-warn-bar: linear-gradient(#e9b44c, #e9b44c);
+  --modal-bg: rgba(12, 14, 17, 0.72);
+  --backdrop-bg: rgba(12, 14, 17, 0.6);
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-pill: 0;
+  --radius-control: 0;
+  --radius-card: 0;
+  --elevation-3: none;
+  --shadow-lg: none;
+  --shadow-xl: none;
+}
+
+/* What opens over a page sets these names again (src/shell/look.css). */
+:root[data-look="raygui"],
+:root[data-look="raygui"] .look-console {
+  --status-warning: #e9b44c;
+  --status-warning-text: #e9b44c;
+  --status-warning-bg: rgba(233, 180, 76, 0.1);
+  --status-warning-border: rgba(233, 180, 76, 0.55);
+  --risk-medium: #e9b44c;
+  --risk-medium-text: #e9b44c;
+  --risk-medium-bg: rgba(233, 180, 76, 0.1);
+  --risk-medium-border: rgba(233, 180, 76, 0.55);
+  --radius-control: 0;
+}
+
+/*
+ * One size and one weight, as raygui draws text: Pixel Operator has only the one, and it is sharp
+ * only at 16 px and its multiples, where the pages ask for 11 to 14. The base stylesheet and the
+ * pages' own set sizes on up to four classes, so the attribute is repeated to outrank them; the few
+ * larger ones below outrank this. :where() keeps the element itself out of the count.
+ */
+:root[data-look="raygui"][data-look][data-look][data-look] body :where(*) {
+  border-radius: 0;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 400;
+  font-style: normal;
+  font-synthesis: none;
+  letter-spacing: 0;
+  line-height: 20px;
+  text-shadow: none;
+  -webkit-font-smoothing: none;
+}
+:root[data-look="raygui"] body { color: var(--rg-text); background: var(--rg-base); }
+:root[data-look="raygui"] .app-shell[data-shell="console"] { color: var(--rg-text); background: var(--rg-base); }
+:root[data-look="raygui"] ::selection { color: var(--rg-ink); background: var(--rg-fill); }
+:root[data-look="raygui"] body :is(button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible { outline: 2px solid var(--rg-fill-line); outline-offset: 1px; }
+/* Dark only: the switch has nothing to choose here. */
+:root[data-look="raygui"] :is(.ui-theme-switch, .account-menu__group) { display: none; }
+
+/* ── The toolbar along the top ── */
+:root[data-look="raygui"] .topbar { min-height: var(--rg-bar); padding: 8px; gap: 8px; border-bottom: 1px solid var(--rg-line); background: var(--rg-base); box-shadow: none; backdrop-filter: none; }
+:root[data-look="raygui"] .topbar-left { gap: 12px; }
+:root[data-look="raygui"] .topbar-right { flex-shrink: 0; gap: 8px; }
+:root[data-look="raygui"] .cc-crumb { align-items: center; gap: 8px; padding-left: 8px; }
+:root[data-look="raygui"] .cc-crumb > svg { flex: none; }
+:root[data-look="raygui"] .cc-crumb h1 { color: var(--rg-text); text-transform: none; }
+:root[data-look="raygui"] .cc-kv { margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--rg-line); }
+:root[data-look="raygui"] :is(.connection-pill, .bar-tiers, .bar-role) { display: none; }
+:root[data-look="raygui"] .view-switch { gap: 0; padding: 0; border: 0; background: none; }
+:root[data-look="raygui"] .view-switch__option + .view-switch__option { margin-left: -1px; }
+:root[data-look="raygui"] :is(.view-switch__option, .topbar .bar-button, .command-trigger, .account-name__button) {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--rg-line);
+  color: var(--rg-text);
+  background: var(--rg-control);
+  box-shadow: none;
+}
+:root[data-look="raygui"] .view-switch__option svg,
+:root[data-look="raygui"] .topbar .bar-button svg { width: 16px; height: 16px; }
+:root[data-look="raygui"] .command-trigger { color: var(--rg-muted); }
+@media (min-width: 761px) {
+  :root[data-look="raygui"] .topbar:not([data-fit="narrow"]) .command-trigger { flex: 0 1 380px; margin-left: auto; }
+}
+:root[data-look="raygui"] .command-trigger__icon { width: 16px; height: 16px; }
+:root[data-look="raygui"] .command-trigger__keys { padding: 0 4px; border: 0; color: var(--rg-muted); background: none; }
+:root[data-look="raygui"] .signed-in-user { padding: 0; border: 0; color: inherit; background: none; }
+:root[data-look="raygui"] .signed-in-user__name { color: inherit; }
+/* The initial stands in for the name where the bar has no room for it (below 1600 px). */
+:root[data-look="raygui"] .signed-in-user__avatar { width: auto; height: auto; color: inherit; background: none; }
+@media (min-width: 1600px) {
+  :root[data-look="raygui"] .signed-in-user__avatar { display: none; }
+}
+:root[data-look="raygui"] .account-name__button:is(:hover, [aria-expanded="true"]) .signed-in-user__name { text-decoration: none; }
+:root[data-look="raygui"] .bar-badge { min-width: 16px; height: 18px; padding: 0 3px; color: var(--rg-warn); background: none; }
+:root[data-look="raygui"] .account-menu__list { padding: 0; border: 1px solid var(--rg-line); background: var(--rg-control); }
+:root[data-look="raygui"] .account-menu__who { border-bottom: 1px solid var(--rg-line); }
+
+/* ── The status bar's room (StatusBar.tsx), and the list down the left ── */
+@media (min-width: 761px) {
+  :root[data-look="raygui"][data-shell="console"] .content { max-width: none; padding: 16px 16px calc(var(--shell-bottom-inset, 0px) + var(--rg-status) + 24px); }
+  :root[data-look="raygui"] .sidebar-nav { bottom: calc(var(--shell-bottom-inset, 0px) + var(--rg-status)); }
+}
+/* The toolbar spans the window, over the list too, and names the server itself. */
+@media (min-width: 761px) {
+  :root[data-look="raygui"] .app-shell[data-nav="sidebar"] .topbar { margin-left: calc(var(--sidebar-width) * -1); }
+  :root[data-look="raygui"] .sidebar-nav { top: var(--rg-bar); }
+  :root[data-look="raygui"] .sidebar-host { display: none; }
+}
+:root[data-look="raygui"] .sidebar-nav { gap: 0; padding: 8px; border-right: 1px solid var(--rg-line); background: var(--rg-base); scrollbar-color: var(--rg-line) var(--rg-control); }
+:root[data-look="raygui"] .sidebar-host__mark { color: var(--rg-ink); background: var(--rg-fill); }
+:root[data-look="raygui"] .sidebar-group { gap: 0; }
+:root[data-look="raygui"] .sidebar-group__title { margin: 6px 9px 2px; color: var(--rg-muted); text-transform: none; }
+:root[data-look="raygui"] .sidebar-group:first-of-type .sidebar-group__title { margin-top: 0; }
+:root[data-look="raygui"] :is(.sidebar-group__list, .sidebar-foot) { gap: 0; }
+:root[data-look="raygui"] .sidebar-foot { padding-top: 6px; }
+:root[data-look="raygui"] .sidebar-item { min-height: 26px; padding: 2px 8px; border: 1px solid transparent; color: var(--rg-text); }
+:root[data-look="raygui"] .sidebar-item__icon { width: 16px; height: 16px; opacity: 1; }
+:root[data-look="raygui"] .sidebar-item__badge { padding: 0; color: inherit; background: none; }
+
+/* ── The one state raygui has for "this one": filled light, with dark text ── */
+:root[data-look="raygui"] body :is(
+  .sidebar-item[aria-current="page"], .sidebar-item:hover, .sidebar-item:focus-visible,
+  .view-switch__option[aria-current="page"], .view-switch__option:hover, .topbar .bar-button:hover, .topbar .bar-button[aria-expanded="true"],
+  .command-trigger:hover, .account-name__button:hover, .account-name__button[aria-expanded="true"],
+  .account-menu__item:hover, .account-menu__item:focus-visible,
+  .ui-tabs__tab[aria-selected="true"], .ui-tabs__tab:hover, .ui-segmented__option[aria-checked="true"], .ui-segmented__option:hover:not(:disabled),
+  .command-option[aria-selected="true"], .ui-info-toggle:hover, .ui-info-toggle[aria-expanded="true"],
+  .ui-button:hover:not(:disabled), .ui-code__copy:hover:not(:disabled), .ui-sheet__close:hover, .command-close:hover, .approve-close:hover:not(:disabled)
+) { border-color: var(--rg-fill-line); color: var(--rg-ink); background: var(--rg-fill); box-shadow: none; text-decoration: none; }
+:root[data-look="raygui"] body :is(
+  .sidebar-item[aria-current="page"], .sidebar-item:hover, .sidebar-item:focus-visible,
+  .view-switch__option[aria-current="page"], .view-switch__option:hover, .topbar .bar-button:hover, .topbar .bar-button[aria-expanded="true"],
+  .command-trigger:hover, .account-name__button:hover, .account-name__button[aria-expanded="true"],
+  .ui-tabs__tab[aria-selected="true"], .ui-tabs__tab:hover, .ui-segmented__option[aria-checked="true"], .ui-segmented__option:hover:not(:disabled),
+  .command-option[aria-selected="true"], .ui-button:hover:not(:disabled)
+) :is(span, svg, small, b, kbd) { color: var(--rg-ink); }
+
+/* A mark or a tier on that fill is dark too: amber on the light grey is under 2:1. The shape still tells them apart. */
+:root[data-look="raygui"] body :is(.ui-tabs__tab[aria-selected="true"], .ui-tabs__tab:hover, .sidebar-item[aria-current="page"], .sidebar-item:hover, .command-option[aria-selected="true"]) :is(.ui-mark, .ui-marked, [data-status]) { --mark: var(--rg-ink); }
+:root[data-look="raygui"] .command-option[aria-selected="true"] :is(.ui-tag, .ui-risk) { border-color: var(--rg-ink); color: var(--rg-ink); background: none; }
+
+/* ── Windows: a title bar over a body, one pixel round both ── */
+:root[data-look="raygui"] .content--console { gap: 16px; }
+:root[data-look="raygui"] :is(.ui-panel, .ui-card, .ui-job, .ui-kv--strip) { border: 1px solid var(--rg-line); background: var(--rg-base); box-shadow: none; }
+:root[data-look="raygui"] .ui-panel__head { min-height: 32px; padding: 5px 12px; border-bottom: 1px solid var(--rg-line); background: var(--rg-control); }
+:root[data-look="raygui"] .ui-panel__title { gap: 8px; color: var(--rg-strong); text-transform: none; }
+:root[data-look="raygui"] .ui-panel__title > span { display: inline-flex; align-items: center; gap: 8px; }
+:root[data-look="raygui"] .ui-panel__title svg { flex: none; width: 16px; height: 16px; }
+:root[data-look="raygui"] .ui-panel__count { color: var(--rg-muted); }
+:root[data-look="raygui"] .ui-panel__meta b { color: var(--rg-strong); }
+:root[data-look="raygui"] .ui-panel__meta b[data-status="warning"] { color: var(--rg-warn); }
+:root[data-look="raygui"] .ui-panel__head .ui-button { min-height: 26px; }
+:root[data-look="raygui"] .ui-panel__foot { border-top: 1px solid var(--rg-hairline); }
+:root[data-look="raygui"] .ui-section__title { color: var(--rg-strong); text-transform: none; }
+:root[data-look="raygui"] .ui-page-header__about { border-left: 1px solid var(--rg-line); }
+:root[data-look="raygui"] .ui-info-toggle { border: 1px solid var(--rg-line); color: var(--rg-text); background: var(--rg-control); }
+:root[data-look="raygui"] .ui-notice { border-color: var(--mark, var(--rg-line)); box-shadow: none; }
+:root[data-look="raygui"] .ui-kv__label { text-transform: none; }
+
+/* Home's greeting, a sheet's figures: twice the size, still whole pixels. */
+:root[data-look="raygui"][data-look][data-look][data-look] body :is(.raygui-head__hello, .ui-metric__value) { color: var(--rg-strong); font-size: 32px; line-height: 36px; }
+:root[data-look="raygui"][data-look][data-look][data-look] body .ui-metric__value small { font-size: 16px; }
+
+:root[data-look="raygui"] .need { padding: 10px 12px; border-top: 1px solid var(--rg-hairline); box-shadow: none; }
+:root[data-look="raygui"] .need[data-severity="neutral"] { box-shadow: none; }
+:root[data-look="raygui"] .need:first-child { border-top: 0; }
+:root[data-look="raygui"] .need__title { color: var(--rg-strong); }
+:root[data-look="raygui"] .need__icon { width: 16px; margin-top: 2px; }
+:root[data-look="raygui"] .need__icon > .need__mark { position: static; margin-top: 6px; }
+
+/* ── Figures and bars: square, a pixel of space round the fill ── */
+:root[data-look="raygui"] .ui-metric { border: 1px solid var(--rg-line); background: var(--rg-base); box-shadow: none; }
+:root[data-look="raygui"] .ui-metric--link:hover { background: var(--rg-control); }
+:root[data-look="raygui"] .ui-metric__label { color: var(--rg-text); text-transform: none; }
+:root[data-look="raygui"] :is(.ui-metric__bar, .ui-progress__track, .ops-bar) { box-sizing: border-box; height: 12px; padding: 1px; border: 1px solid var(--rg-line); background: var(--rg-control); }
+:root[data-look="raygui"] :is(.ui-metric__bar > i, .ui-metric[data-status="good"] .ui-metric__bar > i, .ui-progress__fill, .ops-bar > i) { background: var(--rg-fill); }
+:root[data-look="raygui"] .ui-metric[data-status="warning"] .ui-metric__bar > i { background: var(--rg-warn); }
+:root[data-look="raygui"] .ui-metric[data-status="danger"] .ui-metric__bar > i { background: var(--cc-red); }
+
+/* ── Buttons: the tier is a segment at the end, LOW, MED or HIGH ── */
+:root[data-look="raygui"] .ui-button,
+:root[data-look="raygui"] .ui-button--primary { min-height: 32px; padding: 0 12px; gap: 8px; border: 1px solid var(--rg-line); color: var(--rg-text); background: var(--rg-control); box-shadow: none; transition: none; }
+:root[data-look="raygui"] .ui-button--primary { border-color: var(--rg-fill-line); color: var(--rg-strong); }
+:root[data-look="raygui"] .ui-button--ghost { border-color: transparent; color: var(--rg-strong); background: none; text-decoration: underline; text-underline-offset: 3px; }
+:root[data-look="raygui"] body .ui-button:active:not(:disabled) { background: var(--rg-fill-line); }
+:root[data-look="raygui"] .ui-button[data-risk]::before { content: none; }
+:root[data-look="raygui"] .ui-button[data-risk]::after {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  margin-right: -12px;
+  padding: 0 8px;
+  border-left: 1px solid var(--rg-line);
+  color: var(--rg-muted);
+  font-size: 16px;
+  /* The empty text after the slash keeps the tier out of the button's name: its description says it. */
+  content: "LOW";
+  content: "LOW" / "";
+}
+:root[data-look="raygui"] .ui-button[data-risk="medium"]::after { color: var(--rg-warn); content: "MED"; content: "MED" / ""; }
+:root[data-look="raygui"] .ui-button[data-risk="high"]::after { padding-left: 28px; color: #ffffff; background: var(--rg-high) var(--rg-lock) 6px 50% / 16px 16px no-repeat; content: "HIGH"; content: "HIGH" / ""; }
+:root[data-look="raygui"] .ui-button[data-risk]:not([data-risk="high"]):hover:not(:disabled)::after { color: var(--rg-ink); }
+:root[data-look="raygui"] .ui-button[data-risk="high"] :is(.ui-button__lock, .ui-button__tier) { display: none; }
+:root[data-look="raygui"] .ui-button--secondary.ui-button--risk-high:not(:hover) { border-color: var(--rg-line); }
+
+/* ── Tags and chips: the word in its color, square ── */
+:root[data-look="raygui"] :is(.ui-chip, .ui-risk, .ui-tag, .cc-tag) { padding: 0 6px; text-transform: none; }
+:root[data-look="raygui"] .ui-table .ui-chip { padding: 0; }
+:root[data-look="raygui"] .ui-risk--high { border-color: var(--rg-high); color: #ffffff; background: var(--rg-high); }
+:root[data-look="raygui"] .ui-app-icon,
+:root[data-look="raygui"] .ui-tile__icon { border: 1px solid var(--rg-line); color: var(--rg-strong); background: var(--rg-control); box-shadow: none; }
+
+/* Setup's profiles, in the same plain square as an app. */
+:root[data-look="raygui"] .setup-profile__square { border: 1px solid var(--rg-line); background: var(--rg-control); box-shadow: none; }
+:root[data-look="raygui"] .setup-hero { background: var(--rg-base); }
+
+/* ── Tables ── */
+:root[data-look="raygui"] .ui-table th { height: 32px; border-bottom: 1px solid var(--rg-line); color: var(--rg-muted); background: var(--rg-base); text-transform: none; }
+:root[data-look="raygui"] .ui-table td { border-bottom: 1px solid var(--rg-hairline); color: var(--rg-text); }
+:root[data-look="raygui"] .ui-table tbody tr:hover td { background: #31353d; }
+
+/* ── Tabs and segments: joined buttons, the open one filled ── */
+:root[data-look="raygui"] .ui-tabs__list { gap: 4px; border-bottom: 1px solid var(--rg-line); }
+:root[data-look="raygui"] .ui-tabs__tab { min-height: 32px; margin: 0; padding: 0 12px; border: 1px solid var(--rg-line); border-bottom: 0; color: var(--rg-text); background: var(--rg-control); }
+:root[data-look="raygui"] .ui-segmented { gap: 0; padding: 0; border: 0; background: none; }
+:root[data-look="raygui"] .ui-segmented__option { min-height: 32px; margin-right: -1px; border: 1px solid var(--rg-line); color: var(--rg-text); background: var(--rg-control); }
+:root[data-look="raygui"] body :is(.ui-tabs__tab, .ui-segmented__option, .sidebar-item, .command-option):focus-visible { outline-offset: -3px; }
+
+/* ── The switch: OFF and ON side by side, the one that holds filled ── */
+:root[data-look="raygui"] .ui-switch__track { box-sizing: border-box; display: flex; width: 76px; height: 26px; padding: 2px; border: 1px solid var(--rg-line); background: var(--rg-control); }
+:root[data-look="raygui"] .ui-switch__thumb,
+:root[data-look="raygui"] .ui-switch__state { display: none; }
+:root[data-look="raygui"] .ui-switch__track::before,
+:root[data-look="raygui"] .ui-switch__track::after { display: grid; flex: 1 1 0; place-items: center; font-size: 16px; line-height: 20px; }
+:root[data-look="raygui"] .ui-switch__track::before { color: var(--rg-ink); background: var(--rg-fill); content: "OFF"; }
+:root[data-look="raygui"] .ui-switch__track::after { color: var(--rg-muted); content: "ON"; }
+:root[data-look="raygui"] .ui-switch__control[aria-checked="true"] .ui-switch__track { border-color: var(--rg-line); background: var(--rg-control); }
+:root[data-look="raygui"] .ui-switch__control[aria-checked="true"] .ui-switch__track::before { color: var(--rg-muted); background: none; }
+:root[data-look="raygui"] .ui-switch__control[aria-checked="true"] .ui-switch__track::after { color: var(--rg-ink); background: var(--rg-fill); }
+:root[data-look="raygui"] .ui-switch__text { padding-top: 5px; }
+
+/* A ticked box is raygui's: a filled square inside the box. */
+:root[data-look="raygui"] .ui-check__mark { border: 1px solid var(--rg-line); background: var(--rg-control); }
+:root[data-look="raygui"] .ui-check__mark::after { width: 8px; height: 8px; border: 0; background: var(--rg-fill); transform: none; }
+:root[data-look="raygui"] .ui-check__input:checked + .ui-check__mark { border-color: var(--rg-fill-line); background: var(--rg-control); }
+:root[data-look="raygui"] .ui-check__input:indeterminate + .ui-check__mark { border-color: var(--rg-fill-line); background: var(--rg-control); }
+:root[data-look="raygui"] .ui-check__input:indeterminate + .ui-check__mark::after { height: 2px; }
+
+:root[data-look="raygui"] :is(.ui-input, .ui-textarea, .ui-select__control) { border: 1px solid var(--rg-line); color: var(--rg-strong); background-color: var(--rg-control); }
+:root[data-look="raygui"] :is(.ui-input, .ui-textarea)::placeholder { color: var(--rg-muted); }
+:root[data-look="raygui"] :is(.ui-input, .ui-textarea, .ui-select__control):focus-visible { border-color: var(--rg-fill-line); outline: 0; background-color: var(--rg-field); }
+:root[data-look="raygui"] .ui-code { border: 1px solid var(--rg-line); background: var(--rg-field); }
+:root[data-look="raygui"] .ui-code__bar { border-bottom: 1px solid var(--rg-line); background: var(--rg-control); }
+:root[data-look="raygui"] .ui-code__label { text-transform: none; }
+
+/* ── What opens over a page: a window with the same title bar ── */
+:root[data-look="raygui"] :is(.ui-sheet, .approve-dialog, .command-dialog) { border: 1px solid var(--rg-fill-line); color: var(--rg-text); background: var(--rg-base); box-shadow: none; }
+:root[data-look="raygui"] :is(.ui-sheet__head, .approve-head) { border-bottom: 1px solid var(--rg-line); background: var(--rg-control); }
+:root[data-look="raygui"] :is(.ui-sheet__foot, .approve-foot) { border-top: 1px solid var(--rg-line); background: var(--rg-base); }
+:root[data-look="raygui"] :is(.ui-sheet__kicker, .approve-kicker, .approve-section__title, .approve-once__label) { text-transform: none; }
+:root[data-look="raygui"] .approve-foot .ui-button { font-size: 16px; }
+:root[data-look="raygui"] .approve-go[data-tier="high"] { box-shadow: none; }
+:root[data-look="raygui"] .approve-tier[data-tier] { box-shadow: none; }
+
+/* ── The dock: every area, and the way around on a phone ── */
+:root[data-look="raygui"] .ui-dock__icon { border: 1px solid var(--rg-line); color: var(--rg-text); background: var(--rg-control); box-shadow: none; }
+:root[data-look="raygui"] .ui-dock__item:hover .ui-dock__icon,
+:root[data-look="raygui"] .ui-dock__item[aria-current="page"] .ui-dock__icon { border-color: var(--rg-fill-line); color: var(--rg-ink); background: var(--rg-fill); }
+:root[data-look="raygui"] .ui-dock__badge { color: var(--rg-ink); background: var(--rg-warn); box-shadow: none; }
+@media (max-width: 760px) {
+  :root[data-look="raygui"] .ui-dock.shell-dock ul { border: 1px solid var(--rg-line); background: var(--rg-control); }
+  :root[data-look="raygui"][data-shell="console"] .content { padding-inline: 8px; }
+  :root[data-look="raygui"][data-shell="console"] .command-trigger { flex: 0 0 44px; width: 44px; min-width: 44px; justify-content: center; }
+  :root[data-look="raygui"] .need__acts .ui-button { flex: 1 1 auto; justify-content: space-between; }
+}
+
+/* A finger's target on a touch screen. */
+@media (pointer: coarse) {
+  :root[data-look="raygui"] .ui-button,
+  :root[data-look="raygui"] .ui-panel__head .ui-button { min-height: 44px; }
+  :root[data-look="raygui"] .ui-tabs__tab { min-height: 44px; }
+  :root[data-look="raygui"] .ui-segmented__option { min-height: 44px; }
+  :root[data-look="raygui"] .sidebar-item { min-height: 44px; }
+  :root[data-look="raygui"] :is(.view-switch__option, .topbar .bar-button, .command-trigger, .account-name__button) { min-height: 44px; height: 44px; }
+  :root[data-look="raygui"] .ui-switch__track { width: 88px; height: 44px; }
+}

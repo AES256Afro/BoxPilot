@@ -303,7 +303,7 @@ describe("the bar that names the world", () => {
   it("offers every look the interface has, by the name Settings gives it", async () => {
     const source = await readFile(new URL("../src/looks/looks.ts", import.meta.url), "utf8");
     const ids = [...source.matchAll(/^ {2}\{ id: "([a-z]+)", name: "/gm)].map((match) => match[1]);
-    expect(ids.length).toBeGreaterThanOrEqual(13);
+    expect(ids.length).toBeGreaterThanOrEqual(14);
     expect(demoLooks.map((look) => look.id)).toEqual(ids);
     const menu = switcher("trouble").match(/<select id="demo-look"[\s\S]*?<\/select>/)[0];
     for (const look of demoLooks) expect(menu).toContain(`<option value="${look.id}">${look.name}</option>`);
@@ -361,9 +361,9 @@ describe("the bar that names the world", () => {
     expect(window.went).toBe("https://demo.example/");
   });
 
-  it("gives a first visit Command Center in light, and keeps a look that is already chosen", () => {
+  it("gives a first visit the raygui look, and keeps a look that is already chosen", () => {
     const first = arriveAt("https://demo.example/");
-    expect(Object.fromEntries(first.store)).toEqual({ "boxpilot-demo-defaults": "1", "boxpilot-look": "console", "boxpilot-theme": "light" });
+    expect(Object.fromEntries(first.store)).toEqual({ "boxpilot-demo-defaults": "1", "boxpilot-look": "raygui", "boxpilot-theme": "light" });
     expect(first.window.went).toBeNull();
     const chosen = arriveAt("https://demo.example/", { "boxpilot-look": "aqua" });
     expect(chosen.store.get("boxpilot-look")).toBe("aqua");

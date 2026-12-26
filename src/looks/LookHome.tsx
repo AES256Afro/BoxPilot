@@ -22,6 +22,7 @@ const homes: Record<LookId, LazyExoticComponent<ComponentType<HomeProps>>> = {
   eink: lazy(() => import("./eink/Home")),
   quest: lazy(() => import("./quest/Home")),
   transit: lazy(() => import("./transit/Home")),
+  raygui: lazy(() => import("./raygui/Home")),
 };
 
 export function LookHome({ look, ...props }: HomeProps & { look: LookId }) {
