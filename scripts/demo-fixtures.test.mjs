@@ -361,9 +361,10 @@ describe("the bar that names the world", () => {
     expect(window.went).toBe("https://demo.example/");
   });
 
-  it("gives a first visit the raygui look, and keeps a look that is already chosen", () => {
+  it("gives a first visit light mode in the app's own default look, and keeps a look that is already chosen", () => {
     const first = arriveAt("https://demo.example/");
-    expect(Object.fromEntries(first.store)).toEqual({ "boxpilot-demo-defaults": "1", "boxpilot-look": "raygui", "boxpilot-theme": "light" });
+    expect(Object.fromEntries(first.store)).toEqual({ "boxpilot-demo-defaults": "1", "boxpilot-theme": "light" });
+    expect(first.attributes).toEqual({ "data-theme": "light" });
     expect(first.window.went).toBeNull();
     const chosen = arriveAt("https://demo.example/", { "boxpilot-look": "aqua" });
     expect(chosen.store.get("boxpilot-look")).toBe("aqua");

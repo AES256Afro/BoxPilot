@@ -4621,9 +4621,9 @@ getting popular.
 Asked for 2026-12-25, after a discovery on whether raygui could be used here (ADR-010, addendum of
 that date): its appearance only, as a look.
 
-- ✅ **M120.1 The look** (unreleased, `feature/raygui-look`): the skin on every page, a Home of
+- ✅ **M120.1 The look** (unreleased, PR #761): the skin on every page, a Home of
   windows with title bars, raygui's icons for the pages, a status bar along the bottom, and the
-  Pixel Operator font. Dark only. The hosted demo opens in it.
+  Pixel Operator font. Dark only. The hosted demo offers it in its Look menu.
 
 ## App catalogue candidates
 

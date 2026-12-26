@@ -6,7 +6,7 @@ BoxPilot is a web control panel for an Ubuntu server you own. It installs self-h
 
 Try it without installing: the [demo](https://boxpilot.getnerp.com/) is the real interface on made-up data. The bar at its bottom switches between three made-up servers (one in use, one with nothing set up, one with problems) and between all fourteen looks. Every approval there is refused, so nothing runs. The [presentation demo](https://getnerp.com/guides/boxpilot/) walks through the main pages.
 
-*Pictures show the real interface on made-up data, in the Command Center look and light mode. The demo opens in the Raygui look. A new install starts in the Home + Ops look. All fourteen looks are under [Looks](#looks), and most pictures have an "in every look" gallery below them.*
+*Pictures show the real interface on made-up data, in the Command Center look and light mode. The demo and a new install open in the Home + Ops look. All fourteen looks are under [Looks](#looks), and most pictures have an "in every look" gallery below them.*
 
 ## What it is
 
