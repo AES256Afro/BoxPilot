@@ -1917,12 +1917,12 @@ const defaultLook = looksSource.match(/export const DEFAULT_LOOK: LookId = "([a-
  * to the demo's own copy of the page and never reaches a real build.
  */
 export const switcher = (current) => `<script>
-  // The hosted demo opens in the raygui look the first time a browser visits (owner, 2026-12-25;
-  // Command Center before that). The look is dark only, and light stays the scheme for a look
-  // picked after it. It runs before the app's module script, so the app reads these as if the
-  // visitor had chosen them. The marker makes it a one-time default: a visitor who then picks
-  // System, dark or another look in Settings → Appearance keeps that choice, since picking System
-  // or the default look removes the key this would otherwise put back.
+  // The hosted demo opens in light mode the first time a browser visits, in the look a new install
+  // starts in, Home + Ops, so a newcomer sees what they would get (owner, 2026-12-25). That look is
+  // the app's own default, so no look is stored. This runs before the app's module script, so the
+  // app reads the mode as if the visitor had chosen it. The marker makes it a one-time default: a
+  // visitor who then picks System in Settings → Appearance keeps that choice, since picking System
+  // removes the key this would otherwise put back.
   (() => {
     try {
       // ?look=<id> opens the demo in that look, for a link that shows one. Stored like a choice in
@@ -1937,9 +1937,7 @@ export const switcher = (current) => `<script>
       }
       if (localStorage.getItem("boxpilot-demo-defaults") === "1") return;
       localStorage.setItem("boxpilot-demo-defaults", "1");
-      const root = document.documentElement;
-      if (!localStorage.getItem("boxpilot-look")) { localStorage.setItem("boxpilot-look", "raygui"); root.setAttribute("data-look", "raygui"); }
-      if (!localStorage.getItem("boxpilot-theme")) { localStorage.setItem("boxpilot-theme", "light"); root.setAttribute("data-theme", "light"); }
+      if (!localStorage.getItem("boxpilot-theme")) { localStorage.setItem("boxpilot-theme", "light"); document.documentElement.setAttribute("data-theme", "light"); }
     } catch { /* no storage: the app's own defaults */ }
   })();
 </script>

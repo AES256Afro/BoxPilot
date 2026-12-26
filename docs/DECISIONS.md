@@ -843,7 +843,8 @@ order and a screen reader; the owner chose to borrow its appearance only. The lo
 the study: its reference is raygui 5.0's own "genesis" style. Its icons are raygui's bitmaps turned
 into SVG paths (zlib license, notice in `src/looks/raygui/iconPaths.ts`), and its font is Pixel
 Operator (CC0 1.0, text beside the font). The font is sharp only at 16 px and its multiples, so the
-skin sets one text size for every page. The hosted demo opens in this look.
+skin sets one text size for every page. The hosted demo has it in its Look menu and opens in Home +
+Ops, light (owner, the same day): the look a new install starts in is the one to show a newcomer.
 
 ## ADR-011: apps reach the internet through a Cloudflare tunnel BoxPilot manages with an API token
 
