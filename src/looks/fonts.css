@@ -1,5 +1,5 @@
 /*
- * The looks' typefaces (src/looks/looks.ts). All are under the SIL Open Font License 1.1, from the
+ * The looks' typefaces (src/looks/looks.ts). All but Pixel Operator, at the end, are under the SIL Open Font License 1.1, from the
  * @fontsource packages, bundled by Vite and served by BoxPilot itself (font-src 'self'), like the
  * three in src/styles.css. Latin only and upright. A face is fetched only when a page in its look
  * draws text in it, so a look nobody chose costs nothing; vite.config.ts writes the licences into
@@ -158,4 +158,14 @@
   font-display: swap;
   src: url("@fontsource/vt323/files/vt323-latin-400-normal.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* The raygui look's face: Pixel Operator by Jayvee Enaguas, CC0 1.0 (src/looks/raygui/PixelOperator-CC0.txt),
+   as raygui 5.0 ships it. One weight, sharp at 16 px and its multiples. */
+@font-face {
+  font-family: "Pixel Operator";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./raygui/PixelOperator.ttf") format("truetype");
 }

@@ -92,6 +92,14 @@ function picture(look: LookId, dark: boolean): { background: string; rects: Rect
       [33, 18, 5, 58, "#ffffff", { border: "2px solid #1d1d1f", borderRadius: "8px" }],
       ...range(4).map((i): Rect => [74, 10 + i * 20, 22, 3, "#ffffff", { opacity: 0.8 }]),
     ] };
+    case "raygui": return { background: "#292c33", rects: [
+      [0, 0, 100, 11, "#181b1e"], [3, 3.5, 18, 4, "#c2c8d0"], [0, 11, 100, 1, "#728095"], [20, 12, 0.8, 80, "#728095"],
+      [2.5, 17, 15, 8, "#a7afb0"], ...range(5).map((i): Rect => [4, 31 + i * 11, 11, 3, "#96a3b4"]),
+      [25, 18, 43, 68, "none", { outline: "1px solid #728095" }], [25, 18, 43, 9, "#181b1e"], [72, 18, 24, 40, "none", { outline: "1px solid #728095" }], [72, 18, 24, 9, "#181b1e"],
+      ...range(3).flatMap((i): Rect[] => [[28, 34 + i * 17, 18, 3.5, "#e6ebf0"], [53, 32 + i * 17, 12, 8, "#181b1e", { outline: "1px solid #728095" }]]),
+      [75, 34, 18, 4, "#181b1e", { outline: "1px solid #728095" }], [75, 34, 9, 4, "#a7afb0"], [75, 46, 18, 4, "#181b1e", { outline: "1px solid #728095" }], [75, 46, 14, 4, "#a7afb0"],
+      [0, 92, 100, 8, "#181b1e"], [3, 95, 12, 2.5, "#c2c8d0"], [18, 95, 14, 2.5, "#e9b44c"],
+    ] };
   }
 }
 
