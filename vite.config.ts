@@ -50,6 +50,8 @@ function fontLicences(): Plugin {
       for (const name of [...fontPackages, ...lookFontPackages]) {
         this.emitFile({ type: "asset", fileName: `licenses/${name.split("/")[1]}-OFL.txt`, source: readFileSync(new URL(`./node_modules/${name}/LICENSE`, import.meta.url)) });
       }
+      // The raygui look's font is a file of ours, not a package: raygui ships it under CC0.
+      this.emitFile({ type: "asset", fileName: "licenses/pixel-operator-CC0.txt", source: readFileSync(new URL("./src/looks/raygui/PixelOperator-CC0.txt", import.meta.url)) });
     },
   };
 }

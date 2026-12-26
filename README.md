@@ -4,9 +4,9 @@ BoxPilot is a web control panel for an Ubuntu server you own. It installs self-h
 
 ![Home: the machine's numbers, the installed apps with their health, today's jobs, and an inbox of fixes marked by risk](docs/screenshots/overview.jpg)
 
-Try it without installing: the [demo](https://boxpilot.getnerp.com/) is the real interface on made-up data. The bar at its bottom switches between three made-up servers (one in use, one with nothing set up, one with problems) and between all thirteen looks. Every approval there is refused, so nothing runs. The [presentation demo](https://getnerp.com/guides/boxpilot/) walks through the main pages.
+Try it without installing: the [demo](https://boxpilot.getnerp.com/) is the real interface on made-up data. The bar at its bottom switches between three made-up servers (one in use, one with nothing set up, one with problems) and between all fourteen looks. Every approval there is refused, so nothing runs. The [presentation demo](https://getnerp.com/guides/boxpilot/) walks through the main pages.
 
-*Pictures show the real interface on made-up data, in the Command Center look and light mode, which is how the demo opens. A new install starts in the Home + Ops look. All thirteen looks are under [Looks](#looks), and most pictures have an "in every look" gallery below them.*
+*Pictures show the real interface on made-up data, in the Command Center look and light mode. The demo opens in the Raygui look. A new install starts in the Home + Ops look. All fourteen looks are under [Looks](#looks), and most pictures have an "in every look" gallery below them.*
 
 ## What it is
 
@@ -51,7 +51,7 @@ Setup starts from what the server should be. Pick a profile, and BoxPilot checks
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-catalog.jpg" alt="Apps in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-catalog.jpg" alt="Apps in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-catalog.jpg" alt="Apps in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-catalog.jpg" alt="Apps in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-catalog.jpg" alt="Apps in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-catalog.jpg" alt="Apps in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-catalog.jpg" alt="Apps in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-catalog.jpg" alt="Apps in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-catalog.jpg" alt="Apps in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-catalog.jpg" alt="Apps in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-catalog.jpg" alt="Apps in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-catalog.jpg" alt="Apps in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -75,7 +75,7 @@ Setup starts from what the server should be. Pick a profile, and BoxPilot checks
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-updates.jpg" alt="Updates in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-updates.jpg" alt="Updates in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-updates.jpg" alt="Updates in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-updates.jpg" alt="Updates in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-updates.jpg" alt="Updates in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-updates.jpg" alt="Updates in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-updates.jpg" alt="Updates in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-updates.jpg" alt="Updates in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-updates.jpg" alt="Updates in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-updates.jpg" alt="Updates in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-updates.jpg" alt="Updates in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-updates.jpg" alt="Updates in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -99,7 +99,7 @@ Setup starts from what the server should be. Pick a profile, and BoxPilot checks
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-backups.jpg" alt="Backups in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-backups.jpg" alt="Backups in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-backups.jpg" alt="Backups in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-backups.jpg" alt="Backups in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-backups.jpg" alt="Backups in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-backups.jpg" alt="Backups in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-backups.jpg" alt="Backups in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-backups.jpg" alt="Backups in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-backups.jpg" alt="Backups in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-backups.jpg" alt="Backups in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-backups.jpg" alt="Backups in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-backups.jpg" alt="Backups in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -123,7 +123,7 @@ Setup starts from what the server should be. Pick a profile, and BoxPilot checks
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-ops.jpg" alt="Ops in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-ops.jpg" alt="Ops in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-ops.jpg" alt="Ops in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-ops.jpg" alt="Ops in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-ops.jpg" alt="Ops in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-ops.jpg" alt="Ops in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-ops.jpg" alt="Ops in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-ops.jpg" alt="Ops in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-ops.jpg" alt="Ops in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-ops.jpg" alt="Ops in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-ops.jpg" alt="Ops in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-ops.jpg" alt="Ops in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -138,7 +138,7 @@ Setup starts from what the server should be. Pick a profile, and BoxPilot checks
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-performance.jpg" alt="Metrics in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-performance.jpg" alt="Metrics in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-performance.jpg" alt="Metrics in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-performance.jpg" alt="Metrics in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-performance.jpg" alt="Metrics in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-performance.jpg" alt="Metrics in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-performance.jpg" alt="Metrics in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-performance.jpg" alt="Metrics in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-performance.jpg" alt="Metrics in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-performance.jpg" alt="Metrics in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-performance.jpg" alt="Metrics in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-performance.jpg" alt="Metrics in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -153,7 +153,7 @@ Setup starts from what the server should be. Pick a profile, and BoxPilot checks
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-repairs.jpg" alt="Repair in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-repairs.jpg" alt="Repair in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-repairs.jpg" alt="Repair in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-repairs.jpg" alt="Repair in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-repairs.jpg" alt="Repair in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-repairs.jpg" alt="Repair in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-repairs.jpg" alt="Repair in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-repairs.jpg" alt="Repair in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-repairs.jpg" alt="Repair in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-repairs.jpg" alt="Repair in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-repairs.jpg" alt="Repair in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-repairs.jpg" alt="Repair in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -177,7 +177,7 @@ Setup starts from what the server should be. Pick a profile, and BoxPilot checks
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-storage.jpg" alt="Storage in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-storage.jpg" alt="Storage in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-storage.jpg" alt="Storage in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-storage.jpg" alt="Storage in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-storage.jpg" alt="Storage in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-storage.jpg" alt="Storage in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-storage.jpg" alt="Storage in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-storage.jpg" alt="Storage in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-storage.jpg" alt="Storage in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-storage.jpg" alt="Storage in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-storage.jpg" alt="Storage in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-storage.jpg" alt="Storage in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -192,7 +192,7 @@ Setup starts from what the server should be. Pick a profile, and BoxPilot checks
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-network.jpg" alt="Network in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-network.jpg" alt="Network in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-network.jpg" alt="Network in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-network.jpg" alt="Network in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-network.jpg" alt="Network in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-network.jpg" alt="Network in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-network.jpg" alt="Network in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-network.jpg" alt="Network in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-network.jpg" alt="Network in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-network.jpg" alt="Network in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-network.jpg" alt="Network in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-network.jpg" alt="Network in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -207,7 +207,7 @@ Setup starts from what the server should be. Pick a profile, and BoxPilot checks
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-firewall.jpg" alt="Firewall in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-firewall.jpg" alt="Firewall in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-firewall.jpg" alt="Firewall in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-firewall.jpg" alt="Firewall in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-firewall.jpg" alt="Firewall in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-firewall.jpg" alt="Firewall in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-firewall.jpg" alt="Firewall in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-firewall.jpg" alt="Firewall in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-firewall.jpg" alt="Firewall in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-firewall.jpg" alt="Firewall in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-firewall.jpg" alt="Firewall in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-firewall.jpg" alt="Firewall in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -224,7 +224,7 @@ Setup starts from what the server should be. Pick a profile, and BoxPilot checks
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-system.jpg" alt="System in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-system.jpg" alt="System in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-system.jpg" alt="System in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-system.jpg" alt="System in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-system.jpg" alt="System in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-system.jpg" alt="System in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-system.jpg" alt="System in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-system.jpg" alt="System in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-system.jpg" alt="System in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-system.jpg" alt="System in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-system.jpg" alt="System in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-system.jpg" alt="System in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -258,7 +258,7 @@ These pages look past the server, at what you run in public.
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-today.jpg" alt="Today in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-today.jpg" alt="Today in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-today.jpg" alt="Today in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-today.jpg" alt="Today in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-today.jpg" alt="Today in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-today.jpg" alt="Today in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-today.jpg" alt="Today in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-today.jpg" alt="Today in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-today.jpg" alt="Today in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-today.jpg" alt="Today in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-today.jpg" alt="Today in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-today.jpg" alt="Today in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -279,7 +279,7 @@ Chains of jobs, run in order, each one recorded. Add one from the shelf (Update 
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-automations.jpg" alt="Automations in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-automations.jpg" alt="Automations in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-automations.jpg" alt="Automations in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-automations.jpg" alt="Automations in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-automations.jpg" alt="Automations in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-automations.jpg" alt="Automations in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-automations.jpg" alt="Automations in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-automations.jpg" alt="Automations in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-automations.jpg" alt="Automations in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-automations.jpg" alt="Automations in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-automations.jpg" alt="Automations in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-automations.jpg" alt="Automations in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -303,7 +303,7 @@ An agent is a small language model on this server with one job: keep an eye on t
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/aqua-agents.jpg" alt="Agents in Aqua"><br>Aqua</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/blueprint-agents.jpg" alt="Agents in Blueprint"><br>Blueprint</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/phosphor-agents.jpg" alt="Agents in Phosphor"><br>Phosphor</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/rack-agents.jpg" alt="Agents in Rack Panel"><br>Rack Panel</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/swiss-agents.jpg" alt="Agents in Swiss Poster"><br>Swiss Poster</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/toybox-agents.jpg" alt="Agents in Toybox"><br>Toybox</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/cockpit-agents.jpg" alt="Agents in Glass Cockpit"><br>Glass Cockpit</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/eink-agents.jpg" alt="Agents in E-Ink"><br>E-Ink</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/quest-agents.jpg" alt="Agents in Quest"><br>Quest</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-agents.jpg" alt="Agents in Transit Map"><br>Transit Map</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/every-look/transit-agents.jpg" alt="Agents in Transit Map"><br>Transit Map</td><td width="33%" valign="top"><img src="docs/screenshots/every-look/raygui-agents.jpg" alt="Agents in Raygui"><br>Raygui</td></tr>
 </table>
 </details>
 <!-- /every-look -->
@@ -398,7 +398,7 @@ The pages, grouped as the menu groups them.
 | **GitHub** | Where this copy of BoxPilot came from: each release and the checksums of its files. Read-only. |
 | **Audit** | A scheduled, read-only check of your Cloudflare account and GitHub repositories, with the fix for each finding. |
 | **Site traffic** | How much each of your websites is used, as Cloudflare saw it. |
-| **Settings** | Approval mode, alerts, sign-in, the people who may sign in and their roles, and Appearance: thirteen looks, light or dark, accent color, wallpaper, and row size, kept per browser so a phone and a wall screen can differ. |
+| **Settings** | Approval mode, alerts, sign-in, the people who may sign in and their roles, and Appearance: fourteen looks, light or dark, accent color, wallpaper, and row size, kept per browser so a phone and a wall screen can differ. |
 | **Setup** | Profiles for what the server should be, each a list of steps run as normal jobs, and files to install Ubuntu and BoxPilot on another machine. Opened from Home. |
 
 ## The catalog
@@ -467,7 +467,7 @@ Settings → Appearance changes every page at once. Pick a look and it applies s
 <tr><td width="33%" valign="top"><img src="docs/screenshots/looks/aqua.jpg" alt="Aqua: Mac OS X, 2001: pinstripes, gel buttons, a source list and a dock."><br><b>Aqua</b><br>Mac OS X, 2001: pinstripes, gel buttons, a source list and a dock.</td><td width="33%" valign="top"><img src="docs/screenshots/looks/blueprint.jpg" alt="Blueprint: The server as a technical drawing on blue drafting paper."><br><b>Blueprint</b><br>The server as a technical drawing on blue drafting paper.</td><td width="33%" valign="top"><img src="docs/screenshots/looks/phosphor.jpg" alt="Phosphor: A green CRT terminal with a key for every action."><br><b>Phosphor</b><br>A green CRT terminal with a key for every action.</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/looks/rack.jpg" alt="Rack Panel: Brushed-metal rack units, LEDs and segment displays."><br><b>Rack Panel</b><br>Brushed-metal rack units, LEDs and segment displays.</td><td width="33%" valign="top"><img src="docs/screenshots/looks/swiss.jpg" alt="Swiss Poster: White, black and one red: type and rules, no boxes."><br><b>Swiss Poster</b><br>White, black and one red: type and rules, no boxes.</td><td width="33%" valign="top"><img src="docs/screenshots/looks/toybox.jpg" alt="Toybox: Chunky pastel cards and buttons that press down."><br><b>Toybox</b><br>Chunky pastel cards and buttons that press down.</td></tr>
 <tr><td width="33%" valign="top"><img src="docs/screenshots/looks/cockpit.jpg" alt="Glass Cockpit: Round gauges, a master caution lamp and soft keys."><br><b>Glass Cockpit</b><br>Round gauges, a master caution lamp and soft keys.</td><td width="33%" valign="top"><img src="docs/screenshots/looks/eink.jpg" alt="E-Ink: Black on e-paper grey: serif text, dithered bars, shapes and words for status."><br><b>E-Ink</b><br>Black on e-paper grey: serif text, dithered bars, shapes and words for status.</td><td width="33%" valign="top"><img src="docs/screenshots/looks/quest.jpg" alt="Quest: An RPG party screen: apps are party members, problems are quests."><br><b>Quest</b><br>An RPG party screen: apps are party members, problems are quests.</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/screenshots/looks/transit.jpg" alt="Transit Map: The box as a subway map, with a line status board."><br><b>Transit Map</b><br>The box as a subway map, with a line status board.</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/screenshots/looks/transit.jpg" alt="Transit Map: The box as a subway map, with a line status board."><br><b>Transit Map</b><br>The box as a subway map, with a line status board.</td><td width="33%" valign="top"><img src="docs/screenshots/looks/raygui.jpg" alt="Raygui: The style of the raygui toolkit: a pixel font, pixel icons and square grey controls."><br><b>Raygui</b><br>The style of the raygui toolkit: a pixel font, pixel icons and square grey controls.</td></tr>
 </table>
 
 ## Development

@@ -1917,8 +1917,9 @@ const defaultLook = looksSource.match(/export const DEFAULT_LOOK: LookId = "([a-
  * to the demo's own copy of the page and never reaches a real build.
  */
 export const switcher = (current) => `<script>
-  // The hosted demo opens in the Command Center look, light, the first time a browser visits
-  // (owner, 2026-12-20). It runs before the app's module script, so the app reads these as if the
+  // The hosted demo opens in the raygui look the first time a browser visits (owner, 2026-12-25;
+  // Command Center before that). The look is dark only, and light stays the scheme for a look
+  // picked after it. It runs before the app's module script, so the app reads these as if the
   // visitor had chosen them. The marker makes it a one-time default: a visitor who then picks
   // System, dark or another look in Settings → Appearance keeps that choice, since picking System
   // or the default look removes the key this would otherwise put back.
@@ -1937,7 +1938,7 @@ export const switcher = (current) => `<script>
       if (localStorage.getItem("boxpilot-demo-defaults") === "1") return;
       localStorage.setItem("boxpilot-demo-defaults", "1");
       const root = document.documentElement;
-      if (!localStorage.getItem("boxpilot-look")) { localStorage.setItem("boxpilot-look", "console"); root.setAttribute("data-look", "console"); }
+      if (!localStorage.getItem("boxpilot-look")) { localStorage.setItem("boxpilot-look", "raygui"); root.setAttribute("data-look", "raygui"); }
       if (!localStorage.getItem("boxpilot-theme")) { localStorage.setItem("boxpilot-theme", "light"); root.setAttribute("data-theme", "light"); }
     } catch { /* no storage: the app's own defaults */ }
   })();
@@ -1947,6 +1948,8 @@ export const switcher = (current) => `<script>
   #demo-worlds { position: fixed; bottom: 0; left: 0; right: 0; z-index: 2147483647; display: flex; gap: .5rem; align-items: center;
     padding: .4rem .75rem; font: 500 12px/1.5 ui-sans-serif, system-ui, sans-serif; color: #cbd5e1;
     background: #0b1220ee; border-top: 1px solid #1e293b; backdrop-filter: blur(6px); }
+  /* The bar is not a page of BoxPilot, so a look that sets one size for all text leaves it alone. */
+  #demo-worlds :is(a, b, span, select, option) { font: inherit; }
   #demo-worlds b { color: #94a3b8; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; font-size: 11px; }
   #demo-worlds a { color: #cbd5e1; text-decoration: none; padding: .2rem .55rem; border-radius: 999px; border: 1px solid #1e293b; }
   #demo-worlds a[data-current="true"] { background: #34d399; border-color: #34d399; color: #04231a; }

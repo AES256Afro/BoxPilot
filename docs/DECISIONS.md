@@ -835,6 +835,16 @@ their meaning in every look, and a look without colour (E-Ink) carries them in s
 The skins ride in the first stylesheet so a page never paints in one look and then another; each
 Home is its own chunk.
 
+### Addendum (2026-12-25): a fourteenth look, Raygui
+
+The owner asked whether [raygui](https://github.com/raysan5/raygui) could be used here. It draws
+into a raylib window or canvas, so it cannot replace pages that need text selection, a keyboard
+order and a screen reader; the owner chose to borrow its appearance only. The look has no drawing in
+the study: its reference is raygui 5.0's own "genesis" style. Its icons are raygui's bitmaps turned
+into SVG paths (zlib license, notice in `src/looks/raygui/iconPaths.ts`), and its font is Pixel
+Operator (CC0 1.0, text beside the font). The font is sharp only at 16 px and its multiples, so the
+skin sets one text size for every page. The hosted demo opens in this look.
+
 ## ADR-011: apps reach the internet through a Cloudflare tunnel BoxPilot manages with an API token
 
 **Date:** 2026-10-03 · **Status:** Accepted (M42, shipped) · **Builds on:** ADR-001 (one

@@ -1,0 +1,25 @@
+/*
+ * The raygui look's status bar (src/looks/raygui/StatusBar.tsx). It is drawn in the shell's bar, so
+ * it is fixed to the bottom of the window from there; a phone has the dock in that place, and no
+ * status bar. Every selector starts with .raygui-.
+ */
+.raygui-status {
+  position: fixed;
+  z-index: 31;
+  right: 0;
+  bottom: var(--shell-bottom-inset, 0px);
+  left: 0;
+  display: flex;
+  height: 30px;
+  overflow: hidden;
+  border-top: 1px solid #728095;
+  color: #c2c8d0;
+  background: #181b1e;
+  white-space: nowrap;
+}
+.raygui-status > span { flex: none; padding: 4px 16px; border-right: 1px solid #728095; }
+.raygui-status > [data-status="warning"] { color: #e9b44c; }
+.raygui-status > [data-status="danger"] { color: #f08a84; }
+@media (max-width: 760px) {
+  .raygui-status { display: none; }
+}
