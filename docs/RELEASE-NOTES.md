@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.272.0 (2026-12-26)
+
 - A fourteenth look, Raygui: the style of the raygui toolkit, with a pixel font, pixel icons, square grey controls and a status bar along the bottom. Pick it in Settings → Appearance. It is dark only.
 - The public demo opens in the Home + Ops look, light, on a first visit, as a new install does. It was Command Center. Nothing changes on a server.
 
