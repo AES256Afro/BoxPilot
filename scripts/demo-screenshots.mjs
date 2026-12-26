@@ -10,7 +10,7 @@
  *   npm run demo:screenshots                  # README pages, dark and light: <page>-<scheme>
  *   LOOK=console LOOK_PREFIX=0 SCHEMES=light WIDTH=1440 npm run demo:screenshots
  *                                             # the README images themselves: docs/screenshots/<page>.jpg,
- *                                             # in the look and mode the hosted demo opens in
+ *                                             # in Command Center, light
  *
  * Environment:
  *   CHROME       browser binary (found in the usual places otherwise)
@@ -64,7 +64,7 @@ const viewport = { width: viewportWidth, height: viewportHeight, deviceScaleFact
 const scenario = (process.env.SCENARIO ?? "").trim();
 if (scenario && !["default", "fresh", "trouble"].includes(scenario)) throw new Error(`SCENARIO takes default, fresh or trouble, not ${scenario}`);
 const look = (process.env.LOOK ?? "").trim();
-const lookIds = ["blend", "launcher", "console", "aqua", "blueprint", "phosphor", "rack", "swiss", "toybox", "cockpit", "eink", "quest", "transit"];
+const lookIds = ["blend", "launcher", "console", "aqua", "blueprint", "phosphor", "rack", "swiss", "toybox", "cockpit", "eink", "quest", "transit", "raygui"];
 if (look && !lookIds.includes(look)) throw new Error(`LOOK takes one of ${lookIds.join(", ")}, not ${look}`);
 const lookScope = (process.env.LOOK_SCOPE ?? "").trim();
 if (lookScope && lookScope !== "not-home") throw new Error(`LOOK_SCOPE takes not-home, not ${lookScope}`);
@@ -168,7 +168,7 @@ function store(name, data) {
 // a capture no wider than that needs no sips, and Chrome's file is a third the size of sips's at
 // the same quality, so a gallery taken on a Mac weighs what one taken elsewhere does.
 const jpegFromChrome = process.env.FORMAT === "jpg" && (process.platform !== "darwin" || viewportWidth * scale <= storedWidth);
-// QUALITY: the JPEG quality, 85 unless asked; the every-look galleries take 72, thirteen times over.
+// QUALITY: the JPEG quality, 85 unless asked; the every-look galleries take 72, once for each look.
 const jpegQuality = Number.parseInt(process.env.QUALITY ?? "85", 10) || 85;
 const shotFormat = jpegFromChrome ? { format: "jpeg", quality: jpegQuality } : { format: "png" };
 

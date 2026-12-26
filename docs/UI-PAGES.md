@@ -2,7 +2,7 @@
 
 Every page but Home is drawn inside the console (M33.8, ADR-004 addendum): the navigation the
 chosen look uses (a rail, a sidebar or a dock; the dock along the bottom on a phone) and a compact
-bar across the top. Since M41 the owner picks one of thirteen looks and every page is drawn in it:
+bar across the top. Since M41 the owner picks one of fourteen looks and every page is drawn in it:
 each look is a skin in `src/looks/<id>/skin.css`, scoped to `:root[data-look="<id>"]` and loaded by
 `src/looks/skins.ts`, so no page carries look code. A page builds on the kit in `src/ui/`
 and puts its own layout in its own stylesheet. `src/pages/services/` and `src/pages/logs/` are the

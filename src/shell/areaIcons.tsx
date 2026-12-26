@@ -1,14 +1,20 @@
 import type { ReactNode, SVGProps } from "react";
 import type { ViewName } from "../data";
+import { useDrawnLook } from "../looks/drawnLook";
+import { PixelIcon } from "../looks/raygui/PixelIcon";
+import type { PixelIconName } from "../looks/raygui/iconPaths";
 
 /*
  * One line icon per page, for the dock and the command bar (M33.2). The shapes are the ones the
  * design study drew for its dock (docs/design-directions/04-eight-directions.html), on a 24-unit
  * grid, stroked in the text colour. They are decoration: every place that shows one also shows the
- * page's name and reads it to assistive technology.
+ * page's name and reads it to assistive technology. The raygui look draws raygui's own pixel icons
+ * in their place: a skin cannot restyle a stroked line into those.
  */
 
-function Svg({ children, ...props }: SVGProps<SVGSVGElement>) {
+function Svg({ children, pixel, ...props }: Omit<SVGProps<SVGSVGElement>, "name"> & { pixel?: PixelIconName }) {
+  const look = useDrawnLook();
+  if (pixel && look === "raygui") return <PixelIcon name={pixel} {...props} />;
   return (
     <svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" {...props}>
       {children}
@@ -50,21 +56,27 @@ const shapes: Record<ViewName, ReactNode> = {
   setup: <><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z" /></>,
 };
 
+const pixels: Record<ViewName, PixelIconName> = {
+  home: "house", today: "notebook", ops: "wave", updates: "restart", catalog: "four-boxes", services: "layers", system: "cpu", automations: "sand-timer",
+  agents: "speech", performance: "bars", users: "player", firewall: "shield", storage: "cylinder", network: "link-net", hosted: "maps", traffic: "link-multi",
+  audit: "tick", repairs: "tools", virtualization: "monitor", backups: "suitcase", github: "link-boxes", logs: "notes", changes: "clock", settings: "gear", setup: "star",
+};
+
 export function AreaIcon({ view, ...props }: { view: ViewName } & Omit<SVGProps<SVGSVGElement>, "children">) {
-  return <Svg {...props}>{shapes[view]}</Svg>;
+  return <Svg pixel={pixels[view]} {...props}>{shapes[view]}</Svg>;
 }
 
 export function SearchIcon(props: Omit<SVGProps<SVGSVGElement>, "children">) {
-  return <Svg {...props}><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></Svg>;
+  return <Svg pixel="lens" {...props}><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></Svg>;
 }
 
 /** What needs you, on Home's panel as in the study (M33.7). */
 export function BellIcon(props: Omit<SVGProps<SVGSVGElement>, "children">) {
-  return <Svg {...props}><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2.2 2.2 0 0 0 4 0" /></Svg>;
+  return <Svg pixel="alarm" {...props}><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2.2 2.2 0 0 0 4 0" /></Svg>;
 }
 
 export function PlusIcon(props: Omit<SVGProps<SVGSVGElement>, "children">) {
-  return <Svg {...props}><path d="M12 5v14M5 12h14" /></Svg>;
+  return <Svg pixel="add" {...props}><path d="M12 5v14M5 12h14" /></Svg>;
 }
 
 export function SparkIcon(props: Omit<SVGProps<SVGSVGElement>, "children">) {
@@ -73,17 +85,17 @@ export function SparkIcon(props: Omit<SVGProps<SVGSVGElement>, "children">) {
 
 /** The dock's More: every area, when the screen is too narrow for all of them. */
 export function MoreIcon(props: Omit<SVGProps<SVGSVGElement>, "children">) {
-  return <Svg {...props}><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></Svg>;
+  return <Svg pixel="more" {...props}><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></Svg>;
 }
 
 /** Something the command bar does rather than opens (M36). */
 export function RunIcon(props: Omit<SVGProps<SVGSVGElement>, "children">) {
-  return <Svg {...props}><path d="M8 5.5v13l10-6.5z" /></Svg>;
+  return <Svg pixel="play" {...props}><path d="M8 5.5v13l10-6.5z" /></Svg>;
 }
 
 /** The bar's Refresh (M25): read this page again. */
 export function RefreshIcon(props: Omit<SVGProps<SVGSVGElement>, "children">) {
-  return <Svg {...props}><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></Svg>;
+  return <Svg pixel="restart" {...props}><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></Svg>;
 }
 
 export function ExternalIcon(props: Omit<SVGProps<SVGSVGElement>, "children">) {

@@ -1,0 +1,56 @@
+/*
+ * Home in the raygui look (src/looks/raygui/Home.tsx): the greeting, two columns of windows, the
+ * grid of apps, the meters and the backups' facts. The windows and the controls are the skin's
+ * (skin.css), and so is the text size. Every selector starts with .raygui-.
+ */
+.raygui-home { display: grid; gap: 16px; min-width: 0; }
+.raygui-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.raygui-head__words { flex: 1 1 280px; min-width: 0; }
+.raygui-head :is(h1, p) { margin: 0; }
+.raygui-columns { display: grid; grid-template-columns: minmax(0, 1fr) 336px; gap: 16px; align-items: start; }
+.raygui-column { display: grid; gap: 16px; min-width: 0; }
+.raygui-quiet { margin: 0; padding: 12px; color: #96a3b4; }
+.raygui-quiet[data-status="warning"] { color: #e9b44c; }
+.raygui-quiet[data-status="danger"] { color: #f08a84; }
+
+.raygui-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); margin: 0; padding: 0; list-style: none; }
+.raygui-app,
+.raygui-meter { width: 100%; border: 1px solid transparent; color: #c2c8d0; background: none; text-align: left; cursor: pointer; }
+.raygui-app { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 4px 12px; }
+.raygui-app > svg { flex: none; }
+.raygui-app__words { display: grid; flex: 1 1 auto; min-width: 0; }
+.raygui-app__name { overflow: hidden; color: #e6ebf0; text-overflow: ellipsis; white-space: nowrap; }
+.raygui-app__state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.raygui-app[data-status="warning"] > svg:last-child { color: #e9b44c; }
+.raygui-app[data-status="danger"] > svg:last-child { color: #f08a84; }
+
+.raygui-meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 8px 12px; }
+.raygui-meter__value { color: #e6ebf0; }
+.raygui-meter__bar { display: block; grid-column: 1 / -1; box-sizing: border-box; height: 12px; padding: 1px; border: 1px solid #728095; background: #181b1e; }
+.raygui-meter__bar > i { display: block; height: 100%; background: #a7afb0; }
+.raygui-meter[data-status="warning"] .raygui-meter__bar > i { background: #e9b44c; }
+.raygui-meter[data-status="danger"] .raygui-meter__bar > i { background: #d9635c; }
+.raygui-meter__note { grid-column: 1 / -1; color: #96a3b4; }
+
+/* A control under the pointer or the keyboard is filled light with dark text, as raygui's focused state. */
+.raygui-app:is(:hover, :focus-visible),
+.raygui-meter:is(:hover, :focus-visible) { border-color: #d3dbdf; outline: 0; color: #020202; background: #a7afb0; }
+.raygui-app:is(:hover, :focus-visible) :is(span, svg, svg:last-child),
+.raygui-meter:is(:hover, :focus-visible) :is(.raygui-meter__value, .raygui-meter__note) { color: #020202; }
+.raygui-meter:is(:hover, :focus-visible) .raygui-meter__bar { border-color: #181b1e; }
+
+.raygui-facts { margin: 0; }
+.raygui-facts > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; padding: 6px 12px; border-bottom: 1px solid #3e4550; }
+.raygui-facts > div:last-child { border-bottom: 0; }
+.raygui-facts dd { margin: 0; color: #e6ebf0; overflow-wrap: anywhere; }
+.raygui-facts > [data-status="warning"] dd { color: #e9b44c; }
+.raygui-facts > [data-status="danger"] dd { color: #f08a84; }
+
+@media (max-width: 1100px) {
+  .raygui-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .raygui-home,
+  .raygui-column,
+  .raygui-columns { gap: 8px; }
+}

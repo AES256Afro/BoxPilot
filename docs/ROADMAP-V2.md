@@ -4616,6 +4616,15 @@ getting popular.
 - **M118.2 Left.** A notice when a site turns busier than usual; the figures in the weekly report and
   as a tool for the agents; BaselineWatch's own visit counts beside Cloudflare's; the demo.
 
+## M120: The Raygui look
+
+Asked for 2026-12-25, after a discovery on whether raygui could be used here (ADR-010, addendum of
+that date): its appearance only, as a look.
+
+- ✅ **M120.1 The look** (unreleased, `feature/raygui-look`): the skin on every page, a Home of
+  windows with title bars, raygui's icons for the pages, a status bar along the bottom, and the
+  Pixel Operator font. Dark only. The hosted demo opens in it.
+
 ## App catalogue candidates
 
 Checked against the 164 manifests already in `catalog/`, so nothing here duplicates an existing
