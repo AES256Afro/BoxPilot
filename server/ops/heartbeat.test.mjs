@@ -53,10 +53,30 @@ describe("the heartbeat operations", () => {
     const run = async () => ({ ok: true, stdout: "LoadState=loaded\nUnitFileState=enabled\nActiveState=active\n" });
     const read = async () => "[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=5min\n";
     const status = async () => ({ at: "2026-09-30T10:00:00.000Z", ok: true, status: 200, ms: 90, error: null });
-    const inspected = await inspectHeartbeat({ credentials: credentialStore({ [heartbeatCredential]: url }), run, read, status });
-    expect(inspected).toMatchObject({ configured: true, host: "hc-ping.com", installed: true, enabled: true, intervalMinutes: 5, last: { ok: true } });
+    const inspected = await inspectHeartbeat({ credentials: credentialStore({ [heartbeatCredential]: url }), run, read, status, settings: async () => ({ watchBoxPilot: true }) });
+    expect(inspected).toMatchObject({ watchBoxPilot: true, configured: true, host: "hc-ping.com", installed: true, enabled: true, intervalMinutes: 5, last: { ok: true } });
     expect(JSON.stringify(inspected)).not.toContain("5a3f1c2e");
     const off = await inspectHeartbeat({ credentials: credentialStore(), run: async () => ({ ok: false, stdout: "" }), read: async () => { throw new Error("ENOENT"); }, status: async () => null });
     expect(off).toMatchObject({ configured: false, host: null, installed: false, enabled: false, intervalMinutes: null, last: null });
+  });
+
+  it("saves whether a BoxPilot that is down stops the pings, only when the owner says, and tells the page", async () => {
+    const saved = [];
+    const context = () => ({ credentials: credentialStore({ [heartbeatCredential]: url }), runUnit: { runTask: async (_task, parameters) => ({ ...parameters }) }, saveHeartbeatSettings: async (settings) => { saved.push(settings); } });
+    expect(registry.validate("heartbeat.set", { enabled: true, intervalMinutes: 5, watchBoxPilot: "no" })).toMatch(/watchBoxPilot/);
+    await registry.execute("heartbeat.set", { enabled: true, intervalMinutes: 5 }, context());
+    expect(saved).toEqual([]);
+    const lines = [];
+    await registry.execute("heartbeat.set", { enabled: true, intervalMinutes: 5, watchBoxPilot: false }, { ...context(), progress: (line) => lines.push(line) });
+    await registry.execute("heartbeat.set", { enabled: true, intervalMinutes: 5, watchBoxPilot: true }, context());
+    expect(saved).toEqual([{ watchBoxPilot: false }, { watchBoxPilot: true }]);
+    expect(lines.join("\n")).toContain("whether or not BoxPilot itself is up");
+    // Turning the heartbeat off keeps the choice for next time.
+    await registry.execute("heartbeat.set", { enabled: false, watchBoxPilot: false }, context());
+    expect(saved).toHaveLength(2);
+    const run = async () => ({ ok: true, stdout: "LoadState=loaded\nUnitFileState=enabled\nActiveState=active\n" });
+    const withheld = { at: "2026-09-30T10:00:00.000Z", ok: false, status: null, ms: 0, error: "BoxPilot has not answered its health check 2 times in a row (the connection was refused), so no ping was sent", boxpilot: "down", misses: 2, withheld: true };
+    const inspected = await inspectHeartbeat({ credentials: credentialStore({ [heartbeatCredential]: url }), run, read: async () => "", status: async () => withheld, settings: async () => ({ watchBoxPilot: false }) });
+    expect(inspected).toMatchObject({ watchBoxPilot: false, last: withheld });
   });
 });

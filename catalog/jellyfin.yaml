@@ -41,7 +41,9 @@ env:
   - name: JELLYFIN_PublishedServerUrl
     label: Published server URL
     description: Optional. The address clients should use to reach Jellyfin, for example http://192.168.1.10:8096.
+optionalDevices:
+  - /dev/dri/renderD*
 health:
   kind: healthcheck
   timeoutSeconds: 240
-notes: First run opens a setup wizard in the browser. Add /media as a library.
+notes: First run opens a setup wizard in the browser. Add /media as a library. If this server has a GPU render node (/dev/dri/renderD128) it is passed through for hardware transcoding. Switch it on in Dashboard → Playback → Transcoding by picking Intel QuickSync or VAAPI under Hardware acceleration; until then Jellyfin transcodes on the CPU.

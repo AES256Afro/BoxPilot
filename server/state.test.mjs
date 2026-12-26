@@ -438,6 +438,86 @@ describe("history retention", () => {
     store.close();
   });
 
+  // Audit rows written straight into the file, in one transaction: 20,000 of them through
+  // recordAudit is 20,000 commits. `from` is the first row's time, each next one a second later.
+  function writeAudit(directory, type, count, from) {
+    const writer = new DatabaseSync(path.join(directory, "boxpilot.sqlite3"));
+    const insert = writer.prepare("INSERT INTO audit_events (id, type, actor_id, subject_id, details_json, created_at) VALUES (?, ?, NULL, NULL, '{}', ?)");
+    writer.exec("BEGIN");
+    for (let i = 0; i < count; i += 1) insert.run(`${type}-${from}-${i}`, type, new Date(Date.parse(from) + i * 1000).toISOString());
+    writer.exec("COMMIT");
+    writer.close();
+  }
+  function auditCounts(directory) {
+    const reader = new DatabaseSync(path.join(directory, "boxpilot.sqlite3"));
+    const rows = reader.prepare("SELECT type, COUNT(*) AS count, MIN(created_at) AS oldest FROM audit_events GROUP BY type").all();
+    reader.close();
+    return Object.fromEntries(rows.map((row) => [row.type, { count: Number(row.count), oldest: row.oldest }]));
+  }
+  async function auditStore() {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "boxpilot-prune-audit-"));
+    directories.push(directory);
+    return { directory, store: createStateStore({ stateDirectory: directory }) };
+  }
+
+  it("keeps a password reset when agent runs written after it would have filled the whole trail", async () => {
+    // What happened before: one count of 20,000 for every row, so a fortnight of agent runs (or
+    // 20,000 sign-ins by a viewer) removed the row that said who reset a password.
+    const { directory, store } = await auditStore();
+    writeAudit(directory, "auth.password.reset-from-console", 1, "2026-10-01T08:00:00.000Z");
+    writeAudit(directory, "agents.run.finished", 20_800, "2026-10-01T09:00:00.000Z");
+    const result = store.pruneHistory({ now: "2026-10-17T00:00:00.000Z" });
+    const left = auditCounts(directory);
+    expect(left["auth.password.reset-from-console"]?.count).toBe(1);
+    expect(left["agents.run.finished"].count).toBe(5_000);
+    expect(result.removedAudit).toBe(15_800);
+    store.close();
+  });
+
+  it("keeps the newest of the routine rows, sign-ins counted apart from notices and agent runs", async () => {
+    const { directory, store } = await auditStore();
+    writeAudit(directory, "session.created", 40, "2026-10-01T00:00:00.000Z");
+    writeAudit(directory, "auth.failed", 40, "2026-10-02T00:00:00.000Z");
+    writeAudit(directory, "health.alert.sent", 40, "2026-10-03T00:00:00.000Z");
+    // Share a prefix with a routine row and are not routine: a role change by way of a recovery
+    // code, an agent made, a proposal somebody approved.
+    for (const type of ["auth.password.reset-with-recovery-code", "recovery-code.used", "session.revoked", "agents.created", "agents.proposal.decided", "people.role-changed", "job.created", "job.approved", "settings.approval-mode.changed"]) writeAudit(directory, type, 1, "2026-09-01T00:00:00.000Z");
+    const result = store.pruneHistory({ keepRoutineAudit: 50, now: "2026-10-04T00:00:00.000Z" });
+    const left = auditCounts(directory);
+    expect(result.removedAudit).toBe(30);
+    expect(left["session.created"].count).toBe(10);
+    expect(left["auth.failed"].count).toBe(40);
+    expect(left["health.alert.sent"].count).toBe(40);
+    for (const type of ["auth.password.reset-with-recovery-code", "recovery-code.used", "session.revoked", "agents.created", "agents.proposal.decided", "people.role-changed", "job.created", "job.approved", "settings.approval-mode.changed"]) expect(left[type]?.count, type).toBe(1);
+    store.close();
+  });
+
+  it("keeps every other row for 400 days, by the time it is given", async () => {
+    const { directory, store } = await auditStore();
+    writeAudit(directory, "people.role-changed", 1, "2026-01-01T00:00:00.000Z");
+    writeAudit(directory, "people.disabled", 1, "2026-01-03T00:00:00.000Z");
+    const kept = store.pruneHistory({ now: "2027-02-04T00:00:00.000Z" }); // day 399 of the first row
+    expect(kept.removedAudit).toBe(0);
+    const result = store.pruneHistory({ now: "2027-02-06T00:00:00.000Z" }); // day 401 of the first, 399 of the second
+    const left = auditCounts(directory);
+    expect(result.removedAudit).toBe(1);
+    expect(left["people.role-changed"]).toBeUndefined();
+    expect(left["people.disabled"].count).toBe(1);
+    store.close();
+  });
+
+  it("stops at a ceiling for the other rows too, newest kept, without touching the routine ones", async () => {
+    const { directory, store } = await auditStore();
+    writeAudit(directory, "job.completed", 30, "2026-10-01T00:00:00.000Z");
+    writeAudit(directory, "session.created", 30, "2026-09-01T00:00:00.000Z");
+    const result = store.pruneHistory({ keepAudit: 10, now: "2026-10-02T00:00:00.000Z" });
+    const left = auditCounts(directory);
+    expect(result.removedAudit).toBe(20);
+    expect(left["job.completed"]).toEqual({ count: 10, oldest: "2026-10-01T00:00:20.000Z" });
+    expect(left["session.created"].count).toBe(30);
+    store.close();
+  });
+
   it("clears expired sessions and spent plans, and keeps the ones still in use", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "boxpilot-prune-sessions-"));
     directories.push(directory);
