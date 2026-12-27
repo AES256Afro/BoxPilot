@@ -194,7 +194,7 @@ describe("the flag follows where the text came from, not what its words look lik
     h.fake.state.script = (body) => {
       const tools = withTools(body);
       if (tools === 0) return { toolCalls: [{ name: "notes_read", arguments: { query: "drives" } }] };
-      if (tools === 1) return { toolCalls: [{ name: "notify_owner", arguments: { title: "Drives", message: "Both drives are fine." } }] };
+      if (tools === 1) return { toolCalls: [{ name: "notify_owner", arguments: { title: "Drives", message: "A drive is failing." } }] };
       return { content: "Both drives are fine [T1]." };
     };
     ask(keeper, "owner", "How are the drives?");

@@ -120,7 +120,7 @@ describe("an agent's track record beside its questions", () => {
       days: 30,
       // The run that timed out stopped at its time limit too: two at a limit.
       runs: { total: 3, answered: 2, cutShort: 1, failed: 0, stopped: 0, limits: 2, pasted: 1 },
-      cards: { proposed: 2, approved: 0, dismissed: 1, expired: 0, open: 1 },
+      cards: { proposed: 2, approved: 0, dismissed: 1, expired: 0, closed: 0, open: 1 },
       feedback: { up: 1, down: 0 },
     });
     // Another agent's work is not this one's.

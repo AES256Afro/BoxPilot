@@ -11,7 +11,9 @@ import { plannerMessages, planMessage } from "./intent.mjs";
 import { actToolIds, plannerLine, toolById, toolCatalog, toolsForQuestion } from "./tool-catalog.mjs";
 import { templateById } from "./templates.mjs";
 import { createToolRunner } from "./tools.mjs";
-import { describeApps, describeServer, describeStorage, describeUsers, drivesOf, locate, osVersion, sizeWords, stopReasonOf, stoppedAppsOf, storageModel } from "./tool-text.mjs";
+import { describeApps, describePlaces, describeServer, describeStorage, describeUsers, drivesOf, locate, osVersion, sizeWords, stopReasonOf, stoppedAppsOf, storageModel, unhealthyAppsOf } from "./tool-text.mjs";
+import { backupSummary } from "../assistant/facts.mjs";
+import { registry } from "../ops/index.mjs";
 
 const snapshot = {
   host: { hostname: "example-box", operatingSystem: "Ubuntu 24.04.3 LTS", kernel: "6.8.0-64-generic", architecture: "x64", uptimeSeconds: 19 * 86_400 + 4 * 3_600 },
@@ -175,6 +177,65 @@ describe("the other reads say their facts outright", () => {
     expect(locate("pihole-FTL.service", { units: [{ unit: "pihole-FTL.service", active: "active", sub: "running" }] })).toHaveLength(1);
     expect(locate("bp-", { applications: [{ id: "pi-hole", name: "Pi-hole", installed: true }] })).toEqual([]);
     expect(locate("pihole", { units: [{ unit: "pihole-FTL.service", active: "active", sub: "running" }] })).toEqual([{ kind: "host", id: "pihole-FTL.service", state: "active (running)" }]);
+  });
+
+  it("where.runs finds an app's other containers and names their app, and reads past \"container\" in the name", () => {
+    const applications = [{ id: "torrents", name: "Torrents", installed: true, container: { running: true, status: "running" } }];
+    const containers = [{ name: "bp-torrents", image: "example/torrents", state: "running" }, { name: "bp-torrents-vpn", image: "example/tunnel", state: "exited" }, { name: "bp-secret-db", image: "postgres", state: "running" }];
+    const vpn = locate("bp-torrents-vpn", { applications, containers });
+    expect(vpn).toEqual([{ kind: "boxpilot-app", id: "torrents", container: "bp-torrents-vpn", part: "vpn", state: "exited" }]);
+    expect(describePlaces("bp-torrents-vpn", vpn)).toBe('Where "bp-torrents-vpn" runs: bp-torrents-vpn is a Docker container of the BoxPilot app torrents on this server (not natively on the host).\n- container bp-torrents-vpn, part of the BoxPilot app torrents: exited.');
+    expect(locate("tunnel", { applications, containers })).toEqual(vpn);
+    expect(locate("torrents", { applications, containers })[0]).toMatchObject({ container: "bp-torrents", state: "running" });
+    // One whose app is not among those the agent may see is not named to it.
+    expect(locate("postgres", { applications, containers })).toEqual([]);
+    for (const name of ["the torrents container", "Torrents app", "bp-torrents"]) expect(locate(name, { applications })).toHaveLength(1);
+    expect(locate("docker", { units: [{ unit: "docker.service", active: "active", sub: "running" }] })).toHaveLength(1);
+  });
+
+  it("apps.list calls no stopped app unhealthy: Docker keeps the last verdict of a container it stopped", () => {
+    const applications = [
+      { id: "loki", installed: true, container: { running: false, status: "exited", health: "unhealthy" } },
+      { id: "watcher", installed: true, container: { running: true, status: "running", health: "unhealthy" } },
+    ];
+    expect(unhealthyAppsOf(applications)).toEqual(["watcher"]);
+    const text = describeApps(applications, [], { stops: { loki: { at: "2026-09-28T10:00:00.000Z" } } });
+    expect(text.split("\n")[0]).toMatch(/Unhealthy: watcher\.$/);
+    expect(text).toMatch(/^- loki: stopped \(exited\)\. Stopped on purpose/m);
+    expect(text).toMatch(/^- watcher: running, health unhealthy\.$/m);
+  });
+});
+
+describe("backups.status", () => {
+  const state = (settings = {}) => ({ listBackups: () => [], getSetting: (key, fallback) => settings[key] ?? fallback });
+  const drive = (mount, lastSync = null) => ({ destination: "/mnt/backup/boxpilot", mount: { mounted: true, target: "/mnt/backup", sourceType: "cifs", ...mount }, lastSync });
+  const textFor = (sync, settings) => backupSummary(state(settings), { sourceChars: 3_000, sync }).text;
+  const copied = { completedAt: "2026-12-26T04:15:00.000Z", fileCount: 412, skippedCount: 0 };
+
+  it("says the last copy to the backup drive, that a share is another machine, and what the copies hold", () => {
+    const text = textFor(drive({}, copied));
+    expect(text).toContain("Last copy to the backup drive (/mnt/backup, a network share on another machine): 2026-12-26T04:15:00.000Z, 412 files checked. It holds BoxPilot's own backups (database, apps, machine snapshots), not whole drives or folders.");
+    expect(text).not.toContain("No destination off this server");
+    expect(textFor(drive({}, { ...copied, skippedCount: 3 }))).toContain("412 files checked, 3 left out.");
+  });
+
+  it("says no destination off this server is saved only when it knows of none", () => {
+    expect(textFor(drive({ sourceType: "ext4" }, copied))).toMatch(/backup drive \(\/mnt\/backup\): .*\nNo destination off this server is saved\./);
+    expect(textFor(drive({ mounted: false }))).toMatch(/No backup drive is mounted at \/mnt\/backup.*\nNo destination off this server is saved\./);
+    expect(textFor(drive({ mounted: false }), { cloudDestination: { remote: "x" } })).not.toContain("No destination off this server");
+    // Not read, so nothing is claimed.
+    expect(textFor(null)).toContain("were not read, so whether there are any is unknown");
+    expect(textFor(null)).not.toContain("No destination off this server");
+  });
+
+  it("reads the drive for a run that reads as an operator, and not for a viewer's", async () => {
+    const asked = [];
+    const helper = { request: async (operation) => { asked.push(operation); return { sync: drive({}, copied) }; } };
+    const tools = createToolRunner({ state: state(), store: {}, registry, helper, inventory: { inspect: async () => snapshot } });
+    expect(await tools.run("backups.status", {}, { spec: {}, readRole: "viewer" })).toContain("were not read");
+    expect(asked).toEqual([]);
+    expect(await tools.run("backups.status", {}, { spec: {}, readRole: "operator" })).toContain("Last copy to the backup drive");
+    expect(asked).toEqual(["host.snapshot.inspect"]);
   });
 });
 

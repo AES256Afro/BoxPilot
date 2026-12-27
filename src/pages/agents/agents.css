@@ -61,6 +61,9 @@
 .agents-card__step-words { display: grid; flex: 1 1 16rem; gap: 1px; min-width: 0; }
 .agents-card__step-title { color: var(--text-strong); font-size: 13.5px; font-weight: 600; }
 .agents-card__op { color: var(--text-muted); font-family: var(--font-mono); font-size: 11.5px; }
+.agents-card__whose { color: var(--text-muted); }
+.agents-card__closed { margin: 0; color: var(--text-strong); font-size: 13.5px; line-height: 1.45; }
+.agents-card__does { color: var(--text); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
 .agents-card__why { color: var(--text-muted); font-size: 12.5px; line-height: 1.35; }
 .agents-card__params { display: grid; gap: 1px; margin-top: 2px; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-strong); overflow-wrap: anywhere; }
 .agents-card__param code { color: var(--text-muted); font-size: inherit; }

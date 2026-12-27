@@ -1,7 +1,8 @@
 /**
  * What a plan is held to before it is a card (audit 2026-12-23). On the owner's server a plan to
  * replace a failing drive was saved as its one valid step, erasing it; three cards named an app or
- * a service that was not there; and "Replace failing USB drive" was the title over a format.
+ * a service that was not there; and "Replace failing USB drive" was the title over a format. And
+ * (audit 2026-12-27) a card called "Backup" of a drive ran backup.sync, which copies no such drive.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentsHarness } from "../../test/agents-harness.mjs";
@@ -9,7 +10,7 @@ import { registry } from "../ops/index.mjs";
 import { checkPlan } from "./card-checks.mjs";
 
 const here = { apps: ["pi-hole", "jellyfin"], units: ["docker.service", "smartd.service"] };
-const check = (steps, options = {}) => checkPlan(steps, { registry, role: "owner", title: "Replace the failing drive", allowed: "*", asked: true, here, ...options });
+const check = (steps, options = {}) => checkPlan(steps, { registry, role: "owner", allowed: "*", asked: true, here, ...options });
 const ids = (steps) => steps.map((step) => step.operationId);
 const format = { operationId: "storage.format", parameters: { device: "/dev/sdb" } };
 const restart = (id) => ({ operationId: "app.action", parameters: { id, action: "restart" } });
@@ -72,12 +73,46 @@ describe("a step's app or service", () => {
 });
 
 describe("a step that takes a typed confirmation", () => {
-  it("is proposed only when a person asked, and titles its card itself", async () => {
+  it("is proposed only when a person asked", async () => {
     const unasked = await check([format], { asked: false });
     expect(unasked.steps).toEqual([]);
     expect(unasked.dropped[0].reason).toMatch(/^Erase and format a disk takes a typed confirmation, so it is proposed only when a person asks/);
-    expect(await check([format])).toMatchObject({ title: "Erase and format a disk: /dev/sdb", retitled: true });
-    expect(await check([restart("jellyfin")])).toMatchObject({ title: "Replace the failing drive", retitled: false });
+    expect((await check([format])).title).toBe("Erase and format a disk: /dev/sdb");
+  });
+});
+
+describe("a card's title", () => {
+  const titleOf = async (steps, options) => (await check(steps, options)).title;
+
+  it("is what its steps do, with what they do it to", async () => {
+    expect(await titleOf([{ operationId: "backup.sync" }])).toBe(registry.get("backup.sync").title);
+    expect(await titleOf([restart("jellyfin")])).toBe("Restart jellyfin");
+    expect(await titleOf([{ operationId: "app.update", parameters: { id: "jellyfin" } }])).toBe(`${registry.get("app.update").title}: jellyfin`);
+    expect(await titleOf([{ operationId: "storage.copy-drive", parameters: { from: "media", to: "spare" } }])).toBe("Copy a drive to another drive: media to spare");
+    expect(await titleOf([{ operationId: "firewall.set", parameters: { enabled: false } }])).toBe(`${registry.get("firewall.set").title}: off`);
+  });
+
+  it("names the steps in order, counts them past three, and leaves out one that did not stand", async () => {
+    expect(await titleOf([restart("jellyfin"), restart("pi-hole")])).toBe("Restart jellyfin; then Restart pi-hole");
+    const stop = (id) => ({ operationId: "app.action", parameters: { id, action: "stop" } });
+    expect(await titleOf([stop("jellyfin"), stop("pi-hole"), restart("jellyfin"), restart("pi-hole")])).toBe("Stop jellyfin; then Stop pi-hole; then 2 more steps");
+    expect(await titleOf([restart("jellyfin"), { operationId: "storage.replace" }])).toBe("Restart jellyfin");
+    expect(await titleOf([{ operationId: "storage.replace" }])).toBe("");
+  });
+});
+
+describe("an app the owner stopped", () => {
+  const stopped = { ...here, stopped: { jellyfin: { at: "2026-09-28T10:00:00.000Z" } } };
+
+  it("is not started or restarted unless a person asks", async () => {
+    const start = { operationId: "app.action", parameters: { id: "jellyfin", action: "start" } };
+    for (const step of [start, restart("bp-jellyfin")]) {
+      const unasked = await check([step], { asked: false, here: stopped });
+      expect(unasked.steps).toEqual([]);
+      expect(unasked.dropped[0].reason).toBe("the owner stopped jellyfin on 2026-09-28, so it is started only when a person asks; it is not a fault");
+    }
+    expect((await check([start], { here: stopped })).steps).toHaveLength(1);
+    expect((await check([restart("pi-hole")], { asked: false, here: stopped })).steps).toHaveLength(1);
   });
 });
 

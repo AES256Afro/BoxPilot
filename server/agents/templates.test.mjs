@@ -398,8 +398,8 @@ describe("the Environment Scout's weekly survey", () => {
 
     // Two cards, as the owner's to approve; the step it may not propose never reached one.
     const cards = h.service.listProposals(h.caller("owner")).filter((card) => card.kind === "plan" && card.runId === run.id);
-    expect(cards.map((card) => card.title).sort()).toEqual(["Rehearse restoring Jellyfin", "Restart Jellyfin"]);
-    const restart = cards.find((card) => card.title === "Restart Jellyfin");
+    expect(cards.map((card) => card.title).sort()).toEqual(["Rehearse restoring a backup: jellyfin", "Restart jellyfin"]);
+    const restart = cards.find((card) => card.title === "Restart jellyfin");
     expect(restart.steps.map((step) => step.operationId)).toEqual(["app.action"]);
     expect(restart.dropped).toEqual([{ index: 1, operationId: "app.purge", reason: "not on this agent's list of operations it may propose" }]);
     expect(h.state.listJobs(200).length).toBe(jobsBefore);

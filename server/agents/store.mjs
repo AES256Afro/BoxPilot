@@ -805,7 +805,7 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
         SUM(CASE WHEN json_extract(flags_json, '$.limitReached') THEN 1 ELSE 0 END) AS limited,
         SUM(CASE WHEN json_extract(flags_json, '$.fallback') THEN 1 ELSE 0 END) AS pasted
       FROM agent_runs WHERE agent_id = ? AND finished_at >= ? AND kind NOT IN ('eval', 'learn', 'index', 'describe', 'check', 'plan') GROUP BY state`).all(agentId, since);
-    const cards = prepare("SELECT state, COUNT(*) AS count FROM agent_proposals WHERE agent_id = ? AND kind = 'plan' AND created_at >= ? GROUP BY state").all(agentId, since);
+    const cards = prepare("SELECT CASE WHEN json_extract(flags_json, '$.closed') IS NULL THEN state ELSE 'closed' END AS state, COUNT(*) AS count FROM agent_proposals WHERE agent_id = ? AND kind = 'plan' AND created_at >= ? GROUP BY 1").all(agentId, since);
     const feedback = prepare("SELECT verdict, COUNT(*) AS count FROM agent_feedback WHERE agent_id = ? AND given_at >= ? GROUP BY verdict").all(agentId, since);
     return {
       runs: Object.fromEntries(runs.map((row) => [row.state, { count: Number(row.count), limited: Number(row.limited ?? 0), pasted: Number(row.pasted ?? 0) }])),
@@ -956,6 +956,8 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   const listOpenPlans = (agentId) => prepare("SELECT * FROM agent_proposals WHERE agent_id = ? AND kind = 'plan' AND state = 'open' ORDER BY created_at DESC, rowid DESC LIMIT 50").all(String(agentId ?? "")).map(proposalOf);
   /** An agent's plans a person dismissed since `since`, newest first (M68): a run's plan is compared with them too. */
   const listDismissedPlans = (agentId, since) => prepare("SELECT * FROM agent_proposals WHERE agent_id = ? AND kind = 'plan' AND state = 'dismissed' AND decided_at >= ? ORDER BY decided_at DESC, rowid DESC LIMIT 50").all(String(agentId ?? ""), String(since)).map(proposalOf);
+  /** An agent's plans that lapsed since `since` with nobody deciding them, newest first; not those BoxPilot closed. */
+  const listLapsedPlans = (agentId, since) => prepare("SELECT * FROM agent_proposals WHERE agent_id = ? AND kind = 'plan' AND state = 'expired' AND expires_at >= ? AND json_extract(flags_json, '$.closed') IS NULL ORDER BY expires_at DESC, rowid DESC LIMIT 50").all(String(agentId ?? ""), String(since)).map(proposalOf);
   /** An open card's flags with `flags` laid over them; null when the card is not open. */
   function mergeProposalFlags(id, flags) {
     const row = prepare("SELECT flags_json FROM agent_proposals WHERE id = ? AND state = 'open'").get(String(id ?? ""));
@@ -963,11 +965,6 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     prepare("UPDATE agent_proposals SET flags_json = ? WHERE id = ? AND state = 'open'").run(json({ ...parse(row.flags_json, {}), ...flags }), id);
     return getProposal(id);
   }
-  /** An open card kept open until `expiresAt`, never shortened. */
-  const extendProposal = (id, expiresAt) => {
-    prepare("UPDATE agent_proposals SET expires_at = ? WHERE id = ? AND state = 'open' AND expires_at < ?").run(expiresAt, id, expiresAt);
-    return getProposal(id);
-  };
 
   const findOpenProposal = (source, title) => proposalOf(prepare("SELECT * FROM agent_proposals WHERE source = ? AND title = ? AND state = 'open'").get(source, title));
   /** An agent's open "needs you to look" card that already says exactly this. */
@@ -975,9 +972,21 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
   /** An agent's rolling health card for a role (M58): the one open card its limits and doubts land on. */
   const findOpenHealthCard = (agentId, forRole) => proposalOf(prepare("SELECT * FROM agent_proposals WHERE agent_id = ? AND kind = 'escalation' AND for_role = ? AND state = 'open' AND json_extract(flags_json, '$.health') = 1 ORDER BY created_at DESC, rowid DESC LIMIT 1").get(agentId, forRole));
   /** An open card moved on to a later run: its reason and flags replaced, its expiry never shortened. */
-  function refreshProposal(id, { runId, reason, flags, expiresAt }) {
-    const changed = prepare("UPDATE agent_proposals SET run_id = ?, reason = ?, flags_json = ?, expires_at = MAX(expires_at, ?) WHERE id = ? AND state = 'open'").run(runId, reason, json(flags), expiresAt, id).changes;
+  function refreshProposal(id, { runId, title = null, reason, flags, expiresAt }) {
+    const changed = prepare("UPDATE agent_proposals SET run_id = ?, title = COALESCE(?, title), reason = ?, flags_json = ?, expires_at = MAX(expires_at, ?) WHERE id = ? AND state = 'open'").run(runId, title, reason, json(flags), expiresAt, id).changes;
     return Number(changed) ? getProposal(id) : null;
+  }
+  /** An open card given another title and reason; nothing else about it changes. */
+  function retitleProposal(id, { title, reason }) {
+    const changed = prepare("UPDATE agent_proposals SET title = ?, reason = ? WHERE id = ? AND state = 'open'").run(title, reason, id).changes;
+    return Number(changed) ? getProposal(id) : null;
+  }
+  /** An open card BoxPilot closes itself: it ends as one that expired, with why kept in its flags. */
+  function closeProposal(id, { reason, at }) {
+    const flagged = mergeProposalFlags(id, { closed: { reason, at } });
+    if (!flagged) return null;
+    prepare("UPDATE agent_proposals SET state = 'expired' WHERE id = ? AND state = 'open'").run(id);
+    return getProposal(id);
   }
   const listProposalsForRun = (runId) => prepare("SELECT * FROM agent_proposals WHERE run_id = ? ORDER BY created_at, rowid LIMIT 10").all(runId).map(proposalOf);
 
@@ -1195,7 +1204,7 @@ export function createAgentStore({ databasePath, now = () => new Date(), random 
     addExample, listExamples, listAllExamples, countExamples, getExample, deleteExample, deleteExampleOfRun,
     setFeedback, getFeedback, listFeedback,
     createProposal, getProposal, listProposals, decideProposal, findOpenProposal, findOpenEscalation, findOpenHealthCard, refreshProposal, listProposalsForRun, setProposalStepJob, listOpenProposalsForJob,
-    listOpenPlans, listDismissedPlans, mergeProposalFlags, extendProposal,
+    listOpenPlans, listDismissedPlans, listLapsedPlans, mergeProposalFlags, retitleProposal, closeProposal,
     latestAnsweredPost, vectorKeys, countOutputs, countCarried, trainingStamp, countRunsWithLimit, runStatesSince, trackRecord,
     addDocument, upsertDocument, listDocuments, countDocuments, getDocument, findDocument, setDocumentEnabled, setDocumentPinned, deleteDocument,
     getDocumentMedia, listUndescribed, describeDocument, countImageDocuments,

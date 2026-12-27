@@ -9,6 +9,14 @@ One section per release, newest first. Changes merged since the last release go 
 - Repair sees a USB drive that dropped before the last restart. It read the kernel log of the present boot only, so a restart hid the drops before it.
 - A SATA disk's unreadable sectors are counted once. Two of the drive's counters list the same sectors, and BoxPilot added them up, so 13 showed as 26 or more. Reads the drive reported as failed are now shown apart from the sectors.
 - The alert for a disk whose errors are climbing says since when, and on which day the count last rose.
+- An agent's card is titled by what its steps do, for example "Copy backups to the backup drive", and each step shows BoxPilot's own description of the operation. The agent's title and reason stand below, marked as not checked by BoxPilot. Until now the agent wrote the title, and a card could promise a backup that its step does not make.
+- Approving an agent's step shows what the operation does, also when it takes no settings.
+- An agent no longer sends you a notice about a problem you were told of in the last seven days, by any agent or by BoxPilot's own alert, unless its figures have changed (a count by half, a percentage by ten points). It sends none that says everything is fine. A notice that does not match what the agent read goes back to the agent once to be corrected.
+- An agent's card closes by itself one hour after the alert it was about has cleared, or when one of its steps can no longer be carried out, for example because you removed or stopped the app. The run it came from says why it closed. A card the agent proposes again stays open for 21 days at most, and is then not proposed again for 14.
+- Agents see the copies on your backup drive, and that a network share is another machine. Until now they reported that no copy leaves this server while the nightly copy ran.
+- Agents no longer call an app you stopped unhealthy, and do not propose to start it unless someone asks. They also find an app's other containers, such as its database or VPN, when they look up where something runs.
+- An agent's answer is checked more closely: a figure without a source must match what that run read, a statement about several apps must be true of each one, and healthy and unhealthy are compared with the tool's result.
+- The notice about waiting agent cards opens the Agents page. It opened Repairs.
 
 ## 1.273.0 (2026-12-27)
 

@@ -83,6 +83,27 @@ describe("an agent's card", () => {
     expect(screen.getByText("None restores.")).toBeTruthy();
   });
 
+  it("says whose words the reason is and what each step does, and hands the same words to the dialog", () => {
+    const onStage = vi.fn();
+    const described: Proposal = { ...proposal, steps: [{ ...proposal.steps[0], description: "Creates a Linux account with SSH keys and no password." }] };
+    render(<ProposalCard proposal={described} csrfToken="csrf" role="owner" onStage={onStage} onDecided={() => {}} />);
+    expect(screen.getByText(/Server Keeper's reason, not checked by BoxPilot:/)).toBeTruthy();
+    expect(screen.getByText("Creates a Linux account with SSH keys and no password.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stage Add a user" }));
+    expect(onStage).toHaveBeenCalledWith(expect.objectContaining({ description: "Creates a Linux account with SSH keys and no password." }));
+    cleanup();
+    // BoxPilot's own card has no model's words to mark.
+    render(<ProposalCard proposal={modelCard} csrfToken="csrf" role="owner" onStage={onStage} onDecided={() => {}} />);
+    expect(screen.queryByText(/not checked by BoxPilot/)).toBeNull();
+  });
+
+  it("closed by BoxPilot, says so and why, where it read as expired", () => {
+    render(<ProposalCard proposal={{ ...proposal, state: "expired", flags: { closed: { reason: "The alert it was about cleared: Container bp-watcher is unhealthy.", at: "2026-10-01T00:00:00Z" } } }} csrfToken="csrf" role="owner" onStage={() => {}} onDecided={() => {}} />);
+    expect(screen.getByText("closed")).toBeTruthy();
+    expect(screen.getByText(/BoxPilot closed this card\. The alert it was about cleared/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Stage/ })).toBeNull();
+  });
+
   it("stages a step saying which agent suggested it", () => {
     const onStage = vi.fn();
     render(<ProposalCard proposal={proposal} csrfToken="csrf" role="owner" onStage={onStage} onDecided={() => {}} />);

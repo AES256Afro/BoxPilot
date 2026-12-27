@@ -151,6 +151,7 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
     preview: <span>{uncited(step.why || proposal.reason)}</span>,
     // A card from BoxPilot itself (source "runtime") carries no model's words.
     ...(proposal.source === "runtime" ? {} : { proposedBy: proposal.agentName }),
+    description: step.description ?? null,
   });
 
   const stage = (step: PlanStep, index: number) => onStage({
@@ -176,14 +177,19 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
         <CardKindTag kind={kind} />
         <h3 className="agents-card__title">{proposal.title}</h3>
         <span className="agents-card__from">{proposal.source === "runtime" ? "from BoxPilot" : `from ${proposal.agentName}`}</span>
-        {!open && <StatusChip status={proposal.state === "staged" ? "good" : "neutral"}>{proposal.state}</StatusChip>}
+        {!open && <StatusChip status={proposal.state === "staged" ? "good" : "neutral"}>{proposal.flags?.closed ? "closed" : proposal.state}</StatusChip>}
       </header>
+      {proposal.flags?.closed && <p className="agents-card__closed">BoxPilot closed this card. {proposal.flags.closed.reason}</p>}
       {proposal.flags?.afterSuspiciousOutput && (
         <Notice tone="warning" title="Proposed after suspicious tool output">Something the agent read looked like an instruction. Check each step before you stage it.</Notice>
       )}
       {kind === "question" && proposal.question && <p className="agents-card__question">{proposal.question}</p>}
       {/* Drawn as the digest above it is: a citation is a mark, not "[T3]" in the sentence. */}
-      <p className="agents-card__reason">{inline(proposal.reason, "reason")}</p>
+      <p className="agents-card__reason">
+        {/* The title is BoxPilot's, from the steps; the reason is the model's, and once promised a copy no step made. */}
+        {kind === "plan" && proposal.source === "agent" && <span className="agents-card__whose">{proposal.agentName}'s reason, not checked by BoxPilot: </span>}
+        {inline(proposal.reason, "reason")}
+      </p>
       {proposal.steps.length > 0 && (
         <ol className="agents-card__steps">
           {proposal.steps.map((step, index) => (
@@ -191,7 +197,8 @@ export function ProposalCard({ proposal, csrfToken, role, onStage, onDecided, on
               <span className="agents-card__step-words">
                 <span className="agents-card__step-title">{step.title}</span>
                 <code className="agents-card__op">{step.operationId}</code>
-                {step.why && <span className="agents-card__why">{inline(step.why, `why${index}`)}</span>}
+                {step.description && <span className="agents-card__does">{step.description}</span>}
+                {step.why && <span className="agents-card__why">{step.description && proposal.source === "agent" ? "Its reason for this step: " : ""}{inline(step.why, `why${index}`)}</span>}
                 {/* What it would be given is what runs; the words above are the agent's. */}
                 {Object.keys(step.parameters ?? {}).length > 0 && (
                   <span className="agents-card__params">

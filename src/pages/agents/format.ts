@@ -299,7 +299,7 @@ export function trackRecordLines(record: TrackRecord): string[] {
     ? `${counted(runs.total, "run")}: ${parts.join(", ")}. ${runs.limits ? `${runs.limits} stopped at a limit` : "None stopped at a limit"}${runs.pasted ? `; ${runs.pasted} gave its tools' lines for want of the model's words` : ""}.`
     : `No runs in the last ${record.days} days.`;
   const cardLine = cards.proposed
-    ? `${counted(cards.proposed, "plan")} proposed: ${cards.approved} approved, ${cards.dismissed} dismissed, ${cards.expired} expired, ${cards.open} waiting.`
+    ? `${counted(cards.proposed, "plan")} proposed: ${cards.approved} approved, ${cards.dismissed} dismissed, ${cards.expired} expired, ${cards.closed ? `${cards.closed} closed once their cause was over, ` : ""}${cards.open} waiting.`
     : "No plans proposed.";
   const feedbackLine = feedback.up + feedback.down ? `People marked ${counted(feedback.up, "answer")} right and ${feedback.down} wrong.` : "No one marked an answer right or wrong.";
   return [runLine, cardLine, feedbackLine];

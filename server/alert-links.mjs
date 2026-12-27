@@ -34,7 +34,7 @@ function pageOf(key) {
   if (name.startsWith("hosted.")) return to("hosted");
   if (name === "tls.renewal") return to("network");
   if (name === "tailscale.key") return to("network", "tailnet");
-  if (name === "agent.important") return to("agents");
+  if (name === "agent.important" || name === "agent.cards") return to("agents");
   if (name === "app.update.reverted" || name === "reboot.night") return to("catalog");
   if (name === "runtime.node.switch") return to("updates", "runtimes");
   if (name === "updates.window") return to("updates", "schedule");

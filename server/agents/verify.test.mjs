@@ -95,3 +95,31 @@ describe("checking an answer against the tool output it cites (M40)", () => {
     expect((performance.now() - started) / 20).toBeLessThan(25);
   });
 });
+
+describe("what a claim says of each thing it names (audit 2026-12-27)", () => {
+  const apps = { id: "T1", title: "apps.list", text: "BoxPilot apps installed: 4. Running: 3. Stopped or not running: 1 (loki). Unhealthy: none.\n- loki: stopped (exited).\n- jellyfin: running, health healthy.\n- watcher: running, health unhealthy.\n- pi-hole: running." };
+  const issues = (answer, outputs = [apps]) => verifyAnswer(answer, outputs).issues.map((issue) => issue.detail);
+
+  it("holds for every name in a list, not for one of them", () => {
+    expect(issues("jellyfin, loki and pi-hole are running [T1].")).toEqual(["T1 says loki is stopped, not running"]);
+    expect(issues("Running: **jellyfin**, `watcher`, pi-hole [T1].")).toEqual([]);
+    expect(issues("jellyfin is running, unlike loki [T1].")).toEqual([]);
+    expect(issues("jellyfin is running and loki is stopped [T1].")).toEqual([]);
+  });
+
+  it("covers healthy and unhealthy, read from the thing's own line", () => {
+    expect(issues("watcher is healthy [T1].")).toEqual(["T1 says watcher is unhealthy, not healthy"]);
+    expect(issues("jellyfin is unhealthy [T1].")).toEqual(["T1 says jellyfin is healthy, not unhealthy"]);
+    expect(issues("jellyfin is no longer unhealthy [T1].")).toEqual([]);
+    // It has no health check, and the summary line's "Unhealthy: none." is not about it.
+    expect(issues("pi-hole is healthy [T1].")).toEqual([]);
+  });
+
+  it("holds an uncited claim to the run's own tools, and to a finding only when there are none", () => {
+    const finding = { id: "F1", title: "yesterday", text: "- /mnt/media: 88% used." };
+    const now = { id: "T1", title: "storage.health", text: "- /mnt/media: 41% used." };
+    expect(issues("/mnt/media is 88% used.", [now, finding])).toEqual(["any tool output does not say 88%"]);
+    expect(issues("/mnt/media was 88% used [F1].", [now, finding])).toEqual([]);
+    expect(issues("/mnt/media is 88% used.", [finding])).toEqual([]);
+  });
+});

@@ -39,6 +39,7 @@ import { finishedStates } from "./store.mjs";
 import { agentTemplates, templateById, templateQuestions } from "./templates.mjs";
 import { describeTools, readToolInput, roleAtLeast, toModelTool, toolAllowed, toolById, toolCatalog, toolCategories, toolsNamedIn } from "./tool-catalog.mjs";
 import { ToolError, createToolRunner, readableSources } from "./tools.mjs";
+import { stopReasonOf } from "./tool-text.mjs";
 import { neutralizeLinks } from "./zulip.mjs";
 import { houseNames } from "./cloud.mjs";
 import { grantProblem } from "./grants.mjs";
@@ -49,6 +50,7 @@ import { createAgentSwitch } from "./switch.mjs";
 import { createAgentMemoryTab } from "./memory-tab.mjs";
 import { createAgentAnswers } from "./answers.mjs";
 import { createCardReach } from "./card-reach.mjs";
+import { createCardClosing } from "./card-closing.mjs";
 import { createAgentRuntime } from "./runtime-state.mjs";
 import { createAgentTaint } from "./taint.mjs";
 import { createAgentEvaluation } from "./evaluation.mjs";
@@ -57,6 +59,7 @@ import { createAgentFindings } from "./findings-service.mjs";
 import { createAgentLibrary } from "./library.mjs";
 import { createAgentMigrations } from "./migrations.mjs";
 import { createAppNeeds } from "./app-needs.mjs";
+import { createAgentNotices } from "./notices.mjs";
 import { createRunnerKey } from "./runner-key.mjs";
 import { createAgentAdmin } from "./agent-admin.mjs";
 import { createTemplateSync } from "./template-sync.mjs";
@@ -90,6 +93,8 @@ export const serviceLimits = Object.freeze({
   refusedEveryMs: 3600_000,
   notifyCooldownMs: 6 * 3600_000,
   notifyPerDay: 4,
+  // The same problem is told once a week: 44 of 50 notices in a month repeated one the owner knew of.
+  noticeRepeatMs: 7 * 86_400_000,
   toolCallsPerStep: 3,
   // Twenty steps (the most a spec may give) of three calls each (M44, M65): at 24, the Environment
   // Scout's ten steps would run out of calls before steps whenever it read three tools at once.
@@ -104,6 +109,11 @@ export const serviceLimits = Object.freeze({
   promptChars: 16_000,
   modelStepsPerRun: 64,
   proposalTtlMs: 7 * 86_400_000,
+  // A plan proposed again at every run is the same card, but for three weeks at most.
+  proposalMaxMs: 21 * 86_400_000,
+  // How long the alerts a card is about stay clear before it closes, and how often its steps are looked at again.
+  cardClearMs: 3600_000,
+  cardCheckMs: 6 * 3600_000,
   // M68: how long a plan a person dismissed is not proposed again by the same agent.
   dismissedQuietMs: 14 * 86_400_000,
   asksPerHour: 30,
@@ -1319,7 +1329,7 @@ export function createAgentService({
       if (tool.id === "plan.propose") return await proposeFor(run, spec, value, answer);
       if (tool.id === "operations.run") return await actFor(run, spec, value, answer);
       if (tool.id === "operations.plan") return await planFor(run, spec, value, answer);
-      if (tool.id === "notify.owner") return notifyFor(run, spec, value, answer);
+      if (tool.id === "notify.owner") return await notifyFor(run, spec, value, answer);
       const result = await Promise.race([
         tools.run(tool.id, value, context),
         new Promise((_resolve, reject) => { const timer = setTimeout(() => reject(new ToolError(`${tool.title} did not answer within ${Math.round(limits.toolTimeoutMs / 1000)} seconds`)), limits.toolTimeoutMs); timer.unref?.(); }),
@@ -1504,12 +1514,15 @@ export function createAgentService({
   }
 
   /** The apps and services on this server by name, for a card's steps; null for what could not be read. */
-  async function namesHere(spec) {
+  async function namesHere(spec = null) {
     const [apps, units] = await Promise.all([tools.readApps().catch(() => null), tools.readUnits().catch(() => null)]);
+    const installed = Array.isArray(apps?.applications) ? apps.applications.filter((app) => app?.installed) : null;
+    const stops = state.getSetting?.("appStops", {}) ?? {};
     return {
-      apps: Array.isArray(apps?.applications) ? apps.applications.filter((app) => app?.installed).map((app) => String(app.id)) : null,
+      apps: installed ? installed.map((app) => String(app.id)) : null,
+      stopped: Object.fromEntries((installed ?? []).filter((app) => stopReasonOf(app, stops)?.kind === "owner").map((app) => [app.id, stops[app.id]])),
       // What a refusal may name to it: an agent held to some apps is not told the others.
-      nameable: spec.allow?.apps ?? "*",
+      nameable: spec?.allow?.apps ?? "*",
       units: Array.isArray(units?.units) ? units.units.map((unit) => String(unit.unit)) : null,
     };
   }
@@ -1519,30 +1532,34 @@ export function createAgentService({
     if (refused) return answer("proposal", { state: "refused", text: refused, flags: { refused: true } });
     // Said so a small model stops trying (M44): every step spent proposing is one not spent reading.
     if (store.countSteps(run.id, "proposal", "done") >= limits.proposalsPerRun) return answer("proposal", { state: "refused", text: `A run proposes at most ${limits.proposalsPerRun} plans, and this one has. Propose nothing more: read what your plan still needs, then answer.`, flags: { refused: true } });
+    const here = await namesHere(spec);
     const checked = await checkPlan(steps, {
-      registry, role: run.readRole, secretEnvNamesFor, title: typeof title === "string" ? title : "", allowed: spec.allow?.operations ?? "*",
+      registry, role: run.readRole, secretEnvNamesFor, allowed: spec.allow?.operations ?? "*",
       // A hand-off and a follow-up carry whoever asked first; a schedule, an event and their follow-ups carry no one.
-      asked: Boolean(run.requestedBy), here: await namesHere(spec),
+      asked: Boolean(run.requestedBy), here,
     });
     if (!checked.steps.length) return answer("proposal", { state: "refused", text: `Not saved: ${checked.dropped.map((entry) => `step ${entry.index + 1} (${entry.operationId ?? "no operation"}): ${entry.reason}`).join("; ") || "the plan has no steps"}.`, flags: { refused: true } });
     // The same plan already waiting is that card, kept open longer; the agent is told so, and that
     // a second one would say nothing new (M108).
-    const repeated = keepRepeat(run, checked.steps);
-    if (repeated) return answer("proposal", { text: `This plan is already waiting as a card from ${repeated.createdAt.slice(0, 10)}, "${repeated.title}". It stays open another ${Math.round(limits.proposalTtlMs / 86_400_000)} days; nothing new was saved. Do not propose it again.`, input: { title, steps: checked.steps.map((step) => step.operationId) }, flags: { proposalId: repeated.id, repeated: true } });
+    const cardTitle = sanitizeUntrusted(checked.title, { maxChars: 160, redact }).text.replace(/\n/g, " ");
+    // The model's own name for the plan is its words, so it goes with its reason, not over the card.
+    const itsTitle = String(title ?? "").trim().replace(/[.:]$/, "");
+    const words = !itsTitle || itsTitle.toLowerCase() === checked.title.toLowerCase() ? String(reason ?? "") : `${itsTitle}: ${reason}`;
+    const cardReason = sanitizeUntrusted(words, { maxChars: 700, redact }).text;
+    const flags = { ...(store.getRun(run.id)?.flags?.injection ? { afterSuspiciousOutput: true } : {}), ...alertFlags(run, words, here.apps ?? []) };
+    const repeated = keepRepeat(run, checked.steps, { title: cardTitle, reason: cardReason, flags });
+    if (repeated) return answer("proposal", { text: `This plan is already waiting as a card from ${repeated.createdAt.slice(0, 10)}, "${repeated.title}". It stays open until ${repeated.expiresAt.slice(0, 10)}; nothing new was saved. Do not propose it again.`, input: { title, steps: checked.steps.map((step) => step.operationId) }, flags: { proposalId: repeated.id, repeated: true } });
     // M68: the same plan a person dismissed lately is not a card again until its quiet days are over.
     const dismissed = dismissedRepeat(run, checked.steps);
-    if (dismissed) return answer("proposal", { state: "refused", text: `Not proposed: a person dismissed this plan on ${dismissed.decidedAt.slice(0, 10)} ("${dismissed.title}"), and it is not proposed again before ${dismissed.quietUntil.slice(0, 10)}. If it still matters, say so in your answer.`, input: { title, steps: checked.steps.map((step) => step.operationId) }, flags: { refused: true, dismissedId: dismissed.id } });
-    const flags = store.getRun(run.id)?.flags?.injection ? { afterSuspiciousOutput: true } : {};
+    if (dismissed) return answer("proposal", { state: "refused", text: `Not proposed: ${dismissed.lapsed ? `this plan waited three weeks and nobody took it, until ${dismissed.decidedAt.slice(0, 10)}` : `a person dismissed this plan on ${dismissed.decidedAt.slice(0, 10)}`} ("${dismissed.title}"), and it is not proposed again before ${dismissed.quietUntil.slice(0, 10)}. If it still matters, say so in your answer.`, input: { title, steps: checked.steps.map((step) => step.operationId) }, flags: { refused: true, dismissedId: dismissed.id } });
     const proposal = store.createProposal({
       agentId: run.agentId, runId: run.id, source: "agent",
-      title: sanitizeUntrusted(checked.title, { maxChars: 120, redact }).text.replace(/\n/g, " "),
-      reason: sanitizeUntrusted(checked.retitled ? `${title}: ${reason}` : reason, { maxChars: 600, redact }).text,
-      steps: checked.steps, dropped: checked.dropped, flags, forRole: run.readRole, requestedBy: run.requestedBy,
+      title: cardTitle, reason: cardReason, steps: checked.steps, dropped: checked.dropped, flags, forRole: run.readRole, requestedBy: run.requestedBy,
       expiresAt: new Date(now().getTime() + limits.proposalTtlMs).toISOString(),
     });
     audit("agents.proposal.created", { actorId: run.requestedBy, subjectId: proposal.id, details: { agentId: run.agentId, runId: run.id, steps: checked.steps.map((step) => step.operationId), dropped: checked.dropped.length } });
     const tiers = checked.steps.map((step) => `${step.operationId} (${step.risk})`).join(", ");
-    return answer("proposal", { text: `Saved as an approval card: ${tiers}.${checked.dropped.length ? ` Left out: ${checked.dropped.map((entry) => `${entry.operationId ?? "a step"} - ${entry.reason}`).join("; ")}.` : ""} Nothing runs until a person approves each step.`, input: { title, steps: checked.steps.map((step) => step.operationId) }, flags: { proposalId: proposal.id, ...flags } });
+    return answer("proposal", { text: `Saved as an approval card: ${tiers}.${checked.dropped.length ? ` Left out: ${checked.dropped.map((entry) => `${entry.operationId ?? "a step"} - ${entry.reason}`).join("; ")}.` : ""} Nothing runs until a person approves each step.`, input: { title, steps: checked.steps.map((step) => step.operationId) }, flags: { proposalId: proposal.id, ...(flags.afterSuspiciousOutput ? { afterSuspiciousOutput: true } : {}) } });
   }
 
   /**
@@ -1561,10 +1578,13 @@ export function createAgentService({
     return null;
   }
 
-  function notifyFor(run, spec, { title, message }, answer) {
+  async function notifyFor(run, spec, { title, message }, answer) {
     const refused = noticeRefusal(run, spec);
     if (refused) return answer("notify", { state: "refused", text: refused, flags: { refused: true } });
     const notice = { title: sanitizeUntrusted(title, { maxChars: 80, redact }).text.replace(/\n/g, " "), message: sanitizeUntrusted(message, { maxChars: 400, redact }).text };
+    const weighed = await notices.weigh(run, notice);
+    if (weighed.refusal) return answer("notify", { state: "refused", text: weighed.refusal, input: notice, flags: { refused: true, ...(weighed.mismatch ? { mismatch: true } : {}) } });
+    if (weighed.unsure) notice.message = `${clip(notice.message, 320)} (BoxPilot could not match all of this to what the agent read.)`;
     store.mergeRunFlags(run.id, { notify: notice });
     return answer("notify", { text: "The owner will be told when this run finishes.", input: notice });
   }
@@ -2025,6 +2045,7 @@ export function createAgentService({
       }, null);
       // A link in a notice is shown, never linked: what the model wrote can be steered by what it read.
       await healthAlerts?.tell?.({ key: `agent.important:${agent.id}`, title: neutralizeLinks(`${agent.name}: ${run.flags.notify.title}`), message: neutralizeLinks(run.flags.notify.message), priority: "high" });
+      await notices.noteTold(agent.id, run.flags.notify);
     } catch { /* an undelivered notice is kept by the ledger or shown on the page; never fatal */ }
   }
 
@@ -2429,8 +2450,8 @@ export function createAgentService({
   });
 
   // ---- a card's steps and the jobs staged for them (2026-10 sweep 3), card-steps.mjs ----
-  const { listProposals, decideProposal, presentStep, settleProposal, stageProposalStep, getProposal, raiseLimit } = createCardSteps({
-    store, state, audit, personOf, canSeeProposal, presentProposal, rememberProposal, updateAgent, sharingFor,
+  const { listProposals, decideProposal, presentStep, stepTaken, settleProposal, stageProposalStep, getProposal, raiseLimit } = createCardSteps({
+    store, state, registry, audit, personOf, canSeeProposal, presentProposal, rememberProposal, updateAgent, sharingFor,
   });
 
   // ---- the team chat (M38), team-chat.mjs ----
@@ -2474,6 +2495,20 @@ export function createAgentService({
   const { keepRepeat, dismissedRepeat, openCardsFor, dismissedCardsFor, tellCardsWaiting } = createCardReach({
     store, state, now, audit, limits, healthAlerts, agentNameOf,
     notifyOn: () => moduleSettings().notify !== false,
+  });
+
+  // ---- cards whose reason is gone, card-closing.mjs ----
+  const { onRound: closeSettledCards, recheck: recheckCards, alertFlags } = createCardClosing({
+    store, state, now, audit, limits, stepTaken,
+    checkSteps: async (proposal) => checkPlan(proposal.steps, { registry, role: proposal.forRole, secretEnvNamesFor, allowed: "*", asked: Boolean(proposal.requestedBy), here: await namesHere() }),
+  });
+
+  // ---- what an agent may tell the owner, notices.mjs ----
+  const notices = createAgentNotices({
+    state, now, limits,
+    installedApps: async () => ((await tools.readApps())?.applications ?? []).filter((app) => app?.installed).map((app) => String(app.id)),
+    readsOf: (runId) => store.listSteps(runId).filter((step) => step.kind === "tool" && step.state === "done").map((step, index) => ({ id: `R${index + 1}`, title: step.name, text: step.output ?? "" })),
+    doubted: (runId) => store.listSteps(runId).some((step) => step.kind === "notify" && step.flags?.mismatch),
   });
 
   // ---- memory, as the owner sees and edits it, memory-tab.mjs ----
@@ -2584,6 +2619,7 @@ export function createAgentService({
       runEnded(store.finishRun(run.id, { state: "cancelled", reason: tooLongReason }));
     }
     store.expireProposals(at);
+    if (settings.enabled) await recheckCards().catch(loopLog("agents.cards"));
     // Cards no person asked for, said once a day, never in the agents' quiet hours: a schedule runs
     // there, and its card is told of when the owner is up (M108).
     if (settings.enabled && !inQuietHours(at, settings.quietHours)) await tellCardsWaiting().catch(loopLog("agents.cards"));
@@ -2667,6 +2703,7 @@ export function createAgentService({
   }
 
   function onHealthRound({ active = [] } = {}) {
+    try { closeSettledCards(); } catch (error) { loopLog("agents.cards")(error); }
     const now_ = new Set(active);
     if (previousAlerts === null) { previousAlerts = now_; return; }
     const ledger = state.getSetting?.("healthAlertsState", {}) ?? {};

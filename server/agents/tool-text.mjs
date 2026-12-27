@@ -318,8 +318,12 @@ export function stoppedAppsOf(applications) {
   return applications.filter((app) => app?.installed && appRunState(app) !== "running").map((app) => app.id);
 }
 
-/** Whether apps.list calls an app unhealthy: its container's health check says unhealthy, or not yet healthy. */
-const unhealthy = (app) => ["unhealthy", "starting"].includes(app?.container?.health);
+/**
+ * Whether apps.list calls an app unhealthy: its container runs and its health check says unhealthy,
+ * or not yet healthy. Docker keeps the last verdict of a container it stopped, so an app the owner
+ * stopped was listed as unhealthy for as long as it stayed stopped (audit 2026-12-27).
+ */
+const unhealthy = (app) => app?.container?.running === true && ["unhealthy", "starting"].includes(app.container.health);
 
 /** The installed apps apps.list lists as unhealthy, by id: what "which apps are unhealthy" means (M43). */
 export function unhealthyAppsOf(applications) {
@@ -373,7 +377,7 @@ export function describeApps(applications, others = [], { stops = {}, descriptio
         : reason?.kind === "never-started" ? " Stopped on purpose: never started since its container was made; not a fault."
           : reason?.kind === "unknown" ? " No stop is recorded in BoxPilot: it may have crashed, or been stopped outside BoxPilot." : "";
       const parts = [appRunState(app)];
-      if (container.health && container.health !== "none") parts.push(`health ${container.health}`);
+      if (container.running && container.health && container.health !== "none") parts.push(`health ${container.health}`);
       const restarts = Number(container.restarts) || 0;
       if (restarts > 0) parts.push(`${restarts} ${restarts === 1 ? "restart" : "restarts"}`);
       const helpers = (app.sidecars ?? []).filter((sidecar) => !sidecar.running);
@@ -400,11 +404,22 @@ export function describeApps(applications, others = [], { stops = {}, descriptio
  */
 export function locate(name, { applications = null, containers = null, units = null } = {}) {
   // An app's container is bp-<id>, and that is the name alerts and docker ps give it.
-  const wanted = String(name ?? "").trim().toLowerCase().replace(/^bp-(?=.)/, "").replace(/\.(service|timer|socket|mount)$/, "").replace(/[\s._-]+/g, "");
+  const asked = String(name ?? "").trim().toLowerCase();
+  // "the pi-hole container" asks for pi-hole; "docker" alone still asks for Docker.
+  const bare = asked.replace(/(?<![\w-])(?:the|containers?|apps?|applications?|services?|docker)(?![\w.-])/g, " ").trim() || asked;
+  const wanted = bare.replace(/^bp-(?=.)/, "").replace(/\.(service|timer|socket|mount)$/, "").replace(/[\s._-]+/g, "");
   const matches = (value) => Boolean(wanted) && String(value ?? "").toLowerCase().replace(/[\s._-]+/g, "").includes(wanted);
   const places = [];
   for (const app of (applications ?? []).filter((entry) => entry?.installed && (matches(entry.id) || matches(entry.name)))) {
     places.push({ kind: "boxpilot-app", id: app.id, container: `bp-${app.id}`, state: appRunState(app) });
+  }
+  // An app's other containers are bp-<id>-<part>: a database, a VPN. Left out, "is bp-x-db running?"
+  // was answered "nothing by that name runs here". One whose app is not in the list is not named.
+  const installed = (applications ?? []).filter((entry) => entry?.installed).map((entry) => String(entry.id)).sort((left, right) => right.length - left.length);
+  for (const container of (containers ?? []).filter((entry) => String(entry.name ?? "").startsWith("bp-"))) {
+    const own = container.name.slice(3);
+    const app = installed.find((id) => own.startsWith(`${id}-`));
+    if (app && !installed.includes(own) && (matches(own) || matches(container.image))) places.push({ kind: "boxpilot-app", id: app, container: container.name, part: own.slice(app.length + 1), state: container.state });
   }
   for (const container of (containers ?? []).filter((entry) => !String(entry.name ?? "").startsWith("bp-") && (matches(entry.name) || matches(entry.image)))) {
     places.push({ kind: "container", id: container.name, image: container.image, state: container.state });
@@ -422,13 +437,16 @@ export function describePlaces(name, places, { unread = false } = {}) {
   if (!places.length) return `Nothing called "${name}" runs on this server: no BoxPilot app, no Docker container and no systemd unit by that name.${unread ? " (Some of these could not be read.)" : ""}`;
   const first = places[0];
   const headline = {
-    "boxpilot-app": `${first.id} runs as a BoxPilot app, in the Docker container ${first.container} on this server (not natively on the host).`,
+    "boxpilot-app": first.part
+      ? `${first.container} is a Docker container of the BoxPilot app ${first.id} on this server (not natively on the host).`
+      : `${first.id} runs as a BoxPilot app, in the Docker container ${first.container} on this server (not natively on the host).`,
     container: `${first.id} runs as a Docker container that BoxPilot did not install (not natively on the host).`,
     host: `${first.id} runs natively on the host as a systemd unit (not in a container).`,
   }[first.kind];
   const lines = [`Where "${name}" runs: ${headline}`];
   for (const place of places.slice(0, 12)) {
-    if (place.kind === "boxpilot-app") lines.push(`- BoxPilot app ${place.id}: container ${place.container}, ${place.state}.`);
+    if (place.part) lines.push(`- container ${place.container}, part of the BoxPilot app ${place.id}: ${place.state}.`);
+    else if (place.kind === "boxpilot-app") lines.push(`- BoxPilot app ${place.id}: container ${place.container}, ${place.state}.`);
     else if (place.kind === "container") lines.push(`- Docker container ${place.id}, not installed by BoxPilot: image ${place.image}, ${place.state}.`);
     else lines.push(`- systemd unit ${place.id} on the host: ${place.state}.`);
   }
