@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.273.0 (2026-12-27)
+
 - BoxPilot warns you before this server's Tailscale key expires, 14 days ahead and again at 3 days, and tells you when Tailscale needs the server to sign in again. Until now the server dropped off your tailnet on that day with no notice. The Tailnet tab on the Network page shows the date, and once the key has expired it shows the sign-in link to an operator or the owner. To stop the key from expiring, choose Disable key expiry for this server in the Tailscale admin console.
 - The heartbeat now also goes quiet when BoxPilot itself has been down for two checks in a row, so your dead man's switch alerts you when BoxPilot has crashed, not only when the server is off. Backups, the update window and every alert run inside BoxPilot, so until now a crashed BoxPilot told nobody. One restart or upgrade does not set it off. Settings, Notifications, Heartbeat has a box to turn this off, and shows when a ping was withheld and why.
 - The audit trail keeps password resets, role changes, approvals and settings changes for up to 400 days (the newest 50,000 of them). Sign-ins keep their own newest 5,000, and notices, timers and what agent runs log about themselves keep another 5,000, so neither can push the other entries out. Until now one count of 20,000 covered everything, which agent runs could fill in about two weeks.
