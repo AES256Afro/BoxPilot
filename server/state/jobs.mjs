@@ -23,6 +23,40 @@ function normalizeJob(row, steps = [], approvals = []) {
   };
 }
 
+/**
+ * Audit rows the server writes many of without anybody deciding anything: a sign-in or sign-out, a
+ * wrong password, a notice sent, a check on a timer, what an agent's run logs about itself. They
+ * are pruned to their own small counts, so they cannot push out the rows that say who changed
+ * what. `job.created` is not among them: it is the only row that names who asked for a job
+ * somebody else approved. Named one by one, not by `auth.` or `agents.` as the Changes page hides them
+ * (change-log.mjs): a password reset, a recovery code spent, an agent made or a proposal decided
+ * share those prefixes and are not routine. A type missing from here is kept for the long window.
+ */
+const routineAuditPools = [
+  // Who signed in, and the wrong passwords before it. A pool of its own: agent runs are written a
+  // thousand a day and would leave a few days of this.
+  { types: ["session.created", "session.deleted", "auth.failed", "auth.code-asked", "oidc.authorized"], prefixes: [] },
+  {
+    prefixes: ["health.alert."],
+    types: [
+      "notifications.sent", "notifications.failed", "push.approval.sent", "hosted.checked", "assistant.asked",
+      "schedule.run", "schedule.skipped", "flow.skipped", "flow.scheduled-run", "updates.window.opened", "updates.window.closed",
+      "backup.verified", "controller.retention.applied", "vm.retention.applied",
+      "agents.run.finished", "agents.run.second-opinion", "agents.evaluation.started", "agents.evaluation.finished", "agents.evaluation.skipped",
+      "agents.handoff", "agents.handoff.reused", "agents.plan.started", "agents.plan.ended",
+      "agents.proposal.created", "agents.proposal.repeated", "agents.proposal.withheld",
+      "agents.finding.shared", "agents.findings.by-meaning", "agents.example.kept", "agents.escalated",
+      "agents.memory.indexed", "agents.images.described", "agents.schedule.waiting", "agents.runtime.cpu",
+      "agents.zulip.ingested", "agents.zulip.dropped", "agents.zulip.asked", "agents.webhook.fired", "agents.folder.synced", "agents.connector.synced",
+    ],
+  },
+].map(({ types, prefixes }) => ({
+  sql: `(type IN (${types.map(() => "?").join(", ")})${prefixes.map(() => " OR substr(type, 1, ?) = ?").join("")})`,
+  values: [...types, ...prefixes.flatMap((prefix) => [prefix.length, prefix])],
+}));
+const routineAuditSql = `(${routineAuditPools.map((pool) => pool.sql).join(" OR ")})`;
+const routineAuditValues = routineAuditPools.flatMap((pool) => pool.values);
+
 /** @param {import("./shared.mjs").StateContext & { recordAudit: import("./shared.mjs").RecordAudit, deleteExpiredSessions: ReturnType<typeof import("./people.mjs").createPeopleStore>["deleteExpiredSessions"] }} context */
 export function createJobStore({ database, now, timestamp, recordAudit, deleteExpiredSessions }) {
   function saveJobOutput(jobId, output) {
@@ -146,10 +180,17 @@ export function createJobStore({ database, now, timestamp, recordAudit, deleteEx
    * runs for years untouched, and a table nothing ever deletes from ends up inside every controller
    * backup as well as on disk.
    */
-  function pruneHistory({ keepJobs = 500, jobDays = 90, keepAudit = 20_000, staleJobDays = 30, now = timestamp() } = {}) {
+  function pruneHistory({ keepJobs = 500, jobDays = 90, keepAudit = 50_000, keepRoutineAudit = 5_000, auditDays = 400, staleJobDays = 30, now = timestamp() } = {}) {
     const cutoff = new Date(Date.parse(now) - jobDays * 86_400_000).toISOString();
     const removedJobs = database.prepare("DELETE FROM jobs WHERE state IN ('completed', 'failed', 'cancelled') AND created_at < ? AND id NOT IN (SELECT id FROM jobs ORDER BY created_at DESC, rowid DESC LIMIT ?)").run(cutoff, keepJobs).changes;
-    const removedAudit = database.prepare("DELETE FROM audit_events WHERE id NOT IN (SELECT id FROM audit_events ORDER BY created_at DESC, rowid DESC LIMIT ?)").run(keepAudit).changes;
+    // Budgets of their own for the routine rows (routineAuditPools above). One count for every row let 20,000 sign-ins, or a
+    // fortnight of agent runs, remove the row that said who reset a password. The rest is kept by
+    // age; `keepAudit` is only the ceiling that keeps the table bounded.
+    const auditCutoff = new Date(Date.parse(now) - auditDays * 86_400_000).toISOString();
+    let removedRoutineAudit = 0;
+    for (const pool of routineAuditPools) removedRoutineAudit += Number(database.prepare(`DELETE FROM audit_events WHERE ${pool.sql} AND id NOT IN (SELECT id FROM audit_events WHERE ${pool.sql} ORDER BY created_at DESC, rowid DESC LIMIT ?)`).run(...pool.values, ...pool.values, keepRoutineAudit).changes);
+    const removedKeptAudit = database.prepare(`DELETE FROM audit_events WHERE NOT ${routineAuditSql} AND (created_at < ? OR id NOT IN (SELECT id FROM audit_events WHERE NOT ${routineAuditSql} ORDER BY created_at DESC, rowid DESC LIMIT ?))`).run(...routineAuditValues, auditCutoff, ...routineAuditValues, keepAudit).changes;
+    const removedAudit = removedRoutineAudit + Number(removedKeptAudit);
     // A job nobody approved is abandoned, not pending: the staged parameters it refers to live in
     // memory and did not survive the restart that left it here.
     const staleCutoff = new Date(Date.parse(now) - staleJobDays * 86_400_000).toISOString();

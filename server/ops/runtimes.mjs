@@ -71,7 +71,7 @@ export function runtimeOperations() {
     }),
     defineOperation({
       id: "runtime.pipx.update", title: "Update a pipx tool", risk: "medium", timeoutMs: minutes(45),
-      description: "Has pipx install the newest release from PyPI that fits this server's Python, as the person whose tool it is. If that fails, or one of its commands stops answering, the old release is put back.",
+      description: "Has pipx install the newest release from PyPI that fits this server's Python, as the person whose tool it is. A tool that belongs to the whole server or to root takes prebuilt packages only, so nothing is built from source as root. If that fails, or one of its commands stops answering, the old release is put back.",
       parameters: { fields: { owner: { type: "string", optional: true, pattern: usernamePattern, maxLength: 32 }, name: { type: "string", pattern: pypiNamePattern, maxLength: 100 }, version: { type: "string", pattern: /^[0-9][0-9A-Za-z.!+-]*$/, maxLength: 64 } } },
       run: ({ owner = "", name, version }, { runUnit, jobLog }) => runUnit.runTask("runtime.pipx.update", { owner, name, version }, { timeoutMs: minutes(40), logPath: jobLog?.path ?? null }),
     }),

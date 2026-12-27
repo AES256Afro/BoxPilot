@@ -4,6 +4,14 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- The heartbeat now also goes quiet when BoxPilot itself has been down for two checks in a row, so your dead man's switch alerts you when BoxPilot has crashed, not only when the server is off. Backups, the update window and every alert run inside BoxPilot, so until now a crashed BoxPilot told nobody. One restart or upgrade does not set it off. Settings, Notifications, Heartbeat has a box to turn this off, and shows when a ping was withheld and why.
+- The audit trail keeps password resets, role changes, approvals and settings changes for up to 400 days (the newest 50,000 of them). Sign-ins keep their own newest 5,000, and notices, timers and what agent runs log about themselves keep another 5,000, so neither can push the other entries out. Until now one count of 20,000 covered everything, which agent runs could fill in about two weeks.
+- Jellyfin, Plex, Immich and Frigate get this server's GPU render node (Intel or AMD) when it has one, so video can be transcoded or decoded on the GPU. Each app's notes say where to switch it on, and an installed app picks it up at its next update or settings change. Emby and PhotoPrism still use the processor.
+- A health alert, an all-clear, a failed job and the weekly report now carry a link to the page in BoxPilot that answers them: tapping one in ntfy or Gotify opens it, and Discord, Matrix and a webhook get it in the message. The link is BoxPilot's HTTPS address, saved when you turn on pushes for a device or save Settings, Approvals, so that address now goes to your notification target with every alert, not only with approval requests.
+- Updating a pipx tool that belongs to the whole server or to root no longer builds anything from source as root: pip takes prebuilt packages only, and when a release has none, or PyPI cannot be read, the tool stays on the version it had and the job says so.
+- The recovery kit and `docs/RECOVERY.md` say what a rebuild does not bring back (Linux accounts and SSH keys, shares and share passwords, NFS exports, the certificate authority for HTTPS on your network, saved credentials, the release key, the server's place on the tailnet) and what to do about each. The rebuild has a new step 6 for it, nine in all. Download a new kit.
+- `docs/ARCHITECTURE.md` says plainly that the web service's account can ask the root helper for any registered operation, and that roles, risk tiers and approvals are checked in the web service only.
+
 ## 1.272.0 (2026-12-26)
 
 - A fourteenth look, Raygui: the style of the raygui toolkit, with a pixel font, pixel icons, square grey controls and a status bar along the bottom. Pick it in Settings → Appearance. It is dark only.

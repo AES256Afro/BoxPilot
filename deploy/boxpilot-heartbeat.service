@@ -8,7 +8,9 @@ ConditionPathExists=/opt/boxpilot/scripts/boxpilot-heartbeat.mjs
 
 # Started by boxpilot-heartbeat.timer, which is off until the owner turns the heartbeat on in
 # Settings, Notifications (heartbeat.set). One GET, ten seconds at most, never retried: the next
-# tick is the retry. See server/heartbeat.mjs for what is sent and why.
+# tick is the retry. Before it, BoxPilot's own health check is asked on loopback (five seconds at
+# most); after two ticks in a row with no answer the GET is not sent. See server/heartbeat.mjs for
+# what is sent and why.
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/boxpilot

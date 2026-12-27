@@ -145,20 +145,28 @@ describe.skipIf(onWindows)("Composer", () => {
 
 describe.skipIf(onWindows)("updating a pipx tool", () => {
   let directory; let home; let calls; let world; let options;
-  const venv = () => path.join(home, ".local", "share", "pipx", "venvs", "cowsay");
+  /** What pip was given in its environment, one entry for each `pipx upgrade`. */
+  let pipEnvironments;
+  let venv = () => path.join(home, ".local", "share", "pipx", "venvs", "cowsay");
   const write = async (version, more = {}) => { await mkdir(venv(), { recursive: true }); await writeFile(path.join(venv(), "pipx_metadata.json"), JSON.stringify({ main_package: { package: "cowsay", package_or_url: "cowsay", package_version: version, pinned: false, apps: ["cowsay"], ...more }, python_version: "Python 3.14.4" })); };
   const installed = async () => JSON.parse(await readFile(path.join(venv(), "pipx_metadata.json"), "utf8")).main_package.package_version;
   beforeEach(async () => {
     directory = await mkdtemp(path.join(os.tmpdir(), "boxpilot-pipx-"));
     home = path.join(directory, "alex");
+    venv = () => path.join(home, ".local", "share", "pipx", "venvs", "cowsay");
     await write("6.0");
     await writeFile(path.join(directory, "passwd"), `alex:x:1000:1000::${home}:/bin/bash\npostgres:x:112:112::/var/lib/postgresql:/bin/bash\n`);
     await writeFile(path.join(directory, "pipx"), "", { mode: 0o755 });
     calls = [];
+    pipEnvironments = [];
     world = { upgrade: async () => { await write("6.1"); return ok("upgraded package cowsay from 6.0 to 6.1"); }, answers: async () => ok("6") };
-    const run = async (binary, args) => {
+    const run = async (binary, args, options = {}) => {
       calls.push([binary, ...args]);
-      const command = args.slice(args.indexOf("LANG=C.UTF-8") + 1);
+      // As a person everything is behind runuser and env; as root the command is run as it is.
+      const behind = args.includes("LANG=C.UTF-8") ? args.slice(args.indexOf("LANG=C.UTF-8") + 1) : null;
+      const given = behind ? behind.filter((word) => /^[A-Z_]+=/.test(word)) : Object.entries(options.env ?? {}).map(([key, value]) => `${key}=${value}`);
+      const command = behind ? behind.slice(given.length) : [binary, ...args];
+      if (command[1] === "upgrade") pipEnvironments.push(given.filter((word) => word.startsWith("PIP_")));
       if (command[0] === "/bin/rm") { await rm(command.at(-1), { recursive: true, force: true }); return ok(); }
       if (command[0] === "/bin/cp") { await cp(command.at(-2), command.at(-1), { recursive: true }); return ok(); }
       if (command[0] === "/bin/mv") { await rename(command.at(-2), command.at(-1)); return ok(); }
@@ -194,6 +202,56 @@ describe.skipIf(onWindows)("updating a pipx tool", () => {
     world.upgrade = async () => ok("cowsay is already at latest version 6.0");
     await expect(update()).rejects.toThrow("pipx keeps cowsay at 6.0, although PyPI has 6.1: it most likely needs a newer Python. Nothing was changed.");
     expect(await aside()).toEqual([]);
+  });
+
+  const upgrades = () => calls.filter((call) => call.includes("upgrade")).map((call) => call.slice(call.indexOf("upgrade")));
+  const wheelsOnly = "PIP_ONLY_BINARY=:all:";
+  /** The same tool in the whole server's folder, or in root's own home. */
+  const asRoot = async (owner) => {
+    home = path.join(directory, "root");
+    if (owner === "") venv = () => path.join(directory, "shared", "venvs", "cowsay");
+    await write("6.0");
+    await writeFile(path.join(directory, "passwd"), `root:x:0:0:root:${home}:/bin/bash\n`);
+    return { owner };
+  };
+
+  it("lets pip build from source only as the person whose tool it is", async () => {
+    await update();
+    expect(upgrades()).toEqual([["upgrade", "cowsay"]]);
+    expect(pipEnvironments).toEqual([[]]);
+  });
+
+  it("takes only ready-made wheels for the whole server's tool and for root's own", async () => {
+    expect(await update(await asRoot(""))).toEqual({ name: "cowsay", owner: null, version: "6.1", from: "6.0", tried: ["cowsay"] });
+    expect(upgrades()).toEqual([["upgrade", "--global", "cowsay"]]);
+    expect(pipEnvironments).toEqual([[wheelsOnly]]);
+    calls.length = 0;
+    pipEnvironments.length = 0;
+    venv = () => path.join(home, ".local", "share", "pipx", "venvs", "cowsay");
+    expect(await update(await asRoot("root"))).toMatchObject({ owner: "root", version: "6.1", from: "6.0" });
+    expect(upgrades()).toEqual([["upgrade", "cowsay"]]);
+    expect(pipEnvironments).toEqual([[wheelsOnly]]);
+    expect(calls.find((call) => call.includes("upgrade")).slice(0, 4)).toEqual(["/usr/sbin/runuser", "-u", "root", "--"]);
+  });
+
+  it("puts a root-owned tool back and says why when the new release has no wheel", async () => {
+    const pip = "pip failed to build package:\n    cowsay\n\nSome possibly relevant errors from pip install:\n    ERROR: Could not find a version that satisfies the requirement wcwidth>=0.3 (from cowsay) (from versions: none)\n    ERROR: No matching distribution found for wcwidth>=0.3\n\nError upgrading cowsay.";
+    const parameters = await asRoot("");
+    world.upgrade = async () => { await rm(venv(), { recursive: true }); return no(pip); };
+    await expect(update(parameters)).rejects.toThrow("cowsay, or something it needs, has no prebuilt package for this server, or PyPI could not be read. A tool that root owns is not built from source, so it was left as it was. cowsay is back on 6.0.");
+    expect(await installed()).toBe("6.0");
+    expect((await readdir(path.join(directory, "shared"))).filter((name) => name.startsWith("."))).toEqual([]);
+    // pip skips a release with no wheel and keeps the newest that has one, which is the one here.
+    world.upgrade = async () => ok("cowsay is already at latest version 6.0");
+    await expect(update(parameters)).rejects.toThrow("pipx keeps cowsay at 6.0, although PyPI has 6.1: it most likely needs a newer Python, or 6.1 has no prebuilt package for this server. Nothing was changed.");
+    // PyPI out of reach ends in the same two lines from pip, and is not a missing wheel.
+    world.upgrade = async () => no(`WARNING: Retrying (Retry(total=0, connect=None)) after connection broken by 'NewConnectionError'\n${pip}`);
+    await expect(update(parameters)).rejects.toThrow("pipx could not update cowsay: Error upgrading cowsay.. cowsay is back on 6.0.");
+  });
+
+  it("gives a person pip's own words when their update fails for want of a wheel", async () => {
+    world.upgrade = async () => no("ERROR: No matching distribution found for wcwidth>=0.3");
+    await expect(update()).rejects.toThrow("pipx could not update cowsay: ERROR: No matching distribution found for wcwidth>=0.3. cowsay is back on 6.0.");
   });
 
   it("changes nothing for a pinned tool, one that is not there, or an account that is no person's", async () => {

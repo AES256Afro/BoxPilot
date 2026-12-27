@@ -597,7 +597,7 @@ export const inspections = {
     control: { domain: "example.com", addresses: ["93.184.216.34"], error: null },
     probe: { domain: "doubleclick.net", addresses: ["0.0.0.0"], error: null }, reason: null },
   // M39.3: the heartbeat on, pinging a dead man's switch every five minutes; the last one taken.
-  "heartbeat.inspect": { configured: true, host: "hc-ping.com", installed: true, enabled: true, intervalMinutes: 5, last: { at: ago(0.04), ok: true, status: 200, ms: 142, error: null }, intervals: [1, 2, 5, 10, 15, 30, 60] },
+  "heartbeat.inspect": { configured: true, host: "hc-ping.com", installed: true, enabled: true, intervalMinutes: 5, watchBoxPilot: true, last: { at: ago(0.04), ok: true, status: 200, ms: 142, error: null }, intervals: [1, 2, 5, 10, 15, 30, 60] },
   // M42: Cloudflare connected, and Pingvin Share published at a name on the owner's (fictional) domain.
   "cloudflare.tunnel.inspect": {
     connected: true, account: { id: "0f1e2d3c4b5a69788796a5b4c3d2e1f0", name: "Example household" }, tunnel: { id: "6f0c2e9a-4b1d-4c7e-9a3f-2d5b8e1c0a47", name: `boxpilot-${host.hostname}` },
@@ -1496,7 +1496,7 @@ const troubleWords = {
   // Pi-hole is installed but its container is stopped, so the names it serves have gone with it.
   "dns.names.inspect": { available: true, reason: null, platform: { id: "pi-hole", label: "Pi-hole", running: false }, records: [] },
   // The heartbeat is on, and the last ping did not get through: DNS was down on this server too.
-  "heartbeat.inspect": { configured: true, host: "hc-ping.com", installed: true, enabled: true, intervalMinutes: 5, last: { at: ago(0.07), ok: false, status: null, ms: 38, error: "its name did not resolve (DNS is not answering)" }, intervals: [1, 2, 5, 10, 15, 30, 60] },
+  "heartbeat.inspect": { configured: true, host: "hc-ping.com", installed: true, enabled: true, intervalMinutes: 5, watchBoxPilot: true, last: { at: ago(0.07), ok: false, status: null, ms: 38, error: "its name did not resolve (DNS is not answering)" }, intervals: [1, 2, 5, 10, 15, 30, 60] },
   // The Cloudflare Tunnel app is not holding the tunnel up: what is published shows an error page (M42).
   "cloudflare.tunnel.check": { status: "down", connectors: 0, routesAtCloudflare: ["share.example.com"], checkedAt: now().toISOString() },
   "dns.blocker.clients": { available: true, reason: null, platform: { id: "pi-hole", label: "Pi-hole", running: true }, clients: [], self: 9 },
@@ -1669,7 +1669,7 @@ api.get("/operations/recovery-kit", (_request, response) => json(response, {
   // The real kit's order, what to keep elsewhere and the cloud guide, so the printed demo kit reads as one does.
   recoveryOrder, externalItems,
   cloudCopy: cloudCopyGuide({ provider: "b2", account: "001a2b3c4d5e", bucket: "homebox-backups", path: "homebox" }),
-  runbookMarkdown: "# BoxPilot recovery runbook\n\n1. Get the server back\n2. Get back in privately\n3. Restore BoxPilot's own database\n4. Restore the machine snapshot\n5. Restore each app's data\n6. Restore virtual machines\n7. Check it, then make a new kit\n",
+  runbookMarkdown: "# BoxPilot recovery runbook\n\n1. Get the server back\n2. Get back in privately\n3. Bring the backups back\n4. Restore the machine snapshot\n5. Put BoxPilot's database back\n6. Set up again what the backups do not hold\n7. Check each app's data\n8. Restore virtual machines\n9. Check it, then make a new kit\n",
 }));
 
 api.get("/operations/action-center", (_request, response) => json(response, {

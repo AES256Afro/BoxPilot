@@ -48,8 +48,10 @@ env:
     label: Time zone
     type: timezone
     default: Etc/UTC
+optionalDevices:
+  - /dev/dri/renderD*
 health:
   kind: running
   stableSeconds: 20
   timeoutSeconds: 300
-notes: "Open http://<this server>:32400/web from a device on the same LAN for the first-run setup (Plex only allows setup from the local network). Add libraries under /data. For remote access, use Tailscale or Plex Relay rather than opening ports."
+notes: "Open http://<this server>:32400/web from a device on the same LAN for the first-run setup (Plex only allows setup from the local network). Add libraries under /data. For remote access, use Tailscale or Plex Relay rather than opening ports. If this server has a GPU render node (/dev/dri/renderD128) it is passed through for hardware transcoding, which needs Plex Pass. Switch it on in Settings → Transcoder → Use hardware acceleration when available; without it Plex transcodes on the CPU."

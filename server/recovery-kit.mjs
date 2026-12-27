@@ -102,18 +102,39 @@ export function awaySheetFrom(body) {
   return { value };
 }
 
+/**
+ * What a rebuild does not bring back, each with the one thing to do about it. The machine snapshot
+ * holds each app's compose.yaml, .env and boxpilot.json, netplan, three ufw files, fstab, the VM
+ * definitions and the database (machine-snapshot-helper.mjs), the database copy holds the database
+ * alone, and the copies off this server mirror those two and the app backups. Everything here lives
+ * in a file none of them reads: /etc/passwd and home folders, /etc/ssh/sshd_config.d, /etc/samba and
+ * Samba's own password store, /etc/exports.d, /etc/boxpilot (tls, boxpilot.env),
+ * /var/lib/boxpilot-managed/credentials.json and release-signers, /var/lib/boxpilot/oidc. The kit
+ * named none of it, so a rebuild that followed every step still came up without them.
+ */
+const notBroughtBack = [
+  "Linux accounts: add each person again on Users & SSH, with their SSH public key, and set whether SSH takes passwords again.",
+  "File sharing: on Storage, File sharing, make each Windows share and each NFS export again, and add each person again with a new share password.",
+  "HTTPS on your network: set it up again on the Network page, then install the new certificate authority on every phone and computer that trusted the old one. Whether BoxPilot answers on your network, and not only the tailnet, is chosen again there too.",
+  "Saved credentials: connect Cloudflare again on an app's Tunnel tab, set the heartbeat address again in Settings, give the audit and the agents' Zulip bot their tokens again, and save again anything you kept under Settings, Credentials.",
+  "Private apps and the VPN profile: no backup holds a private app's manifest or the registry sign-in it pulls with, so add both again under Apps, Private apps, before you restore those apps. The VPN profile apps share is saved again on Network.",
+  "The release key: paste it again on System, BoxPilot update, Release key. Until then an update is installed without checking who signed it.",
+  "Sign in with BoxPilot: nothing to set up. BoxPilot makes a new signing key, and people signed in to an app through it sign in again.",
+];
+
 // The order the owner actually follows, and the one docs/RECOVERY.md prints. It includes the machine
 // snapshot, which is how apps and their settings come back, and is written for somebody rebuilding a
 // server rather than as a statement of what BoxPilot will not do. Exported for the demo's kit.
 export const recoveryOrder = [
   { order: 1, title: "Get the server back", instruction: "Install Ubuntu Server, then install BoxPilot at the release this kit names. Use a keyboard and monitor, or another machine on the LAN; do not change your router or DNS while you are still finding your feet." },
-  { order: 2, title: "Get back in privately", instruction: "Bring up Tailscale and sign in to BoxPilot. Keep it on the tailnet rather than opening anything on your router." },
+  { order: 2, title: "Get back in privately", instruction: "Bring up Tailscale and sign in to BoxPilot. Keep it on the tailnet rather than opening anything on your router. No backup holds the old server's place on your tailnet, so this one joins as a new machine: remove the old one in Tailscale's admin console first, or the new one gets a different name." },
   { order: 3, title: "Bring the backups back", instruction: "Plug in the backup drive and mount it on the Storage page; Backups, Restore then finds the snapshots on it. With no drive, copy the backups back from the other machine over SSH, or from the cloud with rclone (see Opening the cloud copy without BoxPilot), into the same folders on this server." },
   { order: 4, title: "Restore the machine snapshot", instruction: "Backups, Restore: pick the newest snapshot. It reinstalls your apps with the settings and secrets they had and restores each app's data from its newest verified backup on this server or the backup drive (or beside the snapshot), even one taken after the snapshot, falling back to the archive the snapshot lists when none checks out; the restore says which newer backups it passed over and why. Untick Use each app's newest backup on the Restore tab to use only the snapshot's own. Only backups the snapshot's own server made are used; another server's in the same place are named, and you can choose them instead. Network, firewall, fstab, VM definitions and BoxPilot's database copy are unpacked beside the snapshot for you to look at and apply yourself." },
   { order: 5, title: "Put BoxPilot's database back", instruction: "Backups, This server, Restore the database copy: choose the copy the snapshot restore staged, or a newer verified database backup from the drive. BoxPilot then knows your accounts, schedules, destinations and history again; sign in with the password you had then. By hand instead: stop boxpilot; check that the SHA-256 of the staged boxpilot.sqlite3 (under /var/lib/boxpilot-managed/machine-snapshots/restored/<time>/controller/) matches the checksumSha256 in the manifest.json beside it; copy it over /var/lib/boxpilot/boxpilot.sqlite3 as boxpilot:boxpilot mode 0600; delete the -wal and -shm files beside it; start boxpilot." },
-  { order: 6, title: "Check each app's data", instruction: "Open each app and check its data is there and how recent it is. If the restore passed over a newer backup you want (one an earlier BoxPilot wrote, say), restore it from the app's Backups tab in Apps." },
-  { order: 7, title: "Restore virtual machines", instruction: "Restore protected snapshots into stopped clones with no network, and decide about networking once you have looked inside." },
-  { order: 8, title: "Check it, then make a new kit", instruction: "Confirm the apps are healthy and the backups are running again, then download a fresh recovery kit and keep it somewhere other than this server." },
+  { order: 6, title: "Set up again what the backups do not hold", instruction: `The snapshot and the database bring back your apps, their data and BoxPilot's own records, not the rest of the server. Do these by hand. ${notBroughtBack.join(" ")}` },
+  { order: 7, title: "Check each app's data", instruction: "Open each app and check its data is there and how recent it is. If the restore passed over a newer backup you want (one an earlier BoxPilot wrote, say), restore it from the app's Backups tab in Apps." },
+  { order: 8, title: "Restore virtual machines", instruction: "Restore protected snapshots into stopped clones with no network, and decide about networking once you have looked inside." },
+  { order: 9, title: "Check it, then make a new kit", instruction: "Confirm the apps are healthy and the backups are running again, then download a fresh recovery kit and keep it somewhere other than this server." },
 ];
 
 export const externalItems = [
@@ -123,6 +144,8 @@ export const externalItems = [
   "Exact BoxPilot source archive and install notes",
   "Tailscale account recovery access and a local-console path",
   "Application credentials and encryption keys kept outside BoxPilot exports",
+  "The tokens BoxPilot holds for other services (Cloudflare, the heartbeat address, the audit's tokens, anything under Settings, Credentials) and your release key: no backup holds them, so keep each where you can find it, or be ready to make a new one",
+  "Each person's SSH public key, and a list of the Linux accounts, Windows shares and NFS exports on this server: a rebuild does not bring them back",
 ];
 
 export function cloudCopyGuide(destination) {

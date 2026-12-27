@@ -10,7 +10,9 @@ import { Button, Checkbox, Field, KeyValue, Notice, Panel, SecretInput, Select, 
  * and on 2026-09-29 the owner's notifier was on the server that went down. So this server can send a
  * bare request every few minutes to a dead man's switch the owner chose, which alerts their phone
  * when the requests stop. Off until turned on; owner-only; the address is a credential, never shown
- * again, only the host it goes to.
+ * again, only the host it goes to. The pings also stop once BoxPilot itself has been down for two of
+ * them in a row (2026-12-24), unless the owner unticks that: its alerts live in the web service, so
+ * a BoxPilot that had crashed told nobody.
  */
 
 interface HeartbeatState {
@@ -19,7 +21,9 @@ interface HeartbeatState {
   installed: boolean;
   enabled: boolean;
   intervalMinutes: number | null;
-  last: { at: string; ok: boolean; status: number | null; ms: number | null; error: string | null } | null;
+  /** Absent from a server older than the setting, which never withholds a ping. */
+  watchBoxPilot?: boolean;
+  last: { at: string; ok: boolean; status: number | null; ms: number | null; error: string | null; boxpilot?: "up" | "down" | "unknown" | null; withheld?: boolean } | null;
   intervals: number[];
 }
 
@@ -52,6 +56,7 @@ export default function HeartbeatPanel({ csrfToken, now = Date.now }: { csrfToke
   // saved interval back over a choice not yet saved.
   const [everyDraft, setEvery] = useState<number | null>(null);
   const [forget, setForget] = useState(false);
+  const [watchDraft, setWatch] = useState<boolean | null>(null);
   const [own, setOwn] = useState<string[]>([]);
 
   const refresh = useCallback(async () => {
@@ -73,10 +78,11 @@ export default function HeartbeatPanel({ csrfToken, now = Date.now }: { csrfToke
   }, [refresh]);
   // Only a change that took clears the form: a failed Turn on used to wipe the address just typed.
   const { start, dialog } = useOperation(csrfToken, (job) => {
-    if (job.state === "completed" && job.type === "op:heartbeat.set") { setEditing(false); setUrl(""); setForget(false); setEvery(null); }
+    if (job.state === "completed" && job.type === "op:heartbeat.set") { setEditing(false); setUrl(""); setForget(false); setEvery(null); setWatch(null); }
     void refresh();
   });
   const every = everyDraft ?? state?.intervalMinutes ?? 5;
+  const watch = watchDraft ?? state?.watchBoxPilot ?? true;
 
   const problem = addressProblem(url);
   const local = Boolean(url && !problem && onThisServer(url, own));
@@ -90,8 +96,8 @@ export default function HeartbeatPanel({ csrfToken, now = Date.now }: { csrfToke
   const save = () => start({
     operationId: "heartbeat.set",
     title: on ? "Change the heartbeat" : "Turn the heartbeat on",
-    parameters: { enabled: true, intervalMinutes: every, ...(url ? { url } : {}) },
-    preview: <span>{url ? "Saves the address as a root-only credential, and " : ""}has this server send a bare request to <code>{host ?? "the saved address"}</code> every {minutesWords(every)}, the first one now. Nothing about this server goes with it. Set the check&apos;s period there to {minutesWords(every)}, and its grace time to at least as long again.</span>,
+    parameters: { enabled: true, intervalMinutes: every, ...(url ? { url } : {}), ...(watchDraft === null ? {} : { watchBoxPilot: watchDraft }) },
+    preview: <span>{url ? "Saves the address as a root-only credential, and " : ""}has this server send a bare request to <code>{host ?? "the saved address"}</code> every {minutesWords(every)}, the first one now. Nothing about this server goes with it. {watch ? "The requests also stop once BoxPilot itself has not answered twice in a row. " : "The requests go out whether or not BoxPilot itself is up. "}Set the check&apos;s period there to {minutesWords(every)}, and its grace time to at least as long again.</span>,
   });
   const test = () => start({ operationId: "heartbeat.test", title: "Send a test heartbeat", parameters: {}, preview: <span>Sends one heartbeat to <code>{state?.host ?? "the saved address"}</code> now, from the same unit the timer runs. It should show on your dead man&apos;s switch within a minute.</span> });
   const turnOff = () => start({
@@ -101,7 +107,9 @@ export default function HeartbeatPanel({ csrfToken, now = Date.now }: { csrfToke
 
   const last = state?.last ?? null;
   const lastStatus: Status = !last ? "unknown" : last.ok ? "good" : "danger";
-  const count = !state ? undefined : on ? { status: (last && !last.ok ? "warning" : "good") as Status, label: last && !last.ok ? "on, failing" : "on" } : { status: "neutral" as Status, label: "off" };
+  const count = !state ? undefined : on ? { status: (last && !last.ok ? "warning" : "good") as Status, label: last?.withheld ? "on, withheld" : last && !last.ok ? "on, failing" : "on" } : { status: "neutral" as Status, label: "off" };
+  const lastWords = !last ? "none yet" : last.withheld ? `withheld ${relativeTime(last.at, now()) ?? ""}`.trim() : last.ok ? `taken ${relativeTime(last.at, now()) ?? last.at}` : `not taken ${relativeTime(last.at, now()) ?? ""}`.trim();
+  const lastHint = !last ? undefined : !last.ok ? last.error ?? undefined : `HTTP ${last.status ?? "?"} in ${last.ms ?? "?"} ms${last.boxpilot === "down" ? "; BoxPilot did not answer its health check that time" : ""}`;
 
   return (
     <Panel
@@ -121,7 +129,8 @@ export default function HeartbeatPanel({ csrfToken, now = Date.now }: { csrfToke
           <KeyValue layout="rows" items={[
             { id: "host", label: "Pings", value: state.host ?? "the saved address", mono: true },
             { id: "every", label: "Every", value: state.intervalMinutes ? minutesWords(state.intervalMinutes) : "the timer's own interval" },
-            { id: "last", label: "Last ping", status: lastStatus, value: !last ? "none yet" : last.ok ? `taken ${relativeTime(last.at, now()) ?? last.at}` : `not taken ${relativeTime(last.at, now()) ?? ""}`.trim(), hint: last ? (last.ok ? `HTTP ${last.status ?? "?"} in ${last.ms ?? "?"} ms` : last.error ?? undefined) : undefined },
+            ...(state.watchBoxPilot === undefined ? [] : [{ id: "watch", label: "BoxPilot down", value: state.watchBoxPilot ? "the pings stop after two in a row with no answer from it" : "not reported: the pings go out anyway" }]),
+            { id: "last", label: "Last ping", status: lastStatus, value: lastWords, hint: lastHint },
           ]} />
           {!editing && (
             <div className="settings-actions">
@@ -144,10 +153,11 @@ export default function HeartbeatPanel({ csrfToken, now = Date.now }: { csrfToke
               <Select options={intervals} value={String(every)} onValueChange={(value) => setEvery(Number(value))} />
             </Field>
           </div>
+          <Checkbox label="Also report when BoxPilot itself is down" description="The pings stop once BoxPilot has not answered twice in a row, so the same alarm tells you. One restart or upgrade does not set it off." checked={watch} onChange={setWatch} />
           {local && <Notice tone="warning" title="That address is this server">A dead man&apos;s switch here goes down with the server it is meant to watch. Use one on another machine, or healthchecks.io.</Notice>}
           <div className="settings-actions">
             <Button type="submit" variant="primary" risk={riskOf("heartbeat.set")} disabled={!canSave}>{on ? "Save" : "Turn on"}</Button>
-            {editing && <Button variant="ghost" onClick={() => { setEditing(false); setUrl(""); setEvery(null); }}>Cancel</Button>}
+            {editing && <Button variant="ghost" onClick={() => { setEditing(false); setUrl(""); setEvery(null); setWatch(null); }}>Cancel</Button>}
           </div>
         </form>
       )}

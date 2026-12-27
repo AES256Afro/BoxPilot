@@ -20,7 +20,9 @@ Each item comes with the next action, and a link to the page where you would tak
 ## The order to recover in
 
 1. **Get the server back.** Install Ubuntu Server, then BoxPilot at the release the kit names.
-2. **Get back in privately.** Bring up Tailscale and sign in.
+2. **Get back in privately.** Bring up Tailscale and sign in. No backup holds the old server's place
+   on your tailnet, so this one joins as a new machine: remove the old one in Tailscale's admin console
+   first, or the new one gets a different name.
 3. **Bring the backups back.** Plug in the backup drive and mount it on the *Storage* page;
    *Backups → Restore* then finds the snapshots on it. With no drive, copy the backups back from the
    other machine over SSH, or from the cloud with rclone ([Opening the cloud copy without
@@ -47,13 +49,44 @@ Each item comes with the next action, and a link to the page where you would tak
 
    The encrypted `restic` copy of the database is for when the drive's copies are gone too; restoring
    it is a console procedure ([database recovery runbook](CONTROLLER-BACKUPS.md#manual-recovery-runbook)).
-6. **Check each app's data.** Open each app and check its data is there and how recent it is. If the
+6. **Set up again what the backups do not hold.** The snapshot and the database bring back your apps,
+   their data and BoxPilot's own records, not the rest of the server. The list is under
+   [What a rebuild does not bring back](#what-a-rebuild-does-not-bring-back).
+7. **Check each app's data.** Open each app and check its data is there and how recent it is. If the
    restore passed over a newer backup you want (one an earlier BoxPilot wrote, say), restore it from
    the app's *Backups* tab in *Apps*.
-7. **Restore virtual machines** from their encrypted copies, into stopped clones with no network.
-8. **Check everything is healthy**, then download a fresh kit and keep it elsewhere.
+8. **Restore virtual machines** from their encrypted copies, into stopped clones with no network.
+9. **Check everything is healthy**, then download a fresh kit and keep it elsewhere.
 
 The kit you download prints these same steps, so the copy you keep off the server is enough on its own.
+
+## What a rebuild brings back
+
+| From | Comes back |
+| --- | --- |
+| The machine snapshot | each app's `compose.yaml`, `.env` and settings, and its data from the app's newest verified backup |
+| The machine snapshot, unpacked for you to apply | netplan, the firewall's rules (`user.rules`, `user6.rules`, `ufw.conf`), `fstab`, each VM's definition |
+| The database copy | BoxPilot's accounts and their passwords, schedules, automations, settings (the notification targets among them) and history |
+| A VM backup | the VM's disks |
+
+## What a rebuild does not bring back
+
+No backup BoxPilot makes holds these: not the machine snapshot, not the database copy, not the
+copies off this server. Each is set up again by hand.
+
+| What | Where it lived | What to do |
+| --- | --- | --- |
+| Linux accounts and their SSH keys | `/etc/passwd`, each home folder's `.ssh/authorized_keys`, `/etc/ssh/sshd_config.d/00-boxpilot.conf` | *Users & SSH*: add each person again with their SSH public key, and set whether SSH takes passwords again |
+| Windows shares and each person's share password | `/etc/samba/smb.conf` and Samba's own password store | *Storage → File sharing*: make each share again, and add each person again with a new share password |
+| NFS exports | `/etc/exports.d/boxpilot.exports` | *Storage → File sharing*: make each export again |
+| The local certificate authority and BoxPilot's certificate | `/etc/boxpilot/tls` | *Network*: set up HTTPS again, then install the new authority on every phone and computer that trusted the old one |
+| Where BoxPilot listens | `/etc/boxpilot/boxpilot.env` | The installer writes a new one. Whether BoxPilot answers on your network, and not only the tailnet, is chosen again on *Network* |
+| Saved credentials: the Cloudflare tokens, the heartbeat address, the audit's tokens, the agents' Zulip bot key, anything under *Settings → Credentials* | `/var/lib/boxpilot-managed/credentials.json` | Connect Cloudflare again on an app's *Tunnel* tab, set the heartbeat address again in *Settings*, connect the audit and the Zulip bot again, and save each of your own credentials again |
+| Private apps' manifests and the registry sign-in they pull with | `/var/lib/boxpilot-managed/private-catalog`, `/var/lib/boxpilot-managed/registry-auth` | *Apps → Private apps*: add each manifest and the sign-in again, before you restore those apps |
+| The VPN profile apps share | `/var/lib/boxpilot-managed/vpn-profile.json` | *Network*: save the provider's settings again |
+| The release key updates are checked against | `/var/lib/boxpilot-managed/release-signers` | *System → BoxPilot update → Release key*: paste it again. Until then an update is installed without checking who signed it |
+| The key *Sign in with BoxPilot* signs with | `/var/lib/boxpilot/oidc/signing.key` | Nothing to set up: BoxPilot makes a new one, and people signed in to an app through it sign in again |
+| The server's place on your tailnet | Tailscale's own state, outside BoxPilot | Remove the old machine in Tailscale's admin console before step 2, or the new one gets a different name |
 
 ## Keep these somewhere else
 
@@ -65,6 +98,10 @@ cannot hold for you:
 - the cloud copy's encryption passphrase, the one you typed when you set up the cloud destination;
 - the credentials for the destination off this server (SSH key or cloud keys);
 - your Tailscale account access, and your GitHub account if you sign in with it;
+- the tokens BoxPilot holds for other services (Cloudflare, the heartbeat address, the audit's
+  tokens, anything under *Settings → Credentials*) and your release key, or the means to make new ones;
+- each person's SSH public key, and a list of the Linux accounts, Windows shares and NFS exports on
+  this server;
 - your router's configuration, which BoxPilot never touches.
 
 Without its password or passphrase, an encrypted copy is unreadable. By you as well as by anyone

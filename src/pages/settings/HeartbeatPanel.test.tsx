@@ -105,6 +105,39 @@ describe("the heartbeat", () => {
     await waitFor(() => expect(staged["heartbeat.set"]).toEqual({ parameters: { enabled: true, intervalMinutes: 15 } }));
   });
 
+  it("offers to stop the pings when BoxPilot itself is down, ticked unless the owner chose otherwise, and sends only a change", async () => {
+    const staged = serve({ ...on, watchBoxPilot: true });
+    expect(await screen.findByText("the pings stop after two in a row with no answer from it")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    const box = screen.getByLabelText("Also report when BoxPilot itself is down") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(staged["heartbeat.set"]).toEqual({ parameters: { enabled: true, intervalMinutes: 5, watchBoxPilot: false } }));
+    expect(screen.getByText(/go out whether or not BoxPilot itself is up/)).toBeTruthy();
+  });
+
+  it("shows the owner's choice not to, and a server that does not say is taken as watching", async () => {
+    serve({ ...on, watchBoxPilot: false });
+    expect(await screen.findByText("not reported: the pings go out anyway")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect((screen.getByLabelText("Also report when BoxPilot itself is down") as HTMLInputElement).checked).toBe(false);
+    cleanup();
+    serve(off);
+    expect((await screen.findByLabelText("Also report when BoxPilot itself is down") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("says when the last ping was withheld because BoxPilot was down, and when it missed one check", async () => {
+    serve({ ...on, watchBoxPilot: true, last: { at: "2026-09-30T09:58:00.000Z", ok: false, status: null, ms: 0, error: "BoxPilot has not answered its health check 2 times in a row (the connection was refused), so no ping was sent", boxpilot: "down", misses: 2, withheld: true } });
+    expect(await screen.findByText("withheld 2 minutes ago")).toBeTruthy();
+    expect(screen.getByText("on, withheld")).toBeTruthy();
+    expect(screen.getByText(/has not answered its health check 2 times in a row/)).toBeTruthy();
+    cleanup();
+    serve({ ...on, watchBoxPilot: true, last: { ...on.last, boxpilot: "down", misses: 1, withheld: false } });
+    expect(await screen.findByText("HTTP 200 in 140 ms; BoxPilot did not answer its health check that time")).toBeTruthy();
+    expect(screen.getByText("on")).toBeTruthy();
+  });
+
   it("stages turning it off, forgetting the address when asked", async () => {
     const staged = serve(on);
     fireEvent.click(await screen.findByRole("button", { name: "Change" }));

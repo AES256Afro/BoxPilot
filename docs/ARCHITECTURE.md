@@ -34,10 +34,29 @@ Browser  ──HTTPS over Tailscale (or plain HTTP on the LAN)──┐
                                         LVM, UPS, fail2ban, rclone, Tailscale, the self-update
 ```
 
-The web service is the only process the browser talks to. It cannot change the host by itself: it
-has no root, and the helper refuses anything that is not a registered operation with valid
-parameters. The helper is sandboxed so tightly that it cannot reach the network or real devices;
-work that needs either is handed to a one-shot unit whose task table is fixed at build time.
+The web service is the only process the browser talks to. It has no root of its own (user
+`boxpilot`, no capabilities, `ProtectSystem=strict`), so every change to the host is a request it
+sends to the helper. The helper's socket is owned by the web service's account at mode 0600
+(`server/helper-socket.mjs`), and being able to open it is the whole check of who is asking.
+
+For each request the helper checks the protocol version, that the id is a UUID, that the operation
+is in the registry, and that the parameters fit that operation's spec
+(`validateHelperRequest` in `server/helper-protocol.mjs`). It does not check who asked, their role,
+the operation's risk tier, a password or passkey, a typed confirmation, or that a job was approved.
+All of those are checked in the web service before it sends the request (`server/jobs.mjs`,
+`server/ops/escalation.mjs`), and the helper runs what arrives.
+
+So the web service's account is root-equivalent by way of the socket (`rootEquivalentGroups` in
+`server/tasks/users.mjs` lists `boxpilot` for this reason). Registered operations include editing an
+app's compose file, adding a Linux account and its SSH key, and restoring the database, so code
+running as that account can take the server with requests that all pass validation. The tiers,
+roles and approvals guard against mistakes and against a viewer or operator doing an owner's work
+through the web service. They do not guard against code running as the web account.
+
+What does limit that account: it cannot act as root directly, only ask for a registered operation
+with parameters inside its spec; the helper itself has no network and no real devices
+(`PrivateNetwork`, `PrivateDevices`); and work that needs either goes to a one-shot unit whose task
+table is fixed at build time.
 
 Three more units are installed with BoxPilot and stay off until the owner asks for them:
 

@@ -4,7 +4,8 @@
  * Each is tried before and after with `--version`, as `nobody` or as the person whose tool it is. One
  * that answered before and does not afterwards is put back; one that never answered that way says
  * nothing about the update, so it is not held against it. npm runs no install scripts here: they are
- * the package's own programs, and this task is root.
+ * the package's own programs, and this task is root. For the same reason pip takes only wheels for a
+ * pipx tool that root owns (the whole server's, or root's own).
  */
 import { createHash } from "node:crypto";
 import { access, chmod, constants, lstat, mkdtemp, readFile, readdir, readlink, rename, rm, symlink } from "node:fs/promises";
@@ -36,6 +37,17 @@ const npmReason = (result) => {
   // "notarget No matching version found…": the word in front is npm's own name for the failure.
   return said ? said.replace(/^[a-z]+ (?=[A-Z])/, "").replace(/\.$/, "").slice(0, 300) : lastLine(result);
 };
+/**
+ * pip builds a release that ships no wheel for this Python, and a build is the package's own code.
+ * As root that is refused, the same way npm's install scripts are: only ready-made wheels. Given
+ * to pip in its environment, not as `pipx --pip-args`, which pipx writes into the tool's own
+ * settings and would replace what the owner keeps there (a private index, say).
+ */
+const wheelsOnly = Object.freeze({ PIP_ONLY_BINARY: ":all:" });
+/** What pip says when the only thing it could have installed was a source distribution. */
+const noWheel = /No matching distribution found|Could not find a version that satisfies/;
+/** pip ends the same way when it could not reach PyPI at all, after these. */
+const unreachable = /Retrying \(Retry|NewConnectionError|name resolution|Connection (?:refused|reset|timed out)/i;
 const nothingTried = "None of its commands answers --version, so only its files were checked";
 const nobody = ["--reuid=65534", "--regid=65534", "--clear-groups", "--no-new-privs"];
 
@@ -235,9 +247,11 @@ export async function pipxUpdate({ owner = "", name, version } = {}, context = {
   if (tool.pinned) throw new Error(`${name} is pinned in pipx. Nothing was changed.`);
   if (version && tool.version && [0, -1].includes(comparePython(version, tool.version))) throw new Error(`${name} ${version} is not newer than the ${tool.version} installed. Nothing was changed.`);
   const env = person ? { HOME: person.home } : { HOME: "/root" };
-  const as = (command, args, more = {}) => (person
-    ? run("/usr/sbin/runuser", ["-u", person.name, "--", "/usr/bin/env", "-i", `HOME=${person.home}`, "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", command, ...args], { timeout: 60_000, cwd: "/", ...more })
-    : run(command, args, { timeout: 60_000, cwd: "/", env, ...more }));
+  // Root's own tools too: `runuser -u root` is still root.
+  const asRoot = !person || person.uid === 0;
+  const as = (command, args, more = {}, extra = {}) => (person
+    ? run("/usr/sbin/runuser", ["-u", person.name, "--", "/usr/bin/env", "-i", `HOME=${person.home}`, "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", ...Object.entries(extra).map(([key, value]) => `${key}=${value}`), command, ...args], { timeout: 60_000, cwd: "/", ...more })
+    : run(command, args, { timeout: 60_000, cwd: "/", env: { ...env, ...extra }, ...more }));
   const venv = path.join(folder, "venvs", name);
   const keep = path.join(folder, `${keepPrefix}${name}`);
   const answersHere = (app) => (person ? as(path.join(venv, "bin", app), ["--version"], { timeout: 30_000 }) : run("/usr/bin/setpriv", [...nobody, path.join(venv, "bin", app), "--version"], { timeout: 30_000, cwd: "/", env: { HOME: "/nonexistent" } }));
@@ -248,7 +262,9 @@ export async function pipxUpdate({ owner = "", name, version } = {}, context = {
   if (!copied.ok) throw new Error(`The installed ${name} could not be set aside: ${lastLine(copied)}. Nothing was changed.`);
   log?.(`Updating ${name} from ${tool.version ?? "an unknown version"}${person ? ` for ${owner}` : ""}`, "stdout");
   try {
-    const upgraded = await as(options.pipx, ["upgrade", ...(person ? [] : ["--global"]), name], { timeout: 20 * 60_000, onLine: log ?? undefined });
+    const upgraded = await as(options.pipx, ["upgrade", ...(person ? [] : ["--global"]), name], { timeout: 20 * 60_000, onLine: log ?? undefined }, asRoot ? wheelsOnly : {});
+    const said = `${upgraded.stderr ?? ""}\n${upgraded.stdout ?? ""}`;
+    if (!upgraded.ok && asRoot && noWheel.test(said) && !unreachable.test(said)) throw new Error(`${name}, or something it needs, has no prebuilt package for this server, or PyPI could not be read. A tool that root owns is not built from source, so it was left as it was`);
     if (!upgraded.ok) throw new Error(`pipx could not update ${name}: ${lastLine(upgraded)}`);
     const after = (await find())?.tool ?? null;
     if (!after?.version) throw new Error(`pipx finished, but ${name} has no version now`);
@@ -257,7 +273,7 @@ export async function pipxUpdate({ owner = "", name, version } = {}, context = {
       if (!said.ok) throw new Error(`${app} answered before the update and does not on ${after.version}: ${lastLine(said)}`);
     }
     // pipx takes the newest release that fits this Python, and says "already at latest" when that is the one here.
-    if (after.version === tool.version) throw Object.assign(new Error(`pipx keeps ${name} at ${tool.version}${version ? `, although PyPI has ${version}: it most likely needs a newer Python` : ""}. Nothing was changed.`), { unchanged: true });
+    if (after.version === tool.version) throw Object.assign(new Error(`pipx keeps ${name} at ${tool.version}${version ? `, although PyPI has ${version}: it most likely needs a newer Python${asRoot ? `, or ${version} has no prebuilt package for this server` : ""}` : ""}. Nothing was changed.`), { unchanged: true });
     log?.(worked.length ? `${worked.join(", ")} still answer${worked.length === 1 ? "s" : ""}` : nothingTried, "stdout");
     if (version && comparePython(after.version, version) === -1) log?.(`PyPI has ${version}; pipx chose ${after.version}, the newest that fits this Python`, "stdout");
     return { name, owner: owner || null, version: after.version, from: tool.version, tried: worked };

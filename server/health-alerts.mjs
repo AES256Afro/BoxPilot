@@ -1,3 +1,4 @@
+import { alertClick } from "./alert-links.mjs";
 import { alertMutesSetting, muteOf } from "./alert-mutes.mjs";
 import { shared } from "./cache.mjs";
 /**
@@ -323,7 +324,7 @@ export function createHealthAlerts({ inventory, notifications, store, history = 
     if (kind === "alert" && muteOf(store.getSetting?.(alertMutesSetting, {}), key, now())) { said(false, "muted"); return false; }
     if (!notifications.getTarget()) { said(false, "no-target"); return false; }
     try {
-      const result = await notifications.send({ title: `BoxPilot: ${title}`, message, priority }, { key, kind });
+      const result = await notifications.send({ title: `BoxPilot: ${title}`, message, priority, ...alertClick(store, key) }, { key, kind });
       // Held for the summary at the end of quiet hours: it will be said, so not kept for a retry.
       if (result?.held) { store.recordAudit("health.alert.held", { actorId: null, subjectId: key, details: { title, at: now().toISOString() } }); said(false, "held"); return true; }
       store.recordAudit("health.alert.sent", { actorId: null, subjectId: key, details: { title, at: now().toISOString() } });
@@ -402,7 +403,7 @@ export function createHealthAlerts({ inventory, notifications, store, history = 
         if (entry?.notified === false) { history?.resolve(key); continue; } // never announced, so there is nothing to say it cleared
         if (!target) { history?.resolve(key); continue; }
         try {
-          await notifications.send({ title: `BoxPilot: resolved. ${entry.title ?? key}`, message: `This condition cleared at ${now().toLocaleString()}.`, priority: "default" });
+          await notifications.send({ title: `BoxPilot: resolved. ${entry.title ?? key}`, message: `This condition cleared at ${now().toLocaleString()}.`, priority: "default", ...alertClick(store, key) });
           history?.resolve(key);
           sent.push(`resolved:${key}`);
           store.recordAudit("health.alert.resolved", { actorId: null, subjectId: key, details: { since: entry.since, at: now().toISOString() } });
@@ -460,7 +461,7 @@ export function createHealthAlerts({ inventory, notifications, store, history = 
       history?.resolve(key);
       if (quietly || entry.notified === false || !notifications.getTarget()) return { key, cleared: true, sent: false };
       try {
-        await notifications.send({ title: `BoxPilot: resolved. ${entry.title ?? key}`, message: `Its next run succeeded, at ${now().toLocaleString()}.`, priority: "default" });
+        await notifications.send({ title: `BoxPilot: resolved. ${entry.title ?? key}`, message: `Its next run succeeded, at ${now().toLocaleString()}.`, priority: "default", ...alertClick(store, key) });
         store.recordAudit("health.alert.resolved", { actorId: null, subjectId: key, details: { since: entry.since, at: now().toISOString() } });
         return { key, cleared: true, sent: true };
       } catch (error) {

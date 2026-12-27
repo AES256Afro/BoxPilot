@@ -6,21 +6,22 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { defineOperation } from "./registry.mjs";
-import { dropInDirectory, dropInName, heartbeatCredential, heartbeatTimer, hostOf, intervalChoices, parseDropIn, parseTimerState, readStatus, validateHeartbeatUrl } from "../heartbeat.mjs";
+import { dropInDirectory, dropInName, heartbeatCredential, heartbeatTimer, hostOf, intervalChoices, parseDropIn, parseTimerState, readHeartbeatSettings, readStatus, validateHeartbeatUrl, writeHeartbeatSettings } from "../heartbeat.mjs";
 
 const minutes = (count) => count * 60_000;
 const systemctlBinary = () => process.env.BOXPILOT_SYSTEMCTL_BINARY ?? "/usr/bin/systemctl";
 
 /**
  * Everything the Settings panel shows, and nothing that would let anyone send a heartbeat of their own.
- * @param {{ credentials?: ReturnType<typeof import("../credentials.mjs").createCredentialStore>, run?: typeof import("../exec.mjs").fixedRun, read?: typeof readFile, status?: typeof readStatus }} [options]
+ * @param {{ credentials?: ReturnType<typeof import("../credentials.mjs").createCredentialStore>, run?: typeof import("../exec.mjs").fixedRun, read?: typeof readFile, status?: typeof readStatus, settings?: typeof readHeartbeatSettings }} [options]
  */
-export async function inspectHeartbeat({ credentials, run, read = readFile, status = readStatus } = {}) {
-  const [url, shown, dropIn, last] = await Promise.all([
+export async function inspectHeartbeat({ credentials, run, read = readFile, status = readStatus, settings = readHeartbeatSettings } = {}) {
+  const [url, shown, dropIn, last, { watchBoxPilot }] = await Promise.all([
     credentials.read(heartbeatCredential).catch(() => null),
     run(systemctlBinary(), ["show", heartbeatTimer, "--property=LoadState,UnitFileState,ActiveState"], { timeout: 15_000 }).catch(() => ({ ok: false, stdout: "" })),
     read(path.join(dropInDirectory, dropInName), "utf8").catch(() => ""),
     status(),
+    settings(),
   ]);
   const timer = shown.ok ? parseTimerState(shown.stdout) : { installed: false, enabled: false, active: false };
   return {
@@ -29,6 +30,7 @@ export async function inspectHeartbeat({ credentials, run, read = readFile, stat
     installed: timer.installed,
     enabled: timer.enabled && timer.active,
     intervalMinutes: parseDropIn(dropIn),
+    watchBoxPilot,
     last,
     intervals: intervalChoices,
   };
@@ -39,20 +41,26 @@ export function heartbeatOperations() {
     defineOperation({
       // owner: it reads the credential store for the host the address goes to.
       id: "heartbeat.inspect", title: "Read the heartbeat", risk: "low", readOnly: true, minimumRole: "owner", timeoutMs: 30_000,
-      description: "Whether the heartbeat is on, how often it pings, which host it pings, and how the last ping went. The address itself is never returned.",
+      description: "Whether the heartbeat is on, how often it pings, which host it pings, whether it also stops when BoxPilot itself is down, and how the last ping went. The address itself is never returned.",
       run: (_parameters, { credentials, run }) => inspectHeartbeat({ credentials, run }),
     }),
     defineOperation({
       id: "heartbeat.set", title: "Turn the heartbeat on or off", risk: "medium", minimumRole: "owner", timeoutMs: minutes(2),
-      description: "On: saves the address you pasted as a root-only credential and has this server send a bare request to it every few minutes, so the dead man's switch you chose (healthchecks.io, or Healthchecks or Uptime Kuma on another machine) can alert your phone when the requests stop. Nothing about this server is sent: no name, no address, no status. The first ping goes at once. Off: stops the timer, and forgets the address if you ask.",
+      description: "On: saves the address you pasted as a root-only credential and has this server send a bare request to it every few minutes, so the dead man's switch you chose (healthchecks.io, or Healthchecks or Uptime Kuma on another machine) can alert your phone when the requests stop. Nothing about this server is sent: no name, no address, no status. The first ping goes at once. Unless you turn that part off, the pings also stop when BoxPilot itself has not answered its own health check twice in a row, so the same alarm tells you BoxPilot is down; one restart or upgrade does not set it off. Off: stops the timer, and forgets the address if you ask.",
       parameters: { fields: {
         enabled: { type: "boolean" },
         url: { type: "string", secret: true, optional: true, maxLength: 2048, validate: (value) => validateHeartbeatUrl(value) },
         intervalMinutes: { type: "number", optional: true, validate: (value) => (intervalChoices.includes(value) ? null : `must be one of ${intervalChoices.join(", ")}`) },
         forget: { type: "boolean", optional: true },
+        watchBoxPilot: { type: "boolean", optional: true },
       } },
-      run: async (parameters, { credentials, runUnit, jobLog, progress }) => {
+      run: async (parameters, { credentials, runUnit, jobLog, progress, saveHeartbeatSettings = writeHeartbeatSettings }) => {
         if (parameters.enabled && parameters.forget) throw new Error("The address cannot be forgotten while the heartbeat is on");
+        // Left as it is when not given, which on a server that never chose is on.
+        if (parameters.enabled && typeof parameters.watchBoxPilot === "boolean") {
+          await saveHeartbeatSettings({ watchBoxPilot: parameters.watchBoxPilot });
+          progress?.(parameters.watchBoxPilot ? "The pings also stop when BoxPilot itself stays down." : "The pings go out whether or not BoxPilot itself is up.", "stdout");
+        }
         if (parameters.url) {
           await credentials.set({ name: heartbeatCredential, value: parameters.url });
           progress?.(`Saved the heartbeat address (${hostOf(parameters.url)}) as a root-only credential.`, "stdout");
