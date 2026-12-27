@@ -2,6 +2,7 @@ import { execFile as execFileCallback } from "node:child_process";
 import net from "node:net";
 import os from "node:os";
 import { promisify } from "node:util";
+import { readTailscaleKey, readTailscaleLoginUrl } from "./tailscale-key.mjs";
 
 const execFile = promisify(execFileCallback);
 const topologyIds = new Set(["edge-router-with-access-points", "alternate-edge-router", "single-router", "custom"]);
@@ -380,8 +381,8 @@ export function createNetworkService({ store, runCommand = fixedCommand, getNetw
   /** The whole tailnet as this server sees it (read-only; runs unprivileged). */
   async function tailnet() {
     const result = await runCommand("tailscale", ["status", "--json"]);
-    if (!result.ok) return { available: false, connected: false, self: null, peers: [] };
-    return { available: true, ...parseTailnetPeers(result.stdout) };
+    if (!result.ok) return { available: false, connected: false, self: null, peers: [], key: null, loginUrl: null };
+    return { available: true, ...parseTailnetPeers(result.stdout), key: readTailscaleKey(result.stdout), loginUrl: readTailscaleLoginUrl(result.stdout) };
   }
 
   async function inspect() {

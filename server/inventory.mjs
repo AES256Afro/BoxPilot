@@ -8,6 +8,7 @@ import { normalizeMountEvidence, normalizeSmartEvidence, parseBlockInventory } f
 import { createMaintenanceService, unavailableMaintenanceEvidence } from "./maintenance.mjs";
 import { createUpsService, unavailableUpsEvidence } from "./ups.mjs";
 import { readPowerEvents, readPowerPolicy } from "./power-events.mjs";
+import { readTailscaleKey } from "./tailscale-key.mjs";
 
 const execFile = promisify(execFileCallback);
 const serviceUnits = ["boxpilot.service", "boxpilot-helper.service", "docker.service", "tailscaled.service", "libvirtd.service", "virtqemud.service"];
@@ -96,12 +97,14 @@ export function createInventoryService({
 
   async function inspectTailscale() {
     const result = await runCommand("tailscale", ["status", "--json", "--peers=false"]);
-    if (!result.ok) return { installed: false, connected: false, dnsName: null };
+    // No tailscale command at all is an answer (there is no key to expire); one that failed is not.
+    if (!result.ok) return { installed: false, connected: false, dnsName: null, key: { known: result.code === "ENOENT", expiresAt: null, signInNeeded: false } };
+    const key = readTailscaleKey(result.stdout);
     try {
       const parsed = JSON.parse(result.stdout);
-      return { installed: true, connected: parsed.BackendState === "Running", dnsName: parsed.Self?.DNSName?.replace(/\.$/, "") ?? null };
+      return { installed: true, connected: parsed.BackendState === "Running", dnsName: parsed.Self?.DNSName?.replace(/\.$/, "") ?? null, key };
     } catch {
-      return { installed: true, connected: false, dnsName: null };
+      return { installed: true, connected: false, dnsName: null, key };
     }
   }
 

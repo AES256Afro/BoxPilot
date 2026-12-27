@@ -3,6 +3,7 @@ import type { PendingOperation } from "../../shell/ApproveDialog";
 import { relativeTime } from "../../home/format";
 import { Button, Checkbox, CodeBlock, EmptyState, KeyValue, Notice, Panel, Table, Tag, mayStart, riskOf, type TableColumn } from "../../ui";
 import { CopyValue } from "./parts";
+import { KeyExpiring, SignInAgain, keyFact, signInNeeded } from "./TailscaleKeyNotice";
 import type { Tailnet, TailnetNode, TailscaleFacts } from "./types";
 
 /*
@@ -41,6 +42,8 @@ export function NetworkTailnet({ tailscale, tailnet, tailnetError, role, start, 
   const canSet = mayStart(role, "tailscale.set");
   const nodes = tailnet ? [...(tailnet.self ? [tailnet.self] : []), ...tailnet.peers] : [];
   const online = nodes.filter((node) => node.online).length;
+  const signedOut = signInNeeded(tailnet?.key, now);
+  const expires = keyFact(tailnet?.key, now);
 
   const apply = () => start({
     operationId: "tailscale.set",
@@ -85,10 +88,12 @@ export function NetworkTailnet({ tailscale, tailnet, tailnetError, role, start, 
         padded
         className="network-tailscale"
         title="Tailscale"
-        count={tailscale ? { status: tailscale.connected ? "good" : "neutral", label: tailscale.connected ? "connected" : "not connected" } : undefined}
+        count={tailscale ? signedOut ? { status: "danger", label: "signed out" } : { status: tailscale.connected ? "good" : "neutral", label: tailscale.connected ? "connected" : "not connected" } : undefined}
         meta={tailscale?.connected ? (tailscale.dnsName ?? tailscale.address ?? undefined) : undefined}
       >
-        {!tailscale ? <p className="network-dim">Reading…</p> : !tailscale.connected ? (
+        {!tailscale || (!tailscale.connected && !tailnet && !tailnetError) ? <p className="network-dim">Reading…</p> : signedOut && tailnet?.key ? (
+          <SignInAgain tailnetKey={tailnet.key} loginUrl={tailnet.loginUrl ?? null} canSignIn={canSet} />
+        ) : !tailscale.connected ? (
           // This page said "the setup checklist on Ops starts it", and that checklist's Open came back
           // here: a loop with no way to join. BoxPilot has no join of its own yet, so say how.
           <Notice tone="info" title="Not on a tailnet">
@@ -97,12 +102,16 @@ export function NetworkTailnet({ tailscale, tailnet, tailnetError, role, start, 
             <CodeBlock label="Join a tailnet">{"curl -fsSL https://tailscale.com/install.sh | sh\nsudo tailscale up"}</CodeBlock>
           </Notice>
         ) : (
-          <KeyValue layout="columns" items={[
-            { id: "name", label: "Name", value: tailscale.dnsName ?? "—", mono: true },
-            { id: "address", label: "Address", value: tailscale.address ?? "—", mono: true },
-            { id: "exit", label: "Exit node", value: tailscale.exitNodeAdvertised ? "Offered" : "Not offered" },
-            { id: "routes", label: "Routes offered", value: advertised.length ? advertised.join(", ") : "None", mono: true, status: pending.length ? "warning" : advertised.length ? "good" : undefined, hint: advertised.length ? (pending.length ? `waiting for approval: ${pending.join(", ")}` : "approved") : undefined },
-          ]} />
+          <>
+            <KeyExpiring tailnetKey={tailnet?.key} now={now} />
+            <KeyValue layout="columns" items={[
+              { id: "name", label: "Name", value: tailscale.dnsName ?? "—", mono: true },
+              { id: "address", label: "Address", value: tailscale.address ?? "—", mono: true },
+              { id: "exit", label: "Exit node", value: tailscale.exitNodeAdvertised ? "Offered" : "Not offered" },
+              { id: "routes", label: "Routes offered", value: advertised.length ? advertised.join(", ") : "None", mono: true, status: pending.length ? "warning" : advertised.length ? "good" : undefined, hint: advertised.length ? (pending.length ? `waiting for approval: ${pending.join(", ")}` : "approved") : undefined },
+              ...(expires ? [{ id: "key", label: "Key expires", ...expires }] : []),
+            ]} />
+          </>
         )}
         {tailscale && canSet && (
           <form className="network-tailscale__form" onSubmit={(event) => { event.preventDefault(); if (dirty && tailscale.connected) apply(); }}>

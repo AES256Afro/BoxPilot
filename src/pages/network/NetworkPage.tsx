@@ -8,6 +8,7 @@ import { NetworkOverview } from "./NetworkOverview";
 import { NetworkRouter } from "./NetworkRouter";
 import { NetworkTailnet } from "./NetworkTailnet";
 import { NetworkVpn } from "./NetworkVpn";
+import { signInNeeded } from "./TailscaleKeyNotice";
 import { isResilience, isTopology, type NetworkCapability, type Reachability, type Resilience, type Tailnet, type TlsCapability, type Topology } from "./types";
 import "./network.css";
 
@@ -133,7 +134,8 @@ export default function NetworkPage({ csrfToken, role = "owner", now = Date.now 
       : !gateway ? { status: "danger", label: "No default route" }
         : !lan ? { status: "warning", label: "No LAN address" }
           : unread > 0 ? { status: "warning", label: `${unread} not read` }
-            : { status: "good", label: tailscale?.connected ? "LAN and tailnet" : "LAN only" };
+            : signInNeeded(tailnet?.key, clock) ? { status: "danger", label: "Tailscale signed out" }
+              : { status: "good", label: tailscale?.connected ? "LAN and tailnet" : "LAN only" };
 
   return (
     <div className="network-page">
