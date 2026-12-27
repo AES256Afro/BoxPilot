@@ -1507,6 +1507,44 @@ export function createAppHelper({
     return { rolledBack: true, id, restored: restoreTo, from: movedFrom, checkpoint: saved, ...(leaves ? { skipped: manifest.image.reference } : {}) };
   }
 
+  const isBareId = (reference) => /^sha256:[a-f0-9]{64}$/.test(String(reference ?? ""));
+
+  /**
+   * Whether a deployed reference is an image the catalog gives this service: by its name
+   * (catalogImagePin), or, for the bare id a failed update pins, by a name Docker has for that image.
+   */
+  async function isCatalogImage(reference, catalogReference, formerRepositories = []) {
+    if (catalogImagePin(reference, catalogReference, formerRepositories)) return true;
+    if (!isBareId(reference)) return false;
+    const inspected = await docker(["image", "inspect", "--format", "[{{json .RepoTags}},{{json .RepoDigests}}]", reference], { timeout: 10_000 });
+    if (!inspected.ok) return false;
+    try { return JSON.parse(inspected.stdout).flat().some((name) => catalogImagePin(name, catalogReference, formerRepositories)); } catch { return false; }
+  }
+
+  /**
+   * The manifest on the images this app runs, its own and its sidecars', for a settings change: only
+   * an update moves them, or changing a port would update an app that is held or was taken back a
+   * version. The deployed compose file names them; the app's record stands in for its own when that
+   * file does not. A service with neither (a sidecar the catalog added, or one coming back from host
+   * networking, which runs none) gets the catalog's image.
+   * @param {any} manifest @param {any} state @param {string | null} composeText
+   */
+  async function onDeployedImages(manifest, state, composeText, progress = null) {
+    const deployed = deployedImages(composeText ?? "");
+    const imageFor = async (service, catalogReference, { recorded = null, former = [] } = {}) => {
+      let image = catalogReference;
+      for (const reference of [deployed[service], recorded]) {
+        if (reference && await isCatalogImage(reference, catalogReference, former)) { image = reference; break; }
+      }
+      if (deployed[service] && deployed[service] !== image) progress?.(`The compose file names ${deployed[service]} for ${service}, which could not be matched to ${manifest.name}'s catalog repository; ${image} is used instead`, "stderr");
+      return image;
+    };
+    const image = await imageFor(manifest.id, manifest.image.reference, { recorded: state.image?.reference, former: manifest.image.formerRepositories });
+    const sidecars = [];
+    for (const sidecar of manifest.sidecars ?? []) sidecars.push({ ...sidecar, image: await imageFor(sidecar.id, sidecar.image) });
+    return { ...manifest, image: { ...manifest.image, reference: image }, sidecars };
+  }
+
   /**
    * @param {{ id: string, values?: { ports?: object, env?: object, volumes?: object, setup?: any, exposure?: any, networkMode?: string, clearSecrets?: string[] }, devices?: any }} request
    * @param {{ progress?: ((line: string, stream: string) => void) | null, checkpoint?: boolean }} [options]
@@ -1553,7 +1591,8 @@ export function createAppHelper({
     if (refusal) throw new Error(refusal);
     const saved = takeCheckpoint ? await checkpoint({ id, reason: "settings change" }, { progress }) : null;
     const previousCompose = await readFileWithoutFollowing(path.join(dirFor(id), "compose.yaml")).catch(() => null);
-    const rendered = await writeProject(manifest, values, { existingEnv: keptEnv, devices });
+    const pinned = await onDeployedImages(manifest, state, previousCompose, progress);
+    const rendered = await writeProject(pinned, values, { existingEnv: keptEnv, devices });
     // The new ports are checked before the containers are recreated. Putting a served app on the
     // home network (every address) while Serve still holds its port on the tailnet address is the
     // Dockge trap: refused here, with the old files back, rather than found by a failed `up` whose
@@ -1568,8 +1607,11 @@ export function createAppHelper({
     const up = await compose(id, ["up", "--detach", "--remove-orphans"], { timeout: 15 * 60_000, progress });
     try {
       if (!up.ok) throw await bindFailure(manifest, up.stderr, rendered.composeYaml, "Docker could not publish its ports.") ?? new Error(`docker compose up failed: ${redact(up.stderr).split("\n").slice(-4).join(" ")}`);
-      await waitHealthy(manifest, progress, values);
-      await writeState(id, { ...state, updatedAt: clock().toISOString(), values: storableValues(manifest, values, rendered.env) });
+      const status = await waitHealthy(manifest, progress, values);
+      // The image too: up to 1.273.0 a settings change moved it and left the old one on record. A bare
+      // id names no version, so the name on record stays beside it.
+      const reference = isBareId(pinned.image.reference) ? state.image?.reference ?? pinned.image.reference : pinned.image.reference;
+      await writeState(id, { ...state, updatedAt: clock().toISOString(), image: { reference, id: status.image }, values: storableValues(manifest, values, rendered.env) });
       const setup = await applySetup(manifest, values, progress);
       return { reconfigured: true, id, hostPorts: rendered.hostPorts, checkpoint: saved, setup, ...withPortWarnings(ports) };
     } catch (error) {
@@ -1587,7 +1629,8 @@ export function createAppHelper({
   /**
    * Power-user escape hatch: replace the app's compose.yaml verbatim. Validated with
    * `docker compose config`, applied with rollback to the previous file on failure.
-   * The next Settings change or Update regenerates the file from the manifest.
+   * The next Settings change or Update regenerates the file from the manifest; a Settings change
+   * keeps the images it names (onDeployedImages).
    */
   async function editCompose({ id, compose: composeText }, { progress = null, checkpoint: takeCheckpoint = true } = {}) {
     const manifest = await ensureManifest(id);
