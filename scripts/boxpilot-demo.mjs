@@ -738,6 +738,7 @@ api.get("/auth/sessions", (_request, response) => json(response, { currentId: "s
 api.get("/inventory", (_request, response) => json(response, inventory()));
 api.get("/network/topology", (_request, response) => json(response, topology()));
 api.get("/network/tailnet", (_request, response) => json(response, { available: true, connected: true,
+  key: { known: true, expiresAt: ago(-24 * 96), signInNeeded: false }, loginUrl: null,
   self: { name: "homebox", dnsName: host.tailnet, address: host.tailscaleIp, os: "linux", online: true, lastSeen: null, exitNode: false, subnetRoutes: ["192.168.50.0/24"], direct: null, relay: null, isSelf: true },
   peers: [
     { name: "workbook", dnsName: "workbook.tail0a1b.ts.net", address: "100.64.0.7", os: "macOS", online: true, lastSeen: null, exitNode: false, subnetRoutes: [], direct: true, relay: null, isSelf: false },
@@ -800,7 +801,7 @@ api.get("/settings/notifications", (_request, response) => json(response, { conf
 api.get("/settings/watch", (_request, response) => json(response, { targetConfigured: true, activeCount: 0, conditions: [
   ["storage.root.full", "Root disk nearly full"], ["storage.mount.full", "A mounted filesystem is nearly full"], ["storage.forecast", "A filesystem is on track to fill soon"],
   ["storage.smart", "A disk reports SMART problems"], ["smart.errors", "A disk's error count is climbing"], ["smart.wear", "An SSD is nearing its write-endurance limit"],
-  ["power.ups", "UPS on battery or low"], ["system.services", "System services have failed"], ["system.reboot", "A restart is required"],
+  ["tailscale.key", "The server's Tailscale key is about to expire, or has"], ["power.ups", "UPS on battery or low"], ["system.services", "System services have failed"], ["system.reboot", "A restart is required"],
   ["docker.unhealthy", "A container is unhealthy"], ["docker.restarting", "A container keeps restarting (crash-looping)"], ["schedule.overdue", "A scheduled task (such as a backup) has stopped running"],
   ["schedule.failed", "A scheduled task failed or did not run"], ["flow.failed", "An automation stopped or did not run"], ["record.failed", "A job ran but its result was not saved"],
   ["power.lost", "The server lost power or stopped without shutting down"],

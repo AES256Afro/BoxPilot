@@ -194,7 +194,8 @@ export function buildNeeds(facts: FactValues, { now, role, history = null }: Nee
         detail: sinceWords(alert.since, now), view: destination.view,
         action: alert.family === "storage.root.full" ? openAction({ label: "Free up space", view: "system", tab: "housekeeping" })
           : alert.family === "storage.mount.full" ? openAction({ label: "Open Mounts", view: "storage", tab: "mounts" })
-            : null,
+            : alert.family === "tailscale.key" ? openAction({ label: "Open Tailnet", view: "network", tab: "tailnet" })
+              : null,
       });
     });
   }

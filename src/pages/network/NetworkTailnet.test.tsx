@@ -62,4 +62,63 @@ describe("the Network page's Tailnet tab", () => {
     expect(screen.getByText(`2 of ${1 + tailnet.peers.length} online`)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
   });
+
+  // The page's clock is 2026-08-16T12:00Z.
+  const withKey = (key: Record<string, unknown>, more: Record<string, unknown> = {}) => ({ "/api/v1/network/tailnet": { ...tailnet, key: { known: true, expiresAt: null, signInNeeded: false, ...key }, loginUrl: null, ...more } });
+  const signedOut = (loginUrl: string | null, expiresAt: string | null = "2026-08-15T09:00:00.000Z") => ({
+    ...withKey({ expiresAt, signInNeeded: true }, { connected: false, peers: [], loginUrl }),
+    "/api/v1/network/topology": { ...topology, tailscale: { ...topology.tailscale, connected: false } },
+  });
+  const show = async (responses: Record<string, unknown>, role = "owner") => {
+    openTailnet();
+    mockFetch(responses);
+    render(<NetworkPage csrfToken="csrf" role={role} now={now} />);
+    return screen.findByRole("region", { name: "Tailscale" });
+  };
+  const keyRow = (panel: HTMLElement) => within(panel).findByText("Key expires").then((label) => label.closest(".ui-kv__item") as HTMLElement);
+
+  it("shows when the key expires, with no notice while that is far off", async () => {
+    const row = await keyRow(await show(withKey({ expiresAt: "2026-11-20T12:00:00.000Z" })));
+    expect(row.textContent).toContain("in 96 days");
+    expect(row.dataset.status).toBeUndefined();
+    expect(screen.queryByText(/Tailscale key expires on/)).toBeNull();
+  });
+
+  it("says a key with expiry turned off never expires, and nothing when it was not read", async () => {
+    expect((await keyRow(await show(withKey({})))).textContent).toBe("Key expiresNever");
+    cleanup();
+    const panel = await show(withKey({ known: false }));
+    await within(panel).findByText("Exit node");
+    expect(within(panel).queryByText("Key expires")).toBeNull();
+  });
+
+  it.each([["2026-08-28T12:00:00.000Z", "warning"], ["2026-08-18T12:00:00.000Z", "danger"]])("warns before %s and links the page that stops it expiring", async (expiresAt, status) => {
+    const panel = await show(withKey({ expiresAt }), "viewer");
+    expect((await keyRow(panel)).dataset.status).toBe(status);
+    expect(within(panel).getByText(/^This server's Tailscale key expires on/)).toBeTruthy();
+    expect(within(panel).getByRole("link", { name: "Open Machines in the Tailscale admin console" }).getAttribute("href")).toBe("https://login.tailscale.com/admin/machines");
+  });
+
+  it("gives the sign-in link once the key has expired, in place of the steps to join", async () => {
+    const panel = await show(signedOut("https://login.tailscale.com/a/0123456789ab"));
+    const link = await within(panel).findByRole("link", { name: "Sign in at login.tailscale.com" });
+    expect(link.getAttribute("href")).toBe("https://login.tailscale.com/a/0123456789ab");
+    expect(within(panel).getByText("signed out")).toBeTruthy();
+    expect(screen.getByText("Tailscale signed out")).toBeTruthy();
+    expect(screen.queryByText("Not on a tailnet")).toBeNull();
+  });
+
+  it("gives the command that prints a link when Tailscale has none yet", async () => {
+    const panel = await show(signedOut(null, null));
+    expect((await within(panel).findByLabelText("Sign in to Tailscale again")).textContent).toContain("sudo tailscale up --force-reauth");
+    expect(within(panel).getByText(/or it was removed from the tailnet/)).toBeTruthy();
+    expect(within(panel).getByRole("link", { name: "Open Machines in the Tailscale admin console" })).toBeTruthy();
+  });
+
+  it("tells a viewer who can sign it in, with no link and no command", async () => {
+    const panel = await show(signedOut(null), "viewer");
+    expect(await within(panel).findByText("An operator or the owner can sign it in from this page.")).toBeTruthy();
+    expect(within(panel).queryByRole("link")).toBeNull();
+    expect(within(panel).queryByLabelText("Sign in to Tailscale again")).toBeNull();
+  });
 });

@@ -110,6 +110,8 @@ const everyonesFamilies = new Set([
   "hosted.down", "hosted.cert",
   // Everyone who signs in here meets the certificate, and its alert names no account's work.
   "tls.renewal",
+  // The tailnet every role sees on the Network page; the alert says when, and carries no sign-in link.
+  "tailscale.key",
   // M59: an app put back after its update, and how the reboot night went; apps and packages every role already sees.
   "app.update.reverted", "reboot.night",
   // The Node.js BoxPilot runs on, which every role reads under Updates.

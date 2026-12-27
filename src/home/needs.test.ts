@@ -94,6 +94,11 @@ describe("what needs you", () => {
     expect(needs.find((need) => need.id === "alert:storage.mount.full:1")).toMatchObject({ view: "storage", action: { kind: "open", label: "Open Mounts", open: { view: "storage", tab: "mounts" } } });
   });
 
+  it("opens the Tailnet tab for the server's Tailscale key", () => {
+    const needs = buildNeeds(facts({ watch: { targetConfigured: true, notices: [], alerts: [{ family: "tailscale.key", title: "The server's Tailscale key expires on 2027-01-10", since: hoursAgo(1), announced: true }] } }), { now, role: "viewer" });
+    expect(needs.find((need) => need.id === "alert:tailscale.key:0")).toMatchObject({ view: "network", action: { kind: "open", label: "Open Tailnet", open: { view: "network", tab: "tailnet" } } });
+  });
+
   it("says a failed app backup once, with a way to run it again, and leaves one that ran again alone", () => {
     const needs = buildNeeds(facts({
       catalog: { apps: [app({ id: "immich", name: "Immich" })], total: 1, liveKnown: true },

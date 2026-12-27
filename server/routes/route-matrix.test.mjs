@@ -542,7 +542,8 @@ const dataRoutes = {
   }],
   "GET /api/v1/inventory": [open],
   "GET /api/v1/network/topology": [open],
-  "GET /api/v1/network/tailnet": [open],
+  // Whoever opens the sign-in link picks the tailnet the server joins, so a viewer is not given it.
+  "GET /api/v1/network/tailnet": [{ ...open, check: ({ role, body }) => expect(body.loginUrl, role).toBe(role === "viewer" ? null : "https://login.tailscale.com/a/0123456789ab") }],
   "GET /api/v1/network/dns-resilience": [open],
   "GET /api/v1/network/reachability": [open],
   "GET /api/v1/hosted-domains": [open],
@@ -697,7 +698,7 @@ beforeAll(async () => {
   const notifications = createNotificationService({ store: state });
   const weeklyReport = createWeeklyReport({ store: state, alerts: null, notifications });
   const inventory = { inspect: async () => ({ network: { addresses: [], tailscale: { dnsName: null } }, storage: { filesystems: { available: true, summary: {}, errors: {} }, smart: { available: true, status: "ok" } }, power: null, maintenance: null }) };
-  const network = { inspect: async () => ({ tailscale: { connected: false, dnsName: null }, eligibleLanAddresses: [] }), tailnet: async () => ({ devices: [] }) };
+  const network = { inspect: async () => ({ tailscale: { connected: false, dnsName: null }, eligibleLanAddresses: [] }), tailnet: async () => ({ devices: [], loginUrl: "https://login.tailscale.com/a/0123456789ab" }) };
   const prerequisites = { inspect: async () => ({ checks: [] }) };
   const libvirt = { getStatus: async () => ({ connected: true }), listDomains: async () => ({ connected: true, domains: [] }), listResources: async () => ({ connected: true }), getConsoleGuidance: async () => ({}) };
   const recoveryKit = createRecoveryKitService({ store: state, prerequisites, helper, libvirt });

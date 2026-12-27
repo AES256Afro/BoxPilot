@@ -27,6 +27,7 @@ describe("where an alert leads (M88)", () => {
     ["hosted.down", "hosted", undefined, "Open Hosted domains"],
     ["hosted.cert", "hosted", undefined, "Open Hosted domains"],
     ["tls.renewal", "network", undefined, "Open Network"],
+    ["tailscale.key", "network", "tailnet", "Open Tailnet"],
     ["agent.important", "agents", undefined, "Open Agents"],
     ["updates.window", "updates", "schedule", "Open Schedule"],
     ["joblog.unreadable", "repairs", undefined, "Open Repair"],

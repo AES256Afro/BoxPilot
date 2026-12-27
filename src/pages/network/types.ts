@@ -37,7 +37,14 @@ export interface TailnetNode {
   online: boolean; lastSeen: string | null; exitNode: boolean; subnetRoutes: string[];
   direct: boolean | null; relay: string | null; isSelf: boolean;
 }
-export interface Tailnet { available: boolean; connected: boolean; self: TailnetNode | null; peers: TailnetNode[] }
+/** The server's own Tailscale key; `known` with no `expiresAt` is one that never expires. */
+export interface TailnetKey { known: boolean; expiresAt: string | null; signInNeeded: boolean }
+export interface Tailnet {
+  available: boolean; connected: boolean; self: TailnetNode | null; peers: TailnetNode[];
+  key?: TailnetKey | null;
+  /** Where to sign the server in again, once Tailscale has a link; never sent to a viewer. */
+  loginUrl?: string | null;
+}
 
 /** One DNS server the router hands out, and whether it would still answer with this server off (M39.2). */
 export interface ResilienceServer {

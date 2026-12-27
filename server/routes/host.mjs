@@ -418,8 +418,10 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
 
   // Every device on the owner's tailnet (M24.1): names, addresses, roles, and reachability, so the
   // Network page shows the tailnet the way it shows the LAN. Read-only; nothing here mutates.
-  router.get("/network/tailnet", async (_request, response) => {
-    response.json(await network.tailnet());
+  // The sign-in link is left out for a viewer: whoever opens it picks the tailnet this server joins.
+  router.get("/network/tailnet", async (request, response) => {
+    const tailnet = await network.tailnet();
+    response.json(readsThroughHelper(request) ? tailnet : { ...tailnet, loginUrl: null });
   });
 
   // Whether the house keeps its DNS while this server is off (M39.2): what the router hands out, each

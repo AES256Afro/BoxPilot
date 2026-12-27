@@ -29,6 +29,13 @@ Two switches, each one tick:
 Both need approval in the Tailscale admin console once, and BoxPilot links you straight to it.
 Turning either on writes a sysctl drop-in for IP forwarding.
 
+A Tailscale key lasts up to 180 days, and when it expires nothing reaches the server over Tailscale
+until it signs in again. The tab shows the date. BoxPilot sends an alert 14 days before it, another
+at 3 days, and another once the server is signed out. To keep a server connected, open
+[Machines](https://login.tailscale.com/admin/machines) in the Tailscale admin console and choose
+**Disable key expiry** in the server's menu. Once the key has expired, the tab shows operators and
+the owner Tailscale's sign-in link, or the command that prints one.
+
 ## Where an installed app is reachable from
 
 Every app in the catalog carries one of two settings, switched from its Reach tab in Apps.

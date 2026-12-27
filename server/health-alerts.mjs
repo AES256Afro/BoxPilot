@@ -17,6 +17,8 @@ import { evaluateSmartTrends } from "./smart-trends.mjs";
 import { logged } from "./logged-loop.mjs";
 import { evaluateCloudReadBack } from "./backup-cloud.mjs";
 import { mountWarningPercent } from "./storage-evidence.mjs";
+import { tailscaleKeyStage } from "./tailscale-key.mjs";
+import { adminUrl as tailscaleMachinesUrl } from "./tasks/tailscale.mjs";
 
 export const healthConditions = Object.freeze({
   "storage.root.full": "Root disk nearly full",
@@ -28,6 +30,7 @@ export const healthConditions = Object.freeze({
   "system.services": "System services have failed",
   "system.reboot": "A restart is required",
   "boxpilot.restart": "BoxPilot needs a restart it could not make itself",
+  "tailscale.key": "The server's Tailscale key is about to expire, or has",
   "docker.unhealthy": "A container is unhealthy",
   "docker.restarting": "A container keeps restarting (crash-looping)",
   "schedule.overdue": "A scheduled task (such as a backup) has stopped running",
@@ -171,9 +174,9 @@ const fullClearsBelow = 3;
  * Derive the current set of bad conditions from an inventory snapshot. Pure. `standing` holds the
  * keys already raised: a full disk stays one until it is clearly below its line again.
  * @param {any} inventory
- * @param {{ standing?: Set<string> }} [options]
+ * @param {{ standing?: Set<string>, now?: Date }} [options]
  */
-export function evaluateHealth(inventory, { standing = new Set() } = {}) {
+export function evaluateHealth(inventory, { standing = new Set(), now = new Date() } = {}) {
   const alerts = [];
   const root = inventory?.storage?.root;
   if (root && Number.isFinite(root.usedPercent) && root.usedPercent >= (standing.has("storage.root.full") ? 90 - fullClearsBelow : 90)) {
@@ -247,6 +250,9 @@ export function evaluateHealth(inventory, { standing = new Set() } = {}) {
       : `(${owed.reason}): ${asSentence(owed.error || "the restart failed")}`;
     alerts.push({ key: "boxpilot.restart", priority: "default", title: "BoxPilot needs a restart", message: `BoxPilot could not restart ${units} ${why} Restart ${owed.units.length === 1 ? "it" : "them"} from Services when nothing is running; the Updates page lists what still runs old libraries.` });
   }
+  const tailscale = inventory?.network?.tailscale;
+  const stage = tailscaleKeyStage(tailscale?.key, { connected: tailscale?.connected === true, now });
+  if (stage) alerts.push(tailscaleKeyAlert(stage, tailscale.key.expiresAt?.slice(0, 10) ?? null));
   for (const container of inventory?.docker?.containers ?? []) {
     // Crash-looping is worse than unhealthy and unambiguous: a running container is "running", so
     // "restarting"/"dead" means Docker keeps trying to start something that keeps dying. A stopped
@@ -260,6 +266,20 @@ export function evaluateHealth(inventory, { standing = new Set() } = {}) {
     }
   }
   return alerts;
+}
+
+/** The words for each stage of an expiring key. A date, not a count of days: the title stands for as long as the alert does. */
+function tailscaleKeyAlert(stage, date) {
+  if (stage === 3) {
+    return {
+      key: "tailscale.key", stage, priority: "high", title: "Tailscale needs this server to sign in again",
+      message: `${date ? `Its Tailscale key expired on ${date}` : "Its Tailscale key expired, or it was removed from the tailnet"}, so nothing reaches it over Tailscale. At home, open Network, Tailnet in BoxPilot for the sign-in link. From elsewhere, open ${tailscaleMachinesUrl}, choose "Temporarily extend key" in this server's menu, then "Disable key expiry" within 30 minutes.`,
+    };
+  }
+  return {
+    key: "tailscale.key", stage, priority: stage === 2 ? "high" : "default", title: `The server's Tailscale key expires on ${date}`,
+    message: `After that nothing reaches this server over Tailscale until it signs in again. To keep it connected, open ${tailscaleMachinesUrl} and choose "Disable key expiry" in this server's menu.`,
+  };
 }
 
 /** Which condition families have live evidence in this snapshot; absent evidence must not read as "cleared". */
@@ -277,6 +297,7 @@ export function collectorAvailability(inventory) {
     "system.services": maintenance?.available !== false && Number.isFinite(maintenance?.system?.failedServiceCount),
     "system.reboot": maintenance?.available !== false && typeof maintenance?.reboot?.required === "boolean",
     "boxpilot.restart": inventory?.boxpilot?.available === true,
+    "tailscale.key": inventory?.network?.tailscale?.key?.known === true,
     "docker.unhealthy": inventory?.docker?.available !== false && Array.isArray(inventory?.docker?.containers),
     "docker.restarting": inventory?.docker?.available !== false && Array.isArray(inventory?.docker?.containers),
   };
@@ -353,7 +374,7 @@ export function createHealthAlerts({ inventory, notifications, store, history = 
     const smartAlerts = evaluateSmartTrends(store.getSetting?.("smartHistory", {}) ?? {}, { now: now() });
     // A cloud copy that did not read back after its mirror (M91), from the record the mirror left.
     const cloudAlerts = evaluateCloudReadBack(store.getSetting?.("cloudDestinationLastSync", null) ?? null);
-    const active = [...evaluateHealth(snapshot, { standing: new Set(Object.keys(readState())) }), ...scheduleAlerts, ...forecastAlerts, ...smartAlerts, ...cloudAlerts];
+    const active = [...evaluateHealth(snapshot, { standing: new Set(Object.keys(readState())), now: now() }), ...scheduleAlerts, ...forecastAlerts, ...smartAlerts, ...cloudAlerts];
     const round = await exclusive(async () => {
       const previous = readState();
       const nextState = {};
@@ -368,12 +389,15 @@ export function createHealthAlerts({ inventory, notifications, store, history = 
         // then 95%): what was announced as ordinary and is now urgent is said again, since quiet
         // hours hold the first and let the second through. An entry from before the priority was
         // kept takes this round's as what it was told.
-        const worse = alert.priority === "high" && seen?.priority !== undefined && seen.priority !== "high";
+        // A condition with stages says each new one, also between two that are both urgent. Back at an
+        // earlier stage it takes that one's words without a push, so getting worse again is said again.
+        const worse = (alert.priority === "high" && seen?.priority !== undefined && seen.priority !== "high") || (alert.stage ?? 0) > (seen?.stage ?? alert.stage ?? 0);
+        if (seen && seen.notified !== false && !worse && alert.stage !== undefined) { nextState[alert.key] = { ...seen, title: alert.title, stage: alert.stage, priority: alert.priority }; continue; }
         if (seen && seen.notified !== false && !worse) { nextState[alert.key] = seen.priority === undefined ? { ...seen, priority: alert.priority ?? "default" } : seen; continue; }
         // A send that fails is kept as not announced, the same as having no target: the owner can
         // see it, and the next round tries again.
         const notified = await announce(alert.key, alert);
-        nextState[alert.key] = { since: seen?.since ?? now().toISOString(), title: alert.title, notified, priority: notified || !seen ? alert.priority ?? "default" : seen.priority ?? "default" };
+        nextState[alert.key] = { since: seen?.since ?? now().toISOString(), title: alert.title, notified, priority: notified || !seen ? alert.priority ?? "default" : seen.priority ?? "default", ...(alert.stage === undefined ? {} : { stage: notified || !seen ? alert.stage : seen.stage ?? alert.stage }) };
         if (notified) sent.push(alert.key);
       }
       // The schedule table is always readable, so an overdue alert can clear the moment it catches up.
