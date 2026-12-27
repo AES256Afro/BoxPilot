@@ -4355,3 +4355,218 @@ describe("moving an app's data to another drive (M64)", () => {
     expect(calls.some((call) => call.includes("stop"))).toBe(false);
   });
 });
+
+// Every settings change wrote the compose file from the catalog's current manifest, images included, so
+// changing a port of a held app, or of one just taken back a version, updated it and said nothing.
+describe("a settings change keeps the images the app runs", () => {
+  const digest = (letter) => `sha256:${letter.repeat(64)}`;
+  const manifest = (image, { cache = null, extra = [], former = null } = {}) => [
+    "schemaVersion: 2", "id: step", "name: Step", "category: T", "description: d", "risk: high",
+    "networkModes: [bridge, host]",
+    "image:", `  reference: ${image}`, ...(former ? ["  formerRepositories:", `    - ${former}`] : []),
+    "ports:", "  - id: web", "    container: 80", "    host: 8080",
+    "env:", "  - name: ADMIN_PASSWORD", "    type: password", "    generate: true",
+    "signIn:", "  passwordEnv: ADMIN_PASSWORD",
+    ...(cache ? ["sidecars:", "  - id: cache", `    image: ${cache}`, ...extra] : []),
+    "health:", "  kind: running", "  stableSeconds: 4", "  timeoutSeconds: 30",
+  ].join("\n") + "\n";
+  async function installed(image = "app:1.0", options = {}) {
+    const context = await setup();
+    const { apps, catalogDirectory, catalogRoot, runDocker, containers } = context;
+    const publish = async (reference, extra) => {
+      await rm(path.join(catalogDirectory, "step.yaml"), { force: true });
+      await writeFile(path.join(catalogDirectory, "step.yaml"), manifest(reference, extra));
+    };
+    await publish(image, options);
+    await apps.install({ id: "step" });
+    const composeFile = path.join(catalogRoot, "step", "compose.yaml");
+    const project = async () => YAML.parse(await readFile(composeFile, "utf8")).services;
+    const images = async () => Object.fromEntries(Object.entries(await project()).map(([service, { image: reference }]) => [service, reference]));
+    const live = async () => (await apps.inspect({ id: "step" })).applications[0];
+    const lines = [];
+    const change = (values = { ports: { web: 8090 } }) => apps.reconfigure({ id: "step", values }, { checkpoint: false, progress: (line) => lines.push(line) });
+    const original = runDocker.getMockImplementation();
+    /** Containers brought up from a compose file that `matches` start and then exit. */
+    const breaking = (matches) => runDocker.mockImplementation(async (binary, args, given) => {
+      const result = await original(binary, args, given);
+      if (args[0] === "compose" && args.includes("up") && matches(await readFile(composeFile, "utf8"))) Object.assign(containers.get("bp-step"), { running: false, status: "exited", exitCode: 3 });
+      return result;
+    });
+    /** Docker's names for the images it has, by id. */
+    const named = (names) => runDocker.mockImplementation(async (binary, args, given) => {
+      if (args[0] !== "image" || args[1] !== "inspect" || !args.includes("[{{json .RepoTags}},{{json .RepoDigests}}]")) return original(binary, args, given);
+      return names[args.at(-1)] ? { ok: true, stdout: `${JSON.stringify(names[args.at(-1)])}\n`, stderr: "" } : { ok: false, stdout: "", stderr: "No such image" };
+    });
+    return { ...context, publish, composeFile, project, images, live, lines, change, breaking, named, original };
+  }
+
+  it("leaves a held app at its version, and the update moves it once the hold is released", async () => {
+    const { apps, publish, project, images, live, change } = await installed();
+    await publish("app:2.0");
+    await apps.setUpdatePolicy({ id: "step", hold: true });
+    await change();
+    expect(await images()).toEqual({ step: "app:1.0" });
+    expect((await project()).step.ports).toEqual(["192.168.1.10:8090:80"]);
+    expect(await live()).toMatchObject({ installedImage: "app:1.0", updateHold: { at: expect.any(String) }, newerInCatalog: true, updateAvailable: false });
+    await apps.setUpdatePolicy({ id: "step", hold: false });
+    await apps.update({ id: "step" }, { checkpoint: false });
+    expect(await images()).toEqual({ step: "app:2.0" });
+    expect((await project()).step.ports).toEqual(["192.168.1.10:8090:80"]);
+  });
+
+  it("leaves an app that was taken back a version on that version, its sidecar too", async () => {
+    const { apps, publish, images, live, change } = await installed("app:1.0", { cache: "valkey:8.1" });
+    await publish("app:2.0", { cache: "valkey:9.0" });
+    await apps.update({ id: "step" }, { checkpoint: false });
+    await apps.rollbackApp({ id: "step" }, { checkpoint: false });
+    await change();
+    expect(await images()).toEqual({ step: "app:1.0", cache: "valkey:8.1" });
+    expect(await live()).toMatchObject({ installedImage: "app:1.0", updateAvailable: false, skippedVersion: { reference: "app:2.0" } });
+  });
+
+  it("goes on offering the update an ordinary app has waiting", async () => {
+    const { apps, publish, images, live, change } = await installed(`app:1.0@${digest("a")}`, { cache: "valkey:8.1" });
+    await publish(`app:2.0@${digest("b")}`, { cache: "valkey:9.0" });
+    await change();
+    expect(await images()).toEqual({ step: `app:1.0@${digest("a")}`, cache: "valkey:8.1" });
+    expect(await live()).toMatchObject({ installedImage: `app:1.0@${digest("a")}`, updateAvailable: true });
+    await apps.update({ id: "step" }, { checkpoint: false });
+    expect(await images()).toEqual({ step: `app:2.0@${digest("b")}`, cache: "valkey:9.0" });
+  });
+
+  it("keeps them when who can reach the app changes, and when its password does", async () => {
+    const { apps, publish, project, images, change } = await installed("app:1.0", { cache: "valkey:8.1" });
+    await publish("app:2.0", { cache: "valkey:9.0" });
+    await change({ exposure: "tailnet" });
+    expect((await project()).step.ports).toEqual(["127.0.0.1:8080:80"]);
+    expect(await images()).toEqual({ step: "app:1.0", cache: "valkey:8.1" });
+    await apps.setPassword({ id: "step", password: "a-new-password" });
+    expect((await apps.secrets({ id: "step" })).secrets).toEqual([expect.objectContaining({ name: "ADMIN_PASSWORD", value: "a-new-password" })]);
+    expect(await images()).toEqual({ step: "app:1.0", cache: "valkey:8.1" });
+  });
+
+  it("gives a sidecar the catalog added its catalog image, and the others the one they run", async () => {
+    const { publish, images, change, lines } = await installed("app:1.0", { cache: "valkey:8.1" });
+    await publish("app:2.0", { cache: "valkey:9.0", extra: ["  - id: search", "    image: meili:1.2"] });
+    await change();
+    expect(await images()).toEqual({ step: "app:1.0", cache: "valkey:8.1", search: "meili:1.2" });
+    expect(lines.join("\n")).not.toContain("catalog repository");
+  });
+
+  it("puts the old files back when the app does not come up on the new settings, on the images it ran", async () => {
+    const { publish, composeFile, live, change, breaking, calls } = await installed("app:1.0", { cache: "valkey:8.1" });
+    await publish("app:2.0", { cache: "valkey:9.0" });
+    const before = await readFile(composeFile, "utf8");
+    breaking((text) => text.includes(":8090:"));
+    calls.length = 0;
+    await expect(change()).rejects.toThrow("the previous configuration was restored");
+    expect(await readFile(composeFile, "utf8")).toBe(before);
+    expect(calls.filter((call) => / up /.test(call))).toHaveLength(2);
+    expect(await live()).toMatchObject({ installedImage: "app:1.0", updateAvailable: true, state: { values: { ports: { web: 8080 } } } });
+  });
+
+  it("keeps an app that is past the catalog's version whole", async () => {
+    const { publish, images, live, change } = await installed("app:1.6.870", { cache: "valkey:9.0" });
+    await publish("app:1.5.939", { cache: "valkey:8.1" });
+    await change();
+    expect(await images()).toEqual({ step: "app:1.6.870", cache: "valkey:9.0" });
+    expect(await live()).toMatchObject({ installedImage: "app:1.6.870", updateAvailable: false, pastCatalog: { version: "1.5.939" } });
+  });
+
+  it("keeps the app's own image to the host network and back; its sidecar, which did not run there, comes back on the catalog's", async () => {
+    const { apps, publish, images, change } = await installed("app:1.0", { cache: "valkey:8.1" });
+    await publish("app:2.0", { cache: "valkey:9.0" });
+    await apps.setUpdatePolicy({ id: "step", hold: true });
+    await change({ networkMode: "host" });
+    expect(await images()).toEqual({ step: "app:1.0" });
+    await change({ networkMode: "bridge" });
+    expect(await images()).toEqual({ step: "app:1.0", cache: "valkey:9.0" });
+  });
+
+  describe("after a failed update pinned them by their bare ids", () => {
+    async function pinnedById() {
+      const context = await installed("app:1.0", { cache: "valkey:8.1" });
+      const { apps, publish, containers, breaking, images } = context;
+      Object.assign(containers.get("bp-step"), { image: digest("1") });
+      containers.set("bp-step-cache", { running: true, status: "running", health: "none", restarts: 0, image: digest("2"), startedAt: "x", exitCode: 0 });
+      await publish("app:2.0", { cache: "valkey:9.0" });
+      breaking((text) => text.includes("app:2.0"));
+      await expect(apps.update({ id: "step" }, { checkpoint: false })).rejects.toThrow("the previous image was restored");
+      expect(await images()).toEqual({ step: digest("1"), cache: digest("2") });
+      return context;
+    }
+
+    it("keeps each one Docker names as the catalog's, by tag or by digest", async () => {
+      const { images, live, change, named } = await pinnedById();
+      named({ [digest("1")]: [["app:1.0"], []], [digest("2")]: [null, [`elsewhere.example/valkey@${digest("c")}`, `docker.io/library/valkey@${digest("c")}`]] });
+      await change();
+      expect(await images()).toEqual({ step: digest("1"), cache: digest("2") });
+      expect(await live()).toMatchObject({ installedImage: digest("1"), updateAvailable: false, skippedVersion: { reference: "app:2.0" } });
+    });
+
+    it("leaves the version's name on record when only the compose file has the id", async () => {
+      const { catalogRoot, images, live, change, named } = await pinnedById();
+      // The failed update's rollback did not start either: the files were pinned, the record was not.
+      const file = path.join(catalogRoot, "step", "boxpilot.json");
+      const state = JSON.parse(await readFile(file, "utf8"));
+      await writeFile(file, JSON.stringify({ ...state, image: { reference: "app:1.0", id: digest("1") } }));
+      named({ [digest("1")]: [["app:1.0"], []], [digest("2")]: [["valkey:8.1"], []] });
+      await change();
+      expect(await images()).toEqual({ step: digest("1"), cache: digest("2") });
+      expect(await live()).toMatchObject({ installedImage: "app:1.0" });
+    });
+
+    it("uses the catalog's for one Docker names as something else or does not have, and records and says so", async () => {
+      const { images, live, change, named, lines } = await pinnedById();
+      named({ [digest("1")]: [["elsewhere.example/app:1.0"], [`elsewhere.example/app@${digest("c")}`]] });
+      await change();
+      expect(await images()).toEqual({ step: "app:2.0", cache: "valkey:9.0" });
+      expect(await live()).toMatchObject({ installedImage: "app:2.0", newerInCatalog: false });
+      expect(lines).toContain(`The compose file names ${digest("1")} for step, which could not be matched to Step's catalog repository; app:2.0 is used instead`);
+      expect(lines).toContain(`The compose file names ${digest("2")} for cache, which could not be matched to Step's catalog repository; valkey:9.0 is used instead`);
+    });
+  });
+
+  it("takes no image from another repository out of an edited compose file: the recorded version stands in", async () => {
+    const { apps, publish, composeFile, images, live, change, lines } = await installed("app:1.0", { cache: "valkey:8.1" });
+    await publish("app:2.0", { cache: "valkey:9.0" });
+    const written = await readFile(composeFile, "utf8");
+    const edit = (own, cache) => apps.editCompose({ id: "step", compose: written.replace("app:1.0", own).replace("valkey:8.1", cache) }, { checkpoint: false });
+    await edit("elsewhere.example/app:9", "\"valkey:${ADMIN_PASSWORD}\"");
+    await change();
+    expect(await images()).toEqual({ step: "app:1.0", cache: "valkey:9.0" });
+    expect(lines).toContain("The compose file names elsewhere.example/app:9 for step, which could not be matched to Step's catalog repository; app:1.0 is used instead");
+    // Another version from the catalog's repository is one it may run, and the record follows it.
+    await edit("app:1.4", "valkey:8.4");
+    await change();
+    expect(await images()).toEqual({ step: "app:1.4", cache: "valkey:8.4" });
+    expect(await live()).toMatchObject({ installedImage: "app:1.4", updateAvailable: true });
+  });
+
+  it("keeps an image from the repository the catalog says the app moved from", async () => {
+    const { publish, images, change } = await installed("oldorg/app:1.0");
+    await publish("neworg/app:2.0", { former: "oldorg/app" });
+    await change();
+    expect(await images()).toEqual({ step: "oldorg/app:1.0" });
+  });
+
+  it("corrects the record of an app that an earlier settings change had moved", async () => {
+    const { apps, publish, composeFile, images, live, change } = await installed();
+    await publish("app:2.0");
+    await apps.setUpdatePolicy({ id: "step", hold: true });
+    // What 1.273.0 and before left behind: the new image deployed, the old one on record.
+    await writeFile(composeFile, (await readFile(composeFile, "utf8")).replace("app:1.0", "app:2.0"));
+    expect(await live()).toMatchObject({ installedImage: "app:1.0", newerInCatalog: true });
+    await change();
+    expect(await images()).toEqual({ step: "app:2.0" });
+    expect(await live()).toMatchObject({ installedImage: "app:2.0", newerInCatalog: false, updateHold: { at: expect.any(String) } });
+  });
+
+  it("uses the recorded version when the compose file is gone", async () => {
+    const { publish, composeFile, images, change } = await installed();
+    await publish("app:2.0");
+    await rm(composeFile);
+    await change();
+    expect(await images()).toEqual({ step: "app:1.0" });
+  });
+});

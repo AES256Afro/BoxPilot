@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Changing an app's settings, its password or who can reach it no longer updates the app. The change also moved the app and its helper containers to the catalog's version, even when the app was held at its version or had just been taken back a version, and BoxPilot went on showing the old version. The app now stays on the version it runs until you update it. An app that was moved this way shows the version it really runs after its next settings change or update.
+
 ## 1.273.0 (2026-12-27)
 
 - BoxPilot warns you before this server's Tailscale key expires, 14 days ahead and again at 3 days, and tells you when Tailscale needs the server to sign in again. Until now the server dropped off your tailnet on that day with no notice. The Tailnet tab on the Network page shows the date, and once the key has expired it shows the sign-in link to an operator or the owner. To stop the key from expiring, choose Disable key expiry for this server in the Tailscale admin console.
