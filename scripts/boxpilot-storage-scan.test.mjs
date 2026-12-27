@@ -95,8 +95,8 @@ describe("a SATA disk's bad sectors (ATA attributes 5, 187, 197, 198)", () => {
     const counts = { reallocated: 360, pending: 225, offlineUncorrectable: 3, reportedUncorrectable: 7 };
     const before = parseSmartctlEvidence("/dev/sda", await sata(counts));
     // One reading is not enough: the next scan, six hours on, has to see them too.
-    expect(before).toMatchObject({ health: "healthy", passed: true, mediaErrors: 595, ataErrors: { reallocated: 360, reportedUncorrectable: 7, pending: 225, offlineUncorrectable: 3 } });
-    expect(parseSmartctlEvidence("/dev/sda", await sata(counts), { before })).toMatchObject({ health: "critical", mediaErrors: 595 });
+    expect(before).toMatchObject({ health: "healthy", passed: true, mediaErrors: 592, ataErrors: { reallocated: 360, reportedUncorrectable: 7, pending: 225, offlineUncorrectable: 3 } });
+    expect(parseSmartctlEvidence("/dev/sda", await sata(counts), { before })).toMatchObject({ health: "critical", mediaErrors: 592 });
     for (const field of ["pending", "offlineUncorrectable"]) {
       const first = parseSmartctlEvidence("/dev/sda", await sata({ [field]: 1 }));
       expect(parseSmartctlEvidence("/dev/sda", await sata({ [field]: 1 }), { before: first }).health).toBe("critical");

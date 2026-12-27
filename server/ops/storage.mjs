@@ -245,7 +245,8 @@ export function storageOperations() {
       description: "Disconnects, returns, resets and power faults per USB port over the last thirty days, from the kernel log. Read-only. This is how a drive that keeps dropping off is named before it takes a folder with it.",
       run: async (_parameters, { run }) => {
         const journalctl = process.env.BOXPILOT_JOURNALCTL_BINARY ?? "/usr/bin/journalctl";
-        const result = await run(journalctl, ["-k", "--since", "-30days", "-o", "short-iso", "--no-pager", "-g", "usb [0-9]"], { timeout: 45_000, maxBuffer: 16 * 1024 * 1024 });
+        // Not -k: it means this boot only, and a drive that dropped before a restart read as one that never had.
+        const result = await run(journalctl, ["_TRANSPORT=kernel", "--since", "-30days", "-o", "short-iso", "--no-pager", "-g", "usb [0-9]"], { timeout: 45_000, maxBuffer: 16 * 1024 * 1024 });
         if (!result.ok && !result.stdout) return { available: false, days: 30, ports: [] };
         return { available: true, ...parseUsbEvents(result.stdout) };
       },
@@ -285,6 +286,13 @@ export function storageOperations() {
       description: "Runs the filesystem's own read-only checker on a mounted drive and reports what it finds. Containers using the drive are stopped, file-sharing clients are disconnected (they reconnect by themselves), the drive is unmounted for the check, then mounted again and the containers started. Nothing is repaired or written; that is a separate decision with the report in hand.",
       parameters: { fields: { name: { type: "string", maxLength: 32, pattern: mountNamePattern } } },
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("storage.check", { name: parameters.name }, { timeoutMs: minutes(33), logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
+      // Medium, like the check: the apps using the drive stop while it is unmounted. Nothing is written.
+      id: "storage.test-drive", title: "Test a drive for bad sectors", risk: "medium", timeoutMs: minutes(25),
+      description: "Reads a drive to find out whether its errors are old or current: every place that failed before, from the drive's own logs and this server's, and then 2,000 places spread over the whole disk. Names the files on sectors that do not read, and stops early once the drive is clearly failing. Containers using the drive are stopped, file-sharing clients are disconnected (they reconnect by themselves), the drive is unmounted for the test, then mounted again and the containers started. Usually takes a minute or two, up to fifteen on a failing drive. Nothing on the drive is written.",
+      parameters: { fields: { name: { type: "string", maxLength: 32, pattern: mountNamePattern } } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("storage.test-drive", { name: parameters.name }, { timeoutMs: minutes(23), logPath: jobLog?.path ?? null }),
     }),
     defineOperation({
       // The EFI system partition after a power cut (2026-09-29): Linux repeats "Volume was not

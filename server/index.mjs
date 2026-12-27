@@ -244,6 +244,8 @@ const jobs = createJobService(state, helper, {
     // markedDirty: an exFAT drive still carrying the kernel's "not properly unmounted" mark, which
     // the kernel repeats at every mount until a repairing check clears it (M26).
     "storage.check": (job, result) => state.updateSetting("driveChecks", {}, (entries) => ({ value: { ...(entries ?? {}), [result.name]: { checkedAt: result.checkedAt, clean: result.clean, checker: result.checker, summary: result.summary, markedDirty: result.markedDirty ?? null } } })),
+    // A drive test's answer outlives its job, for the Drives page: what is current and what is old.
+    "storage.test-drive": (job, result) => state.updateSetting("driveTests", {}, (entries) => ({ value: { ...(entries ?? {}), [result.name]: result } }), job.createdBy),
     // The boot partition's check (2026-09-29): the kernel's "not properly unmounted" line stays in
     // the journal, so the finding reads whether a clean check came after it.
     "storage.boot-mark.clear": (job, result) => state.updateSetting("bootPartitionChecks", {}, (entries) => ({ value: { ...(entries ?? {}), [result.device]: { checkedAt: result.checkedAt, clean: result.clean === true, cleared: result.cleared === true, target: result.target } } })),

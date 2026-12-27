@@ -25,13 +25,18 @@ export function wearWords(trend: SmartTrend): string {
   return trend.wearChange > 0 ? `${now}%, up ${trend.wearChange} in ${span(trend.days)}` : `${now}%, steady`;
 }
 
-/** A SATA disk's bad sectors by kind, for under its error count: what could not be read, and what was remapped. */
+/**
+ * A SATA disk's bad sectors by kind, for under its error count: what it cannot read now, what it
+ * remapped, and how many reads it reported as failed. Pending and offline-uncorrectable list the same
+ * sectors, so the larger of the two is the count.
+ */
 export function badSectorWords(disk: DriveHealth | undefined): string | null {
   const ata = disk?.ataErrors;
   if (!ata) return null;
   // A count the drive names as something else (an MX500's 197) is not a bad sector.
   const count = (field: "reallocated" | "reportedUncorrectable" | "pending" | "offlineUncorrectable") => (ata.notSectorCounts?.includes(field) ? 0 : ata[field] ?? 0);
-  return `${count("pending") + count("offlineUncorrectable") + count("reportedUncorrectable")} unreadable · ${count("reallocated")} remapped`;
+  const failedReads = count("reportedUncorrectable");
+  return `${Math.max(count("pending"), count("offlineUncorrectable"))} unreadable · ${count("reallocated")} remapped${failedReads ? ` · ${failedReads} failed read${failedReads === 1 ? "" : "s"}` : ""}`;
 }
 
 /**
