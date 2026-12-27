@@ -145,6 +145,7 @@ export const operationRisk = {
   "storage.backup.relocate": "medium",
   "storage.check": "medium",
   "storage.smart.selftest": "low",
+  "storage.test-drive": "medium",
   "storage.dirty-mark.clear": "medium",
   "storage.boot-mark.clear": "medium",
   "storage.docker-order.apply": "medium",

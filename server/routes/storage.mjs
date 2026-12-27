@@ -133,6 +133,11 @@ export function createStorageRouter({ auth, helper = null, inventory = null, sta
     response.json({ disks: smartTrendsByDisk(state?.getSetting?.("smartHistory", {}) ?? {}, { now: now() }) });
   });
 
+  // Each drive's last test for bad sectors. Operators and the owner (ADR-003): it names files on the drive.
+  router.get("/storage/drive-tests", auth.requireRole("owner", "operator"), (_request, response) => {
+    response.json({ tests: Object.values(state?.getSetting?.("driveTests", {}) ?? {}) });
+  });
+
   // Discover LAN hosts offering SMB (445) or NFS (2049): recent neighbours plus a sweep of each /24.
   // Operators and the owner (M50): a sweep of the LAN is work, and a viewer mounts nothing.
   router.get("/storage/shares/discover", auth.requireRole("owner", "operator"), async (_request, response) => {

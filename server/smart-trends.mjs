@@ -68,7 +68,8 @@ function slopePerDay(samples, key, { now, minSamples = 3, minSpanDays = 2, windo
     denominator += (xs[index] - meanX) ** 2;
   }
   if (denominator === 0) return null;
-  return { slope: numerator / denominator, latest: ys[ys.length - 1], first: ys[0], daysSinceLast: (at - last) / DAY_MS };
+  const rose = points.findLastIndex((sample, index) => index > 0 && sample[key] > points[index - 1][key]);
+  return { slope: numerator / denominator, latest: ys[ys.length - 1], first: ys[0], firstAt: points[0].at, roseAt: rose > 0 ? points[rose].at : null, daysSinceLast: (at - last) / DAY_MS };
 }
 
 /** Alerts for disks whose SMART numbers are trending toward failure. Same shape as the health checks. */
@@ -86,7 +87,7 @@ export function evaluateSmartTrends(history, { now } = {}) {
         key: `smart.errors:${device}`,
         priority: "high",
         title: `${device} is developing errors`,
-        message: `Its count of bad sectors and media errors has climbed to ${errorTrend.latest} (was ${errorTrend.first} a few weeks ago). A drive whose errors are rising is starting to fail — copy anything important off it and plan a replacement.`,
+        message: `Its count of bad sectors and media errors has climbed to ${errorTrend.latest}, from ${errorTrend.first} on ${errorTrend.firstAt.slice(0, 10)}. It last rose on ${errorTrend.roseAt.slice(0, 10)}. A drive whose errors are rising is starting to fail: copy anything important off it and plan a replacement.`,
       });
     }
     // SSD wear approaching the rated endurance, either already high or projected there soon.

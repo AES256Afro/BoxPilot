@@ -49,6 +49,7 @@ const reviewed = {
   "firewall.rule.delete": "the same protected ports are refused",
   "storage.fs-snapshot.create": "creates a snapshot; nothing is removed",
   "storage.check": "a managed drive by name; fsck after the holders are stopped",
+  "storage.test-drive": "a managed drive by name; reads only, after the holders are stopped",
   "storage.dirty-mark.clear": "a managed drive by name, after a clean check",
   "storage.remount": "a managed drive by name",
   "storage.writable": "a managed drive by name; ownership to the apps user",

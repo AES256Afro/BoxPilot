@@ -1182,6 +1182,13 @@ api.get("/storage/smart-history", (_request, response) => {
     { device: "/dev/sda", days: 29, wearChange: null, errorChange: 0, samples: samples((index) => ({ temperatureCelsius: Math.round(35 + 1.5 * Math.sin(index / 4 + 1)), percentageUsed: null, mediaErrors: 0 })) },
   ] });
 });
+// The media drive's last test for bad sectors: a place that failed in the spring and reads now.
+api.get("/storage/drive-tests", (_request, response) => json(response, { tests: [{
+  tested: true, name: "media", mountpoint: "/mnt/media", disk: "/dev/sda", diskBytes: 4000 * GiB, verdict: "old", testedAt: ago(24 * 6),
+  blocksRead: 2001, sampled: 2000, bytesRead: 2001 * 1024 ** 2, slowBlocks: 0, stopped: null, failingSectors: 0, newlyFound: 0, oldPlaces: 1, oldLastAt: ago(24 * 150),
+  damagedFiles: [], damagedFilesystem: false, filesComplete: true, smartRead: true,
+  before: { remapped: 0, unreadable: 0, mediaErrors: null }, after: { remapped: 0, unreadable: 0, mediaErrors: null }, link: { resets: 0, disconnects: 0, lastAt: null }, restarted: ["bp-jellyfin"], restartFailed: [],
+}] }));
 // Thirty daily sizes ending at `gib`, growing about `perDay` GiB a day (M31.4).
 const dailySizes = (gib, perDay) => Array.from({ length: 30 }, (_value, index) => ({ at: new Date(now().getTime() - (29 - index) * 24 * 60 * 60 * 1000).toISOString(), bytes: Math.round((gib - perDay * (29 - index) + (index % 3) * perDay * 0.2) * 1024 ** 3) }));
 api.get("/storage/forecast", (_request, response) => json(response, { tracking: 2, forecasts: [

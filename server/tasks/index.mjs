@@ -16,6 +16,7 @@ import { moveBackupMount } from "./backup-mount-move.mjs";
 import { appDataMove } from "./app-data-move.mjs";
 import { storageCopyDrive, storageSwapDrive } from "./drive-copy.mjs";
 import { smartSelfTest } from "./smart-selftest.mjs";
+import { storageTestDrive } from "./drive-test.mjs";
 import { restoreConfigApply, restoreConfigKeep, restoreConfigRevertStale } from "./restore-config.mjs";
 import { housekeepingRemoveTrees } from "./housekeeping.mjs";
 import { aptClean, journalVacuum } from "./space.mjs";
@@ -106,6 +107,7 @@ export const tasks = Object.freeze({
   "storage.backup-relocate": moveBackupMount,
   "app.data-move": appDataMove,
   "storage.smart-selftest": smartSelfTest,
+  "storage.test-drive": storageTestDrive,
   "host.restore-config-apply": restoreConfigApply,
   "host.restore-config-keep": restoreConfigKeep,
   "host.restore-config-revert-stale": restoreConfigRevertStale,

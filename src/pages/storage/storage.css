@@ -35,7 +35,12 @@
 
 /* A row's actions, right-aligned, a size smaller than the page's. */
 .storage-actions-cell { width: 1%; }
+/* Four actions a drive would squeeze its mount point until it broke inside a word. */
+.storage-page tr:has(> .storage-actions-cell) .storage-name { min-width: 8.5rem; }
 .storage-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 4px; white-space: nowrap; }
+@media (min-width: 641px) and (max-width: 1240px) {
+  .storage-actions:has(> :nth-child(4)) { display: grid; grid-template-columns: auto auto; }
+}
 .storage-actions .ui-button { min-height: 26px; padding-right: 8px; padding-left: 8px; font-size: 12.5px; }
 .storage-actions .ui-button--risk-medium, .storage-actions .ui-button--risk-high { padding-left: 14px; }
 
@@ -140,6 +145,7 @@
   .storage-page .ui-panel__meta { flex-basis: 100%; margin-left: 0; text-align: left; white-space: normal; }
   .storage-actions { flex-wrap: wrap; justify-content: flex-start; padding-top: 4px; white-space: normal; }
   .storage-actions-cell { width: auto; }
+  .storage-page tr:has(> .storage-actions-cell) .storage-name { min-width: 0; }
   .storage-device { padding-left: 0; }
   .storage-copy > li { grid-template-columns: minmax(0, 1fr) auto; }
   .storage-copy__os { grid-column: 1 / -1; }
@@ -181,3 +187,13 @@
 .storage-selftest__disk { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; color: var(--text-muted); font-size: 13px; }
 .storage-selftest__disk code { color: var(--text); }
 .storage-selftest__none { margin: 0; color: var(--text-muted); font-size: 13px; }
+
+/* The last bad-sector test of each drive: the verdict, then what it found, then the files. */
+.storage-drivetest .storage-selftest__list { gap: 16px; }
+.storage-drivetest__drive { display: grid; gap: 6px; min-width: 0; font-size: 13px; }
+.storage-drivetest__drive p { margin: 0; max-width: 85ch; color: var(--text-muted); }
+.storage-drivetest__head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.storage-drivetest__head code { color: var(--text); }
+.storage-drivetest__files summary { cursor: pointer; }
+.storage-drivetest__files ul { display: grid; gap: 4px; margin: 6px 0 0; padding: 0 0 0 16px; }
+.storage-drivetest__files code { overflow-wrap: anywhere; }

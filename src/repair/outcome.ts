@@ -40,6 +40,14 @@ export function whatChanged(job: Pick<Job, "type" | "result" | "steps">): string
     return `ntfy on this server accepted a test message, and BoxPilot's alerts now go to it. To get them on your phone: install the ntfy app, add a subscription, turn on "Use another server" and enter ${where}, then subscribe to the topic ${String(result.topic)}. The topic works like a password: keep it to yourself.`;
   }
   if (operation === "storage.check" && result.checked) return result.clean ? `${String(result.mountpoint)} checked clean.${afterApps}` : `The check found problems on ${String(result.mountpoint)}: ${String(result.summary ?? "see the log")}`;
+  if (operation === "storage.test-drive" && result.tested) {
+    const damaged = list(result.damagedFiles).length;
+    const drive = String(result.mountpoint);
+    const found = result.verdict === "failing" ? `${drive} is failing now${damaged ? `: ${damaged} damaged file${damaged === 1 ? " is" : "s are"} named under Storage, Drives` : ""}. Copy it to another drive.`
+      : result.verdict === "link" ? `${drive} reads everywhere it was tested, but its USB connection was interrupted: check the cable, the dock and its power.`
+        : result.verdict === "old" ? `${drive} reads everywhere it was tested: its earlier errors are old.` : `${drive} reads everywhere it was tested.`;
+    return `${found}${afterApps}`;
+  }
   if (operation === "storage.docker-order.apply") return result.changed ? "The drives are ordered around Docker now: it waits for them at boot and stops before they are unmounted." : "The drives were already ordered around Docker.";
   // The power cut's two fixes (2026-09-29).
   if (operation === "dns.lookups.restore") {
