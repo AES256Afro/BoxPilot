@@ -447,8 +447,8 @@ export const toolCatalog = Object.freeze([
   },
   {
     id: "notify.owner", title: "Tell the owner (important only)", category: "action", role: "viewer", cost: "cheap", writes: "notification", always: true,
-    description: "Send the owner a short notification. Only for something important that needs a person soon; at most one every few hours.",
-    brief: "Send the owner a short notification: only for something important that needs a person soon.",
+    description: "Send the owner a short notification. Only for something important that needs a person soon; at most one every few hours. Not for a result with nothing wrong, nor a problem the owner was already told of.",
+    brief: "Send the owner a short notification: only for something important that needs a person soon, never to say all is well.",
     params: {
       title: { type: "string", maxLength: 80, required: true, description: "One line." },
       message: { type: "string", maxLength: 400, required: true, description: "What is wrong and what to look at." },

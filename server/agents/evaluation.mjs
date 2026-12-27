@@ -132,7 +132,7 @@ export function createAgentEvaluation({ store, state, limits, now, audit, wake, 
       },
       cards: {
         proposed: Object.values(record.cards).reduce((sum, value) => sum + value, 0), approved: record.cards.staged ?? 0,
-        dismissed: record.cards.dismissed ?? 0, expired: record.cards.expired ?? 0, open: record.cards.open ?? 0,
+        dismissed: record.cards.dismissed ?? 0, expired: record.cards.expired ?? 0, closed: record.cards.closed ?? 0, open: record.cards.open ?? 0,
       },
       feedback: { up: record.feedback.up ?? 0, down: record.feedback.down ?? 0 },
     };

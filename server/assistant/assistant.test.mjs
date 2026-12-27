@@ -230,7 +230,7 @@ describe("plans", () => {
     const before = state.listJobs(200).length;
     await service().ask(caller("owner"), { question: "Why did the package refresh fail?" });
     expect(state.listJobs(200).length).toBe(before);
-    expect(helperCalls.map((entry) => entry.operation).filter((operation) => !["app.inspect", "app.logs"].includes(operation))).toEqual([]);
+    expect(helperCalls.map((entry) => entry.operation).filter((operation) => !["app.inspect", "app.logs", "host.snapshot.inspect"].includes(operation))).toEqual([]);
   });
 });
 

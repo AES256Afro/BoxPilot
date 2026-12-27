@@ -88,6 +88,24 @@ describe("approval dialog", () => {
     expect(screen.getByText(/Server Keeper's reason, in its own words/)).toBeTruthy();
   });
 
+  it("says in BoxPilot's words what a suggested step does, and that one with no settings takes none", async () => {
+    stubApi({ confirmText: "" });
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    const suggested = { ...stagedJob, type: "op:backup.sync", title: "Copy backups to the backup drive", risk: "low", parameters: {} };
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if (input.toString().endsWith("/jobs") && init?.method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify({ job: suggested, approval: { tier: "low", passwordRequired: false, elevated: false, mode: "tiered", confirmText: null, expiresAt: null, expired: false } }), { status: 201, headers: { "Content-Type": "application/json" } }));
+      }
+      return answered(input, init);
+    });
+    render(<ApproveDialog operationId="backup.sync" title="Copy backups to the backup drive" parameters={{}} preview={<span>Backs up the media drive</span>} proposedBy="Server Keeper" description="Copies BoxPilot's own backups. It copies no other files." csrfToken="csrf" onClose={() => {}} />);
+    const does = await screen.findByText("Copies BoxPilot's own backups. It copies no other files.");
+    const reason = screen.getByText("Backs up the media drive");
+    expect(does.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await screen.findByText(/It takes no settings\./)).toBeTruthy();
+    expect(screen.queryByText(/given, below/)).toBeNull();
+  });
+
   it("contains keyboard focus and returns it to the opener", async () => {
     stubApi({ confirmText: "" });
     const opener = document.createElement("button"); document.body.append(opener); opener.focus();

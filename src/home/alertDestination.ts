@@ -49,7 +49,7 @@ export function alertDestination(family: string): AlertDestination {
   if (name === "tls.renewal") return to("network");
   // "Open Network, Tailnet in BoxPilot for the sign-in link."
   if (name === "tailscale.key") return to("network", "tailnet", "Open Tailnet");
-  if (name === "agent.important") return to("agents");
+  if (name === "agent.important" || name === "agent.cards") return to("agents");
   // M59: an app put back after its update, and which apps came back after the reboot night.
   if (name === "app.update.reverted" || name === "reboot.night") return to("catalog");
   // "Open Updates, Runtimes."

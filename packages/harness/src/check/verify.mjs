@@ -9,8 +9,9 @@
  * percentages it gives must be ones the output gives *for those things* - on the lines about them
  * (a line's subject, or the stretch of a line after the thing is named), and on the lines about
  * what they hold (a drive's line lists its mountpoints). The same goes for what a claim calls them:
- * the system disk, USB or NVMe, ext4 or exFAT, running or stopped. A claim with no citation is held
- * to every output. A claim that does not match is an issue, with the tool's own words about the
+ * the system disk, USB or NVMe, ext4 or exFAT, running or stopped, healthy or not. A claim with no
+ * citation is held to the run's own tool outputs, and to another agent's findings only when there are
+ * none: uncited, a figure a day old passed because a finding still said it. A claim that does not match is an issue, with the tool's own words about the
  * thing it named, so the runner can ask the model to correct it, or say plainly it is not sure.
  *
  * It is text work only: a few regular expressions over a few kilobytes, well under a millisecond.
@@ -31,11 +32,16 @@ const unitBytes = { tb: 1e12, gb: 1e9, mb: 1e6, kb: 1e3, tib: 1024 ** 4, gib: 10
 // A model writes GB for GiB and the other way round: a size is read either way.
 const otherUnit = { tib: "tb", gib: "gb", mib: "mb", kib: "kb", tb: "tib", gb: "gib", mb: "mib", kb: "kib" };
 
-/** Words that say what a thing is, in sets whose members contradict each other. */
+/**
+ * Words that say what a thing is, in sets whose members contradict each other. `own`: read from the
+ * lines about the thing itself when there are any; a summary line ends "Unhealthy: none.", which is
+ * nobody's state.
+ */
 const attributeSets = [
   { name: "transport", members: { usb: /\busb\b/i, nvme: /\bnvme\b/i, sata: /\bsata\b/i } },
   { name: "filesystem", members: { ext4: /\bext4\b/i, exfat: /\bexfat\b/i, ntfs: /\bntfs\b/i, xfs: /\bxfs\b/i, btrfs: /\bbtrfs\b/i, vfat: /\b(vfat|fat32)\b/i, zfs: /\bzfs\b/i } },
-  { name: "state", members: { running: /\b(?<!not )running\b|\bis up\b/i, stopped: /\b(stopped|exited|not running|is down)\b/i } },
+  { name: "state", own: true, members: { running: /\b(?<!not )running\b|\bis up\b/i, stopped: /\b(stopped|exited|not running|is down)\b/i } },
+  { name: "health", own: true, members: { healthy: /(?<!\bnot )\bhealthy\b/i, unhealthy: /(?<!\b(?:not|was|were|longer) )\bunhealthy\b|\bnot healthy\b/i } },
 ];
 const systemClaim = /\b(primary|system|boot|root|main|os|operating[- ]system)\s+(drive|disk|ssd|device|nvme)\b|\bthe system disk\b|\bholds? (?:the )?(?:root|operating system|os)\b|\b(?:is|as) (?:the )?(?:root|boot) (?:drive|disk)\b/i;
 const notSystemClaim = /\bnot (?:the )?(?:primary|system|boot|root|main|os)\b/i;
@@ -150,6 +156,24 @@ export function scopeOf(key, lines) {
   return parts.join("\n");
 }
 
+/** The lines whose subject the thing is, or "" when it has none. */
+const ownLines = (key, lines) => lines.filter((line) => subjectOf(line) === key).join("\n");
+
+/**
+ * Whether a claim names its things as one list ("a, b and c are running"): what it says is then said
+ * of each of them. Named apart ("a is running, unlike b"), it is said of one of them at least.
+ */
+function namedAsList(text, keys) {
+  if (keys.length < 2) return false;
+  const places = keys.map((key) => {
+    const at = mentionsIn(text, key)[0];
+    return at === undefined ? null : { at, end: at + (/^[\w/.:+-]+/.exec(text.slice(at))?.[0].replace(/[.:]+$/, "").length ?? 0) };
+  });
+  if (places.some((place) => place === null)) return false;
+  places.sort((left, right) => left.at - right.at);
+  return places.slice(1).every((place, index) => /^[\s,*_()]*(?:(?:and|&|\+)[\s*_(]*)?(?:the )?$/i.test(text.slice(places[index].end, place.at)));
+}
+
 /** Whether a scope says the thing is the system disk (true), is not (false), or does not say (null). */
 function systemIn(scope) {
   if (/\bthe system disk\b/i.test(scope.replace(/\bnot the system disk\b/gi, ""))) return true;
@@ -188,7 +212,8 @@ export function verifyAnswer(answer, outputs, { maxIssues = 8 } = {}) {
   let checked = 0;
   for (const claim of claims) {
     const cited = claim.cites.map((id) => byId.get(id)).filter(Boolean);
-    const sources = cited.length ? cited : [...byId.values()];
+    const own = [...byId.values()].filter((source) => !String(source.id).startsWith("F"));
+    const sources = cited.length ? cited : own.length ? own : [...byId.values()];
     if (!sources.length) break;
     // A claim citing only outputs the run never read (2026-10: a [T5] the model made up, with a
     // <tool_output id="T5"> it wrote itself) does not match: what it cites is not evidence, and it
@@ -218,6 +243,7 @@ export function verifyAnswer(answer, outputs, { maxIssues = 8 } = {}) {
       else scopes.set(entity.key, scope);
     }
     const inScope = [...scopes.values()].join("\n");
+    const listed = namedAsList(text, entities.map((entity) => entity.key));
     for (const value of values) {
       const anywhere = valuesIn(allText).some((found) => sameValue(value, found));
       if (!anywhere) { issue("value", value.text, `${where} does not say ${value.text}`); continue; }
@@ -229,10 +255,12 @@ export function verifyAnswer(answer, outputs, { maxIssues = 8 } = {}) {
     for (const { set, said } of attributes) {
       if (!scopes.size) continue;
       const [word] = said;
-      const holders = [...scopes.entries()].filter(([, scope]) => Object.values(set.members).some((pattern) => pattern.test(scope)));
+      const holders = [...scopes.entries()].map(([key, scope]) => [key, (set.own && ownLines(key, lines)) || scope])
+        .filter(([, scope]) => Object.values(set.members).some((pattern) => pattern.test(scope)));
       if (!holders.length) continue;
-      if (!holders.some(([, scope]) => set.members[word].test(scope))) {
-        const [key, scope] = holders[0];
+      const wrong = holders.filter(([, scope]) => !set.members[word].test(scope));
+      if (wrong.length && (wrong.length === holders.length || listed)) {
+        const [key, scope] = wrong[0];
         const actual = Object.entries(set.members).filter(([, pattern]) => pattern.test(scope)).map(([name]) => name).join(" or ");
         issue("attribute", word, `${where} says ${key} is ${actual}, not ${word}`);
       }

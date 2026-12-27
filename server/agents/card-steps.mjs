@@ -9,7 +9,7 @@ import { budgetCeilings } from "./spec.mjs";
 
 /**
  * @param {{
- *   store: any, state: any, audit: BoxPilot.Agents.Audit,
+ *   store: any, state: any, registry: any, audit: BoxPilot.Agents.Audit,
  *   personOf: BoxPilot.Agents.PersonOf,
  *   canSeeProposal: (caller: any, proposal: any) => boolean,
  *   presentProposal: (caller: any, proposal: any) => any, rememberProposal: (proposal: any) => any,
@@ -17,7 +17,7 @@ import { budgetCeilings } from "./spec.mjs";
  *   sharingFor: (agent: any, spec?: any) => any,
  * }} deps
  */
-export function createCardSteps({ store, state, audit, personOf, canSeeProposal, presentProposal, rememberProposal, updateAgent, sharingFor }) {
+export function createCardSteps({ store, state, registry, audit, personOf, canSeeProposal, presentProposal, rememberProposal, updateAgent, sharingFor }) {
   function listProposals(caller) {
     const person = personOf(caller);
     if (person.role === "viewer") return [];
@@ -61,8 +61,11 @@ export function createCardSteps({ store, state, audit, personOf, canSeeProposal,
   /** A step as a person is shown it: how its job stands, and the job's id to the owner and whoever staged it. */
   function presentStep(caller, step) {
     const job = stepJob(step);
-    return { ...step, jobId: job && (caller.role === "owner" || job.createdBy === caller.id) ? job.id : null, jobState: job?.state ?? null, status: stepStatus(job) };
+    // What the operation does in BoxPilot's own words, read as it is shown: the title and `why` beside it may be the model's.
+    return { ...step, description: registry.get(step.operationId)?.description ?? null, jobId: job && (caller.role === "owner" || job.createdBy === caller.id) ? job.id : null, jobState: job?.state ?? null, status: stepStatus(job) };
   }
+  /** Whether a person has taken this step up: its job waits for approval, or was approved. */
+  const stepTaken = (step) => stepStatus(stepJob(step)) !== "ready";
 
   /** An open card whose every step's job was approved is decided, staged, by whoever approved the last. */
   function settleProposal(proposal) {
@@ -151,5 +154,5 @@ export function createCardSteps({ store, state, audit, personOf, canSeeProposal,
     return { raised, field: raise.field, from, to: raise.to, card: presentProposal(person, decided) };
   }
 
-  return { listProposals, decideProposal, presentStep, settleProposal, stageProposalStep, getProposal, raiseLimit };
+  return { listProposals, decideProposal, presentStep, stepTaken, settleProposal, stageProposalStep, getProposal, raiseLimit };
 }

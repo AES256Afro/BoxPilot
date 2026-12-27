@@ -134,7 +134,24 @@ export function storageSummary(snapshot, { sourceChars }) {
   return { key: "fact:storage", kind: "fact", title: "Storage and drive health", ref: { fact: "storage" }, text: clip(lines.join("\n"), sourceChars) };
 }
 
-export function backupSummary(state, { sourceChars }) {
+const networkFilesystems = ["cifs", "smb3", "nfs", "nfs4"];
+
+/**
+ * What the copies on the backup drive say, from host.snapshot.inspect's `sync`; null when it was not
+ * read. Read from the drive's own record, not from BoxPilot's settings: left out of this summary
+ * (audit 2026-12-27), a nightly copy to another machine read as "No destination off this server".
+ */
+function driveCopies(sync) {
+  if (!sync?.mount) return ["The backup drive's copies were not read, so whether there are any is unknown."];
+  if (!sync.mount.mounted) return [`No backup drive is mounted at ${sync.mount.target}, so nothing is copied to one now.`];
+  const place = `${sync.mount.target}${networkFilesystems.includes(sync.mount.sourceType) ? ", a network share on another machine" : ""}`;
+  const last = sync.lastSync;
+  if (!last?.completedAt) return [`A backup drive is mounted (${place}) but has no recorded copy.`];
+  return [`Last copy to the backup drive (${place}): ${last.completedAt}, ${last.fileCount ?? 0} files checked${last.skippedCount ? `, ${last.skippedCount} left out` : ""}. It holds BoxPilot's own backups (database, apps, machine snapshots), not whole drives or folders.`];
+}
+
+/** @param {any} state @param {{ sourceChars: number, sync?: any }} options `sync`: the backup drive as host.snapshot.inspect gives it, or null when it was not read. */
+export function backupSummary(state, { sourceChars, sync = null }) {
   const lines = [];
   const backups = state.listBackups?.(5) ?? [];
   if (backups.length) {
@@ -144,9 +161,15 @@ export function backupSummary(state, { sourceChars }) {
     lines.push("No backups are recorded.");
   }
   const offBox = state.getSetting?.("backupDestinationLastSync", null);
-  lines.push(offBox?.completedAt ? `Last copy off this server: ${offBox.completedAt}, ${offBox.filesTransferred ?? 0} files.` : state.getSetting?.("backupDestination", null) ? "A destination off this server is saved but has no recorded copy." : "No destination off this server is saved.");
+  const sshSaved = Boolean(state.getSetting?.("backupDestination", null));
+  lines.push(...driveCopies(sync));
+  if (offBox?.completedAt) lines.push(`Last copy to another machine over SSH: ${offBox.completedAt}, ${offBox.filesTransferred ?? 0} files.`);
+  else if (sshSaved) lines.push("Another machine is saved for copies over SSH but has no recorded copy.");
   const cloud = state.getSetting?.("cloudDestinationLastSync", null);
   if (cloud?.completedAt) lines.push(`Last cloud copy: ${cloud.completedAt}, ${cloud.filesTransferred ?? 0} files${cloud.errors ? `, ${cloud.errors} errors` : ""}.`);
+  const cloudSaved = Boolean(state.getSetting?.("cloudDestination", null));
+  if (!cloud?.completedAt && cloudSaved) lines.push("A cloud destination is saved but has no recorded copy.");
+  if (sync?.mount && !(sync.mount.mounted && networkFilesystems.includes(sync.mount.sourceType)) && !sshSaved && !cloudSaved && !offBox?.completedAt && !cloud?.completedAt) lines.push("No destination off this server is saved.");
   const verdicts = state.getSetting?.("appBackupVerifications", {}) ?? {};
   for (const [appId, verdict] of Object.entries(verdicts).slice(0, 12)) {
     lines.push(`Restore rehearsal for ${appId}: ${verdict?.verified ? "restored cleanly" : "did not restore"}${verdict?.checkedAt ? ` on ${verdict.checkedAt}` : ""}${!verdict?.verified && verdict?.reason ? ` (${clip(verdict.reason, 120)})` : ""}.`);
@@ -208,6 +231,8 @@ export async function gatherFacts({
   const storage = storageSummary(snapshot, { sourceChars });
   if (storage) sources.push(storage);
   else notes.push("Storage and drive health could not be read.");
-  sources.push(backupSummary(state, { sourceChars }));
+  // host.snapshot.inspect is an operator read (ADR-003), as the app's log is.
+  const snapshots = helper && readsThroughHelper(request) ? await helper.request("host.snapshot.inspect", {}, { timeoutMs: 15_000 }).catch(() => null) : null;
+  sources.push(backupSummary(state, { sourceChars, sync: snapshots?.sync ?? null }));
   return { sources, notes };
 }

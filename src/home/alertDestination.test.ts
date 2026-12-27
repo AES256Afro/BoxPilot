@@ -29,6 +29,7 @@ describe("where an alert leads (M88)", () => {
     ["tls.renewal", "network", undefined, "Open Network"],
     ["tailscale.key", "network", "tailnet", "Open Tailnet"],
     ["agent.important", "agents", undefined, "Open Agents"],
+    ["agent.cards", "agents", undefined, "Open Agents"],
     ["updates.window", "updates", "schedule", "Open Schedule"],
     ["joblog.unreadable", "repairs", undefined, "Open Repair"],
   ])("%s opens %s", (family, view, tab, label) => {

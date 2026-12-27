@@ -360,8 +360,10 @@ export function createToolRunner({ state, store, registry, helper = null, invent
       return sources.length ? sources.map((source) => source.text).join("\n") : "No health alerts are live, and no news is waiting.";
     },
 
-    async "backups.status"() {
-      return backupSummary(state, { sourceChars: 3_000 }).text;
+    async "backups.status"(_input, context) {
+      // The backup drive's own record of its copies; a run that reads as a viewer goes without it.
+      const snapshots = await read("host.snapshot.inspect", {}, context).catch(() => null);
+      return backupSummary(state, { sourceChars: 3_000, sync: snapshots?.sync ?? null }).text;
     },
 
     async "pihole.stats"(_input, context) {

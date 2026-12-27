@@ -166,7 +166,7 @@ export interface RunStep { seq: number; kind: "model" | "tool" | "proposal" | "n
  * after it started. `jobId` is given to the owner and whoever staged it.
  */
 export type StepStatus = "ready" | "waiting" | "approved" | "failed";
-export interface PlanStep { operationId: string; title: string; risk: RiskTier; readOnly: boolean; approval: string; typedConfirmation: boolean; parameters: Record<string, unknown>; why: string; jobId?: string | null; jobState?: string | null; status?: StepStatus }
+export interface PlanStep { operationId: string; title: string; risk: RiskTier; readOnly: boolean; approval: string; typedConfirmation: boolean; parameters: Record<string, unknown>; why: string; /** What the operation does, in BoxPilot's own words; the server fills it in as the card is read. */ description?: string | null; jobId?: string | null; jobState?: string | null; status?: StepStatus }
 export interface Proposal {
   id: string;
   kind: "plan" | "question" | "escalation";
@@ -180,7 +180,8 @@ export interface Proposal {
   reason: string;
   steps: PlanStep[];
   dropped: Array<{ index: number | null; operationId: string | null; reason: string }>;
-  flags: { afterSuspiciousOutput?: boolean; sentBy?: string; sentByName?: string };
+  /** `closed`: BoxPilot closed it itself, and why; its state is then "expired". */
+  flags: { afterSuspiciousOutput?: boolean; sentBy?: string; sentByName?: string; closed?: { reason: string; at: string } };
   /** M67.2: the limit its run reached, raised in one press; only to whoever may edit the agent, while it still raises it. */
   raise?: { field: LimitField; from: number; to: number } | null;
   state: "open" | "dismissed" | "staged" | "expired";
@@ -366,7 +367,8 @@ export interface Evaluation {
 export interface TrackRecord {
   days: number;
   runs: { total: number; answered: number; cutShort: number; failed: number; stopped: number; limits: number; pasted: number };
-  cards: { proposed: number; approved: number; dismissed: number; expired: number; open: number };
+  /** `closed`: BoxPilot closed them itself, once what they were about was over; absent from an older server. */
+  cards: { proposed: number; approved: number; dismissed: number; expired: number; closed?: number; open: number };
   feedback: { up: number; down: number };
 }
 export interface Glance { enabled: boolean; paused: boolean; killedAt?: string | null; digestWriters?: string[]; runnerOnline: boolean; queued?: number; digest: { agentId: string; agentName: string; runId: string; at: string; excerpt: string; state: RunState; missed?: { runId: string; at: string; why: string } | null } | null; cardsWaiting: number }
