@@ -292,6 +292,15 @@ describe("what the kernel says about USB drives", () => {
     expect(parseUsbEvents(withFault, { now: () => new Date("2026-09-06T00:00:00Z") }).ports[0].powerFaults).toBe(1);
   });
 
+  it("asks for every boot in the thirty days, not only this one: a drive that dropped before a restart still dropped", async () => {
+    const run = vi.fn(async () => ({ ok: true, code: 0, stdout: "", stderr: "" }));
+    const operation = operations["storage.usb.events"];
+    await operation.run({}, { run });
+    const args = run.mock.calls[0][1];
+    expect(args).toContain("_TRANSPORT=kernel");
+    for (const thisBootOnly of ["-k", "--dmesg", "-b"]) expect(args).not.toContain(thisBootOnly);
+  });
+
   it("reads an empty or missing journal as nothing happened", () => {
     expect(parseUsbEvents("").ports).toEqual([]);
     expect(parseUsbEvents(null).ports).toEqual([]);

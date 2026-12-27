@@ -793,7 +793,7 @@ async function mountAgain(run, mountpoint, { sources, log, sleep }) {
  * started whatever mount said, and one started on a drive that did not come back binds the empty
  * folder underneath and writes to the system disk. Left stopped, they are named.
  */
-async function withDriveUnmounted(name, { verb, purpose, prepare, work }, { run, log, files, sleep, processes }) {
+export async function withDriveUnmounted(name, { verb, purpose, prepare, work }, { run, log, files, sleep, processes }) {
   assertPlainMountName(name);
   const content = await files.readFile(fstabPath, "utf8");
   const entry = parseManagedFstab(content).find((row) => row.name === name);

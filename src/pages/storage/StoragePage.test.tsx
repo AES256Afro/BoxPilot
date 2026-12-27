@@ -320,6 +320,14 @@ describe("Storage page", () => {
       await waitFor(() => expect(JSON.parse(staged["storage.check"] ?? "{}")).toEqual({ parameters: { name: "olddata" } }));
     });
 
+    it("tests a drive BoxPilot mounted for bad sectors", async () => {
+      const { staged } = mockFetch();
+      render(<StoragePage csrfToken="csrf-token" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Test this drive for bad sectors: /mnt/olddata" }));
+      expect(await screen.findByText(/It says whether the errors are old or current and names the damaged files\. Nothing on the drive is written/)).toBeTruthy();
+      await waitFor(() => expect(JSON.parse(staged["storage.test-drive"] ?? "{}")).toEqual({ parameters: { name: "olddata" } }));
+    });
+
     it("safely removes a drive BoxPilot mounted, keeping its entry and parking its disk", async () => {
       const { staged } = mockFetch();
       render(<StoragePage csrfToken="csrf-token" />);
@@ -350,7 +358,7 @@ describe("Storage page", () => {
       render(<StoragePage csrfToken="csrf-token" />);
       openTab(/^Drives/);
       expect(await screen.findByText("sdb is failing")).toBeTruthy();
-      expect(screen.getByText(/28 unreadable · 62 remapped, as read the last time it was awake\. Copy what you want to keep to another drive now/)).toBeTruthy();
+      expect(screen.getByText(/13 unreadable · 62 remapped · 2 failed reads, as read the last time it was awake\. Copy what you want to keep to another drive now/)).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Run a short self-test" }));
       await waitFor(() => expect(JSON.parse(staged["storage.smart.selftest"] ?? "{}")).toEqual({ parameters: { device: "/dev/sdb", kind: "short" } }));
     });

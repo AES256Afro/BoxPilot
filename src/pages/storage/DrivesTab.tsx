@@ -8,6 +8,7 @@ import type { MapApp, MapSambaShare } from "../../storageMap";
 import { Button, Checkbox, EmptyState, Field, KeyValue, Notice, Panel, Select, Sheet, StatusChip, Table, Tag, TextInput, mayStart, type KnownOperation, riskOf, type Status, type TableColumn } from "../../ui";
 import { badSectorWords, DriveHealthPanel } from "./DriveHealthPanel";
 import { DriveLossPanel } from "./DriveLossPanel";
+import { DriveTestPanel } from "./DriveTestPanel";
 import { ReconnectSwitch, UsageMeter } from "./parts";
 import { checkableFs, diskOfMount, gib, healthChip, managedMounts, nameValid, percentUsed, permissionlessFs, slug, type DeviceRow, type DriveHealth, type MountRow, type StorageReport } from "./types";
 import { SelfTestPanel } from "./SelfTestPanel";
@@ -150,6 +151,16 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
       preview: <span>{users.length ? `Pauses ${users.join(", ")} while ` : "No app uses it, so nothing is paused while "}<code>{mount.target}</code> is unmounted, runs {checker} on it, then mounts it again{users.length ? " and starts them" : ""}.{shares.length ? ` Computers using the ${shares.join(", ")} share${shares.length === 1 ? "" : "s"} are disconnected for it and reconnect by themselves.` : ""} The check only reads: nothing on the drive is repaired or written.</span>,
     });
   };
+  // Whether a drive's errors are current or old: SMART only counts them (server/tasks/drive-test.mjs).
+  const testDrive = (name: string, mount: MountRow) => {
+    const { users, shares } = dependents(mount);
+    start({
+      operationId: "storage.test-drive",
+      title: `Test ${mount.target} for bad sectors`,
+      parameters: { name },
+      preview: <span>{users.length ? `Pauses ${users.join(", ")} while ` : "No app uses it, so nothing is paused while "}<code>{mount.target}</code> is unmounted, usually for a minute or two and up to fifteen on a failing drive. Reads every place on the disk that failed before and 2,000 more spread over it, then mounts it again{users.length ? " and starts them" : ""}.{shares.length ? ` Computers using the ${shares.join(", ")} share${shares.length === 1 ? "" : "s"} are disconnected for it and reconnect by themselves.` : ""} It says whether the errors are old or current and names the damaged files. Nothing on the drive is written. Reading is work for a failing disk, so the test stops early once the damage is clear.</span>,
+    });
+  };
   // The preview names what loses the drive (M49): an app writing there would write to the system
   // disk instead, and a share of it stops answering.
   const unmount = (name: string, mount: MountRow) => {
@@ -287,6 +298,9 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
           {may("storage.check") && mount.target === mountpointFor(name) && checkableFs(mount.fstype) && (
             <Button risk={riskOf("storage.check")} aria-label={`Check this drive: ${mount.target}`} onClick={() => checkDrive(name, mount)}>Check</Button>
           )}
+          {may("storage.test-drive") && mount.target === mountpointFor(name) && (
+            <Button risk={riskOf("storage.test-drive")} aria-label={`Test this drive for bad sectors: ${mount.target}`} onClick={() => testDrive(name, mount)}>Test</Button>
+          )}
           {may("storage.safely-remove") && mount.target === mountpointFor(name) && (
             <Button risk={riskOf("storage.safely-remove")} aria-label={`Safely remove ${mount.target}`} onClick={() => safelyRemove(name, mount)}>Safely remove</Button>
           )}
@@ -366,6 +380,9 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
           own && may("storage.swap-drive") && (
             <Button key="swap" variant="ghost" risk={riskOf("storage.swap-drive")} aria-label={`Put a copy in place of ${own.mount.target}`} onClick={() => openSwap(own.name, own.mount)}>Put a copy in its place…</Button>
           ),
+          own && may("storage.test-drive") && (
+            <Button key="test" risk={riskOf("storage.test-drive")} aria-label={`Find the damaged files on ${own.mount.target}`} onClick={() => testDrive(own.name, own.mount)}>Find damaged files</Button>
+          ),
           may("storage.smart.selftest") && (
             <Button key="selftest" risk={riskOf("storage.smart.selftest")} onClick={() => start({
               operationId: "storage.smart.selftest",
@@ -415,6 +432,8 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
             : <EmptyState title="No drive mounted by BoxPilot">Mount one from the disks below: it is checked first and mounts again at every boot, and a missing drive never stops the server starting.</EmptyState>}
         />
       </Panel>
+
+      <DriveTestPanel report={report} />
 
       <WeeklyWakePanel csrfToken={csrfToken} role={role} />
 

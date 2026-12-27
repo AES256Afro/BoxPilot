@@ -27,6 +27,12 @@ describe("evaluateSmartTrends", () => {
     expect(alerts.find((a) => a.key === "smart.errors:/dev/sda").priority).toBe("high");
   });
 
+  it("dates the climb, so errors that stopped rising weeks ago do not read as today's", () => {
+    const history = series("/dev/sda", 20, (i) => ({ mediaErrors: i < 4 ? 8 : i < 6 ? 87 : 92, percentageUsed: null }));
+    const [alert] = evaluateSmartTrends(history, { now: Date.parse(at(19)) });
+    expect(alert.message).toContain("climbed to 92, from 8 on 2026-08-01. It last rose on 2026-08-07.");
+  });
+
   it("does not alert when media errors are a steady zero", () => {
     const history = series("/dev/sda", 20, () => ({ mediaErrors: 0, percentageUsed: null }));
     expect(evaluateSmartTrends(history, { now: Date.parse(at(19)) })).toEqual([]);

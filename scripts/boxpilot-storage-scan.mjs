@@ -186,9 +186,12 @@ function ataErrorCounts(parsed) {
 /** A count of the breakdown that means bad sectors on this drive, or 0 where it means something else or is unknown. */
 const sectorCount = (ata, field) => (ata && !(Array.isArray(ata.notSectorCounts) && ata.notSectorCounts.includes(field)) && Number.isFinite(ata[field]) ? ata[field] : 0);
 
-/** Sectors the disk could not read and has not remapped: pending (197) and offline uncorrectable (198). */
+/**
+ * Sectors the disk could not read and has not remapped: pending (197) or offline uncorrectable (198).
+ * The two list the same sectors, 198 only those its own scan has been over, so the larger is the count.
+ */
 function unreadableSectors(ata) {
-  return sectorCount(ata, "pending") + sectorCount(ata, "offlineUncorrectable");
+  return Math.max(sectorCount(ata, "pending"), sectorCount(ata, "offlineUncorrectable"));
 }
 
 /**
@@ -256,7 +259,7 @@ export function parseSmartctlEvidence(device, output, { before = null } = {}) {
   // NVMe drive's media errors, or a SATA disk's bad sectors, remapped, pending and unreadable.
   // A count the drive gives another meaning (notSectorCounts) stays out: an MX500's flipping 197 would
   // otherwise read as errors that climb.
-  const mediaErrors = nvmeMediaErrors ?? (ataErrors ? Object.keys(ataAttributes).reduce((sum, field) => sum + sectorCount(ataErrors, field), 0) : null);
+  const mediaErrors = nvmeMediaErrors ?? (ataErrors ? sectorCount(ataErrors, "reallocated") + sectorCount(ataErrors, "reportedUncorrectable") + unreadableSectors(ataErrors) : null);
   const unsafeShutdowns = safeNumber(parsed.nvme_smart_health_information_log?.unsafe_shutdowns);
   // Sectors the disk could not read and has not remapped (pending, offline uncorrectable) are data
   // already lost or about to be; the overall pass/fail flips much later. They fail the disk once two

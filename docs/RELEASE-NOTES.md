@@ -5,6 +5,10 @@ One section per release, newest first. Changes merged since the last release go 
 ## Unreleased
 
 - Changing an app's settings, its password or who can reach it no longer updates the app. The change also moved the app and its helper containers to the catalog's version, even when the app was held at its version or had just been taken back a version, and BoxPilot went on showing the old version. The app now stays on the version it runs until you update it. An app that was moved this way shows the version it really runs after its next settings change or update.
+- Storage, Drives can test a drive for bad sectors, and says whether its errors are old or current. Test reads every place that failed before, from the drive's own logs and this server's, and 2,000 more spread over the disk. It names the files on sectors that do not read, and it tells a bad USB connection apart from a bad disk. The drive is unmounted for it, usually for a minute or two, and the apps using it are paused. Nothing on the drive is written, and the test stops early on a drive that is clearly failing.
+- Repair sees a USB drive that dropped before the last restart. It read the kernel log of the present boot only, so a restart hid the drops before it.
+- A SATA disk's unreadable sectors are counted once. Two of the drive's counters list the same sectors, and BoxPilot added them up, so 13 showed as 26 or more. Reads the drive reported as failed are now shown apart from the sectors.
+- The alert for a disk whose errors are climbing says since when, and on which day the count last rose.
 
 ## 1.273.0 (2026-12-27)
 

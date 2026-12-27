@@ -3,6 +3,12 @@ import { nextStep, whatChanged } from "./outcome";
 
 // The Dockge port trap (2026-09-29): Dockge's port was held by Tailscale Serve; each fix says which address it kept.
 describe("what a port-conflict fix changed", () => {
+  it("says what a drive test found, and that the apps are back", () => {
+    const test = (result: Record<string, unknown>) => whatChanged({ type: "op:storage.test-drive", steps: [], result: { tested: true, mountpoint: "/mnt/media", restarted: ["bp-plex"], ...result } });
+    expect(test({ verdict: "old", damagedFiles: [] })).toBe("/mnt/media reads everywhere it was tested: its earlier errors are old. plex was started again.");
+    expect(test({ verdict: "failing", damagedFiles: ["/a", "/b"] })).toBe("/mnt/media is failing now: 2 damaged files are named under Storage, Drives. Copy it to another drive. plex was started again.");
+  });
+
   it("says which address the app keeps and which one ended", () => {
     expect(whatChanged({ type: "op:app.exposure.set", steps: [], result: { id: "dockge", mode: "tailnet", url: "https://homebox.tailXXXX.ts.net:5001" } }))
       .toBe("dockge answers only through Tailscale now, at https://homebox.tailXXXX.ts.net:5001, and no longer on your home network.");
