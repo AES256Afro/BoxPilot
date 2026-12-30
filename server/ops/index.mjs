@@ -3,6 +3,7 @@ import { setRegistryLookup } from "./risk.mjs";
 import { prerequisiteOperations } from "./prerequisites.mjs";
 import { aptOperations } from "./apt.mjs";
 import { systemOperations } from "./system.mjs";
+import { backupLimitOperations } from "./backup-limits.mjs";
 import { housekeepingOperations } from "./housekeeping.mjs";
 import { spaceOperations } from "./space.mjs";
 import { performanceOperations } from "./performance.mjs";
@@ -46,7 +47,7 @@ import { siteTrafficOperations } from "./site-traffic.mjs";
 import { runtimeOperations } from "./runtimes.mjs";
 
 /** The default registry used by the helper and the web service. Add new operation modules here. */
-export const operationModules = [prerequisiteOperations, aptOperations, systemOperations, appOperations, serviceOperations, userOperations, firewallOperations, storageOperations, controllerOperations, vmOperations, hostBackupOperations, logOperations, updateOperations, networkOperations, shareOperations, sambaOperations, nfsOperations, upsOperations, powerOperations, fail2banOperations, backupCloudOperations, tailscaleOperations, housekeepingOperations, spaceOperations, performanceOperations, localDnsOperations, routerOperations, connectorOperations, vpnOperations, notificationOperations, agentsOperations, zulipOperations,
+export const operationModules = [prerequisiteOperations, aptOperations, systemOperations, appOperations, backupLimitOperations, serviceOperations, userOperations, firewallOperations, storageOperations, controllerOperations, vmOperations, hostBackupOperations, logOperations, updateOperations, networkOperations, shareOperations, sambaOperations, nfsOperations, upsOperations, powerOperations, fail2banOperations, backupCloudOperations, tailscaleOperations, housekeepingOperations, spaceOperations, performanceOperations, localDnsOperations, routerOperations, connectorOperations, vpnOperations, notificationOperations, agentsOperations, zulipOperations,
   // M39: DNS that survives this server being off, and the heartbeat that says it is up.
   dnsResilienceOperations, heartbeatOperations,
   // M42: publish an app to the internet through Cloudflare Tunnel.

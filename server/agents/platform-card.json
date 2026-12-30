@@ -653,6 +653,9 @@
       "description": "BoxPilot's own database, machine snapshots, and second copies kept elsewhere.",
       "features": [
         {
+          "label": "Limits on how many app backups are kept"
+        },
+        {
           "label": "Database backups with restore drills"
         },
         {

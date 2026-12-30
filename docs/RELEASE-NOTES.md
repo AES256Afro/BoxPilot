@@ -4,6 +4,11 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Backups shows how much room each app's backups take, on this server and on the backup drive, and how soon the drive is full.
+- You can limit how many backups of each app are kept, for all apps or for one, on this server and on the backup drive. The page shows which ones a limit deletes before you save it. Until you set a limit for the backup drive, nothing is deleted from it.
+- Delete oldest removes as many of an app's oldest backups as you choose. The newest three always stay.
+- You can set a size above which an app's backups are marked. It only warns. Repair also warns when the backup drive will be full within 30 days.
+
 ## 1.275.0 (2026-12-30)
 
 - An app is offered an update when only its database, cache or another helper container has a newer image, such as a security fix for Redis. Before, that update waited until the app itself had a new version. The app's page and Updates name what moves, and Skip, Hold and Go back work for it too.

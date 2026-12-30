@@ -88,7 +88,7 @@ export function actionCommands(apps: AppActionFacts[], role: string | null | und
   offer("poweroff", "Power off the server", "system.poweroff", "Power off the server", {}, "First stops the apps using BoxPilot's drives, unmounts the drives and puts each spinning disk under them to sleep, then powers the server off 5 seconds later. If a drive will not unmount, the server stays on and the job says what holds it. Nothing starts it again until someone presses its power button.", "power off halt turn off switch off", ["power off the server", "power off server"]);
   for (const app of apps) {
     const words = `${app.id} ${app.name}`;
-    if (app.backup) offer(`backup:${app.id}`, `Back up ${app.name}`, "app.backup", `Back up ${app.name}`, { id: app.id }, `Stops ${app.name} briefly, archives its data and configuration, restarts it, and keeps the newest 5 copies.`, `${words} backup save copy`);
+    if (app.backup) offer(`backup:${app.id}`, `Back up ${app.name}`, "app.backup", `Back up ${app.name}`, { id: app.id }, `Stops ${app.name} briefly, archives its data and configuration, restarts it, and keeps the newest copies, as many as its limit says.`, `${words} backup save copy`);
     if (app.running) {
       offer(`restart:${app.id}`, `Restart ${app.name}`, "app.action", `Restart ${app.name}`, { id: app.id, action: "restart" }, `Restarts ${app.name}. Its data and settings are untouched.`, `${words} reboot reload`);
       offer(`stop:${app.id}`, `Stop ${app.name}`, "app.action", `Stop ${app.name}`, { id: app.id, action: "stop" }, `Stops ${app.name}. It stays stopped, and says so, until you start it.`, `${words} halt`);

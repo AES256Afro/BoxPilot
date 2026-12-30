@@ -79,7 +79,7 @@ export async function scanRemediations({ helper, state, catalogService, inventor
   const namesRead = Promise.resolve().then(() => inspectNames({
     dnsServer: async () => dnsServerFrom(await reading, await catalogService.all().then(({ manifests }) => manifests).catch(() => [])),
   })).catch(() => ({ available: false }));
-  const [storage, live, samba, usb, unclean, volumes, protection, releaseSigner, managedFilesRead, nfs] = await Promise.all([
+  const [storage, live, samba, usb, unclean, volumes, protection, releaseSigner, managedFilesRead, nfs, backupUsage] = await Promise.all([
     collect().catch(() => null),
     reading,
     operatorReads ? ask("samba.inspect", { timeoutMs: 30_000 }) : null,
@@ -98,7 +98,10 @@ export async function scanRemediations({ helper, state, catalogService, inventor
     operatorReads ? ask("managed-files.inspect", { timeoutMs: 15_000 }) : null,
     // The NFS exports BoxPilot manages, for one that serves the backups (M103); the same read the Storage page makes.
     operatorReads ? ask("nfs.inspect", { timeoutMs: 30_000 }) : null,
+    // What the app backups take, as last measured (ADR-026): asking the drive itself would wake it.
+    operatorReads ? ask("app.backups.usage.last", { timeoutMs: 15_000 }) : null,
   ]);
+  facts.backupUsage = backupUsage?.usage ?? null;
   facts.nfsExports = (nfs?.config?.exports ?? []).filter((entry) => typeof entry?.path === "string").map((entry) => ({ path: entry.path }));
   facts.usb = usb;
   facts.unclean = unclean;

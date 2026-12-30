@@ -77,6 +77,22 @@ describe("reading whether the off-box mirror is ready", () => {
 });
 
 // M91: a verified database backup, or the copy a snapshot restore staged, put back from the browser.
+describe("copying to the backup drive", () => {
+  it("holds the limits on old app backups after the copy, and says what that did beside it", async () => {
+    const order = [];
+    const machineSnapshot = { sync: async () => { order.push("copied"); return { copiedCount: 4 }; } };
+    const backupLimits = { afterCopy: async () => { order.push("limited"); return { copies: 2, freedBytes: 200 }; } };
+    expect(await operation("backup.sync").run({}, { machineSnapshot, backupLimits, progress: () => {} })).toEqual({ copiedCount: 4, limited: { copies: 2, freedBytes: 200 } });
+    expect(order).toEqual(["copied", "limited"]);
+  });
+
+  it("deletes nothing when the copy failed", async () => {
+    const backupLimits = { afterCopy: vi.fn() };
+    await expect(operation("backup.sync").run({}, { machineSnapshot: { sync: async () => { throw new Error("The drive is full"); } }, backupLimits })).rejects.toThrow("The drive is full");
+    expect(backupLimits.afterCopy).not.toHaveBeenCalled();
+  });
+});
+
 describe("restoring BoxPilot's database copy", () => {
   it("is high, the owner's, typed out by the copy's id, and lists what it can put back to an operator", () => {
     expect(operation("host.database.restore")).toMatchObject({ risk: "high", minimumRole: "owner", restartsService: true, runsRootTask: true });

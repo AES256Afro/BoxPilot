@@ -1,13 +1,14 @@
 import { defineOperation, moreTimeCeilingMs } from "./registry.mjs";
 import { backupNamePattern } from "../app-backups.mjs";
+import { defaultBackupLimits } from "../backup-limits.mjs";
 import { parseServeStatus } from "../tailscale-serve.mjs";
 import { composeVerdicts, planProbes } from "../reachability.mjs";
 import { coversEveryAddress, serveUrl } from "../ports.mjs";
 
 export { parseServeStatus };
 
-/** How many of an app's backups a backup run keeps when its request names no number; the policy view says it. */
-const appBackupKeep = 5;
+/** How many of an app's backups a backup run keeps on this server when its request names no number: the owner's limit (ADR-026). */
+const keepOf = async (backupLimits, id) => (backupLimits ? backupLimits.serverKeep(id) : defaultBackupLimits.server);
 
 /** What Tailscale Serve publishes now; empty when Tailscale cannot say. */
 async function serveStatus(run) {
@@ -333,7 +334,7 @@ export function appOperations() {
       id: "app.backup", title: "Back up application data", risk: "medium", timeoutMs: minutes(70),
       description: "Stops the app briefly, archives its compose project and the volumes BoxPilot manages, restarts it, and keeps the newest copies. Folders you pointed the app at yourself (a photo or media library, for instance) are not included; back those up the way you back up the rest of that disk.",
       parameters: { fields: { id: idField, keep: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 1 && value <= 30 ? null : "must be a whole number between 1 and 30") } } },
-      run: (parameters, { apps, progress }) => apps.backup({ id: parameters.id, keep: parameters.keep ?? appBackupKeep }, { progress }),
+      run: async (parameters, { apps, backupLimits, progress }) => apps.backup({ id: parameters.id, keep: parameters.keep ?? await keepOf(backupLimits, parameters.id) }, { progress }),
     }),
     defineOperation({
       id: "homepage.sync", title: "Sync Homepage with installed apps", risk: "low", timeoutMs: 60_000,
@@ -473,7 +474,7 @@ export function appOperations() {
         ids: { type: "array", validate: (value) => (value.length >= 1 && value.length <= 40 && value.every((entry) => typeof entry === "string" && idField.pattern.test(entry)) && new Set(value).size === value.length ? null : "must list 1 to 40 different app ids") },
         keep: { type: "number", optional: true, validate: (value) => (Number.isInteger(value) && value >= 1 && value <= 30 ? null : "must be a whole number between 1 and 30") },
       } },
-      run: (parameters, { apps, progress }) => apps.backupMany({ ids: parameters.ids, keep: parameters.keep ?? appBackupKeep }, { progress }),
+      run: (parameters, { apps, backupLimits, progress }) => apps.backupMany({ ids: parameters.ids, ...(parameters.keep === undefined ? { keepFor: (id) => keepOf(backupLimits, id) } : { keep: parameters.keep }) }, { progress }),
     }),
     defineOperation({
       id: "app.purge", title: "Uninstall application and delete its data", risk: "high", confirm: (parameters) => parameters.id, timeoutMs: minutes(10),
@@ -638,7 +639,7 @@ export function appOperations() {
     defineOperation({
       id: "app.backup.protection", title: "Read which apps have backups", risk: "low", readOnly: true, timeoutMs: minutes(2),
       description: "For every installed app: whether its data is worth backing up, how many backups exist, and how old the newest one is.",
-      run: async (_parameters, { apps }) => ({ ...await apps.backupProtection(), keepPerApp: appBackupKeep }),
+      run: async (_parameters, { apps, backupLimits }) => ({ ...await apps.backupProtection(), keepPerApp: await keepOf(backupLimits, null) }),
     }),
     defineOperation({
       id: "app.models.inspect", title: "List an application's models", risk: "low", readOnly: true, minimumRole: "operator", timeoutMs: minutes(2),

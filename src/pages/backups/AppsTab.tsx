@@ -3,6 +3,7 @@ import { openView } from "../../activityEvents";
 import { useOperation } from "../../shell/ApproveDialog";
 import type { ProtectionVerdict, ScheduleLike } from "../../backupProtection";
 import type { ViewName } from "../../data";
+import BackupRoom from "./BackupRoom";
 import { inspectOperation } from "../../operations";
 import { ago } from "./types";
 import { Button, EmptyState, Notice, Panel, StatusChip, Table, mayStart, riskOf, type TableColumn } from "../../ui";
@@ -53,6 +54,7 @@ export default function AppsTab({ csrfToken, role, protection, protectionError, 
   const canBackUp = mayStart(role, "app.backup");
   const kept = useKeptBackups(protection);
   const canRestore = role === "owner" || role === "operator";
+  const names = new Map([...(protection?.verdicts ?? []), ...kept].map((app) => [app.id, app.name]));
   const verdicts = [...(protection?.verdicts ?? [])].sort((left, right) => Number(left.state === "ok") - Number(right.state === "ok") || left.name.localeCompare(right.name));
   const unscheduled = verdicts.filter((verdict) => !verdict.scheduled);
   // Every app in one job, one at a time (app.backup.many takes up to forty).
@@ -61,7 +63,7 @@ export default function AppsTab({ csrfToken, role, protection, protectionError, 
     operationId: "app.backup.many",
     title: all.length === verdicts.length ? `Back up all ${all.length} apps now` : `Back up ${all.length} apps now`,
     parameters: { ids: all.map((verdict) => verdict.id) },
-    preview: <span>Backs up {all.map((verdict) => verdict.name).join(", ")} in one job, one at a time. Each stops briefly while its data and configuration are archived, then starts again; only one is stopped at any moment. The newest 5 copies of each are kept.{all.length < verdicts.length ? ` ${verdicts.length - all.length} more are left for a second run: one job takes forty.` : ""}</span>,
+    preview: <span>Backs up {all.map((verdict) => verdict.name).join(", ")} in one job, one at a time. Each stops briefly while its data and configuration are archived, then starts again; only one is stopped at any moment. The newest copies of each are kept, as many as its limit says.{all.length < verdicts.length ? ` ${verdicts.length - all.length} more are left for a second run: one job takes forty.` : ""}</span>,
   });
 
   const columns: Array<TableColumn<ProtectionVerdict>> = [
@@ -82,7 +84,7 @@ export default function AppsTab({ csrfToken, role, protection, protectionError, 
         <span className="backups-actions">
           {canBackUp && (
             <Button risk={riskOf("app.backup")} variant={verdict.state === "ok" ? "ghost" : "secondary"} aria-label={`Back up now: ${verdict.name}`}
-              onClick={() => start({ operationId: "app.backup", title: `Back up ${verdict.name}`, parameters: { id: verdict.id }, preview: <span>Stops {verdict.name} briefly, archives its data and configuration, restarts it, and keeps the newest 5 copies.</span> })}>Back up now</Button>
+              onClick={() => start({ operationId: "app.backup", title: `Back up ${verdict.name}`, parameters: { id: verdict.id }, preview: <span>Stops {verdict.name} briefly, archives its data and configuration, restarts it, and keeps the newest copies, as many as its limit says.</span> })}>Back up now</Button>
           )}
           {/* One app, or one file from it, is restored from the app's own Backups tab. */}
           {verdict.backups > 0 && <Button variant="ghost" aria-label={`Restore ${verdict.name}: open its backups`} onClick={() => openView("catalog", { app: verdict.id, sheet: "backups" })}>Restore…</Button>}
@@ -135,6 +137,8 @@ export default function AppsTab({ csrfToken, role, protection, protectionError, 
             />
           )}
       </Panel>
+
+      {canRestore && protection?.available && <BackupRoom csrfToken={csrfToken} role={role} names={names} reload={protection} onChanged={onChanged} />}
 
       {kept.length > 0 && (
         <Panel title="Kept backups of apps that are not installed" count={kept.length} meta="their data was deleted or the app removed; the backups are kept and can be restored">

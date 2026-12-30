@@ -194,12 +194,16 @@ export function hostBackupOperations() {
       id: "backup.sync", title: "Copy backups to the backup drive", risk: "medium", timeoutMs: 6 * 60 * 60_000,
       // Safe to run again after a restart cut it off (M30.2): each file is copied beside its target,
       // checked by hash and only then renamed into place, files already there at full size are
-      // skipped, and nothing is ever deleted - so a second run finishes what the first started. It
+      // skipped, and holding the owner's limit twice deletes nothing more - so a second run finishes what the first started. It
       // runs in the helper; the two SSH and cloud mirrors run in a root task a restart does not
       // stop, which is why they are not marked.
       rerunAfterInterrupt: true,
-      description: "Copies BoxPilot's own backups kept on this server (database backups, app backups, machine snapshots) onto the backup drive with hash verification. It copies no other files: storage.copy-drive copies a whole drive. Nothing is ever deleted from the destination.",
-      run: (_parameters, { machineSnapshot }) => machineSnapshot.sync(),
+      description: "Copies BoxPilot's own backups kept on this server (database backups, app backups, machine snapshots) onto the backup drive with hash verification. It copies no other files: storage.copy-drive copies a whole drive. Then deletes the oldest app backups there beyond the limit set on the Backups page; without a limit, nothing is deleted from the drive.",
+      run: async (_parameters, { machineSnapshot, backupLimits, progress }) => {
+        const copied = await machineSnapshot.sync();
+        const limited = backupLimits ? await backupLimits.afterCopy({ progress }) : null;
+        return { ...copied, ...(limited ? { limited } : {}) };
+      },
     }),
   ];
 }

@@ -257,7 +257,7 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
         )}
         {installed && may("app.reconfigure") && <Button onClick={() => ctx.configure(entry, "reconfigure")}>Settings</Button>}
         {installed && may("app.backup") && (
-          <Button risk={riskOf("app.backup")} onClick={() => act({ operationId: "app.backup", title: `Back up ${name}`, parameters: { id: manifest.id }, preview: <span>Stops {name} briefly, archives its data and configuration, restarts it, and keeps the newest 5 copies.{ownFolders ? <> Your own folders ({ownFolders}) are <strong>not</strong> included.</> : null}</span> })}>Back up</Button>
+          <Button risk={riskOf("app.backup")} onClick={() => act({ operationId: "app.backup", title: `Back up ${name}`, parameters: { id: manifest.id }, preview: <span>Stops {name} briefly, archives its data and configuration, restarts it, and keeps the newest copies, as many as its limit says.{ownFolders ? <> Your own folders ({ownFolders}) are <strong>not</strong> included.</> : null}</span> })}>Back up</Button>
         )}
       </div>
 

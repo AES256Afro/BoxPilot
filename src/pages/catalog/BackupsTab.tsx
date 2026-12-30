@@ -216,7 +216,7 @@ export function BackupsTab({ entry, ctx }: { entry: Entry; ctx: CatalogContext }
 
       <Panel level={3} title="Archives" count={backups ? backups.length : undefined} className="catalog-archives">
         {backups && backups.length === 0
-          ? <EmptyState title="No backups yet" action={live?.installed && may("app.backup") ? <Button risk={riskOf("app.backup")} onClick={() => act({ operationId: "app.backup", title: `Back up ${name}`, parameters: { id: manifest.id }, preview: <span>Stops {name} briefly, archives its data and configuration, restarts it, and keeps the newest 5 copies.</span> })}>Back up now</Button> : undefined}>A backup is a consistent archive of the app's data and configuration.</EmptyState>
+          ? <EmptyState title="No backups yet" action={live?.installed && may("app.backup") ? <Button risk={riskOf("app.backup")} onClick={() => act({ operationId: "app.backup", title: `Back up ${name}`, parameters: { id: manifest.id }, preview: <span>Stops {name} briefly, archives its data and configuration, restarts it, and keeps the newest copies, as many as its limit says.</span> })}>Back up now</Button> : undefined}>A backup is a consistent archive of the app's data and configuration.</EmptyState>
           : !backups ? <p className="catalog-quiet">{error ? "The backups could not be read." : "Reading…"}</p>
             : (
               <ul className="catalog-rows" aria-label={`Backups of ${name}`}>

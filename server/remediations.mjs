@@ -23,6 +23,7 @@ import { dnsAppIds } from "./dns-resilience.mjs";
 import { nameLookupVerdict, stubAddress, stubLinkTarget, tailscaleBackupPath, tailscaleResolver } from "./name-lookups.mjs";
 import { checkableFilesystems } from "./tasks/storage.mjs";
 import { managedFileDrift } from "./managed-files.mjs";
+import { humanBytes } from "./housekeeping.mjs";
 
 export const severities = Object.freeze(["critical", "warning", "info"]);
 
@@ -1086,8 +1087,8 @@ export function backupsDue({ protection = null, schedules = [], now = Date.now()
     evidence: due.map((app) => `${app.name}: ${app.never ? "never backed up" : `newest backup ${app.ageDays} days old`}, ${app.scheduled ? "scheduled" : "no schedule"}`),
     fixes: [
       due.length === 1
-        ? { operationId: "app.backup", parameters: { id: due[0].id }, label: "Back up now", preview: `Stops ${due[0].name} briefly, archives its data and configuration, starts it again, and keeps the newest 5 copies.` }
-        : { operationId: "app.backup.many", parameters: { ids: due.map((app) => app.id) }, label: "Back up now", preview: `Backs up ${names} in one job, one at a time: each is stopped briefly, its data and configuration archived, and started again, keeping the newest 5 copies of each. One that fails does not stop the others.` },
+        ? { operationId: "app.backup", parameters: { id: due[0].id }, label: "Back up now", preview: `Stops ${due[0].name} briefly, archives its data and configuration, starts it again, and keeps the newest copies, as many as its limit says.` }
+        : { operationId: "app.backup.many", parameters: { ids: due.map((app) => app.id) }, label: "Back up now", preview: `Backs up ${names} in one job, one at a time: each is stopped briefly, its data and configuration archived, and started again, keeping the newest copies of each, as many as its limit says. One that fails does not stop the others.` },
       unscheduled.length ? {
         kind: "schedule",
         operationId: "app.backup",
@@ -1096,6 +1097,37 @@ export function backupsDue({ protection = null, schedules = [], now = Date.now()
         preview: `Schedules a nightly backup of ${listOf(unscheduled.map((app) => app.name))} between 02:00 and 04:00, spread out so only one is stopped at a time. Each runs as a normal backup job you can see in Activity, and the first runs tonight.`,
       } : null,
     ],
+  })];
+}
+
+/**
+ * App backups that take more room than the owner allowed, or that will fill the backup drive
+ * (ADR-026). From the last measurement, so the scan does not wake a drive to ask. Nothing is offered
+ * to press here: how many to keep is a choice, and the Backups page shows what each number deletes.
+ */
+export function backupRoom({ backupUsage = null, protection = null } = {}, { soonDays = 30 } = {}) {
+  if (!backupUsage || !Array.isArray(backupUsage.apps)) return [];
+  const names = new Map((protection?.apps ?? []).map((app) => [app.id, app.name]));
+  const nameOf = (id) => names.get(id) ?? id;
+  const words = { server: "on this server", drive: "on the backup drive" };
+  const over = backupUsage.apps.flatMap((app) => ["server", "drive"].filter((place) => app[place]?.over).map((place) => ({ ...app, place })));
+  const drive = backupUsage.places?.drive;
+  const soon = drive?.answered && typeof drive.fullInDays === "number" && drive.fullInDays <= soonDays;
+  if (!over.length && !soon) return [];
+  const largest = [...backupUsage.apps].filter((app) => app.drive?.bytes).sort((left, right) => right.drive.bytes - left.drive.bytes).slice(0, 3);
+  return [finding({
+    id: "backup-room",
+    severity: "warning",
+    title: soon ? `App backups will fill the backup drive in about ${drive.fullInDays} day${drive.fullInDays === 1 ? "" : "s"}` : `${listOf(over.map((app) => nameOf(app.id)))}: backups are over the size you set`,
+    detail: soon
+      ? `The drive has ${humanBytes(drive.freeBytes)} free, and the app backups add about ${humanBytes(drive.addedPerDayBytes)} a day. When it is full, new backups are no longer copied to it.`
+      : "Nothing is deleted for its size alone. Delete the oldest backups, keep fewer, or raise the size.",
+    evidence: [
+      ...over.map((app) => `${nameOf(app.id)}: ${humanBytes(app[app.place].bytes)} ${words[app.place]}, over ${app.limits.warnGib} GiB`),
+      ...(soon ? largest.map((app) => `${nameOf(app.id)}: ${humanBytes(app.drive.bytes)} on the backup drive in ${app.drive.copies + app.drive.beforeChange} backups`) : []),
+    ],
+    manual: "Backups → Apps → Room the backups take: set how many are kept, or delete an app's oldest.",
+    view: "backups",
   })];
 }
 
@@ -1291,6 +1323,7 @@ export function detectRemediations(facts = {}) {
     ...appsWithoutContainer({ ...facts, portBlocked }),
     ...ports,
     ...backupsDue(facts),
+    ...backupRoom(facts),
     ...unwritableAppFolders(facts),
     ...splitDataFolders(facts),
     ...unwritableShares(facts),

@@ -34,7 +34,7 @@ export const checkpointCeilingMs = Math.max(backupLimitsMs.stop, longestStopBudg
 
 export const backupNamePattern = /^\d{8}T\d{6}Z\.tar\.gz$/;
 /** Pre-change checkpoints kept per app, counted separately from the owner's own backups. */
-const checkpointKeep = 5;
+export const checkpointKeep = 5;
 /** The version of an app backup's record (`<stamp>.json`) this release writes: 2 since M91 (backup()). */
 const appBackupRecordVersion = 2;
 /** What a backup in progress leaves in the app's folder, saying what it stopped (see backup). */
@@ -197,12 +197,13 @@ export function createAppBackups({ root, backupRoot, machineSnapshotRoot, tarBin
    * stopped at a time; one that fails does not stop the others, and the job fails at the end naming
    * it, with the others' backups kept.
    */
-  async function backupMany({ ids, keep = 5 }, { progress = null } = {}) {
+  /** @param {{ ids: string[], keep?: number, keepFor?: ((id: string) => Promise<number>) | null }} request `keepFor` says how many each app keeps, where they differ. @param {{ progress?: ((line: string, stream: string) => void) | null }} [deps] */
+  async function backupMany({ ids, keep = 5, keepFor = null }, { progress = null } = {}) {
     const done = []; const failed = [];
     for (const id of ids) {
       progress?.(`── ${id} ──`, "stdout");
       try {
-        const result = await backup({ id, keep }, { progress });
+        const result = await backup({ id, keep: keepFor ? await keepFor(id) : keep }, { progress });
         done.push({ id, artifact: result.artifact, sizeBytes: result.sizeBytes });
       } catch (error) {
         failed.push({ id, error: error.message });

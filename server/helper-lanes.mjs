@@ -40,9 +40,9 @@ export const cloudflareLane = "cloudflare:tunnel";
  * (M91) writes snapshots and app archives into those same folders, so it holds it as well.
  */
 export const backupTreeLane = "backup-tree";
-const backupTreeOperations = new Set(["app.backup", "app.backup.many", "app.backup.restore", "app.backup.restore-path", "app.backup.delete", "app.backup.verify", "app.update", "app.update.many", "app.update.available", "app.rollback", "app.reconfigure", "app.compose.edit", "backup.sync", "backup.remote.sync", "backup.cloud.sync", "backup.cloud.fetch", "housekeeping.reclaim", "housekeeping.unreadable-snapshot.remove"]);
+const backupTreeOperations = new Set(["app.backup", "app.backup.many", "app.backup.restore", "app.backup.restore-path", "app.backup.delete", "app.backups.limits.set", "app.backups.oldest.delete", "app.backup.verify", "app.update", "app.update.many", "app.update.available", "app.rollback", "app.reconfigure", "app.compose.edit", "backup.sync", "backup.remote.sync", "backup.cloud.sync", "backup.cloud.fetch", "housekeeping.reclaim", "housekeeping.unreadable-snapshot.remove"]);
 /** Those that held the host lane before the tree had a lane of its own still hold it as well. */
-const hostBackupOperations = new Set(["app.backup", "app.backup.many", "app.backup.restore", "app.backup.verify", "backup.sync", "backup.remote.sync", "backup.cloud.sync", "housekeeping.reclaim", "housekeeping.unreadable-snapshot.remove"]);
+const hostBackupOperations = new Set(["app.backups.limits.set", "app.backups.oldest.delete", "app.backup", "app.backup.many", "app.backup.restore", "app.backup.verify", "backup.sync", "backup.remote.sync", "backup.cloud.sync", "housekeeping.reclaim", "housekeeping.unreadable-snapshot.remove"]);
 
 /**
  * The Docker daemon. An operation that can restart it holds this lane (with the host's): it waits
