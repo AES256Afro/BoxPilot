@@ -3,8 +3,9 @@ import { countOf } from "../../data";
 import { Button, EmptyState, Notice, Panel, RelativeTime, Segmented, StatusChip, Table, type Status, type TableColumn } from "../../ui";
 import type { PendingOperation } from "../../shell/ApproveDialog";
 import { moveOperation, moveRisk } from "./moves";
-import { ConnectSources, SourceSheets, sourceView, updatableRepositories, type SourceActions, type SourceSheet } from "./SourcePanels";
-import { stateChips as chips, type OverviewGroup, type OverviewReport, type OverviewRow, type OverviewTarget, type RowState } from "./everything";
+import { ConnectSources, repositoryRows, sourceView, type SourceActions } from "./SourcePanels";
+import { SourceSheets, type SourceSheet } from "./SourceSheets";
+import { stateChips as chips, type Need, type OverviewGroup, type OverviewReport, type OverviewRow, type OverviewTarget, type RowState } from "./everything";
 
 /*
  * Updates, Everything: one row for each thing on this server that can be out of date, whatever
@@ -42,7 +43,8 @@ export interface EverythingTabProps {
   start: (operation: PendingOperation) => void;
   /** Opens the sheet that updates these rows. */
   choose: (rows: string[]) => void;
-  addToken: () => void;
+  /** Asks for a token, or for a choice only the owner can make. */
+  ask: (need: Need) => void;
 }
 
 function runsNow(row: OverviewRow) {
@@ -77,7 +79,7 @@ function whatNext(row: OverviewRow, open: EverythingTabProps["open"], windowOn: 
   return <span className="updates-runtime">{go(`Update it in ${placeOf(row.open)}`)}{windowOn && row.window?.why && <span className="updates-runtime__sub">{row.window.why}</span>}</span>;
 }
 
-export default function EverythingTab({ report, error, loading, retry, open, csrfToken, reread, offer, role, start, choose, addToken }: EverythingTabProps) {
+export default function EverythingTab({ report, error, loading, retry, open, csrfToken, reread, offer, role, start, choose, ask }: EverythingTabProps) {
   const [sheet, setSheet] = useState<SourceSheet | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   if (!report) {
@@ -98,11 +100,13 @@ export default function EverythingTab({ report, error, loading, retry, open, csr
   ];
   const writer = report.writer === true;
   const actions: SourceActions = {
-    show: setSheet, open, choose, addToken, writer,
-    forgetToken: () => start({ operationId: "repository.updates.disconnect", title: "Remove the GitHub token that may update your repositories", parameters: {}, preview: <span>Deletes the token from this server. The updates in your repositories then wait for you on GitHub. The token itself stays valid until you delete it on GitHub's list of your tokens.</span> }),
+    show: setSheet, open, choose, ask, writer, deployer: report.deployer === true,
+    forgetToken: (place) => start(place === "repositories"
+      ? { operationId: "repository.updates.disconnect", title: "Remove the GitHub token that may update your repositories", parameters: {}, preview: <span>Deletes the token from this server. The updates in your repositories then wait for you on GitHub. The token itself stays valid until you delete it on GitHub's list of your tokens.</span> }
+      : { operationId: "website.updates.disconnect", title: "Remove the Cloudflare token that may deploy your websites", parameters: {}, preview: <span>Deletes the token from this server. Websites that Cloudflare builds from their repository go on updating with each new commit. The token itself stays valid until you delete it on Cloudflare's list of your tokens.</span> }),
     skip: writer ? (row, pull) => start({ operationId: "repository.updates.skip", title: `Skip ${pull.package} ${pull.to}`, parameters: { repository: row.name, number: pull.number, step: pull.step }, preview: <span>Asks Dependabot to close this update in {row.name} and not to offer that {pull.step} version again. A newer one still comes.</span> }) : null,
   };
-  const updatable = updatableRepositories(report.groups);
+  const repositories = repositoryRows(report.groups);
   const isSource = (group: OverviewGroup) => group.id === "repositories" || group.id === "websites";
 
   return (
@@ -124,7 +128,7 @@ export default function EverythingTab({ report, error, loading, retry, open, csr
         const of = (state: RowState) => group.rows.filter((row) => row.state === state).length;
         const said = [[of("behind"), "behind"], [of("held"), "held back"], [of("unknown"), "not checked"], [of("current"), "up to date"]].filter(([count]) => count).map(([count, words]) => `${count} ${words}`).join(" · ");
         const apps = group.id === "apps";
-        const source = isSource(group) ? sourceView(group, now, actions, updatable) : null;
+        const source = isSource(group) ? sourceView(group, now, actions, repositories) : null;
         const table = (list: OverviewRow[], more = "") => <Table className="updates-everything__table" caption={`${group.title}${more}`} columns={source?.columns ?? columns} rows={list} rowKey={(row) => row.id} />;
         const first = rows.length > longList.over ? rows.slice(0, longList.shown) : rows;
         const rest = rows.slice(first.length);
@@ -158,7 +162,7 @@ export default function EverythingTab({ report, error, loading, retry, open, csr
         );
       })}
       {shown === "all" && Boolean(report.connect?.length) && <ConnectSources missing={report.connect!} open={open} />}
-      <SourceSheets sheet={sheet} repositories={report.groups.find((group) => group.id === "websites")?.repositories ?? []} writer={writer} csrfToken={csrfToken} onClose={() => setSheet(null)} onSaved={() => { setSheet(null); reread(); }} />
+      <SourceSheets sheet={sheet} repositories={report.groups.find((group) => group.id === "websites")?.repositories ?? []} writer={writer} fixesOn={(name) => report.groups.some((group) => group.rows.some((row) => row.kind === "repository" && row.name === name && row.fixes?.on === true && !row.fixes.paused))} csrfToken={csrfToken} deploy={(row) => choose([row.id])} turnOnSecurity={(name) => ask({ kind: "security", names: [name] })} onClose={() => setSheet(null)} onSaved={() => { setSheet(null); reread(); }} />
     </div>
   );
 }

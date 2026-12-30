@@ -32,7 +32,7 @@ function serve(report: () => OverviewReport, service?: { setup: (name: string) =
     if (url.startsWith("/api/v1/updates/overview")) return json(report());
     if (url.startsWith("/api/v1/account-audit/updates/setup")) return json({ setup: service!.setup(new URL(url, "http://box").searchParams.get("repository")!) });
     if (url === "/api/v1/account-audit/updates/script") return json({ script: service!.script() });
-    if (url === "/api/v1/account-audit/updates/site") return json({ saved: true });
+    if (url === "/api/v1/account-audit/updates/sites") return json({ saved: true });
     return json({ error: "no" }, 500);
   }));
   return sent;
@@ -51,7 +51,7 @@ describe("the repositories under Everything", () => {
     expect(shop.textContent).toContain("vite 7.3.1 to 8.0.0, checks fail");
     expect((await rowOf("example-org/status-page")).textContent).toContain("By itself, once its checks pass");
     expect((await rowOf("example-org/home-scripts")).textContent).toContain("Nothing looks for new versions here");
-    expect(screen.getByText("example-org/old-site").closest("li")?.textContent).toContain("archived");
+    expect(screen.getByText("example-org/old-site", { selector: "li *" }).closest("li")?.textContent).toContain("archived");
   });
 
   it("show what one still needs, with the file and GitHub's page for it", async () => {
@@ -110,10 +110,51 @@ describe("the websites under Everything", () => {
     expect((await rowOf("shop.example")).textContent).toContain("2 updates wait in its repository");
     expect((await rowOf("recipes.example")).textContent).toContain("Cloudflare says so");
     fireEvent.click(screen.getByRole("button", { name: "Choose its repository: blog.example" }));
-    fireEvent.change(await screen.findByLabelText("Repository"), { target: { value: "example-org/notes" } });
+    // One repository names its Worker, so it is filled in, with the file that does.
+    const choice = await screen.findByLabelText<HTMLSelectElement>("Repository");
+    expect(choice.value).toBe("example-org/notes#");
+    expect(screen.getByText("Its Worker is named in README.md there.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Folder/), { target: { value: "/apps/blog/" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(sent.find((entry) => entry.method === "PUT")).toEqual({ url: "/api/v1/account-audit/updates/site", method: "PUT", body: { site: expect.stringContaining("blog-api"), repository: "example-org/notes" } }));
+    await waitFor(() => expect(sent.find((entry) => entry.method === "PUT")).toEqual({ url: "/api/v1/account-audit/updates/sites", method: "PUT", body: { sites: [{ site: expect.stringContaining("blog-api"), repository: "example-org/notes", folder: "apps/blog" }] } }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("choose the repositories of several at once, and send only what was changed", async () => {
+    const { report, service } = await world();
+    const [repositories, websites] = report.groups;
+    const blog = websites.rows.find((row) => row.name === "blog.example")!;
+    const others = ["one", "two"].map((name) => ({ ...blog, id: `site:${name}`, site: `worker:x:${name}`, name: `${name}.example`, suggested: [] }));
+    const sent = serve(() => reportOf([repositories, { ...websites, rows: [...websites.rows, ...others] }]), service);
+    render(<UpdatesPage csrfToken="csrf-token" />);
+    expect(await screen.findByText(/does not know which repositories 3 websites are built from\. It found a likely one for 1/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Choose them" }));
+    fireEvent.change(await screen.findByLabelText("two.example"), { target: { value: "none" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save 2" }));
+    await waitFor(() => expect(sent.find((entry) => entry.method === "PUT")?.body).toEqual({ sites: [{ site: blog.site, repository: "example-org/notes", folder: null }, { site: "worker:x:two", repository: "none", folder: null }] }));
+  });
+
+  it("say what to do about one that does not answer, and leave it out on request", async () => {
+    const { report, service } = await world();
+    const sent = serve(() => report, service);
+    render(<UpdatesPage csrfToken="csrf-token" />);
+    expect((await rowOf("fair.example")).textContent).toContain("Nothing answers at this address (error 522)");
+    fireEvent.click(screen.getByRole("button", { name: "What to do: fair.example" }));
+    const sheet = within(await screen.findByRole("dialog", { name: /fair\.example/ }));
+    expect(sheet.getByText(/found nothing behind this address/)).toBeTruthy();
+    expect(sheet.getByRole("link", { name: "Pages project summer-fair at Cloudflare" }).getAttribute("href")).toMatch(/^https:\/\/dash\.cloudflare\.com\/[0-9a-f]{32}\/pages\/view\/summer-fair$/);
+    fireEvent.click(sheet.getByRole("button", { name: "Leave it out" }));
+    await waitFor(() => expect(sent.find((entry) => entry.method === "PUT")?.body).toEqual({ sites: [{ site: expect.stringContaining("summer-fair"), repository: "none", folder: null }] }));
+    expect(screen.getByRole("link", { name: "parked.example" }).getAttribute("href")).toMatch(/\/parked\.example$/);
+  });
+
+  it("show why the last try from here did not work, with the page for it", async () => {
+    const { report, service } = await world();
+    const problem = { reason: "Cloudflare may not read example-org/photo-wall yet", page: "https://github.com/apps/cloudflare-workers-and-pages/installations/new" };
+    serve(() => ({ ...report, groups: report.groups.map((group) => ({ ...group, rows: group.rows.map((row) => (row.name === "photos.shop.example" ? { ...row, problem } : row)) })) }), service);
+    render(<UpdatesPage csrfToken="csrf-token" />);
+    expect((await rowOf("photos.shop.example")).textContent).toContain("Cloudflare may not read example-org/photo-wall yet");
+    expect(screen.getByRole("link", { name: "Open the page for it: photos.shop.example" }).getAttribute("href")).toBe(problem.page);
   });
 });
 

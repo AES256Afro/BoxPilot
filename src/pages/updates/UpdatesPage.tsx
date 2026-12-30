@@ -8,9 +8,11 @@ import { Button, Checkbox, EmptyState, Field, MetricStrip, MetricTile, Notice, P
 import { openView } from "../../activityEvents";
 import { useOptionalFacts } from "../../home/facts";
 import EverythingTab, { overviewVerdict } from "./EverythingTab";
-import type { OverviewReport, OverviewTarget } from "./everything";
+import type { Need, OverviewReport, OverviewTarget } from "./everything";
 import RuntimesTab, { type RuntimesReport } from "./RuntimesTab";
 import RunPanel, { useUpdateRun } from "./RunPanel";
+import ConnectSheet from "./ConnectSheet";
+import SecuritySheet from "./SecuritySheet";
 import TokenSheet from "./TokenSheet";
 import UpdateSheet, { somethingWaits } from "./UpdateSheet";
 import { moveOperation } from "./moves";
@@ -166,9 +168,12 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
   const rereadAll = useCallback(() => { void refresh({ quiet: true }); void readRuntimes({ quiet: true }); void readOverview({ quiet: true }); }, [refresh, readRuntimes, readOverview]);
   const run = useUpdateRun(csrfToken, owner, rereadAll);
   const [choosing, setChoosing] = useState<{ only: string[] | null } | null>(null);
-  const [addingToken, setAddingToken] = useState(false);
+  const [need, setNeed] = useState<Need | null>(null);
+  const ask = (what: Need) => { setChoosing(null); setNeed(what); };
+  const sourceRows = (overview?.groups ?? []).flatMap((group) => group.rows);
   const installing = Boolean(run.status?.server && !run.status.server.closedAt);
-  const underWay = new Set((run.status?.repositories?.open ? run.status.repositories.items : []).filter((item) => item.state === "waiting").map((item) => `${item.repository}#${item.number}`));
+  const works = run.status?.repositories?.open ? run.status.repositories : null;
+  const underWay = new Set([...(works?.items ?? []).filter((item) => item.state === "waiting").map((item) => `${item.repository}#${item.number}`), ...(works?.sites ?? []).filter((entry) => entry.state === "waiting").map((entry) => entry.site)]);
 
   // The reboot night (M59): a schedule that restarts the server only when an update asked for it.
   // undefined: not read (or not the owner's to set); null: there is none.
@@ -287,10 +292,12 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
         <UpdateSheet
           report={overview} only={choosing.only} installing={installing} underWay={underWay} onClose={() => setChoosing(null)}
           onStart={async (request) => { const problem = await run.start(request); if (!problem) { setChoosing(null); setTab("everything"); } return problem; }}
-          startRow={(row) => { setChoosing(null); start(moveOperation(row)); }} addToken={() => { setChoosing(null); setAddingToken(true); }}
+          startRow={(row) => { setChoosing(null); start(moveOperation(row)); }} ask={ask}
         />
       )}
-      {addingToken && <TokenSheet start={start} onClose={() => setAddingToken(false)} />}
+      {(need?.kind === "repository-token" || need?.kind === "website-token") && <TokenSheet place={need.kind === "repository-token" ? "repositories" : "websites"} start={start} onClose={() => setNeed(null)} />}
+      {need?.kind === "security" && <SecuritySheet rows={sourceRows} names={need.names} start={start} onClose={() => setNeed(null)} />}
+      {need?.kind === "connect" && <ConnectSheet rows={sourceRows.filter((row) => row.connectable && need.sites.includes(row.site ?? ""))} deployer={overview?.deployer === true} start={start} addToken={() => setNeed({ kind: "website-token" })} onClose={() => setNeed(null)} />}
       <PageHeader
         title="Updates"
         status={verdict}
@@ -302,7 +309,7 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
         about={<>
           <p>Everything lists what can be out of date on this server: Ubuntu, Docker, Node.js, PHP, Python, BoxPilot and your apps, each with the version it runs, the newest one, and what happens next. "Up to date" is said only when both were read within the day.</p>
           <p>Update everything shows all that waits, and installs what you leave ticked, one after another. Check everything reads Ubuntu's lists, the releases, your repositories and your websites again. Both can be left running.</p>
-          <p>The owner also sees their GitHub repositories (what Dependabot found, and whether it looks at all) and their websites on Cloudflare (whether the newest commit is live), once the Audit has its read-only tokens. With a second token, BoxPilot merges the updates there once their checks pass.</p>
+          <p>The owner also sees their GitHub repositories (what Dependabot found, and whether it looks at all) and their websites on Cloudflare (whether the newest commit is live), once the Audit has its read-only tokens. With a second GitHub token BoxPilot merges the updates there once their checks pass, and with a second Cloudflare token it deploys a website whose newest commit is not live. Each row says what is missing and how to add it.</p>
           <p>Schedule is the update window: the hours in which security updates, patch releases and Node.js install themselves, what waits for you and why, and what the last nights did. It is off until the owner turns it on.</p>
           <p>Packages is what Ubuntu wants to update, and a way to install it: all of it, or the packages you tick. Automatic updates install security fixes every night by themselves.</p>
           <p>Runtimes lists the Node.js, PHP and Python on this server beside their newest releases, and says until when each is supported. BoxPilot's own Node.js is updated there too.</p>
@@ -375,9 +382,9 @@ export default function UpdatesPage({ csrfToken, role = "owner" }: UpdatesPagePr
       <Tabs<Tab> label="Updates" value={tab} onChange={setTab} tabs={tabs} className="updates-tabs">
         {(current) => (
           current === "schedule" ? (
-            <ScheduleTab window={updateWindow} report={overview} loading={readingOverview} owner={owner} writer={overview?.writer === true} addToken={() => setAddingToken(true)} schedules={ownSchedules} open={openTarget} />
+            <ScheduleTab window={updateWindow} report={overview} loading={readingOverview} owner={owner} writer={overview?.writer === true} addToken={() => setNeed({ kind: "repository-token" })} schedules={ownSchedules} open={openTarget} />
           ) : current === "everything" ? (
-            <EverythingTab offer={owner ? <><RunPanel run={run} now={Date.now()} startOperation={start} /><WindowOffer report={overview} window={updateWindow} open={() => setTab("schedule")} /></> : null} role={role} start={start} choose={(only) => setChoosing({ only })} addToken={() => setAddingToken(true)} report={overview} error={overviewError} loading={readingOverview} retry={() => void readOverview()} open={openTarget} csrfToken={csrfToken} reread={() => void readOverview({ quiet: true })} />
+            <EverythingTab offer={owner ? <><RunPanel run={run} now={Date.now()} startOperation={start} /><WindowOffer report={overview} window={updateWindow} open={() => setTab("schedule")} /></> : null} role={role} start={start} choose={(only) => setChoosing({ only })} ask={ask} report={overview} error={overviewError} loading={readingOverview} retry={() => void readOverview()} open={openTarget} csrfToken={csrfToken} reread={() => void readOverview({ quiet: true })} />
           ) : current === "packages" ? (
             <Panel className="updates-packages" title="Upgradable" count={report ? report.count : undefined} meta={report ? `${securityCount} security · ${selectedList.length} selected` : undefined}>
               {(may("apt.upgrade") || may("apt.refresh")) && (

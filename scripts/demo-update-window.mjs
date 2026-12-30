@@ -88,8 +88,10 @@ export function demoUpdateRun({ world = "default", now = new Date() } = {}) {
       open: false, startedAt: at(190), closedAt: at(150), nextAt: at(150), stopped: null, stopping: false, running: null, rounds: 4, nightly: false, setup: [],
       items: [
         inShop(39, "zod", "4.1.12", "4.1.13", "patch", { state: "merged", lookedAt: at(182) }),
-        inShop(42, "vite", "7.3.1", "8.0.0", "major", { state: "failing", reason: "The check test fails, also after it ran again", page: "https://github.com/example-org/web-shop/actions/runs/2", lookedAt: at(150) }),
+        inShop(42, "vite", "7.3.1", "8.0.0", "major", { state: "failing", reason: "The check test fails, also after it ran again", page: "https://github.com/example-org/web-shop/actions/runs/2", lookedAt: at(150), mayPass: false, log: "FAIL test/build.test.js > builds the shop\nError: [vite] config.build.rollupOptions is no longer read, use config.build.rolldownOptions\nTests  1 failed | 41 passed (42)" }),
+        { repository: "example-org/recipes", number: 18, title: "Bump marked from 17.0.1 to 17.0.2", url: "https://github.com/example-org/recipes/pull/18", package: "marked", from: "17.0.1", to: "17.0.2", count: 1, step: "patch", unchecked: false, state: "failing", reason: "The check links fails at \"Check the links\". It fails on main too, so this update is not the cause", page: "https://github.com/example-org/recipes/actions/runs/7", log: "Error: 404 https://old.example/spoons", mayPass: true, lookedAt: at(150) },
       ],
+      sites: [{ site: "pages:a1b2c3d4e5f60718293a4b5c6d7e8f90:recipes", name: "recipes.example", repository: "example-org/recipes", way: "pages", workflow: null, state: "done", reason: null, page: null, lookedAt: at(152) }],
     },
   };
 }

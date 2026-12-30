@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { writerCredential } from "../repository-writer.mjs";
-import { repositoryUpdatesMerge, repositoryUpdatesSetup, repositoryUpdatesSkip, repositoryUpdatesTokenCheck } from "./repository-updates.mjs";
+import { errorLines, repositorySecurityEnable, repositoryUpdatesMerge, repositoryUpdatesSetup, repositoryUpdatesSkip, repositoryUpdatesTokenCheck } from "./repository-updates.mjs";
 
 /*
  * The root tasks against a made-up GitHub that keeps state: a merge closes the pull request, a
@@ -18,7 +18,10 @@ function github(change = (_world) => {}) {
   const world = {
     pulls: { 1: pull(1) }, pull, byDependabot, commits: {}, files: {}, tree: ["package.json", "package-lock.json"], config: null, denied: [], limited: false, refuse: null, me: { login: "alex" },
     runs: [{ id: 900, workflow_id: 7, name: "CI", status: "completed", conclusion: "success", html_url: "https://github.com/example-org/web-shop/actions/runs/900" }],
-    jobs: [{ name: "build", status: "completed", conclusion: "failure", steps: [{ name: "npm test", conclusion: "failure" }] }],
+    // The default branch's own runs, a failed job's log, and where GitHub says that log is kept.
+    baseRuns: [], log: "2026-12-30T09:00:00.0000000Z ##[group]Run npm test\n2026-12-30T09:00:00.0000000Z ##[endgroup]\n2026-12-30T09:00:01.0000000Z \u001b[31mAssertionError: expected 2 to be 3\u001b[39m\n2026-12-30T09:00:01.0000000Z ##[error]Process completed with exit code 1.\n", logAt: "https://productionresults.blob.core.windows.net/logs/1?sig=made-up",
+    fixes: null, off: true, staysPaused: false, staysOff: false,
+    jobs: [{ id: 31, html_url: "https://github.com/example-org/web-shop/actions/runs/900/job/31", name: "build", status: "completed", conclusion: "failure", steps: [{ name: "npm test", conclusion: "failure" }] }],
     baseAt: "2026-12-01T10:00:00.000Z", headAt: "2026-12-28T10:00:00.000Z", settings: { default_branch: "main", allow_merge_commit: false, allow_squash_merge: true }, opened: [], headers: { "github-authentication-token-expiration": "2027-03-30 10:00:00 UTC" },
   };
   change(world);
@@ -27,7 +30,8 @@ function github(change = (_world) => {}) {
   const fetcher = /** @type {any} */ (async (input, init) => {
     const url = new URL(input);
     const path = url.pathname;
-    log.push({ method: init.method, path, body: init.body ? JSON.parse(init.body) : null, redirect: init.redirect, authorization: init.headers.Authorization });
+    log.push({ method: init.method, path, body: init.body ? JSON.parse(init.body) : null, redirect: init.redirect, host: url.host, authorization: init.headers?.Authorization ?? null });
+    if (url.host !== "api.github.com") return new Response(world.log);
     if (world.refuse) return json({ message: "Bad credentials" }, world.refuse);
     if (world.limited) return json({ message: "API rate limit exceeded" }, 403, { "x-ratelimit-remaining": "0" });
     if (world.denied.some((entry) => `${init.method} ${path}`.includes(entry))) return json({ message: "Resource not accessible by personal access token" }, 403);
@@ -39,7 +43,9 @@ function github(change = (_world) => {}) {
     if (init.method === "GET") {
       if (at === "") return json(world.settings);
       if (found) return json(what === "files" ? world.files[number] ?? [] : what === "commits" ? world.commits[number] ?? [{ ...byDependabot(), sha: found.head.sha }] : found);
-      if (at === "/actions/runs") return json({ workflow_runs: world.runs });
+      if (at === "/actions/runs") return json({ workflow_runs: url.searchParams.get("head_sha") === sha("b") ? world.baseRuns : world.runs });
+      if (at === "/actions/jobs/31/logs") return new Response(null, { status: 302, headers: { location: world.logAt } });
+      if (at === "/automated-security-fixes") return world.off ? json({ message: "Not Found" }, 404) : json(world.fixes);
       if (/^\/actions\/runs\/\d+\/jobs$/.test(at)) return json({ jobs: world.jobs });
       if (at === "/branches/main") return json({ commit: { sha: sha("b"), commit: { committer: { date: world.baseAt } } } });
       if (at.startsWith("/commits/")) return json({ commit: { committer: { date: world.headAt } } });
@@ -54,6 +60,8 @@ function github(change = (_world) => {}) {
     }
     if (init.method === "POST" && (what === "comments" || /rerun-failed-jobs$/.test(at) || at === "/git/refs")) return json({}, 201);
     if (init.method === "PUT" && at.startsWith("/contents/")) return json({}, 201);
+    if (init.method === "PUT" && at === "/vulnerability-alerts") { world.off = false; world.fixes ??= { enabled: false, paused: false }; return json(null, 204); }
+    if (init.method === "PUT" && at === "/automated-security-fixes") { world.fixes = { enabled: !world.staysOff, paused: world.staysPaused }; return json(null, 204); }
     if (init.method === "POST" && at === "/pulls") return json({ number: 77, html_url: `https://github.com/${shop}/pull/77` }, 201);
     return json({ message: "Not Found" }, 404);
   });
@@ -69,7 +77,6 @@ describe("an update somebody added to", () => {
     ["a commit of a person's", (own) => [own("b"), { ...own(), author: { login: "jamie" }, committer: { login: "jamie" } }]],
     ["a commit under the new one", (own) => [{ ...own("b"), author: { login: "github-actions[bot]" } }, own()]],
     ["Dependabot's name on a commit somebody signed", (own) => [{ ...own(), committer: { login: "jamie" } }]],
-    ["Dependabot's name on a commit nobody signed", (own) => [{ ...own(), commit: { verification: { verified: false } } }]],
     ["a commit GitHub knows nobody for", (own) => [{ ...own(), author: null }]],
   ])("is left to the owner: %s", async (_name, commits) => {
     const { merge, changes } = github((world) => { world.commits[1] = commits(world.byDependabot); });
@@ -85,6 +92,135 @@ describe("an update somebody added to", () => {
     const { merge, changes } = github((world) => { world.commits[1] = commits(world.byDependabot); });
     expect(await merge()).toMatchObject({ state: "waiting", reason: "Its commits could not be read" });
     expect(changes()).toEqual([]);
+  });
+});
+
+describe("an update GitHub did not sign", () => {
+  const unsigned = (world) => { world.commits[1] = [{ ...world.byDependabot(), commit: { verification: { verified: false } } }]; };
+  it("is made again by Dependabot, and merged once the new commit is signed", async () => {
+    const { merge, changes, world } = github(unsigned);
+    const first = await merge({ unchecked: true });
+    expect(first).toMatchObject({ state: "waiting", asked: { what: "recreate", sha: sha("a") } });
+    expect(changes()).toEqual([expect.objectContaining({ path: `/repos/${shop}/issues/1/comments`, body: { body: "@dependabot recreate" } })]);
+    expect(await merge({ asked: first.asked })).toMatchObject({ state: "waiting" });
+    expect(changes()).toHaveLength(1);
+    world.pulls[1].head.sha = sha("d");
+    world.commits[1] = [world.byDependabot("d")];
+    expect(await merge({ asked: first.asked })).toMatchObject({ state: "merged" });
+  });
+
+  it("is never merged unsigned: not when the new one is unsigned too, nor when none comes, nor anyway", async () => {
+    const { merge, changes, world } = github(unsigned);
+    const { asked } = await merge();
+    world.at = new Date(start.getTime() + 50 * 60_000);
+    expect(await merge({ asked, unchecked: true, anyway: true })).toMatchObject({ state: "blocked", reason: expect.stringContaining("did not sign") });
+    world.at = start;
+    world.pulls[1].head.sha = sha("d");
+    world.commits[1] = [{ ...world.byDependabot("d"), commit: { verification: { verified: false } } }];
+    expect(await merge({ asked, unchecked: true, anyway: true })).toMatchObject({ state: "blocked", reason: expect.stringContaining("did not sign") });
+    expect(changes()).toHaveLength(1);
+  });
+});
+
+describe("an update whose checks fail", () => {
+  const asked = { what: "checks", sha: sha("a"), at: "2026-12-30T09:50:00.000Z" };
+  const failing = (more = (_world) => {}) => github((world) => { world.runs[0].conclusion = "failure"; more(world); });
+
+  it("says what the log says, and links to the job", async () => {
+    const { merge } = failing();
+    expect(await merge({ asked })).toMatchObject({ state: "failing", anyway: false, url: "https://github.com/example-org/web-shop/actions/runs/900/job/31", log: "AssertionError: expected 2 to be 3", reason: expect.stringContaining("The project may have to change") });
+  });
+
+  it("asks for the log without the token, and from GitHub's own storage only", async () => {
+    const { merge, log } = failing();
+    await merge({ asked });
+    expect(log.filter((entry) => entry.host !== "api.github.com")).toEqual([expect.objectContaining({ host: "productionresults.blob.core.windows.net", method: "GET", authorization: null, redirect: "error" })]);
+    for (const logAt of ["https://logs.example/1", "http://a.blob.core.windows.net/1", "https://a.blob.core.windows.net:8443/1", "https://blob.core.windows.net.example/1", "file:///etc/shadow", "http://127.0.0.1/", "nonsense"]) {
+      const other = failing((world) => { world.logAt = logAt; });
+      expect(await other.merge({ asked }), logAt).toMatchObject({ state: "failing", log: null });
+      expect(other.log.every((entry) => entry.host === "api.github.com"), logAt).toBe(true);
+    }
+  });
+
+  it("names a package with a known hole as what the check refuses", async () => {
+    const { merge } = failing((world) => { world.jobs[0].steps[0].name = "npm audit --omit=dev"; });
+    expect(await merge({ asked })).toMatchObject({ reason: expect.stringContaining("known security hole"), anyway: false });
+  });
+
+  it("is merged anyway only where the default branch fails the same check, and only when asked", async () => {
+    const fails = (world) => { world.baseRuns = [{ id: 800, workflow_id: 7, status: "completed", conclusion: "failure" }]; world.pulls[1].mergeable_state = "unstable"; };
+    const same = failing(fails);
+    expect(await same.merge({ asked })).toMatchObject({ state: "failing", anyway: true, reason: expect.stringContaining("It fails on main too") });
+    expect(same.changes()).toEqual([]);
+    expect(await same.merge({ asked, anyway: true })).toMatchObject({ state: "merged" });
+    for (const change of [() => {}, (world) => { world.baseRuns = [{ id: 800, workflow_id: 8, status: "completed", conclusion: "failure" }]; }, (world) => { world.baseRuns = [{ id: 800, workflow_id: 7, status: "completed", conclusion: "success" }]; }, (world) => { fails(world); world.denied = [`GET /repos/${shop}/branches/`]; }]) {
+      const other = failing(change);
+      expect(await other.merge({ asked, anyway: true })).toMatchObject({ state: "failing", anyway: false });
+      expect(other.changes()).toEqual([]);
+    }
+    // A required check, or a review, still holds it.
+    const held = failing((world) => { fails(world); world.pulls[1].mergeable_state = "blocked"; });
+    expect(await held.merge({ asked, anyway: true })).toMatchObject({ state: "blocked" });
+    expect(held.changes()).toEqual([]);
+  });
+
+  it("may be merged anyway when it is BoxPilot's own change to dependabot.yml, and not when it holds anything else", async () => {
+    const own = (files) => failing((world) => { world.pulls[1].user = { login: "alex", type: "User" }; world.pulls[1].head.ref = "boxpilot/add-dependabot"; world.pulls[1].mergeable_state = "unstable"; world.files[1] = files; });
+    const mine = own([{ filename: ".github/dependabot.yml", status: "added" }]);
+    expect(await mine.merge({ asked })).toMatchObject({ state: "failing", anyway: true });
+    expect(await mine.merge({ asked, anyway: true })).toMatchObject({ state: "merged" });
+    const more = own([{ filename: ".github/dependabot.yml", status: "added" }, { filename: "index.js", status: "modified" }]);
+    expect(await more.merge({ asked, anyway: true })).toMatchObject({ state: "blocked" });
+  });
+
+  it("keeps the lines that matter of a long step, without colors, times or the token", () => {
+    const line = (text) => `2026-12-30T09:00:01.0000000Z ${text}`;
+    const long = ["##[group]Run npm test", "##[endgroup]", ...Array.from({ length: 60 }, (_, index) => ` ok ${index}`), "\u001b[31m FAIL  src/a.test.js\u001b[0m", "AssertionError: expected 2 to be 3", " done", "##[error]Process completed with exit code 1.", "##[group]Post job", "after"].map(line).join("\r\n");
+    const told = errorLines(long).split("\n");
+    expect(told).toContain("AssertionError: expected 2 to be 3");
+    expect(told).toContain(" FAIL  src/a.test.js");
+    expect(told.length).toBeLessThan(26);
+    expect(told.join("\n")).not.toMatch(/2026|\u001b|after/);
+    expect([errorLines(""), errorLines(null), errorLines("no error here")]).toEqual([null, null, null]);
+  });
+});
+
+describe("turning on security updates", () => {
+  const once = "github_pat_for_one_run_0123456789abcdef";
+  it("turns on alerts and security updates where they are off, with the token it was given and no other request that changes anything", async () => {
+    const { context, changes, log } = github();
+    const answer = await repositorySecurityEnable({ token: once, repositories: [shop] }, { ...context, credentials: { read: async () => { throw new Error("the store is not read"); } } });
+    expect(answer).toMatchObject({ on: [shop], results: [{ repository: shop, on: true, already: false, reason: null }] });
+    expect(changes().map(({ method, path, body }) => [method, path, body])).toEqual([["PUT", `/repos/${shop}/vulnerability-alerts`, null], ["PUT", `/repos/${shop}/automated-security-fixes`, null]]);
+    expect(log.every((entry) => entry.authorization === `Bearer ${once}`)).toBe(true);
+  });
+
+  it("leaves one that is on alone, turns a paused one on again, and goes on after one it may not change", async () => {
+    const on = github((world) => { world.off = false; world.fixes = { enabled: true, paused: false }; });
+    expect(await repositorySecurityEnable({ token: once, repositories: [shop] }, on.context)).toMatchObject({ results: [{ on: true, already: true }] });
+    expect(on.changes()).toEqual([]);
+    const paused = github((world) => { world.off = false; world.fixes = { enabled: true, paused: true }; });
+    await repositorySecurityEnable({ token: once, repositories: [shop] }, paused.context);
+    expect(paused.changes()).toHaveLength(2);
+    // GitHub may accept it and stay paused: then it is said, not called done.
+    const still = github((world) => { world.off = false; world.staysPaused = true; world.fixes = { enabled: true, paused: true }; });
+    expect((await repositorySecurityEnable({ token: once, repositories: [shop] }, still.context)).results).toEqual([expect.objectContaining({ on: true, paused: true, reason: expect.stringContaining("Merge or close one") })]);
+    const silent = github((world) => { world.staysOff = true; });
+    expect((await repositorySecurityEnable({ token: once, repositories: [shop] }, silent.context)).results).toEqual([expect.objectContaining({ on: false, reason: expect.stringContaining("does not show security updates as on") })]);
+    const both = github();
+    const { results } = await repositorySecurityEnable({ token: once, repositories: ["example-org/unseen", shop] }, both.context);
+    expect(results.map((entry) => [entry.on, entry.reason])).toEqual([[false, expect.stringContaining("Administration · Read and write")], [true, null]]);
+  });
+
+  it("refuses a classic token or one GitHub does not know, and writes the token nowhere", async () => {
+    const classic = github((world) => { world.headers["x-oauth-scopes"] = "repo"; });
+    await expect(repositorySecurityEnable({ token: once, repositories: [shop] }, classic.context)).rejects.toThrow("classic token");
+    const unknown = github((world) => { world.refuse = 401; });
+    await expect(repositorySecurityEnable({ token: once, repositories: [shop] }, unknown.context)).rejects.toThrow("did not accept");
+    expect([...classic.changes(), ...unknown.changes()]).toEqual([]);
+    const { context, lines } = github();
+    const answer = await repositorySecurityEnable({ token: once, repositories: [shop] }, context);
+    expect(JSON.stringify([answer, lines])).not.toContain(once);
   });
 });
 
@@ -133,7 +269,7 @@ describe("merging an update", () => {
     const first = await merge();
     expect(first).toMatchObject({ state: "waiting", reason: "Its failed checks run again", asked: { what: "checks", sha: sha("a") } });
     expect(changes()).toEqual([expect.objectContaining({ method: "POST", path: `/repos/${shop}/actions/runs/900/rerun-failed-jobs`, body: null })]);
-    expect(await merge({ asked: first.asked })).toMatchObject({ state: "failing", reason: expect.stringContaining('build stops at "npm test"'), url: "https://github.com/example-org/web-shop/actions/runs/900" });
+    expect(await merge({ asked: first.asked })).toMatchObject({ state: "failing", reason: expect.stringContaining('build stops at "npm test"') });
     expect(changes()).toHaveLength(1);
     world.runs[0].conclusion = "success";
     expect(await merge({ asked: first.asked })).toMatchObject({ state: "merged" });

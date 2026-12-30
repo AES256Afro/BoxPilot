@@ -1867,7 +1867,7 @@ api.get("/account-audit/updates/setup", async (request, response) => {
 });
 api.get("/account-audit/updates/script", async (request, response) => response.json({ script: (await demoSources(request)).script() }));
 // Accepted, and like every change here not kept.
-api.put("/account-audit/updates/site", (_request, response) => response.json({ saved: true }));
+api.put("/account-audit/updates/sites", (_request, response) => response.json({ saved: true }));
 api.put("/account-audit/settings", (_request, response) => response.status(409).json({ error: demoAuditRefusal, code: "demo_audit" }));
 
 /**

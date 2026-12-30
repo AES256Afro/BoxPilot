@@ -58,7 +58,7 @@ describe("/updates/run", () => {
     const made = services();
     expect(await call("POST", "/updates/run", { ...made, body: { rows: ["app:wiki"], updates: [update], setup: [] } })).toMatchObject({ status: 202, body: { started: true, problems: [] } });
     expect(made.updateNights.run).toHaveBeenCalledWith(["app:wiki"], "o1");
-    expect(made.repositoryRun.begin).toHaveBeenCalledWith({ updates: [update], setup: [], by: "o1" });
+    expect(made.repositoryRun.begin).toHaveBeenCalledWith({ updates: [update], setup: [], sites: [], by: "o1" });
     expect(await call("POST", "/updates/run/stop", { ...made })).toMatchObject({ status: 200 });
     expect(made.updateNights.stopRun).toHaveBeenCalled();
     expect(made.repositoryRun.stop).toHaveBeenCalled();

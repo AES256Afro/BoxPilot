@@ -5,6 +5,13 @@ One section per release, newest first. Changes merged since the last release go 
 ## Unreleased
 
 - An app is offered an update when only its database, cache or another helper container has a newer image, such as a security fix for Redis. Before, that update waited until the app itself had a new version. The app's page and Updates name what moves, and Skip, Hold and Go back work for it too.
+- Updates can deploy a website whose newest commit is not live, from its row or with Update everything. It needs a Cloudflare token that may deploy, which Updates helps you make; without it the row says how to do it at Cloudflare.
+- A website that was deployed from a computer can be compared with its repository. BoxPilot finds the repository by the Worker's name in its Cloudflare config, suggests one where it only finds the name, and lets you choose the repository and folder. Before, the row said that it could not be checked.
+- Updates can have Cloudflare build such a website from its repository from then on. You choose which ones, with your password.
+- Updates can turn on GitHub's security updates in the repositories you choose. It takes a GitHub token that is used once and not saved. The page also says how to turn them on in every repository on GitHub, without a token.
+- Security alerts are listed by package, with the version that fixes them: 25 alerts about one package are one line.
+- A failed check shows what it printed, and says when the same check fails on the default branch too. Then the update is not the cause, and you can merge it anyway.
+- Updates says when a website does not answer, and which of your domains have no website.
 
 ## 1.274.0 (2026-12-30)
 

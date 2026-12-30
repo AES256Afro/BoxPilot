@@ -1751,7 +1751,7 @@ versions, or what is live. So:
 - The rows are in the owner's answer of `/api/v1/updates/overview` only. Another role is not told that
   they exist.
 - **BoxPilot gets no token that can write to GitHub.** (Changed by ADR-024: the owner can add a second
-  token for it. The audit's own token still only reads.) What a repository needs (`dependabot.yml`, the
+  token for it, and by ADR-025 one for Cloudflare. The audit's own tokens still only read.) What a repository needs (`dependabot.yml`, the
   workflow that merges patch releases) is shown as text, with a link to GitHub's own page for a new
   file, or as a script the owner runs with their own sign-in. Each ends in a pull request.
 - Merging by itself is offered only where a check has to pass first. GitHub does it, not BoxPilot.
@@ -1935,3 +1935,68 @@ without help from anybody. ADR-021 and ADR-022 had kept BoxPilot from writing to
 - Turning on Dependabot security updates needs Administration, which could also delete a repository.
   BoxPilot does not ask for it: an alert that needs that setting links to GitHub's page for it.
 - Merging waits for checks, so a run can take hours. It stops after six, and says what is left.
+
+**Addendum (2026-12-30): two things this record left to the owner now have a button.** BoxPilot turns on
+security updates with a token given for one run (ADR-025). The writer can also start a deploy workflow
+of the default branch or run it again, read a failed job's log, and ask Dependabot to recreate a pull
+request whose commits GitHub shows as unsigned. An update whose failing check fails on the default
+branch too can be merged by the owner's own press on that update. The root task looks at the default
+branch again before it does. The nightly window never does it.
+
+---
+
+## ADR-025: BoxPilot deploys websites with a Cloudflare token of its own, and turns on security updates with a token it does not keep
+
+**Date:** 2026-12-30 · **Status:** Accepted · **Settles:** whether BoxPilot may change anything at Cloudflare, and how it changes a repository's settings · **Amends:** ADR-021 (its tokens only read) and ADR-024 (its last consequence but one)
+
+### Context
+
+After ADR-024 the Updates page still had rows it could not act on:
+
+- A website whose newest commit is not live. Cloudflare can build it, and BoxPilot could only read.
+- A website that was deployed from a computer. Cloudflare then knows no repository for it, so nothing
+  could be compared, and the row said that it could not be checked.
+- A security alert with a fix, in a repository where GitHub's security updates are off. GitHub's
+  switch for new repositories leaves the existing ones as they are.
+
+The owner asked for each of these to be fixed from BoxPilot, and for exact steps where it cannot be.
+
+### Decision
+
+- **A second Cloudflare token, off until the owner saves one** (`cloudflare-updates-token`). It needs
+  Workers Scripts · Read, Workers Builds Configuration · Edit and Cloudflare Pages · Edit. It has to be
+  a token of the user: Cloudflare does not take one of the account for builds. The Audit's token
+  stays read-only.
+- **One client writes at Cloudflare, and it can do three things** (`server/website-deployer.mjs`):
+  build the newest commit of a connected Worker, deploy a Pages project's production branch, and
+  connect a Worker to its repository. It uploads no code, deletes nothing and changes no domain.
+- **Deploying is medium, connecting is high with a typed word, and both are the owner's.** Once a
+  Worker is connected, whoever can push to the repository changes what is live.
+- **A Worker is connected only to a repository that is the owner's and that names this Worker** in its
+  Cloudflare config. The build and deploy commands come from two lists in the code, never from the
+  repository. Previews of other branches are left off. Nothing is ticked, and a repository with a
+  deploy script of its own is pointed out, because the script may add something Cloudflare does not have.
+- **A website with a deploy workflow is deployed by that workflow**, with the GitHub token of ADR-024.
+  Only a workflow whose file is named deploy can be started, and never one named release.
+- **Which repository a website is built from is worked out, then asked.** BoxPilot reads the Workers
+  named in `wrangler` and `cloudflare.config` files, per folder. A name found in another file is only
+  suggested. The owner's choice wins, and can be "none".
+- **Security updates are turned on with a token for one run.** GitHub asks for Administration, which
+  could also delete the repository. So the token is a parameter of the job, marked secret: it is not
+  written to the job's record, the log or the credential store. The client
+  (`server/repository-settings.mjs`) has the two switches, on only. The page names GitHub's own
+  **Enable all** first, because that takes no token.
+- **"On" is what GitHub answers when it is read again**, not that it accepted the request.
+- **BoxPilot says when a website or a domain looks unused, and removes neither.** A website that does
+  not answer gets the steps to deploy it again or to delete it at Cloudflare, and can be left out of
+  the list. A domain that serves no website is listed under Websites.
+
+### Consequences
+
+- Root on this server can put a website's older or newer commit live at Cloudflare, for every account
+  the token was given. Whoever wants less saves no token, and the page then gives the steps instead.
+- The audit reads more files of a repository than before: the Cloudflare config files and the names of
+  the deploy workflows and scripts.
+- Cloudflare cannot build a website that needs a file or a passcode from the owner's computer. BoxPilot
+  compares it with its repository and names the script to run.
+- A build that fails changes nothing: the version that was live stays live.

@@ -233,7 +233,7 @@ export function describeOverview({ server, people = true, release, apps, automat
     catalog: { version: release.current?.version ?? null },
     read: { lists: server.report?.listsReadAt ?? null, boxpilot: release.checkedAt ?? null, node: server.releases?.node?.readAt ?? null, tools: described?.tools.readAt ?? null, apps: pins?.readAt ?? null },
     // Only the owner is told about the repositories and websites, and which of them no token reads yet.
-    ...(outside ? { connect: outside.connect, writer: outside.writer, running: outside.running } : {}),
+    ...(outside ? { connect: outside.connect, writer: outside.writer, deployer: outside.deployer, running: outside.running } : {}),
     generatedAt: now.toISOString(),
   };
 }

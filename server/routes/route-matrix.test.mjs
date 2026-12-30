@@ -257,7 +257,7 @@ const changeRoutes = [
   // M117: start an audit run now, and the audit's cadence. The owner's, like everything the audit shows.
   "POST /api/v1/account-audit/run", "PUT /api/v1/account-audit/settings",
   // Which repository a website is built from, for Updates.
-  "PUT /api/v1/account-audit/updates/site",
+  "PUT /api/v1/account-audit/updates/sites",
   // The hours in which small updates install themselves, in the owner's name.
   "PUT /api/v1/updates/window",
   // "Update everything", and stopping it: each update is approved in the owner's name.

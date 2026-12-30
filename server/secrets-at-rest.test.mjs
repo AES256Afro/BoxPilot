@@ -59,6 +59,9 @@ const fixtures = {
   "audit.connect": (s) => ({ source: "github", token: s("token") }),
   // ADR-024: the GitHub token that may update the owner's repositories.
   "repository.updates.connect": (s) => ({ token: s("token") }),
+  // ADR-025: the Cloudflare token that may deploy the owner's websites, and a GitHub token for one run.
+  "website.updates.connect": (s) => ({ token: s("token") }),
+  "repository.security.enable": (s) => ({ token: `github_pat_${s("token").replace(/[^A-Za-z0-9_-]/g, "_")}`, repositories: ["example-org/web-shop"] }),
   // M71: a container registry's token, for private apps' images.
   "registry.signin": (s) => ({ registry: "ghcr.io", username: "someone", token: s("token") }),
   // M45.3: the owner's Anthropic key, shaped as one (a key has no dots).

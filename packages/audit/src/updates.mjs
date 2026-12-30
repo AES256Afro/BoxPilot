@@ -6,21 +6,34 @@
 import { createCloudflareReader } from "./cloudflare/client.mjs";
 import { collectSites } from "./cloudflare/updates.mjs";
 import { createGithubReader } from "./github/client.mjs";
-import { collectRepositoryUpdates } from "./github/updates.mjs";
+import { collectRepositoryUpdates, findMentions } from "./github/updates.mjs";
 
 /**
- * A source with no token answers null; one that failed answers `ok: false` with why.
- * @param {{ cloudflareToken?: string | null, githubToken?: string | null, githubRepos?: string[] | null, fetcher?: typeof fetch, now?: () => Date, sleep?: (ms: number) => Promise<void> }} options
+ * A source with no token answers null; one that failed answers `ok: false` with why. The second token
+ * of a source is the one that may update things there: it reads only what the first may not, through
+ * the same reader, which has GET and nothing else.
+ * @param {{
+ *   cloudflareToken?: string | null, cloudflareSecond?: string | null, githubToken?: string | null, githubSecond?: string | null, githubRepos?: string[] | null,
+ *   folders?: Record<string, string[]>, settled?: string[], fetcher?: typeof fetch, now?: () => Date, sleep?: (ms: number) => Promise<void>,
+ * }} options folders: by repository, the folders its websites are built from; settled: Workers nobody has to look up in the repositories
  */
-export async function runUpdates({ cloudflareToken = null, githubToken = null, githubRepos = null, fetcher = fetch, now = () => new Date(), sleep } = {}) {
+export async function runUpdates({ cloudflareToken = null, cloudflareSecond = null, githubToken = null, githubSecond = null, githubRepos = null, folders = {}, settled = [], fetcher = fetch, now = () => new Date(), sleep } = {}) {
   const startedAt = now().toISOString();
+  const tokens = [cloudflareToken, cloudflareSecond, githubToken, githubSecond].filter(Boolean).map(String);
   const one = async (token, read, nothing) => {
     if (!token) return null;
-    try { return await read(); } catch (error) { return { ok: false, message: String(error?.message ?? error).split(token).join("[token]").slice(0, 300), ...nothing }; }
+    try { return await read(); } catch (error) { return { ok: false, message: tokens.reduce((text, secret) => text.split(secret).join("[token]"), String(error?.message ?? error)).slice(0, 300), ...nothing }; }
   };
+  const onGithub = (token) => createGithubReader({ token: String(token), fetcher, sleep });
+  const onCloudflare = (token) => createCloudflareReader({ token: String(token), fetcher, sleep });
   const [github, cloudflare] = await Promise.all([
-    one(githubToken, () => { const reader = createGithubReader({ token: String(githubToken), fetcher, sleep }); return collectRepositoryUpdates(reader, { only: githubRepos }).then((read) => ({ ...read, requests: reader.requests.length })); }, { repositories: [], truncated: false }),
-    one(cloudflareToken, () => { const reader = createCloudflareReader({ token: String(cloudflareToken), fetcher, sleep }); return collectSites(reader).then((read) => ({ ...read, requests: reader.requests.length })); }, { sites: [], others: [], problems: [] }),
+    one(githubToken, () => collectRepositoryUpdates(onGithub(githubToken), { only: githubRepos, spare: githubSecond ? onGithub(githubSecond) : null, folders }), { repositories: [], truncated: false }),
+    one(cloudflareToken, () => collectSites(onCloudflare(cloudflareToken), { builder: cloudflareSecond ? onCloudflare(cloudflareSecond) : null, fetcher }), { sites: [], others: [], problems: [] }),
   ]);
-  return { startedAt, finishedAt: now().toISOString(), github, cloudflare };
+  const repositories = (github?.repositories ?? []).filter((repository) => !repository.skipped);
+  const configured = new Set([...settled, ...repositories.flatMap((repository) => (repository.workers ?? []).map((worker) => worker.name))]);
+  const unknown = (cloudflare?.sites ?? []).filter((site) => !site.repository && !configured.has(site.name)).map((site) => site.name).slice(0, 15);
+  // Whichever token may search: without an answer the owner chooses with nothing suggested.
+  const mentions = unknown.length && repositories.length ? await findMentions(onGithub(githubSecond ?? githubToken), { workers: unknown, repositories: repositories.map((repository) => repository.name), sleep }).catch(() => ({})) : {};
+  return { startedAt, finishedAt: now().toISOString(), github, cloudflare, mentions };
 }

@@ -41,6 +41,8 @@ export const cloudflareReadPaths = Object.freeze([
   new RegExp(`^/accounts/${id}/workers/scripts/${name}/subdomain$`),
   new RegExp(`^/accounts/${id}/workers/scripts/${name}/deployments$`),
   new RegExp(`^/accounts/${id}/pages/projects$`),
+  // Which repository Cloudflare builds a Worker from (ADR-025).
+  new RegExp(`^/accounts/${id}/builds/workers/${id}$`),
   new RegExp(`^/accounts/${id}/workers/subdomain$`),
   new RegExp(`^/accounts/${id}/workers/domains$`),
   new RegExp(`^/accounts/${id}/cfd_tunnel$`),

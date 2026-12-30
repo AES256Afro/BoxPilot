@@ -36,6 +36,19 @@ export async function readBody(response, maxBytes) {
   return text + decoder.decode();
 }
 
+/**
+ * Whether a website answers at all: its status and nothing of its page. No token goes with it, and a
+ * redirect is an answer that is not followed. 0 when no connection was made.
+ * @param {string} hostname @param {{ fetcher?: typeof fetch, timeoutMs?: number }} [options]
+ */
+export async function statusAt(hostname, { fetcher = fetch, timeoutMs = readLimits.timeoutMs } = {}) {
+  try {
+    const response = await fetcher(`https://${hostname}/`, { method: "GET", redirect: "manual", headers: { "User-Agent": "boxpilot-updates" }, signal: AbortSignal.timeout(timeoutMs) });
+    await response.body?.cancel?.().catch(() => {});
+    return response.status;
+  } catch { return 0; }
+}
+
 const retryAfterMs = (value, attempt) => {
   const seconds = Number(value);
   const wait = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : readLimits.retryWaitMs * 2 ** attempt;
