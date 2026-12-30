@@ -4,6 +4,7 @@
  * full register -> sign-in -> recovery path.
  */
 import { mkdtemp, rm } from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import express from "express";
@@ -68,7 +69,8 @@ beforeAll(async () => {
   app.post("/api/v1/auth/login", auth.login);
   app.use("/api/v1", auth.requireSession);
   app.use((_request, response) => response.status(404).json({ error: "Not found" }));
-  server = app.listen(0);
+  // On 127.0.0.1 alone: beside a server on every address, another program can take the same port here and get its requests.
+  server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -176,9 +178,12 @@ describe("an app on another port of the same name", () => {
   it("is told apart from the address this listener answers at, from the request itself", async () => {
     // Nothing configured for localhost: the Host this request came in on, at the listener's own port, is BoxPilot.
     const port = server.address().port;
-    const local = (claimed) => fetch(`http://localhost:${port}/api/v1/auth/passkey/options`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ origin: claimed }) });
-    expect((await local(`http://localhost:${port}`)).status).toBe(200);
-    expect((await local(`http://localhost:${port + 1}`)).status).toBe(400);
+    // Named in the Host header, not looked up: localhost can be ::1, where this server is not. fetch would not send that header.
+    const local = (claimed) => new Promise((resolve, reject) => {
+      http.request(`${base}/api/v1/auth/passkey/options`, { method: "POST", headers: { "Content-Type": "application/json", Host: `localhost:${port}` } }, (response) => { response.resume(); resolve(response.statusCode); }).on("error", reject).end(JSON.stringify({ origin: claimed }));
+    });
+    expect(await local(`http://localhost:${port}`)).toBe(200);
+    expect(await local(`http://localhost:${port + 1}`)).toBe(400);
   });
 });
 
