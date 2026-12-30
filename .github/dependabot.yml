@@ -30,3 +30,20 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  - package-ecosystem: docker
+    directories:
+      - "/"
+      - "/tests/ubuntu"
+    schedule:
+      interval: daily
+    groups:
+      patches:
+        update-types: [patch]
+  - package-ecosystem: docker-compose
+    directories:
+      - "/"
+    schedule:
+      interval: daily
+    groups:
+      patches:
+        update-types: [patch]
