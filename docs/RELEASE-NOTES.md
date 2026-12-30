@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.275.0 (2026-12-30)
+
 - An app is offered an update when only its database, cache or another helper container has a newer image, such as a security fix for Redis. Before, that update waited until the app itself had a new version. The app's page and Updates name what moves, and Skip, Hold and Go back work for it too.
 - Updates can deploy a website whose newest commit is not live, from its row or with Update everything. It needs a Cloudflare token that may deploy, which Updates helps you make; without it the row says how to do it at Cloudflare.
 - A website that was deployed from a computer can be compared with its repository. BoxPilot finds the repository by the Worker's name in its Cloudflare config, suggests one where it only finds the name, and lets you choose the repository and folder. Before, the row said that it could not be checked.
