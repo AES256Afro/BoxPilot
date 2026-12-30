@@ -16,7 +16,7 @@ import { zulipCredentialName } from "../agents/zulip.mjs";
 import { auditCredentials } from "../audit.mjs";
 import { writerCredential } from "../repository-writer.mjs";
 
-const reserved = ["audit-cloudflare-token", "audit-github-token", "audit-google-account", "cloudflare-api-token", "cloudflare-tunnel-token", "cloudflare-tunnel-token-previous", "github-updates-token", "heartbeat-url", "zulip-agents-bot"];
+const reserved = ["audit-cloudflare-token", "audit-github-token", "audit-google-account", "cloudflare-api-token", "cloudflare-tunnel-token", "cloudflare-tunnel-token-previous", "cloudflare-updates-token", "github-updates-token", "heartbeat-url", "zulip-agents-bot"];
 
 describe("the credentials BoxPilot manages itself", () => {
   it("are every name BoxPilot writes to the store on its own", () => {

@@ -127,8 +127,16 @@
           "words": "github dependabot security alerts token merge pull requests repos repository outdated dependencies auto merge"
         },
         {
-          "label": "Whether each website runs its newest commit",
-          "words": "cloudflare pages workers site deployed live behind"
+          "label": "Whether each website runs its newest commit, and deploy it",
+          "words": "cloudflare pages workers site deploy deployed live behind publish redeploy build"
+        },
+        {
+          "label": "Turn on GitHub's security updates",
+          "words": "dependabot security alerts vulnerabilities cve fixes enable"
+        },
+        {
+          "label": "Websites that do not answer and domains with no website",
+          "words": "down offline unused parked domain error 522"
         },
         {
           "label": "Small updates by themselves at night, and what waits for you",

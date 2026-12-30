@@ -20,7 +20,8 @@ export const defaultCredentialFile = process.env.BOXPILOT_CREDENTIAL_FILE ?? "/v
  * Cloudflare API token, the tunnel's run token and the one it replaced (cloudflare.connect, high, ADR-011), the
  * heartbeat's secret address (heartbeat.set), the agents' Zulip bot key (agents.zulip.connect), and
  * the audit's read-only Cloudflare and GitHub tokens and Google service account (audit.connect, high, ADR-021), and
- * the GitHub token that may update the owner's repositories (repository.updates.connect, high, ADR-024).
+ * the GitHub token that may update the owner's repositories (repository.updates.connect, high, ADR-024), and the
+ * Cloudflare token that may deploy their websites (website.updates.connect, high, ADR-025).
  * Every name BoxPilot writes to this store on its own belongs here; ops/connectors.test.mjs holds
  * the list to the modules that write them.
  *
@@ -31,7 +32,7 @@ export const defaultCredentialFile = process.env.BOXPILOT_CREDENTIAL_FILE ?? "/v
  * replace one without the checks of the operation that owns it, or take it away from under its
  * feature. Their own operations reach the store directly and are not affected.
  */
-export const managedCredentialNames = new Set(["cloudflare-api-token", "cloudflare-tunnel-token", "cloudflare-tunnel-token-previous", "heartbeat-url", "zulip-agents-bot", "audit-cloudflare-token", "audit-github-token", "audit-google-account", "github-updates-token"]);
+export const managedCredentialNames = new Set(["cloudflare-api-token", "cloudflare-tunnel-token", "cloudflare-tunnel-token-previous", "heartbeat-url", "zulip-agents-bot", "audit-cloudflare-token", "audit-github-token", "audit-google-account", "github-updates-token", "cloudflare-updates-token"]);
 
 /** Why a credential name may not be used, saved or removed by hand, or null when it may. */
 export function managedCredentialProblem(name) {

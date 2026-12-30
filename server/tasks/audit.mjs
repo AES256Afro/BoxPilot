@@ -7,6 +7,8 @@
 import { createCloudflareReader, createGithubReader, createGoogleKeyChecker, githubWriteScopes, parseServiceAccount, runAudit, runUpdates, writePermission } from "../../packages/audit/src/index.mjs";
 import { auditCredentials } from "../audit.mjs";
 import { createCredentialStore } from "../credentials.mjs";
+import { writerCredential } from "../repository-writer.mjs";
+import { deployerCredential } from "../website-deployer.mjs";
 
 const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 
@@ -34,17 +36,22 @@ export async function auditCollect({ githubRepos = [] } = {}, { credentials = cr
 }
 
 /**
- * What waits in the repositories and on the websites, for Updates: the same tokens, a read of its own.
- * @param {{ githubRepos?: string[] }} [parameters]
- * @param {{ credentials?: any, fetcher?: typeof fetch, now?: () => Date, log?: (line: string, stream?: string) => void }} [context]
+ * What waits in the repositories and on the websites, for Updates: a read of its own with the Audit's
+ * tokens. What one of those may not read is asked with the token that may update things there, when
+ * the owner gave BoxPilot one (ADR-025): through the same readers, which only have GET.
+ * @param {{ githubRepos?: string[], folders?: Array<{ repository: string, folder: string }>, settled?: string[] }} [parameters]
+ * @param {{ credentials?: any, fetcher?: typeof fetch, now?: () => Date, sleep?: (ms: number) => Promise<void>, log?: (line: string, stream?: string) => void }} [context]
  */
-export async function auditUpdates({ githubRepos = [] } = {}, { credentials = createCredentialStore(), fetcher = fetch, now = () => new Date(), log = () => {} } = {}) {
+export async function auditUpdates({ githubRepos = [], folders = [], settled = [] } = {}, { credentials = createCredentialStore(), fetcher = fetch, now = () => new Date(), sleep, log = () => {} } = {}) {
   const repos = watchedRepos(githubRepos);
-  const [cloudflareToken, githubToken] = await Promise.all([credentials.read(auditCredentials.cloudflare), credentials.read(auditCredentials.github)]);
-  log("Reading what waits in the repositories and on the websites, with read-only tokens", "stdout");
-  const run = await runUpdates({ cloudflareToken, githubToken, githubRepos: repos.length ? repos : null, fetcher, now });
+  const [cloudflareToken, githubToken, cloudflareSecond, githubSecond] = await Promise.all([auditCredentials.cloudflare, auditCredentials.github, deployerCredential, writerCredential].map((name) => credentials.read(name)));
+  log("Reading what waits in the repositories and on the websites", "stdout");
+  /** @type {Record<string, string[]>} */
+  const byRepository = {};
+  for (const { repository, folder } of folders) (byRepository[repository] ??= []).push(folder);
+  const run = await runUpdates({ cloudflareToken, githubToken, cloudflareSecond, githubSecond, githubRepos: repos.length ? repos : null, folders: byRepository, settled, fetcher, now, ...(sleep ? { sleep } : {}) });
   const text = JSON.stringify(run);
-  for (const token of [cloudflareToken, githubToken]) if (token && text.includes(token)) throw new Error("The answer held a token, so it was not kept");
+  for (const token of [cloudflareToken, githubToken, cloudflareSecond, githubSecond]) if (token && text.includes(token)) throw new Error("The answer held a token, so it was not kept");
   return run;
 }
 

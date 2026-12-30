@@ -61,7 +61,9 @@ export const featureDetails: Partial<Record<ViewName, Record<string, { tab?: str
     "Update everything, or one row": { keywords: "update all upgrade all install all updates one click button" },
     "Check everything": { keywords: "check again refresh recheck look for updates" },
     "Merge the updates in your GitHub repositories once their checks pass": { keywords: "github dependabot security alerts token merge pull requests repos repository outdated dependencies auto merge" },
-    "Whether each website runs its newest commit": { keywords: "cloudflare pages workers site deployed live behind" },
+    "Whether each website runs its newest commit, and deploy it": { keywords: "cloudflare pages workers site deploy deployed live behind publish redeploy build" },
+    "Turn on GitHub's security updates": { keywords: "dependabot security alerts vulnerabilities cve fixes enable" },
+    "Websites that do not answer and domains with no website": { keywords: "down offline unused parked domain error 522" },
   },
   system: {
     Hostname: { tab: "time", keywords: "name rename server" },

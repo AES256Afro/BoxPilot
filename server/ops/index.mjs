@@ -41,6 +41,7 @@ import { internalReadOperations } from "./internal-reads.mjs";
 import { privateAppOperations } from "./private-apps.mjs";
 import { auditOperations } from "./audit.mjs";
 import { repositoryUpdateOperations } from "./repository-updates.mjs";
+import { websiteUpdateOperations } from "./website-updates.mjs";
 import { siteTrafficOperations } from "./site-traffic.mjs";
 import { runtimeOperations } from "./runtimes.mjs";
 
@@ -62,6 +63,7 @@ export const operationModules = [prerequisiteOperations, aptOperations, systemOp
   auditOperations,
   // Updates in the owner's repositories, with a GitHub token of their own (ADR-024).
   repositoryUpdateOperations,
+  websiteUpdateOperations,
   // Site traffic: each website's traffic as Cloudflare saw it, read with the tunnel's API token.
   siteTrafficOperations,
   // Node.js, PHP and Python: what is installed, and moving Node to a newer release.

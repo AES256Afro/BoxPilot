@@ -65,9 +65,9 @@ export function sampleCloudflare({ now = new Date(), selfCanWrite = false, denyB
   };
   const routes = { [zoneIds.blog]: [{ id: "w1", pattern: "blog.example/api/*", script: "blog-api" }] };
   const workers = [
-    { id: "shop-front", created_on: days(-300), modified_on: days(-10), usage_model: "standard" },
-    { id: "blog-api", created_on: days(-400), modified_on: days(-200), usage_model: "standard" },
-    { id: "old-experiment", created_on: days(-700), modified_on: days(-650), usage_model: "bundled" },
+    { id: "shop-front", tag: "11111111111111111111111111111111", created_on: days(-300), modified_on: days(-10), usage_model: "standard" },
+    { id: "blog-api", tag: "22222222222222222222222222222222", created_on: days(-400), modified_on: days(-200), usage_model: "standard" },
+    { id: "old-experiment", tag: "33333333333333333333333333333333", created_on: days(-700), modified_on: days(-650), usage_model: "bundled" },
   ];
   const workersDev = { "shop-front": true, "blog-api": false, "old-experiment": false };
   const domains = [

@@ -57,9 +57,12 @@ export function createAuditRouter({ audit, sources, auth }) {
 
   router.get("/account-audit/updates/script", ownerOnly, (_request, response) => response.json({ script: sources.script() }));
 
-  router.put("/account-audit/updates/site", auth.requireCsrf, ownerOnly, (request, response) => {
-    const { site, repository = null } = request.body ?? {};
-    if (typeof site !== "string" || (repository !== null && typeof repository !== "string") || !sources.link(site, repository, request.boxpilotSession.owner.id)) return response.status(400).json({ error: "Choose a website from the list and one of your repositories", code: "invalid_link" });
+  // Which repository each website is built from. Several at a time, saved together or not at all.
+  router.put("/account-audit/updates/sites", auth.requireCsrf, ownerOnly, (request, response) => {
+    const choices = request.body?.sites;
+    const nameOrNone = (value) => value === undefined || value === null || (typeof value === "string" && value.length <= 300);
+    const isChoice = (value) => value !== null && typeof value === "object" && typeof value.site === "string" && Object.hasOwn(value, "repository") && nameOrNone(value.repository) && nameOrNone(value.folder);
+    if (!Array.isArray(choices) || !choices.length || choices.length > 200 || !choices.every(isChoice) || !sources.link(choices.map(({ site, repository, folder }) => ({ site, repository: repository ?? null, folder: folder ?? null })), request.boxpilotSession.owner.id)) return response.status(400).json({ error: "Choose a website from the list and one of your repositories", code: "invalid_link" });
     return response.json({ saved: true });
   });
 

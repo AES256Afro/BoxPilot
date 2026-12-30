@@ -8,6 +8,7 @@
 import { defineOperation } from "./registry.mjs";
 import { auditCredentials, auditSources } from "../audit.mjs";
 import { writerCredential } from "../repository-writer.mjs";
+import { deployerCredential } from "../website-deployer.mjs";
 import { parseServiceAccount } from "../../packages/audit/src/index.mjs";
 
 const minutes = (count) => count * 60_000;
@@ -23,6 +24,13 @@ function savedTokens(names) {
 }
 
 const watched = { fields: { githubRepos: { type: "array", optional: true, validate: (value) => (value.length <= 100 && value.every((name) => typeof name === "string" && repoPattern.test(name) && !name.includes("..")) ? null : "must be up to 100 names like owner/repository") } } };
+const isFolder = (value) => typeof value === "string" && value.length <= 300 && /^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*){0,4}$/.test(value) && !value.includes("..");
+/** What the service already knows of the websites: the folders they are built from, and the Workers nobody has to look up. */
+const updatesFields = { fields: {
+  ...watched.fields,
+  folders: { type: "array", optional: true, validate: (value) => (value.length <= 200 && value.every((entry) => entry !== null && typeof entry === "object" && repoPattern.test(entry.repository) && !entry.repository.includes("..") && isFolder(entry.folder) && Object.keys(entry).length === 2) ? null : "must be up to 200 folders, each with its repository") },
+  settled: { type: "array", optional: true, validate: (value) => (value.length <= 200 && value.every((name) => typeof name === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(name)) ? null : "must be up to 200 names of Workers") },
+} };
 const watchedNames = (parameters) => ({ githubRepos: Array.isArray(parameters.githubRepos) ? parameters.githubRepos : [] });
 
 export function auditOperations() {
@@ -33,7 +41,8 @@ export function auditOperations() {
       run: async (_parameters, { credentials }) => {
         const names = await credentials.listNames().catch(() => []);
         const writer = names.find((item) => item.name === writerCredential);
-        return { tokens: savedTokens(names), writer: { saved: Boolean(writer), savedAt: writer?.updatedAt ?? writer?.createdAt ?? null } };
+        const deployer = names.find((item) => item.name === deployerCredential);
+        return { tokens: savedTokens(names), writer: { saved: Boolean(writer), savedAt: writer?.updatedAt ?? writer?.createdAt ?? null }, deployer: { saved: Boolean(deployer), savedAt: deployer?.updatedAt ?? deployer?.createdAt ?? null } };
       },
     }),
     defineOperation({
@@ -43,9 +52,9 @@ export function auditOperations() {
     }),
     defineOperation({
       // The same tokens and the same account as the audit, so the same rule: the owner's, and BoxPilot's own to start.
-      id: "audit.updates.collect", title: "Read what waits in the repositories and websites", risk: "low", readOnly: true, internal: true, minimumRole: "owner", timeoutMs: minutes(7),
-      parameters: watched,
-      run: (parameters, { runUnit }) => runUnit.runTask("audit.updates", watchedNames(parameters), { timeoutMs: minutes(6) }),
+      id: "audit.updates.collect", title: "Read what waits in the repositories and websites", risk: "low", readOnly: true, internal: true, minimumRole: "owner", timeoutMs: minutes(9),
+      parameters: updatesFields,
+      run: (parameters, { runUnit }) => runUnit.runTask("audit.updates", { ...watchedNames(parameters), folders: parameters.folders ?? [], settled: parameters.settled ?? [] }, { timeoutMs: minutes(8) }),
     }),
     defineOperation({
       // high: whoever holds this token can read the whole account or every repository.

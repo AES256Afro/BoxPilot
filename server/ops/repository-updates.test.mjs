@@ -21,10 +21,10 @@ describe("the operations on the owner's repositories", () => {
     const merge = (updates) => registry.validate("repository.updates.merge", { updates });
     const one = { repository: "example-org/web-shop", number: 41 };
     expect(merge([one])).toBeNull();
-    expect(merge([{ ...one, unchecked: true, asked: { what: "checks", sha, at: "2026-12-30T10:00:00.000Z" } }])).toBeNull();
+    expect(merge([{ ...one, unchecked: true, anyway: false, asked: { what: "checks", sha, at: "2026-12-30T10:00:00.000Z" } }])).toBeNull();
     for (const wrong of [
       [], [one, one], [one, { ...one, repository: "Example-Org/Web-Shop" }], [{ ...one, number: "41" }], [{ ...one, number: 0 }], [{ ...one, number: 1.5 }], [{ ...one, repository: "../user" }], [{ ...one, repository: "example-org/web-shop/../x" }], [{ ...one, repository: "example-org" }],
-      [{ ...one, unchecked: "yes" }], [{ ...one, method: "squash" }], [{ ...one, asked: { what: "merge", sha, at: "2026-12-30T10:00:00.000Z" } }], [{ ...one, asked: { what: "checks", sha: "x", at: "2026-12-30T10:00:00.000Z" } }], [{ ...one, asked: { what: "checks", sha, at: "soon" } }], [null], ["example-org/web-shop"],
+      [{ ...one, unchecked: "yes" }], [{ ...one, anyway: "yes" }], [{ ...one, method: "squash" }], [{ ...one, asked: { what: "merge", sha, at: "2026-12-30T10:00:00.000Z" } }], [{ ...one, asked: { what: "checks", sha: "x", at: "2026-12-30T10:00:00.000Z" } }], [{ ...one, asked: { what: "checks", sha, at: "soon" } }], [null], ["example-org/web-shop"],
       Array.from({ length: roundLimit + 1 }, (_, index) => ({ ...one, number: index + 1 })),
     ]) expect(merge(wrong), JSON.stringify(wrong).slice(0, 120)).toMatch(/must be 1 to/);
     expect(registry.validate("repository.updates.skip", { ...one, step: "major" })).toBeNull();

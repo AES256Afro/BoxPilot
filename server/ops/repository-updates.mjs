@@ -2,7 +2,9 @@
  * Updates in the owner's GitHub repositories (ADR-024). Saving the token is high and the owner's: it
  * can change every repository it was given. What is done with it is medium, the owner's, and fixed in
  * server/repository-writer.mjs: merge Dependabot's update once its checks pass, have Dependabot redo
- * or skip one, run failed checks again, and open a pull request with dependabot.yml.
+ * or skip one, run failed checks again, and open a pull request with dependabot.yml. Turning on
+ * GitHub's security updates is high: it takes a token that may administer the repositories, given for
+ * that one job (ADR-025, server/repository-settings.mjs).
  */
 import { defineOperation } from "./registry.mjs";
 import { isRepoName } from "../../packages/audit/src/github/client.mjs";
@@ -14,8 +16,8 @@ export const roundLimit = 40;
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const isNumber = (value) => Number.isInteger(value) && value > 0 && value < 1e9;
 const isTime = (value) => typeof value === "string" && value.length <= 40 && Number.isFinite(Date.parse(value));
-const isAsked = (value) => value === undefined || value === null || (isObject(value) && ["rebase", "checks"].includes(value.what) && /^[0-9a-f]{40}$/.test(value.sha) && isTime(value.at) && Object.keys(value).length === 3);
-const isUpdate = (value) => isObject(value) && isRepoName(value.repository) && isNumber(value.number) && [undefined, true, false].includes(value.unchecked) && isAsked(value.asked) && Object.keys(value).every((key) => ["repository", "number", "unchecked", "asked"].includes(key));
+const isAsked = (value) => value === undefined || value === null || (isObject(value) && ["rebase", "checks", "recreate"].includes(value.what) && /^[0-9a-f]{40}$/.test(value.sha) && isTime(value.at) && Object.keys(value).length === 3);
+const isUpdate = (value) => isObject(value) && isRepoName(value.repository) && isNumber(value.number) && [value.unchecked, value.anyway].every((flag) => [undefined, true, false].includes(flag)) && isAsked(value.asked) && Object.keys(value).every((key) => ["repository", "number", "unchecked", "anyway", "asked"].includes(key));
 
 export function repositoryUpdateOperations() {
   return [
@@ -48,7 +50,7 @@ export function repositoryUpdateOperations() {
     }),
     defineOperation({
       id: "repository.updates.merge", title: "Update your repositories", risk: "medium", minimumRole: "owner", timeoutMs: minutes(16),
-      description: "Merges each of these Dependabot updates whose checks pass. One that conflicts, or fails on older code, is made again by Dependabot; failed checks run once more. An update whose checks still fail is not merged, and the job says which check it is.",
+      description: "Merges each of these Dependabot updates whose checks pass. One that conflicts, or fails on older code, is made again by Dependabot; failed checks run once more. An update whose checks still fail is not merged, and the job says which check it is. The owner can have one merged all the same where the update cannot be why: the default branch fails that check too, or the change is BoxPilot's own to dependabot.yml.",
       parameters: { fields: { updates: { type: "array", validate: (value) => (value.length > 0 && value.length <= roundLimit && value.every(isUpdate) && new Set(value.map((entry) => `${entry.repository}#${entry.number}`.toLowerCase())).size === value.length ? null : `must be 1 to ${roundLimit} different pull requests, each with its repository and number`) } } },
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("repository.updates.merge", { updates: parameters.updates }, { timeoutMs: minutes(15), logPath: jobLog?.path ?? null }),
     }),
@@ -63,6 +65,16 @@ export function repositoryUpdateOperations() {
       description: "Opens a pull request in each of these repositories that adds .github/dependabot.yml, or adds to it the packages it leaves out. From then on Dependabot looks every weekday.",
       parameters: { fields: { repositories: { type: "array", validate: (value) => (value.length > 0 && value.length <= roundLimit && value.every(isRepoName) && new Set(value.map((name) => name.toLowerCase())).size === value.length ? null : `must be 1 to ${roundLimit} different names like owner/repository`) } } },
       run: (parameters, { runUnit, jobLog }) => runUnit.runTask("repository.updates.setup", { repositories: parameters.repositories }, { timeoutMs: minutes(15), logPath: jobLog?.path ?? null }),
+    }),
+    defineOperation({
+      // high: GitHub lets only a token that may administer a repository switch these on.
+      id: "repository.security.enable", title: "Turn on security updates in your repositories", risk: "high", minimumRole: "owner", timeoutMs: minutes(16),
+      description: "Turns on Dependabot alerts and Dependabot security updates in each of these repositories. Dependabot then opens a pull request for each alert that has a fix, and nothing in your code changes until one is merged. The token is used for this job only and is not saved. Delete it on GitHub afterwards.",
+      parameters: { fields: {
+        token: { type: "string", secret: true, maxLength: 4096, validate: (value) => (/^github_pat_\S{20,4000}$/.test(value) ? null : "must be a fine-grained token exactly as GitHub showed it: it starts with github_pat_") },
+        repositories: { type: "array", validate: (value) => (value.length > 0 && value.length <= 200 && value.every(isRepoName) && new Set(value.map((name) => name.toLowerCase())).size === value.length ? null : "must be 1 to 200 different names like owner/repository") },
+      } },
+      run: (parameters, { runUnit, jobLog }) => runUnit.runTask("repository.security.enable", { token: parameters.token, repositories: parameters.repositories }, { timeoutMs: minutes(15), logPath: jobLog?.path ?? null }),
     }),
   ];
 }

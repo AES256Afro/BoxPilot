@@ -86,6 +86,7 @@ import { createUpdateNotifier } from "./update-notifier.mjs";
 import { createUpdateNights, windowOwns } from "./update-nights.mjs";
 import { createUpdatesOverview } from "./updates-overview.mjs";
 import { createSourceUpdates } from "./source-updates.mjs";
+import { logged } from "./logged-loop.mjs";
 import { createRepositoryRun, repositoryRunOwns } from "./repository-run.mjs";
 import { createAptLists } from "./apt-lists.mjs";
 import { createKeptRead } from "./kept-read.mjs";
@@ -225,6 +226,12 @@ const jobs = createJobService(state, helper, {
     // What a round over the owner's repositories merged, and what still waits (ADR-024).
     "repository.updates.merge": (job, result) => repositoryRun.record(job, result),
     "repository.updates.setup": (job, result) => repositoryRun.record(job, result),
+    // ADR-025: a website's deploy, and what the page shows before the next read.
+    "website.updates.deploy": (job, result) => repositoryRun.record(job, result),
+    "website.builds.connect": (job, result) => sourceUpdates.sitesConnected(result.results, job.parameters.sites),
+    "repository.security.enable": (_job, result) => sourceUpdates.securityOn(result.results),
+    // What only this token may read, such as which repository a Worker is connected to.
+    "website.updates.connect": () => { sourceUpdates.read().catch(logged("The repositories and websites")); },
     // Serve now forwards to the socket: stop believing the loopback port now, not when the cache ages out.
     "tailscale.serve.socket": () => identity.forgetServeState(),
     "controller.backup.create": (job, result) => {
@@ -452,7 +459,7 @@ runtimes.start();
 const audit = createAuditService({ store: state, helper, alerts: healthAlerts });
 audit.start();
 // What waits in those repositories and on the websites, for Updates: the same tokens, read every six hours.
-const sourceUpdates = createSourceUpdates({ helper, store: state, settings: audit.settings });
+const sourceUpdates = createSourceUpdates({ helper, store: state, settings: audit.settings, domains: () => siteTraffic.withoutWebsite() });
 sourceUpdates.start();
 // The app images published since this release (ADR-023), read hourly; the catalog service picks them up.
 const catalogPins = createKeptRead({

@@ -44,6 +44,14 @@ export const githubReadPaths = Object.freeze([
   new RegExp(`^/repos/${owner}/${repo}/actions/runs$`),
   new RegExp(`^/repos/${owner}/${repo}/git/trees/HEAD$`),
   new RegExp(`^/repos/${owner}/${repo}/contents/\\.github/dependabot\\.ya?ml$`),
+  // Which Worker a repository is the source of, and the workflow that deploys it (ADR-025): only the
+  // Worker's name and how the workflow starts are kept of them.
+  new RegExp(`^/repos/${owner}/${repo}/contents/(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}/){0,4}(?:wrangler\\.(?:toml|jsonc?)|cloudflare\\.config\\.(?:ts|js|mjs))$`),
+  new RegExp(`^/repos/${owner}/${repo}/contents/\\.github/workflows/[A-Za-z0-9._-]{0,80}deploy[A-Za-z0-9._-]{0,80}\\.ya?ml$`),
+  // The newest commit of one folder, whether GitHub makes security updates, and which files name a Worker.
+  new RegExp(`^/repos/${owner}/${repo}/commits$`),
+  new RegExp(`^/repos/${owner}/${repo}/automated-security-fixes$`),
+  /^\/search\/code$/,
   new RegExp(`^/repos/${owner}/${repo}/branches/${branch}$`),
   new RegExp(`^/repos/${owner}/${repo}/rules/branches/${branch}$`),
 ]);
@@ -61,14 +69,18 @@ export function expiryOf(header) {
 
 const pagingKeys = new Set(["page", "per_page", "after", "before", "state", "hide_secret", "sort", "direction", "visibility", "affiliation"]);
 
-/** The query of a `Link` header's rel="next" URL, when it is GitHub's own and for the same path. */
+/**
+ * The query of a `Link` header's rel="next" URL, when it is GitHub's own and for the same path.
+ * GitHub writes a repository's lists there by its number (/repositories/123/pulls), whatever was asked.
+ */
 export function nextQuery(link, path) {
   if (typeof link !== "string") return null;
   const match = /<([^>]+)>;\s*rel="next"/.exec(link);
   if (!match) return null;
   let url;
   try { url = new URL(match[1]); } catch { return null; }
-  if (url.origin !== githubOrigin || url.pathname !== path) return null;
+  const numbered = path.startsWith("/repos/") ? path.split("/").slice(4).join("/") : null;
+  if (url.origin !== githubOrigin || (url.pathname !== path && !(numbered && new RegExp("^/repositories/\\d{1,15}/").test(url.pathname) && url.pathname.split("/").slice(3).join("/") === numbered))) return null;
   const query = {};
   for (const [key, value] of url.searchParams) if (pagingKeys.has(key)) query[key] = value.slice(0, 200);
   return query;

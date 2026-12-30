@@ -282,6 +282,9 @@ export function createSiteTrafficService({ store, helper = null, now = () => new
     };
   }
 
+  /** The domains Cloudflare serves no website for, by the last read; for Updates, which lists the websites. */
+  const withoutWebsite = () => status().sites.filter((site) => !site.hasWebsite && !site.error).map((site) => site.name).sort();
+
   function warnOnce(error) {
     const message = String(error?.message ?? error).slice(0, 300);
     if (warned.has(message) || warned.size >= warningLimit) return;
@@ -303,5 +306,5 @@ export function createSiteTrafficService({ store, helper = null, now = () => new
     return () => { cancel(first); unschedule(timer); };
   }
 
-  return { settings, setSettings, status, run, runNow, tick, start };
+  return { withoutWebsite, settings, setSettings, status, run, runNow, tick, start };
 }

@@ -4693,13 +4693,18 @@ that date): its appearance only, as a look.
 Asked for 2026-12-30: the Updates page named what was behind and left most of the work to the owner
 (ADR-024).
 
-- ✅ **M121.1 One button for this server** (unreleased): a sheet with all that waits, a run that the
+- ✅ **M121.1 One button for this server** (1.274.0): a sheet with all that waits, a run that the
   server works through one update at a time, its progress, Stop, and an Update button on every row.
-- ✅ **M121.2 The owner's repositories** (unreleased): a second GitHub token, merging Dependabot's
+- ✅ **M121.2 The owner's repositories** (1.274.0): a second GitHub token, merging Dependabot's
   updates once their checks pass, failed checks run again once, Skip, `dependabot.yml` added through a
   pull request, and a kind of its own in the update window.
-- **M121.3 Left.** Websites that are on Cloudflare but whose newest commit did not go live: start the
-  deployment again from their row. It needs a Cloudflare token that can write, so an ADR first.
+- ✅ **M121.3 Websites, and what a row still sent elsewhere** (unreleased, ADR-025): deploy the newest
+  commit from the row or with Update everything, have Cloudflare build a Worker that was deployed from
+  a computer, choose or accept the repository of a website, turn on GitHub's security updates with a
+  token for one run, alerts by package, the log of a failed check, "Merge it anyway" where the check
+  fails on the default branch too, websites that do not answer, and domains with no website.
+- **M121.4 Left.** A check that fails because of the update itself needs a change in the code. BoxPilot
+  copies what the check printed for a coding agent; its own agents could propose the change.
 
 ## App catalogue candidates
 

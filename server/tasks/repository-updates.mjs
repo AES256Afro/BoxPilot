@@ -9,6 +9,7 @@
 import { createCredentialStore } from "../credentials.mjs";
 import { ecosystemsOf, packageListsIn } from "../../packages/audit/src/github/updates.mjs";
 import { dependabotFile, uncovered, withMissing } from "../repository-setup.mjs";
+import { createRepositorySettings } from "../repository-settings.mjs";
 import { createRepositoryWriter, setupBranch, setupPaths, writerCredential, writerPermissions } from "../repository-writer.mjs";
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -42,25 +43,39 @@ async function mayMerge(writer, repository, pull) {
 }
 
 /**
- * Whether every commit up to `sha` is Dependabot's own: null when GitHub did not say. Anyone who can
- * push can add a commit to Dependabot's branch, and can write its name on one. GitHub signs the real
- * ones itself, as their committer.
+ * Whose commits an update is made of, up to `sha`: "dependabot", "unsigned", "others", or null when
+ * GitHub did not say. Anyone who can push can add a commit to Dependabot's branch, and can write its
+ * name on one. GitHub signs the real ones itself, as their committer, and now and then leaves one of
+ * its own unsigned: then only having it made again tells the two apart.
  */
-async function onlyDependabots(writer, repository, number, sha) {
+async function commitsOf(writer, repository, number, sha) {
   const { ok, result } = await writer.commits(repository, number);
   // A full page may not be all of them.
   if (!ok || !Array.isArray(result) || !result.length || result.length >= 100 || result.at(-1)?.sha !== sha) return null;
-  return result.every((entry) => entry?.author?.login === "dependabot[bot]" && entry.committer?.login === "web-flow" && entry.commit?.verification?.verified === true);
+  if (!result.every((entry) => entry?.author?.login === "dependabot[bot]" && entry.committer?.login === "web-flow")) return "others";
+  return result.every((entry) => entry.commit?.verification?.verified === true) ? "dependabot" : "unsigned";
+}
+
+/** The lines of a failed job's log that say what went wrong: its failed step, down to what names an error. */
+export function errorLines(text) {
+  // GitHub begins each line with the time, and colors some words.
+  const lines = String(text ?? "").replace(/\u001b\[[0-9;]*[A-Za-z]/g, "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").split("\n").map((line) => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").trimEnd());
+  const end = lines.findIndex((line) => line.startsWith("##[error]"));
+  if (end < 0) return null;
+  const start = lines.slice(0, end).findLastIndex((line) => line.startsWith("##[endgroup]"));
+  const step = [...lines.slice(start + 1, end), ...lines.slice(end).filter((line) => line.startsWith("##[error]") && !/Process completed with exit code/.test(line)).map((line) => line.slice(9))].filter((line) => line.trim());
+  const told = step.length <= 25 ? step : [...new Set([...step.filter((line) => /error|fail|✖|✗|×|not ok|expected|received|actual:|severity|vulnerab|cannot|not found/i.test(line)).slice(0, 18), ...step.slice(-5)])];
+  return told.map((line) => line.slice(0, 200)).join("\n").slice(0, 2500) || null;
 }
 
 /**
  * The next thing for one update: `{ state, reason, asked, url }`. `asked` is what was asked for it and
  * on which commit, handed back in with the next round, so nothing is asked twice for the same commit.
  * @param {ReturnType<typeof createRepositoryWriter>} writer
- * @param {{ repository: string, number: number, unchecked?: boolean, asked?: { what: string, sha: string, at: string } | null }} update
+ * @param {{ repository: string, number: number, unchecked?: boolean, anyway?: boolean, asked?: { what: string, sha: string, at: string } | null }} update
  * @param {{ now: () => Date, sleep: (ms: number) => Promise<void>, log: (line: string, stream?: string) => void, repositories: Map<string, any> }} context
  */
-async function nextStep(writer, { repository, number, unchecked = false, asked = null }, { now, sleep, log, repositories }) {
+async function nextStep(writer, { repository, number, unchecked = false, anyway = false, asked = null }, { now, sleep, log, repositories }) {
   const say = (state, reason = null, more = {}) => ({ state, reason, asked, url: null, ...more });
   const lacks = (answer, what) => (answer.status === 401 ? say("blocked", tokenRefused) : answer.denied || answer.status === 404
     ? say("blocked", `The token may not do this: it needs ${writerPermissions[what]} for this repository`, { lacks: writerPermissions[what] })
@@ -77,14 +92,24 @@ async function nextStep(writer, { repository, number, unchecked = false, asked =
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) return say("waiting", "GitHub's answer did not name its commit");
   if (!await mayMerge(writer, repository, pull)) return say("blocked", "It was not made by Dependabot for the default branch, so BoxPilot leaves it to you");
   if (pull.draft === true) return say("blocked", "It is a draft");
-  if (pull.head.ref !== setupBranch) {
-    const own = await onlyDependabots(writer, repository, number, sha);
-    if (own === null) return say("waiting", "Its commits could not be read");
-    if (!own) return say("blocked", "Somebody added a commit to Dependabot's update, so BoxPilot leaves it to you");
-  }
-
+  const ours = pull.head.ref === setupBranch;
   const askedNow = asked?.sha === sha;
   const waited = askedNow ? now().getTime() - Date.parse(asked.at) : 0;
+  if (!ours) {
+    const from = await commitsOf(writer, repository, number, sha);
+    if (from === null) return say("waiting", "Its commits could not be read");
+    if (from === "others") return say("blocked", "Somebody added a commit to Dependabot's update, so BoxPilot leaves it to you");
+    if (from === "unsigned") {
+      if (asked?.what === "recreate" && !(askedNow && waited < redoneMs)) return say("blocked", "GitHub did not sign its commit, so BoxPilot cannot tell that Dependabot made it. Look at the change on GitHub, and merge it there if it is right");
+      if (!askedNow || asked.what !== "recreate") {
+        const told = await writer.tellDependabot(repository, number, "recreate");
+        if (!told.ok) return lacks(told, "comment");
+        log(`${repository}#${number}: its commit is not signed, so Dependabot was asked to make it again from nothing`);
+        return say("waiting", "Its commit is not signed, so Dependabot makes it again", { asked: { what: "recreate", sha, at: now().toISOString() } });
+      }
+      return say("waiting", "Its commit is not signed, so Dependabot makes it again");
+    }
+  }
   /** Ask Dependabot to make it again on the newest code; once for a commit. */
   const redo = async (why, given) => {
     if (askedNow && asked.what === "rebase") return waited < redoneMs ? say("waiting", "Dependabot is making it again on the newest code") : say(given, `${why}. Dependabot was asked to make it again and did not`);
@@ -98,14 +123,16 @@ async function nextStep(writer, { repository, number, unchecked = false, asked =
   if (pull.mergeable === false || pull.mergeable_state === "dirty") return redo("It conflicts with the newest code", "blocked");
   const checks = checksOf(await writer.runs(repository, sha));
   if (!checks) return say("waiting", "Its checks could not be read");
-  if (checks.failed.length) {
+  // Passed over only where the update cannot be why: the server decides that, not whoever asks.
+  const passedOver = checks.failed.length > 0 && anyway && !checks.pending && await notTheCause(writer, repository, pull, checks.failed, ours) !== null;
+  if (checks.failed.length && !passedOver) {
     const page = checks.failed[0].html_url ?? null;
     if (askedNow && asked.what === "rebase") return redo("Its checks fail", "failing");
-    if (!asked) {
+    if (!asked || asked.what === "recreate") {
       // Newer code may already have what the check misses; on the same code, only another run can differ.
       const base = await writer.branch(repository, pull.base.ref);
       const head = await writer.commit(repository, sha);
-      if (Date.parse(base.result?.commit?.commit?.committer?.date ?? "") > Date.parse(head.result?.commit?.committer?.date ?? "")) return redo("Its checks fail", "failing");
+      if (!ours && Date.parse(base.result?.commit?.commit?.committer?.date ?? "") > Date.parse(head.result?.commit?.committer?.date ?? "")) return redo("Its checks fail", "failing");
       if (checks.pending) return say("waiting", "Its checks run");
       for (const run of checks.failed) {
         const again = await writer.rerun(repository, run.id);
@@ -115,7 +142,7 @@ async function nextStep(writer, { repository, number, unchecked = false, asked =
       return say("waiting", "Its failed checks run again", { asked: { what: "checks", sha, at: now().toISOString() }, url: page });
     }
     if (checks.pending) return say("waiting", "Its checks run");
-    return say("failing", await whyFailing(writer, repository, checks.failed), { url: page });
+    return say("failing", ...await whyFailing(writer, repository, pull, checks.failed, ours, page));
   }
   if (checks.pending) return say("waiting", "Its checks run");
   if (!checks.any && !unchecked) {
@@ -124,8 +151,8 @@ async function nextStep(writer, { repository, number, unchecked = false, asked =
   }
   if (pull.mergeable_state === "behind") return redo("Its branch must have the newest code first", "blocked");
   const held = { blocked: "A rule on the default branch holds it: it wants a review, or a check that has not passed", unstable: "A check outside GitHub Actions has not passed, such as a build at Cloudflare" }[pull.mergeable_state];
-  if (held) return say(now().getTime() - Date.parse(pull.updated_at ?? "") < outsideMs ? "waiting" : "blocked", held);
-  if (!["clean", "has_hooks"].includes(pull.mergeable_state)) return say("waiting", "GitHub is still working out whether it can be merged");
+  if (held && !(passedOver && pull.mergeable_state === "unstable")) return say(now().getTime() - Date.parse(pull.updated_at ?? "") < outsideMs ? "waiting" : "blocked", held);
+  if (!["clean", "has_hooks", ...(passedOver ? ["unstable"] : [])].includes(pull.mergeable_state)) return say("waiting", "GitHub is still working out whether it can be merged");
 
   if (!repositories.has(repository)) repositories.set(repository, (await writer.repository(repository)).result ?? {});
   const allowed = repositories.get(repository);
@@ -138,16 +165,36 @@ async function nextStep(writer, { repository, number, unchecked = false, asked =
   return lacks(merged, "merge");
 }
 
-/** Which check fails, and at which step, in words. */
-async function whyFailing(writer, repository, failed) {
+/**
+ * Why the failed checks say nothing about the update, in words, or null when they may: the default
+ * branch fails them as well, or the change is BoxPilot's own dependabot.yml, which no build reads.
+ */
+async function notTheCause(writer, repository, pull, failed, ours) {
+  const base = await writer.branch(repository, pull.base.ref);
+  const newest = checksOf(await writer.branchRuns(repository, base.result?.commit?.sha));
+  if (newest && failed.every((run) => newest.failed.some((other) => other.workflow_id === run.workflow_id))) return `It fails on ${pull.base.ref} too, so this update is not the cause`;
+  return ours ? "This pull request only changes dependabot.yml, so something else in the project is the cause" : null;
+}
+
+/** Which check fails, at which step, whether the update can be why, and what the log says: the reason and the rest of a step's answer. */
+async function whyFailing(writer, repository, pull, failed, ours, page) {
   const said = [];
+  let log = null;
+  let place = page;
   for (const run of failed.slice(0, 3)) {
     const answer = await writer.jobs(repository, run.id);
     const job = (Array.isArray(answer.result?.jobs) ? answer.result.jobs : []).find((entry) => entry?.status === "completed" && !passed.has(entry.conclusion));
     const step = (Array.isArray(job?.steps) ? job.steps : []).find((entry) => entry?.conclusion === "failure");
     said.push(job ? `${words(job.name, 80)}${step ? ` stops at "${words(step.name, 80)}"` : " fails"}` : `${words(run.name, 80) || "A check"} fails`);
+    if (log === null && Number.isInteger(job?.id)) {
+      log = errorLines(await writer.log(repository, job.id));
+      if (/^https:\/\/github\.com\//.test(job.html_url ?? "")) place = job.html_url;
+    }
   }
-  return `${said.join(", ")}. It fails with this update, so the project has to change before it can go in`;
+  const other = await notTheCause(writer, repository, pull, failed, ours);
+  const audit = /npm audit|vulnerabilit/i.test(`${said.join(" ")} ${log ?? ""}`) ? "A package of this project has a known security hole, and the check refuses that. The repository's security updates fix it" : null;
+  const why = [`${said.join(", ")}. ${other ?? audit ?? "Its log says why. The project may have to change before this can go in"}`, other && audit].filter(Boolean).join(". ");
+  return [why, { url: place, log: log && writer.scrub(log, 2500), anyway: other !== null }];
 }
 
 async function writerFor({ credentials, fetcher, sleep, now, log }) {
@@ -264,4 +311,43 @@ export async function repositoryUpdatesTokenCheck(_parameters = {}, context = {}
   if (!me.login) return { ok: false, reason: "GitHub's answer did not say whose token this is. Try again" };
   if (me.classic) return { ok: false, reason: "This is a classic token, which reaches everything in every repository. Make a fine-grained one from the link on the page" };
   return { ok: true, login: me.login, expiresOn: me.expiresOn, reason: null };
+}
+
+/**
+ * Turns on Dependabot alerts and security updates where they are off (ADR-025). The token comes with
+ * the request, for this one run: it is not read from the store and not kept.
+ * @param {{ token?: string, repositories?: string[] }} [parameters]
+ * @param {Context} [context]
+ */
+export async function repositorySecurityEnable({ token = "", repositories = [] } = {}, context = {}) {
+  const { now, sleep, fetcher, log } = { ...defaults(), ...context };
+  const settings = createRepositorySettings({ token, fetcher, sleep, now });
+  const me = await settings.whoAmI();
+  if (!me.ok) throw new Error(me.denied ? "GitHub did not accept this token" : me.message);
+  if (me.classic) throw new Error("This is a classic token, which reaches everything in every repository. Make a fine-grained one from the link on the page");
+  const results = [];
+  for (const repository of repositories) {
+    const before = await settings.fixes(repository);
+    let answer = before;
+    let already = false;
+    let paused = false;
+    // Said by GitHub afterwards, not taken from its having accepted the request.
+    let on = false;
+    if (before.ok && before.result?.enabled === true && before.result.paused !== true) { already = true; on = true; }
+    else if (before.ok || before.status === 404) {
+      answer = await settings.alertsOn(repository);
+      if (answer.ok) answer = await settings.fixesOn(repository);
+      for (let tries = 0; answer.ok && !on && tries < 3; tries += 1) {
+        if (tries) await sleep(2_000);
+        const after = await settings.fixes(repository);
+        on = after.ok && after.result?.enabled === true;
+        paused = on && after.result.paused === true;
+      }
+    }
+    const reason = answer.ok && !on ? "GitHub accepted it and does not show security updates as on. Look under the repository's Settings, Advanced Security" : answer.ok ? (paused ? "Security updates are on, and Dependabot still pauses its updates here, because nobody merged one for a long time. Merge or close one of its pull requests, and it goes on" : null) : answer.status === 401 ? "GitHub no longer accepts the token" : answer.denied || answer.status === 404 ? "The token may not change this repository. Give it Administration · Read and write, and the repository under Repository access" : answer.message;
+    log(settings.scrub(`${repository}: ${reason ?? (already ? "security updates were on already" : "turned on security updates")}`), reason ? "stderr" : "stdout");
+    results.push({ repository, on, already, paused, reason });
+    if (answer.status === 401) break;
+  }
+  return clean({ results, on: results.filter((entry) => entry.on).map((entry) => entry.repository), at: now().toISOString() }, token);
 }

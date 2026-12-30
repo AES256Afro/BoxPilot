@@ -69,24 +69,47 @@ export async function demoAuditWorld({ world = "default", now = new Date() } = {
 /** What the demo says when asked to run the audit or change it: the results are made up, and stay as they are. */
 export const demoAuditRefusal = "The demo does not run the audit: these results come from a made-up Cloudflare account and made-up repositories.";
 
+/** What the demo's page has beside the sample account: many alerts of one package, a Worker deployed from a computer, a website behind its repository and one that does not answer. */
+function withMoreToFix(account, now) {
+  const ago = (hours) => new Date(now.getTime() - hours * 3600_000).toISOString();
+  const wall = "example-org/photo-wall";
+  const alert = (number, severity, name, fixed, summary, scope = "runtime") => ({ number, state: "open", html_url: `https://github.com/${wall}/security/dependabot/${number}`, security_advisory: { summary }, dependency: { package: { ecosystem: "npm", name }, manifest_path: "package-lock.json", scope }, security_vulnerability: { severity, package: { ecosystem: "npm", name }, first_patched_version: { identifier: fixed } } });
+  const pages = (name, domain, repository, hours) => ({ name, domains: [`${name}.pages.dev`, domain], source: { type: "github", config: { owner: "example-org", repo_name: repository, production_branch: "main" } }, canonical_deployment: { created_on: ago(hours), deployment_trigger: { metadata: { branch: "main", commit_hash: "9".repeat(40) } } } });
+  account.repos.push({ ...account.repos[0], full_name: wall, html_url: `https://github.com/${wall}` });
+  account.details[wall] = account.details["example-org/web-shop"];
+  account.trees[wall] = ["package.json", "package-lock.json", "wrangler.jsonc", "scripts/deploy.sh", ".github/dependabot.yml"];
+  account.files[wall] = { ".github/dependabot.yml": account.files["example-org/recipes"][".github/dependabot.yml"], "wrangler.jsonc": "{ \"name\": \"photo-wall\" }" };
+  account.branches[wall] = account.branches["example-org/web-shop"];
+  account.dynamic[wall] = account.dynamic["example-org/recipes"];
+  account.fixes[wall] = { enabled: false, paused: false };
+  account.alerts[wall] = [...[1, 2, 3, 4, 5].map((number) => alert(number, number === 2 ? "high" : "medium", "tar", "7.5.3", "tar can write outside the folder it unpacks to")), alert(6, "medium", "undici", "6.23.0", "undici reads an answer of any size", "development")];
+  account.cloudflare.workers.push({ ...account.cloudflare.workers[1], id: "photo-wall", tag: "4".repeat(32) });
+  account.cloudflare.domains.push({ ...account.cloudflare.domains[0], id: "cd3", hostname: "photos.shop.example", service: "photo-wall" });
+  account.deployments["photo-wall"] = [{ created_on: ago(400) }];
+  account.pages.push(pages("status-page", "status.example", "status-page", 200), pages("summer-fair", "fair.example", "old-site", 9000));
+  account.answers["fair.example"] = 522;
+  account.mentions["blog-api"] = [{ repository: "example-org/notes", path: "README.md" }];
+}
+
 /**
  * The same account under Updates: the real service and root task over packages/audit's repositories
  * and websites. In "trouble" the GitHub token was made before Updates asked for more permissions.
- * @param {{ world?: "default" | "fresh" | "trouble", now?: Date, writer?: boolean }} [options] writer: whether the token that may update the repositories is saved
+ * @param {{ world?: "default" | "fresh" | "trouble", now?: Date, writer?: boolean, deployer?: boolean }} [options] writer, deployer: whether the tokens that may update the repositories and deploy the websites are saved
  */
-export async function demoSourceUpdates({ world = "default", now = new Date(), writer = false } = {}) {
+export async function demoSourceUpdates({ world = "default", now = new Date(), writer = false, deployer = writer } = {}) {
   const saved = world !== "fresh";
   const account = sampleUpdates({ now });
+  withMoreToFix(account, now);
   if (world === "trouble") account.denied = ["contents", "actions"];
   const helper = {
     async request(operation, parameters) {
-      if (operation === "audit.tokens.inspect") return { tokens: { cloudflare: { saved }, github: { saved } }, writer: { saved: writer } };
-      if (operation === "audit.updates.collect") return auditUpdates(parameters, { credentials: sampleCredentials(saved), fetcher: sampleUpdatesFetch({ world: account }), now: () => new Date(now.getTime() - 2 * 3600_000) });
+      if (operation === "audit.tokens.inspect") return { tokens: { cloudflare: { saved }, github: { saved } }, writer: { saved: writer }, deployer: { saved: deployer } };
+      if (operation === "audit.updates.collect") return auditUpdates(parameters, { credentials: sampleCredentials(saved), fetcher: sampleUpdatesFetch({ world: account }), sleep: async () => {}, now: () => new Date(now.getTime() - 2 * 3600_000) });
       throw new Error(`The demo has no ${operation}`);
     },
   };
-  const service = createSourceUpdates({ store: memoryStore(), helper, now: () => now });
+  const service = createSourceUpdates({ store: memoryStore(), helper, domains: () => ["parked.example"], now: () => now });
   await service.read();
-  for (const site of (await service.look()).cloudflare?.data.sites ?? []) if (site.name === "shop-front") service.link(site.id, "example-org/web-shop", null);
+  for (const site of (await service.look()).cloudflare?.data.sites ?? []) if (site.name === "shop-front") service.link([{ site: site.id, repository: "example-org/web-shop" }], null);
   return service;
 }

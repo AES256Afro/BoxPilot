@@ -368,19 +368,19 @@
     },
     "updates": {
       "usability": {
-        "lastReviewed": "2026-11-10",
+        "lastReviewed": "2026-12-30",
         "sweep": 3,
-        "found": 3
+        "found": 5
       },
       "visual": {
-        "lastReviewed": "2026-11-10",
+        "lastReviewed": "2026-12-30",
         "sweep": 2,
         "found": 0
       },
       "qol": {
-        "lastReviewed": "2026-11-10",
+        "lastReviewed": "2026-12-30",
         "sweep": 3,
-        "found": 3
+        "found": 7
       }
     },
     "users": {

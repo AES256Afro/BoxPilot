@@ -375,15 +375,15 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
 
   router.post("/updates/run", auth.requireCsrf, auth.requireRole("owner"), async (request, response) => {
     if (!updateNights || !repositoryRun) return response.status(503).json({ error: "Updates cannot be started on this server", code: "updates_unavailable" });
-    const { rows = [], updates = [], setup: added = [] } = request.body ?? {};
+    const { rows = [], updates = [], setup: added = [], sites = [] } = request.body ?? {};
     const text = (value) => typeof value === "string" && value.length > 0 && value.length <= 300;
-    const isUpdate = (value) => value !== null && typeof value === "object" && text(value.repository) && Number.isInteger(value.number) && [undefined, true, false].includes(value.unchecked);
-    if (![rows, updates, added].every((list) => Array.isArray(list) && list.length <= 200) || !rows.every(text) || !added.every(text) || !updates.every(isUpdate)) return response.status(400).json({ error: "Name the rows, the updates and the repositories to update", code: "invalid_run" });
-    if (!rows.length && !updates.length && !added.length) return response.status(400).json({ error: "Choose at least one update", code: "invalid_run" });
+    const isUpdate = (value) => value !== null && typeof value === "object" && text(value.repository) && Number.isInteger(value.number) && [value.unchecked, value.anyway].every((flag) => [undefined, true, false].includes(flag));
+    if (![rows, updates, added, sites].every((list) => Array.isArray(list) && list.length <= 200) || !rows.every(text) || !added.every(text) || !sites.every(text) || !updates.every(isUpdate)) return response.status(400).json({ error: "Name the rows, the updates, the repositories and the websites to update", code: "invalid_run" });
+    if (!rows.length && !updates.length && !added.length && !sites.length) return response.status(400).json({ error: "Choose at least one update", code: "invalid_run" });
     const by = request.boxpilotSession.owner.id;
     // The two run beside each other, so one that cannot start does not hold up the other.
-    const problems = [await updateNights.run(rows, by), await repositoryRun.begin({ updates, setup: added, by })].filter(Boolean);
-    const started = Number(rows.length > 0) + Number(updates.length + added.length > 0) > problems.length;
+    const problems = [await updateNights.run(rows, by), await repositoryRun.begin({ updates, setup: added, sites, by })].filter(Boolean);
+    const started = Number(rows.length > 0) + Number(updates.length + added.length + sites.length > 0) > problems.length;
     return response.status(started ? 202 : 409).json({ ...runStatus(), started, problems, ...(started ? {} : { error: problems.join(". "), code: "run_refused" }) });
   });
 
