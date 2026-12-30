@@ -38,7 +38,7 @@ import { keepsBackupData } from "../server/catalog/schema.mjs";
 import { registry as operationRegistry } from "../server/ops/index.mjs";
 import { createAgentsDemo } from "./demo-agents.mjs";
 import { demoAuditRefusal, demoAuditWorld, demoSourceUpdates } from "./demo-audit.mjs";
-import { demoUpdateWindow } from "./demo-update-window.mjs";
+import { demoRunRefusal, demoUpdateRun, demoUpdateWindow } from "./demo-update-window.mjs";
 import { readWindow } from "../server/update-window.mjs";
 import { demoTrafficRefusal, demoTrafficStatus } from "./demo-traffic.mjs";
 import { powerOnGuidance } from "../server/power-on-guidance.mjs";
@@ -1357,7 +1357,7 @@ function updatePolicyOf(manifest) {
 const sourceWorlds = new Map();
 function demoSources(request) {
   const world = scenarioOf(request.get("referer"));
-  if (!sourceWorlds.has(world)) sourceWorlds.set(world, demoSourceUpdates({ world, now: now() }));
+  if (!sourceWorlds.has(world)) sourceWorlds.set(world, demoSourceUpdates({ world, now: now(), writer: world === "default" }));
   return sourceWorlds.get(world);
 }
 // The update window: the product's own settings and words over this world's made-up nights.
@@ -1372,6 +1372,9 @@ api.put("/updates/window", (request, response) => {
   const problem = demoWindow(request).change(request.body ?? {});
   return problem ? response.status(400).json({ error: problem, code: "invalid_setting" }) : response.json(demoWindow(request).status());
 });
+// What "Update everything" did. Starting one is refused: there is nothing here to install.
+api.get("/updates/run", (request, response) => json(response, demoUpdateRun({ world: scenarioOf(request.get("referer")), now: now() })));
+api.post(["/updates/run", "/updates/run/stop"], (_request, response) => response.status(409).json({ error: demoRunRefusal, code: "run_refused" }));
 // Updates, Everything: the server's own join of the fictional server, its apps and its releases, and the owner's repositories and websites.
 /** The catalog as this fictional server has it: one app's new version waits for BoxPilot's own update (ADR-023). */
 async function demoCatalog() {

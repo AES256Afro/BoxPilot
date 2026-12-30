@@ -4,6 +4,12 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- Updates has a button that updates everything. Update everything lists all that waits on this server and in your repositories, with what each update does, and installs what you leave ticked, one after another. You can leave the page: it shows how far it is, you can stop it, and you get one message at the end. New major versions are listed but not ticked. BoxPilot's own update still asks for your password.
+- Check everything replaces Check again on Updates. It reads Ubuntu's lists, the releases, your repositories and your websites again.
+- Each row on Updates has its own Update button. Until now a row only led to the page that updates it.
+- BoxPilot can merge the updates in your GitHub repositories once their checks pass, run failed checks again, skip a version, and add the file that makes Dependabot look for new versions. It needs a second GitHub token for that, which Updates helps you make; without it nothing changes. That token can change the code in the repositories you give it.
+- A repository's security alerts say what each one needs: an update that already waits, a GitHub setting (with the link), or a fix that does not exist yet.
+- The update window can merge patch releases in your repositories at night, once you tick that under Schedule.
 - Changing an app's settings, its password or who can reach it no longer updates the app. The change also moved the app and its helper containers to the catalog's version, even when the app was held at its version or had just been taken back a version, and BoxPilot went on showing the old version. The app now stays on the version it runs until you update it. An app that was moved this way shows the version it really runs after its next settings change or update.
 - Storage, Drives can test a drive for bad sectors, and says whether its errors are old or current. Test reads every place that failed before, from the drive's own logs and this server's, and 2,000 more spread over the disk. It names the files on sectors that do not read, and it tells a bad USB connection apart from a bad disk. The drive is unmounted for it, usually for a minute or two, and the apps using it are paused. Nothing on the drive is written, and the test stops early on a drive that is clearly failing.
 - Repair sees a USB drive that dropped before the last restart. It read the kernel log of the present boot only, so a restart hid the drops before it.

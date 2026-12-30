@@ -204,9 +204,9 @@ describe("Updates page", () => {
     expect(screen.queryByLabelText("Select htop")).toBeNull();
   });
 
-  // A job ending anywhere reads the page again. Read loudly, Check again spun and "Refresh lists"
+  // A job ending anywhere reads the page again. Read loudly, Check everything spun and "Refresh lists"
   // and "Install all updates" went grey and back each time, and a shown error blinked away.
-  it("reads quietly when a job ends: nothing spins, no button goes grey, and the bar's Refresh is Check again", async () => {
+  it("reads quietly when a job ends: nothing spins, no button goes grey, and the bar's Refresh is Check everything", async () => {
     let hold: Array<() => void> | null = null;
     let reads = 0;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -221,7 +221,7 @@ describe("Updates page", () => {
     }));
     render(<UpdatesPage csrfToken="csrf-token" />);
     await screen.findByText("htop");
-    const again = screen.getByRole("button", { name: "Check again" });
+    const again = screen.getByRole("button", { name: "Check everything" });
     const lists = screen.getByRole("button", { name: "Refresh lists" });
     const all = screen.getByRole("button", { name: "Install all updates" });
     await waitFor(() => expect(lists.hasAttribute("disabled")).toBe(false));
@@ -238,7 +238,7 @@ describe("Updates page", () => {
     await act(async () => { hold!.shift()!(); });
     await waitFor(() => expect(reads).toBe(3));
     await act(async () => { hold!.shift()!(); });
-    // The bar's Refresh is the page's own Check again: it says it is reading.
+    // The bar's Refresh is the page's own Check everything: it says it is reading.
     await waitFor(() => expect(hold).toHaveLength(0));
     act(() => { window.dispatchEvent(new Event("boxpilot:refresh", { cancelable: true })); });
     await waitFor(() => expect(again.getAttribute("aria-busy")).toBe("true"));

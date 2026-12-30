@@ -19,7 +19,7 @@ describe("reading what waits in the repositories", () => {
     const { repo } = await read();
     expect(repo("web-shop").pulls.map(({ number, package: name, from, to, checks }) => [number, name, from, to, checks])).toEqual([[41, "express", "4.19.2", "4.21.0", "passing"], [42, "vite", "7.3.1", "8.0.0", "failing"]]);
     expect(repo("status-page").pulls[0]).toMatchObject({ package: null, count: 3, checks: "pending" });
-    expect(repo("web-shop")).toMatchObject({ alerts: { count: 2, worst: "high", off: false }, looked: { ok: true, at: "2026-12-23T08:10:00.000Z" }, config: { ecosystems: ["npm", "github-actions"] }, head: { at: "2026-12-22T08:10:00.000Z" } });
+    expect(repo("web-shop")).toMatchObject({ alerts: { count: 2, worst: "high", off: false, list: [{ number: 9, package: "express", severity: "high", fixedIn: "4.20.0", url: "https://github.com/example-org/web-shop/security/dependabot/9" }, { number: 7, package: "cookie", severity: "medium", fixedIn: "0.7.0" }] }, fixes: false, looked: { ok: true, at: "2026-12-23T08:10:00.000Z" }, config: { ecosystems: ["npm", "github-actions"] }, head: { at: "2026-12-22T08:10:00.000Z" } });
   });
 
   it("knows what GitHub needs before it merges by itself, from either kind of branch rule", async () => {

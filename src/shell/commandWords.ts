@@ -58,7 +58,9 @@ export const featureDetails: Partial<Record<ViewName, Record<string, { tab?: str
     "Install and remove packages": { tab: "install", keywords: "apt package" },
     "Node.js, PHP and Python": { tab: "runtimes", keywords: "runtimes nodejs node npm php python end of life support" },
     "npm packages, Composer and pipx tools": { tab: "runtimes", keywords: "npm global composer pipx command line cli typescript pypi outdated" },
-    "Updates waiting in your GitHub repositories": { keywords: "github dependabot pull requests repos repository outdated dependencies auto merge" },
+    "Update everything, or one row": { keywords: "update all upgrade all install all updates one click button" },
+    "Check everything": { keywords: "check again refresh recheck look for updates" },
+    "Merge the updates in your GitHub repositories once their checks pass": { keywords: "github dependabot security alerts token merge pull requests repos repository outdated dependencies auto merge" },
     "Whether each website runs its newest commit": { keywords: "cloudflare pages workers site deployed live behind" },
   },
   system: {

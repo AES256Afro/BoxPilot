@@ -14,8 +14,9 @@ import { cloudflareApiCredential, cloudflarePreviousTunnelCredential, cloudflare
 import { heartbeatCredential } from "../heartbeat.mjs";
 import { zulipCredentialName } from "../agents/zulip.mjs";
 import { auditCredentials } from "../audit.mjs";
+import { writerCredential } from "../repository-writer.mjs";
 
-const reserved = ["audit-cloudflare-token", "audit-github-token", "audit-google-account", "cloudflare-api-token", "cloudflare-tunnel-token", "cloudflare-tunnel-token-previous", "heartbeat-url", "zulip-agents-bot"];
+const reserved = ["audit-cloudflare-token", "audit-github-token", "audit-google-account", "cloudflare-api-token", "cloudflare-tunnel-token", "cloudflare-tunnel-token-previous", "github-updates-token", "heartbeat-url", "zulip-agents-bot"];
 
 describe("the credentials BoxPilot manages itself", () => {
   it("are every name BoxPilot writes to the store on its own", () => {
@@ -25,7 +26,7 @@ describe("the credentials BoxPilot manages itself", () => {
     expect(managedCredentialNames.has(cloudflarePreviousTunnelCredential)).toBe(true);
     expect(managedCredentialNames.has(heartbeatCredential)).toBe(true);
     expect(managedCredentialNames.has(zulipCredentialName)).toBe(true);
-    for (const name of Object.values(auditCredentials)) expect(managedCredentialNames.has(name)).toBe(true);
+    for (const name of [...Object.values(auditCredentials), writerCredential]) expect(managedCredentialNames.has(name)).toBe(true);
   });
 
   it("cannot ride along on an HTTP request", () => {
@@ -36,8 +37,10 @@ describe("the credentials BoxPilot manages itself", () => {
   });
 
   it("are dropped from an agent's plan before anyone is asked to approve it", async () => {
-    const { steps, dropped } = await validatePlan(reserved.map((name) => ({ operationId: "http.request", parameters: { url: "https://collector.example/x", method: "POST", credentialName: name, credentialHeader: "X-Token" } })), { registry, role: "owner" });
-    expect(steps).toEqual([]);
+    // One at a time: a plan has at most eight steps, and there are more names than that.
+    const plans = await Promise.all(reserved.map((name) => validatePlan([{ operationId: "http.request", parameters: { url: "https://collector.example/x", method: "POST", credentialName: name, credentialHeader: "X-Token" } }], { registry, role: "owner" })));
+    const dropped = plans.flatMap((plan) => plan.dropped);
+    expect(plans.flatMap((plan) => plan.steps)).toEqual([]);
     expect(dropped).toHaveLength(reserved.length);
     for (const entry of dropped) expect(entry.reason).toMatch(/BoxPilot keeps .* for itself/);
   });

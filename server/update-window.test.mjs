@@ -10,6 +10,10 @@ describe("the window's settings", () => {
   it("is off, after the nightly backup, until the owner turns it on", () => {
     const store = memory();
     expect(readWindow(store)).toMatchObject({ enabled: false, startsAt: "04:30", endsAt: "06:30", kinds: ["security", "tools", "apps", "node"] });
+    // Turned on in one press, it does not start merging in the owner's repositories.
+    expect(saveWindow(store, { enabled: true }, { by: "alex", now: new Date("2026-12-23T10:00:00") })).toBeNull();
+    expect(readWindow(store).kinds).not.toContain("repositories");
+    saveWindow(store, { enabled: false }, { by: "alex", now: new Date("2026-12-23T10:00:00") });
     expect(saveWindow(store, { enabled: true }, { by: "alex", now })).toBeNull();
     expect(readWindow(store)).toMatchObject({ enabled: true, by: "alex", since: now.toISOString() });
   });

@@ -1,7 +1,8 @@
 /**
  * What a repository needs so its packages stay up to date by themselves, as files and links. BoxPilot
- * holds no token that can write to GitHub: it writes the text, and the owner adds it on GitHub's own
- * "new file" page, as a pull request, or for many at once with a script that uses their own login.
+ * writes the text. The owner adds it on GitHub's own "new file" page, or for many at once with a
+ * script that uses their own login; with a token that may update the repositories (ADR-024) BoxPilot
+ * adds the first of them, dependabot.yml, as a pull request.
  */
 const configPath = ".github/dependabot.yml";
 const mergePath = ".github/workflows/dependabot-auto-merge.yml";
@@ -21,11 +22,23 @@ ${directories.map((directory) => `      - ${JSON.stringify(directory)}`).join("\
 `;
 
 /** A whole dependabot.yml for these package lists. */
-const dependabotFile = (lists) => `# Dependabot looks every weekday and opens a pull request for each new version.
+export const dependabotFile = (lists) => `# Dependabot looks every weekday and opens a pull request for each new version.
 # Patch releases come together in one. Security fixes come at once.
 version: 2
 updates:
 ${lists.map(block).join("\n")}`;
+
+/**
+ * An existing dependabot.yml with these package lists added, or null when the text has no place for
+ * them that is certain: `updates` must be its last key and its entries plain list items.
+ */
+export function withMissing(text, lists) {
+  const lines = String(text).replace(/\s+$/, "").split("\n");
+  const keys = lines.flatMap((line) => line.match(/^([A-Za-z][\w-]*)\s*:/)?.[1] ?? []);
+  const items = lines.flatMap((line) => line.match(/^(\s*)-\s+(?:"|')?[a-z][a-z-]*(?:"|')?\s*:/)?.[1] ?? []);
+  if (keys.at(-1) !== "updates" || !items.length || /\t/.test(items[0]) || items[0].length > 8) return null;
+  return `${lines.join("\n")}\n${lists.map((list) => block(list).replace(/^ {2}(?=\S| )/gm, items[0])).join("")}`;
+}
 
 /** The workflow that asks GitHub to merge a patch update once the branch's required checks pass. */
 const mergeWorkflow = (method) => `name: Merge Dependabot's patch updates

@@ -107,13 +107,13 @@ describe("Updates, Runtimes", () => {
     expect(screen.getByText("Node.js 26")).toBeTruthy();
   });
 
-  it("says when the runtimes cannot be read, and Check again asks for the newest releases", async () => {
+  it("says when the runtimes cannot be read, and Check everything asks for the newest releases", async () => {
     let fail = true;
     const calls = serve(() => (fail ? json({ error: "BoxPilot's admin service is not answering" }, 503) : json(report())));
     render(<UpdatesPage csrfToken="csrf-token" />);
     expect((await screen.findByRole("alert")).textContent).toContain("BoxPilot's admin service is not answering");
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check everything" }));
     await rowOf("Node.js 24");
     expect(calls.some((call) => call.url === "/api/v1/updates/overview?refresh=1")).toBe(true);
   });

@@ -119,7 +119,7 @@ describe("Updates, Everything", () => {
     expect(await screen.findByText("What is up to date could not be read")).toBeTruthy();
     expect(verdict()?.getAttribute("data-status")).toBe("unknown");
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check everything" }));
     await rowOf("Photos");
     expect(calls).toContain("/api/v1/updates/overview?refresh=1");
   });

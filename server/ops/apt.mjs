@@ -1,6 +1,6 @@
 import { access, readFile } from "node:fs/promises";
 import { defineOperation } from "./registry.mjs";
-import { validPackageList } from "../tasks/apt.mjs";
+import { mostUpgrades, validPackageList } from "../tasks/apt.mjs";
 import { needrestartScanner } from "../needrestart.mjs";
 import { inspectPackageHealth } from "../package-health.mjs";
 export { parseNeedrestart } from "../needrestart.mjs";
@@ -59,7 +59,7 @@ export function parseSourceMap(stdout) {
 
 const minutes = (value) => value * 60_000;
 const packagesField = { type: "array", validate: (value) => validPackageList(value) };
-const optionalPackagesField = { type: "array", optional: true, nullable: true, validate: (value) => validPackageList(value) };
+const optionalPackagesField = { type: "array", optional: true, nullable: true, validate: (value) => validPackageList(value, { max: mostUpgrades }) };
 const refreshField = { type: "boolean", optional: true };
 
 /** Parse `apt list --upgradable` lines: `name/suite newver arch [upgradable from: old]`. */

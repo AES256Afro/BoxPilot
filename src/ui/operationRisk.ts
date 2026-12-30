@@ -120,6 +120,11 @@ export const operationRisk = {
   "prerequisite.restic.install": "medium",
   "prerequisite.smartmontools.install": "medium",
   "prerequisite.virtualization.install": "medium",
+  "repository.updates.connect": "high",
+  "repository.updates.disconnect": "medium",
+  "repository.updates.merge": "medium",
+  "repository.updates.setup": "medium",
+  "repository.updates.skip": "medium",
   "registry.signin": "high",
   "registry.signout": "medium",
   "runtime.node.install": "medium",
@@ -226,7 +231,7 @@ type OperationIdArgument<T extends string> = T & (string extends T ? string : Kn
  * Operations whose registry entry says `minimumRole: "owner"`: an operator may not stage them
  * whatever their tier. The same test holds this list to the registry.
  */
-export const ownerOnlyOperations: ReadonlySet<string> = new Set<KnownOperation>(["agents.cloud.cap", "agents.cloud.connect", "agents.cloud.disconnect", "agents.connector.sync", "agents.model.download", "agents.model.lower", "agents.model.remove", "agents.model.switch", "agents.runtime.cpu", "agents.runtime.enable", "agents.runtime.install", "agents.zulip.connect", "agents.zulip.disconnect", "app.backup.delete", "app.zulip.organization.link", "audit.connect", "audit.disconnect", "backup.cloud.fetch", "backup.cloud.setup", "backup.cloud.sync", "backup.cloud.test", "catalog.private.remove", "catalog.private.save", "cloudflare.connect", "cloudflare.disconnect", "cloudflare.publish", "cloudflare.unpublish", "credentials.remove", "credentials.set", "heartbeat.set", "heartbeat.test", "host.database.restore", "host.snapshot.restores.apply", "host.snapshot.restores.keep", "housekeeping.database-copies.automatic", "housekeeping.database-copies.remove", "housekeeping.database-copies.restore", "housekeeping.unreadable-snapshot.remove", "notifications.ntfy.connect", "registry.signin", "registry.signout", "router.connect", "storage.fs-snapshot.delete", "storage.lvm.snapshot.delete", "system.reboot.when-needed", "system.update.signer.set", "system.web.lan.set", "system.web.tls.provision", "tailscale.serve.socket", "vm.backup.snapshot.forget", "vm.snapshot.delete", "vpn.profile.clear", "vpn.profile.set"]);
+export const ownerOnlyOperations: ReadonlySet<string> = new Set<KnownOperation>(["agents.cloud.cap", "agents.cloud.connect", "agents.cloud.disconnect", "agents.connector.sync", "agents.model.download", "agents.model.lower", "agents.model.remove", "agents.model.switch", "agents.runtime.cpu", "agents.runtime.enable", "agents.runtime.install", "agents.zulip.connect", "agents.zulip.disconnect", "app.backup.delete", "app.zulip.organization.link", "audit.connect", "audit.disconnect", "backup.cloud.fetch", "backup.cloud.setup", "backup.cloud.sync", "backup.cloud.test", "catalog.private.remove", "catalog.private.save", "cloudflare.connect", "cloudflare.disconnect", "cloudflare.publish", "cloudflare.unpublish", "credentials.remove", "credentials.set", "heartbeat.set", "heartbeat.test", "host.database.restore", "host.snapshot.restores.apply", "host.snapshot.restores.keep", "housekeeping.database-copies.automatic", "housekeeping.database-copies.remove", "housekeeping.database-copies.restore", "housekeeping.unreadable-snapshot.remove", "notifications.ntfy.connect", "registry.signin", "registry.signout", "repository.updates.connect", "repository.updates.disconnect", "repository.updates.merge", "repository.updates.setup", "repository.updates.skip", "router.connect", "storage.fs-snapshot.delete", "storage.lvm.snapshot.delete", "system.reboot.when-needed", "system.update.signer.set", "system.web.lan.set", "system.web.tls.provision", "tailscale.serve.socket", "vm.backup.snapshot.forget", "vm.snapshot.delete", "vpn.profile.clear", "vpn.profile.set"]);
 
 /** The tier for an operation. An id missing from the table is high, as it is on the server. */
 export function riskOf<T extends string>(operationId: OperationIdArgument<T>): RiskTier {

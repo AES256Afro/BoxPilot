@@ -81,6 +81,9 @@ function withLog(run, log) {
   };
 }
 
+/** Updating names what is installed already: a server months behind has more than fifty waiting. */
+export const mostUpgrades = 400;
+
 export function validPackageList(value, { min = 1, max = 50 } = {}) {
   if (!Array.isArray(value)) return "must be an array of package names";
   if (value.length < min) return `must list at least ${min} package${min === 1 ? "" : "s"}`;
@@ -165,7 +168,7 @@ export const packageBase = (name) => String(name ?? "").replace(/[-+]$/, "").rep
 /** Upgrade everything (`--with-new-pkgs upgrade`) or only the listed packages (`install --only-upgrade`). */
 export async function aptUpgrade({ packages = null, refreshFirst = true } = {}, { run: baseRun = fixedRun, log = null } = {}) {
   const run = withLog(baseRun, log);
-  if (packages !== null) { const problem = validPackageList(packages); if (problem) throw new Error(`packages ${problem}`); }
+  if (packages !== null) { const problem = validPackageList(packages, { max: mostUpgrades }); if (problem) throw new Error(`packages ${problem}`); }
   const repair = await repairPackageState({ run });
   if (refreshFirst) await aptUpdate({}, { run });
   const before = packages ? await installedVersions(run, packages) : {};

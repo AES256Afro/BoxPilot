@@ -1750,7 +1750,8 @@ versions, or what is live. So:
   turns both off.
 - The rows are in the owner's answer of `/api/v1/updates/overview` only. Another role is not told that
   they exist.
-- **BoxPilot gets no token that can write to GitHub.** What a repository needs (`dependabot.yml`, the
+- **BoxPilot gets no token that can write to GitHub.** (Changed by ADR-024: the owner can add a second
+  token for it. The audit's own token still only reads.) What a repository needs (`dependabot.yml`, the
   workflow that merges patch releases) is shown as text, with a link to GitHub's own page for a new
   file, or as a script the owner runs with their own sign-in. Each ends in a pull request.
 - Merging by itself is offered only where a check has to pass first. GitHub does it, not BoxPilot.
@@ -1802,7 +1803,9 @@ whatever else is running, and each one says by itself how it went.
 - **One message a night,** and only when something was updated, failed or could not start.
 - **Where a night stands is in the database,** because updates restart BoxPilot. The state is one
   setting of fourteen nights, not a table.
-- **Repositories are GitHub's to merge.** BoxPilot has no token that can write there.
+- **Repositories are GitHub's to merge.** BoxPilot has no token that can write there. (Changed by
+  ADR-024: with the owner's second token the window can take patch updates there, when that kind is
+  ticked. It is not ticked by default.)
 
 ### Consequences
 
@@ -1880,3 +1883,55 @@ which makes that line enough to say exactly what would run.
   followed. A registry that refuses is asked no further in that run: what was read still moves, and
   the run fails with the rest named.
 - BoxPilot asks GitHub for one more file every hour. The request names no app and no server.
+
+## ADR-024: BoxPilot updates the owner's repositories with a second token, and one button starts all that waits
+
+**Date:** 2026-12-30 · **Status:** Accepted · **Settles:** whether BoxPilot may change anything on GitHub, and what "Update everything" may start · **Amends:** ADR-021 (addendum on Updates) and ADR-022 (last point of its decision)
+
+### Context
+
+Updates listed what was behind, and then sent the owner elsewhere for most of it: "Update its
+repository" opened GitHub, a security alert was a count with a link, and failed checks were a
+sentence. The owner asked for one button that updates everything and one that checks everything,
+without help from anybody. ADR-021 and ADR-022 had kept BoxPilot from writing to GitHub at all.
+
+### Decision
+
+- **A second token, off until the owner saves one.** It is fine-grained, for the repositories the
+  owner picks, with write access to Contents, Pull requests, Actions and Workflows. The page links to
+  GitHub's form with these filled in. The audit's token stays read-only and is still refused when it
+  can write. A classic token is refused, because it cannot be limited to a few repositories.
+- **Saving it is high risk, using it is medium, and both are the owner's.** The root helper keeps it
+  with the other credentials. The web service learns whether it is there, never its value. An agent
+  can propose one of these operations. It is medium risk, so a person approves each one (ADR-001),
+  whatever the agent was granted.
+- **One client writes, and it can do six things:** merge a Dependabot pull request, comment to
+  Dependabot (rebase, or ignore a version), run failed checks again, and, for `dependabot.yml` alone,
+  make a branch, write the file and open the pull request (`server/repository-writer.mjs`).
+- **Only Dependabot's pull requests are merged:** opened by Dependabot, from a branch of the same
+  repository, against its default branch, with every commit written by Dependabot and signed by GitHub.
+  One that somebody added a commit to is left to the owner. The merge names the commit that was
+  checked, so a commit pushed in between is not merged.
+- **Checks decide.** An update is merged once its checks pass. Failed checks are run again once, and
+  a second failure is shown with a link to it. Where nothing tests a repository, the owner ticks each
+  update. BoxPilot does not get round a branch rule.
+- **"Update everything" is a choice, then a run on the server.** The sheet lists all that waits with
+  what each does. Major versions and untested updates are not ticked. The press approves each update
+  in the owner's name, as the window does (ADR-022), and each is an ordinary recorded job. On the
+  server they go one at a time. High-risk updates (BoxPilot itself) stay apart with their password.
+- **A row's Update starts the operation the server named for it.** The page holds no list of its own
+  of what updates what.
+- **The nightly window can take repositories too:** patch releases whose checks pass, only when the
+  owner ticks that kind.
+
+### Consequences
+
+- Root on this server can change the code in every repository the token was given, and through a
+  workflow whatever that repository deploys. Whoever wants less gives it fewer repositories, or no
+  token: everything else on the page works without it.
+- A merge can put a website live. The sheet names the websites built from a repository.
+- Each update is tested alone, against the default branch as it was. Two that pass apart can fail
+  together. When GitHub reports a conflict BoxPilot asks Dependabot to rebase and waits for new checks.
+- Turning on Dependabot security updates needs Administration, which could also delete a repository.
+  BoxPilot does not ask for it: an alert that needs that setting links to GitHub's page for it.
+- Merging waits for checks, so a run can take hours. It stops after six, and says what is left.

@@ -58,7 +58,7 @@ describe("the repositories under Everything", () => {
     const { report, service } = await world();
     serve(() => report, service);
     render(<UpdatesPage csrfToken="csrf-token" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Have Dependabot look: example-org/home-scripts" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Setup: example-org/home-scripts" }));
     const sheet = within(await screen.findByRole("dialog", { name: /example-org\/home-scripts/ }));
     const add = await sheet.findByRole("link", { name: "Add the file on GitHub, already filled in" });
     expect(add.getAttribute("href")).toMatch(/^https:\/\/github\.com\/example-org\/home-scripts\/new\/main\?filename=\.github%2Fdependabot\.yml&value=/);
@@ -67,16 +67,16 @@ describe("the repositories under Everything", () => {
     expect(sheet.queryByRole("link", { name: "Add the workflow on GitHub, already filled in" })).toBeNull();
     expect(sheet.getByText(/GitHub would merge what nothing tested/)).toBeTruthy();
     fireEvent.click(sheet.getAllByRole("button", { name: "Close" }).at(-1)!);
-    fireEvent.click(screen.getByRole("button", { name: "Have Dependabot look: example-org/web-shop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Setup: example-org/web-shop" }));
     expect(await screen.findByRole("link", { name: "Add the workflow on GitHub, already filled in" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Edit the file on GitHub" }).getAttribute("href")).toBe("https://github.com/example-org/web-shop/edit/main/.github/dependabot.yml");
   });
 
-  it("offer one script for all that nobody looks at", async () => {
+  it("offer one script for all that nobody looks at, while BoxPilot has no token to do it", async () => {
     const { report, service } = await world();
     serve(() => report, service);
     render(<UpdatesPage csrfToken="csrf-token" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Set it up" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use a script instead" }));
     const sheet = within(await screen.findByRole("dialog"));
     expect(await sheet.findByText(/add 'example-org\/home-scripts' 'main'/)).toBeTruthy();
     expect(sheet.getByRole("button", { name: "Save the script" })).toBeTruthy();

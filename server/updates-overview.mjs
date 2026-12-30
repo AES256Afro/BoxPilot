@@ -6,13 +6,14 @@
  * list never call an unread part up to date.
  */
 import { imageParts } from "./catalog/image-reference.mjs";
+import { mostUpgrades } from "./tasks/apt.mjs";
 import { compareVersions } from "./release-updates.mjs";
 import { describeRuntimes } from "./runtimes.mjs";
 import { describeCadence } from "./scheduler.mjs";
 import { describeSources } from "./source-updates.mjs";
 import { judgeUbuntu, judgeVersion, staleReason } from "./update-state.mjs";
 import { triesOf } from "./update-nights.mjs";
-import { readWindow, windowPlan, windowRule } from "./update-window.mjs";
+import { imageStep, readWindow, windowPlan, windowRule } from "./update-window.mjs";
 import { upstreamVersion } from "./runtimes-inspect.mjs";
 
 const byYou = { by: "you", when: null, only: null };
@@ -59,7 +60,7 @@ function serverRows({ report, described, automatic, schedules, now }) {
   const security = waiting.filter((item) => item.security).length;
   /** @type {any[]} */
   const rows = [{
-    id: "packages", kind: "packages", name: "Ubuntu packages", installed: null, newest: null, waiting: waiting.length, securityCount: security, elsewhere: report.packages.length - waiting.length,
+    id: "packages", kind: "packages", name: "Ubuntu packages", installed: null, newest: null, waiting: waiting.length, names: waiting.map((item) => item.name), securityCount: security, elsewhere: report.packages.length - waiting.length,
     ...judgeUbuntu({ waiting: waiting.length > 0, listsReadAt: report.listsReadAt, problem, now }), security: security > 0,
     next: waiting.length ? packageNext({ security, others: waiting.length - security }, { automatic, schedules }) : null, open: { view: "updates", tab: "packages" },
   }];
@@ -74,7 +75,7 @@ function serverRows({ report, described, automatic, schedules, now }) {
     const { version, candidate, updates, security: urgent } = report.docker;
     const judged = judgeUbuntu({ waiting: updates.length > 0, listsReadAt: report.listsReadAt, problem, now });
     rows.push({
-      id: "docker", kind: "docker", name: "Docker Engine", installed: upstreamVersion(version), newest: upstreamVersion(candidate) ?? null, ...judged,
+      id: "docker", kind: "docker", name: "Docker Engine", names: updates, installed: upstreamVersion(version), newest: upstreamVersion(candidate) ?? null, ...judged,
       // containerd or a plugin can move while the engine stays: two equal versions would explain nothing.
       reason: updates.length && version === candidate ? `An update of ${updates.join(", ")} waits` : judged.reason, security: urgent,
       next: updates.length ? packageNext({ security: urgent ? 1 : 0, others: 0 }, { automatic, schedules }) : null, open: { view: "updates", tab: "packages" },
@@ -88,7 +89,7 @@ function boxpilotRow(release, now) {
   const judged = judgeVersion({ installed: release.current?.version ?? null, newest, compare: compareVersions, source: { readAt: release.checkedAt, error: release.error }, now, sourceName: "GitHub" });
   return {
     id: "boxpilot", kind: "boxpilot", name: "BoxPilot", installed: release.current?.version ?? null, newest, ...judged, security: false,
-    next: judged.state === "behind" ? byYou : null, open: { view: "system", tab: "updates" }, notes: release.latest?.url ?? null,
+    next: judged.state === "behind" ? byYou : null, open: { view: "system", tab: "updates" }, notes: release.latest?.url ?? null, tag: release.latest?.tag ?? null,
   };
 }
 
@@ -118,6 +119,21 @@ function appRow({ live, manifest, schedules }) {
   };
 }
 
+/** Security and Ubuntu first, Docker before the apps it restarts, and BoxPilot's own Node.js last, because BoxPilot restarts for it. */
+const runOrder = (row) => (row.kind === "node" && row.role === "boxpilot" ? 6 : { packages: 0, php: 1, python: 1, docker: 2, tool: 3, app: 4, node: 5 }[row.kind]);
+
+/**
+ * What "Update everything" can install, in order: every row that is behind and has an operation that
+ * does not take a password. Which of them it does is what the owner ticks.
+ */
+function runChoices(rows) {
+  return rows.filter((row) => row.state === "behind" && row.move && runOrder(row) !== undefined).sort((left, right) => runOrder(left) - runOrder(right) || left.name.localeCompare(right.name)).map((row) => ({
+    id: row.id, kind: row.kind, name: row.name, where: row.where ?? null, from: row.installed ?? null, to: row.newest ?? null, count: row.waiting || null,
+    // A version that does not hold twice is left to the owner by the window; Ubuntu's packages have no such version.
+    keys: ["tool", "app", "node"].includes(row.kind) ? [`${row.id}@${row.newest}`] : [], operationId: row.move.operationId, parameters: row.move.parameters, ...(row.role === "boxpilot" ? { restarts: true } : {}),
+  }));
+}
+
 /**
  * What the update window does about each row that is behind, on the row itself, and what it would
  * install now as a list. A schedule or Ubuntu's own nightly run that already takes a row keeps it.
@@ -136,6 +152,11 @@ function withWindow(rows, { described, server, installed, settings, tries, now }
   for (const [id, { manifest }] of apps) moves.set(id, { operationId: "app.update", parameters: { id: id.slice(4), checkpoint: true, image: manifest.image.reference } });
   for (const row of rows) {
     if (row.state !== "behind") continue;
+    if (["packages", "docker"].includes(row.kind) && row.names.length) moves.set(row.id, { operationId: "apt.upgrade", parameters: { packages: row.names.slice(0, mostUpgrades) } });
+    if (row.kind === "boxpilot" && row.tag) moves.set(row.id, { operationId: "system.update", parameters: { tag: row.tag } });
+    row.move = moves.get(row.id) ?? null;
+    const app = apps.get(row.id);
+    if (app) row.step = imageStep(app.live.installedImage, app.manifest.image.reference);
     row.window = windowRule(row, { settings, tries, app: apps.get(row.id) ?? null, seenAt: seen.get(row.id) ?? null, fromUbuntu: fromUbuntu.has(row.id), now });
     if (settings.enabled && row.window.runs && row.next?.by === "you") row.next = { by: "window", when: settings.startsAt, only: row.kind === "packages" && row.waiting > row.securityCount ? "security" : null };
   }
@@ -165,7 +186,7 @@ function pinsRow(pins, now) {
 const order = { behind: 0, held: 1, unknown: 2, current: 3 };
 
 /**
- * Everything the tab shows, and `plan`: what the update window would install now. Pure; a part that
+ * Everything the tab shows, `plan`: what the update window would install now, and `choices`: what a run can. Pure; a part that
  * could not be read comes in as `{ error }`.
  * @param {{ server: { report?: any, releases?: any, tools?: any, toolReleases?: any, error?: string }, people?: boolean, release: any, apps: { live?: any[], manifests?: any[], error?: string }, automatic: boolean | null, schedules: any[], sources?: any, pins?: any, window?: ReturnType<typeof readWindow> | null, tries?: any, now: Date }} parts
  */
@@ -182,7 +203,8 @@ export function describeOverview({ server, people = true, release, apps, automat
     : [...(pins && installed.length > unwatched.length ? pinsRow(pins, now) : []), ...installed.filter((entry) => !unwatched.includes(entry)).map(appRow)];
   const boxpilot = boxpilotRow(release, now);
   const tools = described ? toolRows({ described: described.tools, automatic, schedules }) : [];
-  const plan = window ? withWindow([boxpilot, ...own, ...tools, ...appRows], { described, server, installed, settings: window, tries, now }) : [];
+  const mine = [boxpilot, ...own, ...tools, ...appRows];
+  const plan = window ? withWindow(mine, { described, server, installed, settings: window, tries, now }) : [];
   const outside = sources && describeSources(sources, now);
   const groups = [
     { id: "server", title: "This server", rows: [boxpilot, ...own] },
@@ -192,14 +214,14 @@ export function describeOverview({ server, people = true, release, apps, automat
   ].map((group) => ({ ...group, rows: group.rows.sort((left, right) => order[left.state] - order[right.state] || Number(right.security) - Number(left.security) || (group.id !== "server" ? left.name.localeCompare(right.name) : 0)) }));
   const rows = groups.flatMap((group) => group.rows);
   return {
-    groups, plan,
+    groups, plan, choices: runChoices(mine),
     // The page offers the window while it is off, and says when it opens once it is on.
     window: window ? { enabled: window.enabled, startsAt: window.startsAt, endsAt: window.endsAt } : null,
     counts: { ...Object.fromEntries(Object.keys(order).map((state) => [state, rows.filter((row) => row.state === state).length])), total: rows.length, security: rows.filter((row) => row.state === "behind" && row.security).length },
     catalog: { version: release.current?.version ?? null },
     read: { lists: server.report?.listsReadAt ?? null, boxpilot: release.checkedAt ?? null, node: server.releases?.node?.readAt ?? null, tools: described?.tools.readAt ?? null, apps: pins?.readAt ?? null },
     // Only the owner is told about the repositories and websites, and which of them no token reads yet.
-    ...(outside ? { connect: outside.connect, running: outside.running } : {}),
+    ...(outside ? { connect: outside.connect, writer: outside.writer, running: outside.running } : {}),
     generatedAt: now.toISOString(),
   };
 }
@@ -235,14 +257,17 @@ export function createUpdatesOverview({ helper, runtimes, releaseUpdates, catalo
     return describeOverview({ server, people, release, apps, automatic, schedules: store.listSchedules?.() ?? [], sources: outside, pins: pins ? pins.last() : null, window: readWindow(store), tries: triesOf(store), now: now() });
   }
 
-  /** What the page shows; the plan stays here, for the window. @param {{ refresh?: boolean, people?: boolean, owner?: boolean }} [options] */
+  /** What the page shows; the lists of what to install stay here, for the window and the runs. @param {{ refresh?: boolean, people?: boolean, owner?: boolean }} [options] */
   async function inspect(options) {
-    const { plan: _plan, ...shown } = await describe(options);
+    const { plan: _plan, choices: _choices, ...shown } = await describe(options);
     return shown;
   }
 
   /** What the update window would install now, in order. */
   const plan = async () => (await describe()).plan;
 
-  return { inspect, plan };
+  /** What a run the owner starts can install now, in order. */
+  const choices = async () => (await describe()).choices;
+
+  return { inspect, plan, choices };
 }

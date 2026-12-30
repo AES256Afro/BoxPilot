@@ -10,7 +10,7 @@ import type { OverviewReport, OverviewRow, OverviewTarget } from "./everything";
  * for the owner with the reason, and what the last nights did. The owner sets it; everybody sees it.
  */
 
-type Kind = "security" | "tools" | "apps" | "node";
+type Kind = "security" | "tools" | "apps" | "node" | "repositories";
 interface NightItem { id: string; kind: Kind; name: string; where: string | null; from: string | null; to: string | null; count: number | null }
 interface NightEntry extends NightItem { result: "updated" | "failed" | "not-started"; reason: string | null; jobId: string | null; at: string }
 interface Night {
@@ -76,6 +76,7 @@ const kinds: Array<{ id: Kind; label: string; description: string }> = [
   { id: "tools", label: "Command-line tools", description: "Patch releases of npm packages, Composer and pipx tools, three days after BoxPilot first sees them." },
   { id: "apps", label: "Apps", description: "Patch releases only. The app is backed up and restarts; the version before comes back if the new one is not well." },
   { id: "node", label: "Node.js", description: "The newest release of each line on this server. BoxPilot restarts for its own, and goes back if it does not run on it." },
+  { id: "repositories", label: "Your GitHub repositories", description: "Patch releases Dependabot offers, merged once their checks pass. A merge can put a website live." },
 ];
 const results: Record<NightEntry["result"], { status: Status; label: string }> = {
   updated: { status: "good", label: "Updated" }, failed: { status: "danger", label: "Did not hold" }, "not-started": { status: "warning", label: "Could not start" },
@@ -112,12 +113,15 @@ export interface ScheduleTabProps {
   owner: boolean;
   /** What is behind is being read. */
   loading: boolean;
+  /** Whether BoxPilot has the token that may update the repositories. */
+  writer: boolean;
+  addToken: () => void;
   /** The owner's own schedules that update something. */
   schedules: OwnSchedule[];
   open: (target: OverviewTarget) => void;
 }
 
-export default function ScheduleTab({ window, report, loading, owner, schedules, open }: ScheduleTabProps) {
+export default function ScheduleTab({ window, report, loading, owner, writer, addToken, schedules, open }: ScheduleTabProps) {
   const { status, error, saving, saveError, read, save } = window;
   const [draft, setDraft] = useState<Partial<WindowSettings>>({});
   if (!status) {
@@ -197,6 +201,7 @@ export default function ScheduleTab({ window, report, loading, owner, schedules,
         <fieldset className="updates-window__kinds">
           <legend>What goes in by itself</legend>
           {kinds.map(({ id, label, description }) => <Checkbox key={id} label={label} description={description} disabled={!owner} checked={wanted.kinds.includes(id)} onChange={(on) => tick(id, on)} />)}
+          {owner && wanted.kinds.includes("repositories") && !writer && <p className="updates-note">Your repositories need a GitHub token first. <button type="button" className="updates-link" onClick={addToken}>Add a token</button></p>}
         </fieldset>
         {saveError && <Notice tone="danger" live title="This was not saved">{saveError}</Notice>}
         {owner ? changed && <div className="updates-install__actions"><Button variant="primary" busy={saving} onClick={() => void store(wanted)}>Save</Button><Button variant="ghost" disabled={saving} onClick={() => setDraft({})}>Undo</Button></div> : <p className="updates-note">Only the owner changes this.</p>}
@@ -208,7 +213,7 @@ export default function ScheduleTab({ window, report, loading, owner, schedules,
 
       <Panel
         title="Waits for you" count={report ? yours.length : undefined}
-        footer="In your repositories GitHub does the merging: a patch update goes in once the repository's own checks pass. Everything lists each repository and its setup."
+        footer="Your repositories are not in this list. Everything shows what waits in each, and what the window or GitHub merges by itself."
       >
         <Table caption="Waits for you" columns={yourColumns} rows={yours} rowKey={(row) => row.id} empty={report ? <EmptyState title="Nothing waits for you">Bigger versions, and what everything else runs on, are listed here with the reason.</EmptyState> : unread} />
       </Panel>

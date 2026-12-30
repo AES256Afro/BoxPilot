@@ -7,11 +7,14 @@ import { stateChips, type OverviewGroup, type OverviewRow, type OverviewTarget }
 /*
  * Updates, Everything: the owner's repositories and websites. What waits in each and whether what is
  * live is the newest commit come from the server (server/source-updates.mjs), which reads them with
- * the Audit's read-only tokens. BoxPilot changes nothing on GitHub: a sheet shows the file a
- * repository needs, with GitHub's own page for adding it as a pull request.
+ * the Audit's read-only tokens. Updating them is a run of its own (UpdateSheet.tsx) with a token of
+ * its own (TokenSheet.tsx, ADR-024). Without that token the sheets here show the file a repository
+ * needs, with GitHub's own page for adding it as a pull request.
  */
 
 const githubTokens = "https://github.com/settings/personal-access-tokens";
+/** Where Dependabot security updates are turned on for every repository at once. */
+const githubSecurity = "https://github.com/settings/security_analysis";
 const cloudflareTokens = "https://dash.cloudflare.com/profile/api-tokens";
 
 interface Step { done: boolean | null; page: string }
@@ -22,6 +25,19 @@ interface RepositorySetup {
   merge: { checks: Step & { names: string[] }; allowed: Step; workflow: Step & { path: string; text: string } };
 }
 export type SourceSheet = { kind: "repository"; name: string } | { kind: "script"; count: number } | { kind: "site"; site: string; name: string; repository: string | null; chosen: boolean };
+
+/** What the rows can start. */
+export interface SourceActions {
+  show: (sheet: SourceSheet) => void;
+  open: (target: OverviewTarget) => void;
+  /** Opens the sheet that updates these repositories, by row. */
+  choose: (rows: string[]) => void;
+  /** Skips one waiting update; null while BoxPilot has no token for it. */
+  skip: ((row: OverviewRow, pull: NonNullable<OverviewRow["pulls"]>[number]) => void) | null;
+  addToken: () => void;
+  forgetToken: () => void;
+  writer: boolean;
+}
 
 const out = (href: string, words: ReactNode, label?: string) => <a className="updates-runtime__link" href={href} target="_blank" rel="noreferrer" aria-label={label}>{words}</a>;
 const nextWords = (row: OverviewRow) => `${row.next!.only === "patch" ? "The patch releases by themselves" : "By itself"}, ${row.next!.when}`;
@@ -35,18 +51,41 @@ const state = (row: OverviewRow) => (
   </span>
 );
 
-function repositoryColumns(now: number, show: (sheet: SourceSheet) => void, open: (target: OverviewTarget) => void): Array<TableColumn<OverviewRow>> {
+/** What each security alert still needs, in counts: an update that waits, a setting on GitHub, or a fix nobody published. */
+function Alerts({ row }: { row: OverviewRow }) {
+  if (!row.alerts) return null;
+  const { waiting = 0, fixable = 0, unfixed = 0 } = row.alertsBy ?? {};
+  const page = `${row.url}/security/dependabot`;
+  return (
+    <>
+      {out(page, countOf(row.alerts, "security alert"), `${countOf(row.alerts, "security alert")} in ${row.name}`)}
+      {waiting > 0 && <span className="updates-runtime__sub">{waiting} fixed by the updates below</span>}
+      {fixable > 0 && (row.fixes === false
+        ? <span className="updates-runtime__sub">{fixable} can be fixed, but GitHub makes no updates for them yet: {out(githubSecurity, "turn on Dependabot security updates", `Turn on Dependabot security updates for ${row.name}`)} (Enable all)</span>
+        : <span className="updates-runtime__sub">{fixable} can be fixed, but Dependabot made no update for {fixable === 1 ? "it" : "them"}. The alert says why.</span>)}
+      {unfixed > 0 && <span className="updates-runtime__sub">{unfixed} {unfixed === 1 ? "has" : "have"} no fixed version yet</span>}
+      {Boolean(row.alertList?.length) && (
+        <details className="updates-runtime__more">
+          <summary>Which alerts</summary>
+          <ul>{row.alertList!.map((alert, index) => <li key={alert.number ?? index}>{out(alert.url ?? page, alert.summary ?? alert.package ?? "Security alert")}<span className="updates-runtime__sub"> {[alert.package, alert.severity, alert.fixedIn ? `fixed in ${alert.fixedIn}` : "no fix yet"].filter(Boolean).join(", ")}</span></li>)}</ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+function repositoryColumns(now: number, { show, open, choose, skip }: SourceActions): Array<TableColumn<OverviewRow>> {
   return [
     { id: "what", header: "Repository", cell: (row) => <span className="updates-runtime"><strong>{row.url ? out(row.url, row.name) : row.name}</strong>{row.private && <span className="updates-runtime__sub">private</span>}</span> },
     {
       id: "waiting", header: "Waiting", cell: (row) => (
         <span className="updates-runtime">
-          {Boolean(row.alerts) && out(`${row.url}/security/dependabot`, countOf(row.alerts!, "security alert"), `${countOf(row.alerts!, "security alert")} in ${row.name}`)}
+          <Alerts row={row} />
           {Boolean(row.waiting) && out(`${row.url}/pulls/app%2Fdependabot`, countOf(row.waiting!, "update"), `${countOf(row.waiting!, "update")} in ${row.name}`)}
           {Boolean(row.pulls?.length) && (
             <details className="updates-runtime__more">
               <summary>What they are</summary>
-              <ul>{row.pulls!.map((pull) => <li key={pull.number}>{out(pull.url, pull.package ? `${pull.package} ${pull.from} to ${pull.to}` : pull.title)}{pull.checks && <span className={pull.checks === "failing" ? "updates-runtime__sub--due" : undefined}>, {checkWords[pull.checks]}</span>}</li>)}</ul>
+              <ul>{row.pulls!.map((pull) => <li key={pull.number}>{out(pull.url, pull.package ? `${pull.package} ${pull.from} to ${pull.to}` : pull.title)}{pull.checks && <span className={pull.checks === "failing" ? "updates-runtime__sub--due" : undefined}>, {checkWords[pull.checks]}</span>}{skip && pull.package && pull.step && <> <button type="button" className="updates-link" aria-label={`Skip ${pull.package} ${pull.to} in ${row.name}`} onClick={() => skip(row, pull)}>Skip</button></>}</li>)}</ul>
             </details>
           )}
           {!row.alerts && !row.waiting && <span className="updates-runtime__sub">{row.state === "current" ? "nothing" : "not known"}</span>}
@@ -61,8 +100,10 @@ function repositoryColumns(now: number, show: (sheet: SourceSheet) => void, open
           {row.kind === "unread" && toAudit(row, open)}
           {row.next?.by === "itself" && <span>{nextWords(row)}</span>}
           {row.state === "current" && row.merges && <span>Patch releases merge by themselves</span>}
-          {row.next?.by === "you" && (row.waiting ? out(`${row.url}/pulls/app%2Fdependabot`, "Merge them on GitHub", `Merge them on GitHub: ${row.name}`) : out(`${row.url}/security/dependabot`, "See them on GitHub", `See them on GitHub: ${row.name}`))}
-          {row.setup && <button type="button" className="updates-link" aria-label={`${row.setup === "look" ? "Have Dependabot look" : "Let patch releases merge"}: ${row.name}`} onClick={() => show({ kind: "repository", name: row.name })}>{row.setup === "look" ? "Have Dependabot look" : "Let patch releases merge"}</button>}
+          {Boolean(row.pulls?.length) && <Button risk="medium" aria-label={`Update ${row.name}`} onClick={() => choose([row.id])}>Update</Button>}
+          {!row.pulls?.length && row.setup === "look" && <Button risk="medium" aria-label={`Have Dependabot look: ${row.name}`} onClick={() => choose([row.id])}>Have Dependabot look</Button>}
+          {!row.pulls?.length && row.next?.by === "you" && Boolean(row.alerts) && out(`${row.url}/security/dependabot`, "See the alerts on GitHub", `See the alerts on GitHub: ${row.name}`)}
+          {row.setup && <button type="button" className="updates-link" aria-label={`Setup: ${row.name}`} onClick={() => show({ kind: "repository", name: row.name })}>Setup</button>}
         </span>
       ),
     },
@@ -71,7 +112,7 @@ function repositoryColumns(now: number, show: (sheet: SourceSheet) => void, open
 
 const known: Record<string, string> = { homepage: "its homepage is this site", name: "it has the same name", cloudflare: "Cloudflare says so", you: "you chose it" };
 
-function siteColumns(now: number, show: (sheet: SourceSheet) => void, open: (target: OverviewTarget) => void): Array<TableColumn<OverviewRow>> {
+function siteColumns(now: number, { show, open, choose }: SourceActions, updatable: Map<string, string>): Array<TableColumn<OverviewRow>> {
   return [
     { id: "what", header: "Website", cell: (row) => <span className="updates-runtime"><strong>{row.url ? out(row.url, row.name) : row.name}</strong>{Boolean(row.hostnames && row.hostnames.length > 1) && <span className="updates-runtime__sub">also {row.hostnames!.slice(1, 4).join(", ")}{row.hostnames!.length > 4 ? ` and ${row.hostnames!.length - 4} more` : ""}</span>}</span> },
     {
@@ -89,7 +130,8 @@ function siteColumns(now: number, show: (sheet: SourceSheet) => void, open: (tar
       id: "next", header: "What happens next", className: "updates-next-cell", cell: (row) => <span className="updates-next">{row.kind === "unread" ? toAudit(row, open) : row.next?.by === "itself" ? <span>{nextWords(row)}</span>
         : row.state !== "behind" ? null
           : /not live/.test(row.reason ?? "") && row.page ? out(row.page, "See its deployments", `See its deployments: ${row.name}`)
-            : row.repositoryUrl ? out(row.repositoryUrl, "Update its repository", `Update its repository: ${row.name}`) : null}</span>,
+            : row.repository && updatable.has(row.repository) ? <Button risk="medium" aria-label={`Update ${row.name}`} onClick={() => choose([updatable.get(row.repository!)!])}>Update</Button>
+              : row.repositoryUrl ? out(row.repositoryUrl, "Open its repository", `Open its repository: ${row.name}`) : null}</span>,
     },
   ];
 }
@@ -105,18 +147,25 @@ function Lacks({ group }: { group: OverviewGroup }) {
   );
 }
 
+/** The repositories that have something to update, by name: what a website's Update leads to. */
+export const updatableRepositories = (groups: OverviewGroup[]) => new Map(groups.flatMap((group) => group.rows).filter((row) => row.kind === "repository" && row.pulls?.length).map((row) => [row.name, row.id]));
+
 /** What one of these groups shows in place of the app columns: its own table, what is missing above it and where it was read below. */
-export function sourceView(group: OverviewGroup, now: number, show: (sheet: SourceSheet) => void, open: (target: OverviewTarget) => void) {
+export function sourceView(group: OverviewGroup, now: number, actions: SourceActions, updatable: Map<string, string>) {
+  const { show, choose, writer } = actions;
   const github = group.id === "repositories";
+  const unwatched = group.rows.filter((row) => row.kind === "repository" && row.setup === "look").map((row) => row.id);
   return {
-    columns: github ? repositoryColumns(now, show, open) : siteColumns(now, show, open),
+    columns: github ? repositoryColumns(now, actions) : siteColumns(now, actions, updatable),
     above: <>
       <Lacks group={group} />
-      {Boolean(group.scripted) && <div className="updates-offers__row"><span className="updates-note">{group.scripted === 1 ? "In 1 repository nothing looks for new versions." : `In ${group.scripted} repositories nothing looks for new versions.`}</span><Button onClick={() => show({ kind: "script", count: group.scripted! })}>{group.scripted === 1 ? "Set it up" : "Set them up together"}</Button></div>}
+      {github && !writer && group.rows.some((row) => row.kind === "repository") && <div className="updates-offers__row"><span className="updates-note">BoxPilot can merge the updates in your repositories once their checks pass. It needs a second GitHub token for that.</span><Button onClick={actions.addToken}>Add a token</Button></div>}
+      {Boolean(group.scripted) && <div className="updates-offers__row"><span className="updates-note">{group.scripted === 1 ? "In 1 repository nothing looks for new versions." : `In ${group.scripted} repositories nothing looks for new versions.`}</span><span className="updates-nights__result">{!writer && <button type="button" className="updates-link" onClick={() => show({ kind: "script", count: group.scripted! })}>Use a script instead</button>}<Button risk="medium" onClick={() => choose(unwatched)}>{group.scripted === 1 ? "Set it up" : "Set them up together"}</Button></span></div>}
     </>,
     empty: github ? { title: "No repository has anything to update", text: "Repositories with packages are listed here once the token can read them." } : { title: "No websites", text: "A Worker or Pages project with a hostname is listed here." },
     footer: <span className="updates-runtimes__sources">
-      Read: {github ? "GitHub" : "Cloudflare"} <RelativeTime at={group.readAt ?? null} now={now} fallback="never" />. {group.scheduled === false ? "The Audit's schedule is off, so BoxPilot looks only when you press Check again." : "BoxPilot looks every six hours."}
+      Read: {github ? "GitHub" : "Cloudflare"} <RelativeTime at={group.readAt ?? null} now={now} fallback="never" />. {group.scheduled === false ? "The Audit's schedule is off, so BoxPilot looks only when you press Check everything." : "BoxPilot looks every six hours."}
+      {github && writer && <> BoxPilot has a token that may update them. <button type="button" className="updates-link" onClick={actions.forgetToken}>Remove the token</button></>}
       {group.truncated && " Only the first 200 repositories were read."}
       {Boolean(group.unwatched?.length) && <details className="updates-runtime__more"><summary>{group.unwatched!.length} not compared</summary><ul>{group.unwatched!.map((entry) => <li key={entry.id}>{entry.url ? out(entry.url, entry.name) : entry.name}, {entry.why}{entry.site && <> <button type="button" className="updates-link" aria-label={`Change: ${entry.name}`} onClick={() => show({ kind: "site", site: entry.site!, name: entry.name, repository: "none", chosen: true })}>Change</button></>}</li>)}</ul></details>}
     </span>,
@@ -150,7 +199,7 @@ function useRead<T>(path: string) {
 const asPullRequest = <>On GitHub press Commit changes and choose <strong>Create a new branch</strong>: that makes it a pull request, so its checks run first.</>;
 const mark = (done: boolean | null, yes: string, no: string) => <StatusChip status={done === null ? "unknown" : done ? "good" : "neutral"}>{done === null ? "Not read" : done ? yes : no}</StatusChip>;
 
-function RepositorySheet({ name, onClose }: { name: string; onClose: () => void }) {
+function RepositorySheet({ name, writer, onClose }: { name: string; writer: boolean; onClose: () => void }) {
   const { body, error } = useRead<{ setup: RepositorySetup }>(`/api/v1/account-audit/updates/setup?repository=${encodeURIComponent(name)}`);
   const setup = body?.setup;
   const ready = Boolean(setup?.merge.checks.done);
@@ -160,7 +209,7 @@ function RepositorySheet({ name, onClose }: { name: string; onClose: () => void 
         {error && <Notice tone="danger" live title="What it needs could not be read">{error}</Notice>}
         {!setup && !error && <p className="updates-note">Reading what it needs…</p>}
         {setup && <>
-          <p className="updates-note">BoxPilot only reads GitHub, so these are yours to add. The row changes at the next read.</p>
+          <p className="updates-note">{writer ? "BoxPilot adds the first one for you, with Have Dependabot look. The other two are settings of the repository, which its token may not change." : "These are yours to add on GitHub. The row changes at the next read."}</p>
           <section aria-label="Look for new versions">
             <h3>Look for new versions {mark(setup.look.done, "Done", "Missing")}</h3>
             {setup.look.done
@@ -198,7 +247,7 @@ function ScriptSheet({ count, onClose }: { count: number; onClose: () => void })
     <Sheet title={`Have Dependabot look in ${countOf(count, "repository", "repositories")}`} kicker="A script for your computer" size="lg" onClose={onClose} focusFirstField={false} footer={<><Button onClick={onClose}>Close</Button>{body && <Button variant="primary" onClick={() => saveFile("add-dependabot.sh", body.script, "text/x-shellscript")}>Save the script</Button>}</>}>
       <div className="updates-setup">
         <p>It opens one pull request in each of these repositories that adds <code>.github/dependabot.yml</code>, written for the packages in it. It never writes to a default branch. Take out the lines of repositories you want to leave alone.</p>
-        <p>It runs on your computer with your own GitHub sign-in, through {out("https://cli.github.com", "GitHub's command line, gh")}. Sign in with <code>gh auth login</code>, then run <code>sh add-dependabot.sh</code> (on Windows, in Git Bash). BoxPilot does not run it: its token can only read.</p>
+        <p>It runs on your computer with your own GitHub sign-in, through {out("https://cli.github.com", "GitHub's command line, gh")}. Sign in with <code>gh auth login</code>, then run <code>sh add-dependabot.sh</code> (on Windows, in Git Bash). BoxPilot does not run it.</p>
         {error && <Notice tone="danger" live title="The script could not be read">{error}</Notice>}
         {body && <CodeBlock label="add-dependabot.sh" wrap={false} maxHeight="24rem">{body.script}</CodeBlock>}
       </div>
@@ -231,9 +280,9 @@ function SiteSheet({ sheet, repositories, csrfToken, onClose, onSaved }: { sheet
   );
 }
 
-export function SourceSheets({ sheet, repositories, csrfToken, onClose, onSaved }: { sheet: SourceSheet | null; repositories: string[]; csrfToken: string; onClose: () => void; onSaved: () => void }) {
+export function SourceSheets({ sheet, repositories, writer, csrfToken, onClose, onSaved }: { sheet: SourceSheet | null; repositories: string[]; writer: boolean; csrfToken: string; onClose: () => void; onSaved: () => void }) {
   if (!sheet) return null;
-  if (sheet.kind === "repository") return <RepositorySheet name={sheet.name} onClose={onClose} />;
+  if (sheet.kind === "repository") return <RepositorySheet name={sheet.name} writer={writer} onClose={onClose} />;
   if (sheet.kind === "script") return <ScriptSheet count={sheet.count} onClose={onClose} />;
   return <SiteSheet sheet={sheet} repositories={repositories} csrfToken={csrfToken} onClose={onClose} onSaved={onSaved} />;
 }
