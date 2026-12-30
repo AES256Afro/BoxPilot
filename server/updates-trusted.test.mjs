@@ -175,6 +175,22 @@ describe("the watch after an update", () => {
     return { trials, entry, staged, told, settings, later: (ms) => { at += ms; }, active };
   }
 
+  it("names the helper containers when only those moved, not a version that did not change", async () => {
+    const parts = { trial: { ...trial, version: "10.11.11", from: "jellyfin/jellyfin:10.11.11", parts: ["database", "cache"] } };
+    const { trials, entry, told, later } = server({ container: { status: "restarting", restarts: 5 } });
+    Object.assign(entry, parts);
+    await trials.tick(); later(4 * 60_000); await trials.tick();
+    expect(told[0].message).toBe("Jellyfin: it kept restarting (4 times since the update) after an update of its database and cache, so BoxPilot is putting the images before it back and skipping that update. The next one will be offered as usual.");
+    const refused = server({ container: { status: "restarting", restarts: 5 }, approve: async () => { throw new Error("the helper is not answering"); } });
+    Object.assign(refused.entry, parts);
+    await refused.trials.tick(); refused.later(4 * 60_000); await refused.trials.tick();
+    expect(refused.told[0].message).toMatch(/after an update of its database and cache, and BoxPilot could not put that back by itself \(the helper is not answering\)/);
+    const stopped = server({ container: { running: false, status: "exited", exitCode: 1 } });
+    Object.assign(stopped.entry, parts);
+    await stopped.trials.tick(); stopped.later(4 * 60_000); await stopped.trials.tick();
+    expect(stopped.told[0].message).toMatch(/^Jellyfin was updated \(its database and cache\) in the last day and is now stopped \(exit code 1\)/);
+  });
+
   it("puts an app back after two bad looks four minutes apart, as the owner, and tells them", async () => {
     const { trials, staged, told, later } = server({ container: { status: "restarting", restarts: 5 } });
     expect(await trials.tick()).toEqual({ judged: 1, putBack: [] });

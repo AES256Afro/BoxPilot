@@ -110,11 +110,16 @@ function appRow({ live, manifest, schedules }) {
     };
   }
   const state = !newerInCatalog ? "current" : updateHold || skippedVersion ? "held" : "behind";
+  // Its database or cache moves and its own version does not: two equal versions would explain nothing.
+  const parts = live.partsOnly ? (live.imageMoves ?? []).filter(({ service }) => service !== live.id) : [];
+  const named = parts.map(({ service }) => service).join(" and ");
+  const skippedWhat = parts.length ? `an update of its ${named}` : skippedVersion?.version ?? "this version";
   const cadence = state === "behind" ? appCadence(live.id, schedules) : null;
   return {
     id: `app:${live.id}`, kind: "app", app: live.id, name: manifest.name ?? live.id, installed: imageTag(live.installedImage), newest: imageTag(manifest.image?.reference) ?? manifest.image?.version ?? null,
     state, security: false,
-    reason: state !== "held" ? null : updateHold ? "You hold it at its version" : skippedVersion.why === "you chose to skip it" ? `You skipped ${skippedVersion.version ?? "this version"}` : `BoxPilot skips ${skippedVersion.version ?? "this version"}: ${skippedVersion.why ?? "no reason was recorded"}`,
+    ...(parts.length ? { change: parts.map(({ service, to }) => `${service}=${to}`).join(","), parts: parts.map(({ service, from, to }) => ({ name: service, from: from ? imageTag(from) : null, to: imageTag(to) })) } : {}),
+    reason: state === "current" ? null : state === "behind" ? (parts.length ? `An update of its ${named} waits` : null) : updateHold ? "You hold it at its version" : skippedVersion.why === "you chose to skip it" ? `You skipped ${skippedWhat}` : `BoxPilot skips ${skippedWhat}: ${skippedVersion.why ?? "no reason was recorded"}`,
     next: state !== "behind" ? null : cadence ? byItself(cadence) : byYou, open: { view: "catalog", app: live.id }, notes: null,
   };
 }
@@ -128,10 +133,17 @@ const runOrder = (row) => (row.kind === "node" && row.role === "boxpilot" ? 6 : 
  */
 function runChoices(rows) {
   return rows.filter((row) => row.state === "behind" && row.move && runOrder(row) !== undefined).sort((left, right) => runOrder(left) - runOrder(right) || left.name.localeCompare(right.name)).map((row) => ({
-    id: row.id, kind: row.kind, name: row.name, where: row.where ?? null, from: row.installed ?? null, to: row.newest ?? null, count: row.waiting || null,
+    // A run compares `to` before it starts one, so a helper container that moved on meanwhile has to show in it.
+    id: row.id, kind: row.kind, name: row.name, where: row.where ?? null, from: row.parts ? null : row.installed ?? null, to: row.parts ? row.parts.map((part) => `${part.name} ${part.to}`).join(", ") : row.newest ?? null, count: row.waiting || null,
     // A version that does not hold twice is left to the owner by the window; Ubuntu's packages have no such version.
-    keys: ["tool", "app", "node"].includes(row.kind) ? [`${row.id}@${row.newest}`] : [], operationId: row.move.operationId, parameters: row.move.parameters, ...(row.role === "boxpilot" ? { restarts: true } : {}),
+    keys: ["tool", "app", "node"].includes(row.kind) ? [`${row.id}@${row.change ?? row.newest}`] : [], operationId: row.move.operationId, parameters: row.move.parameters, ...(row.role === "boxpilot" ? { restarts: true } : {}),
   }));
+}
+
+/** The largest step among the images that move; null when none of their tags says. */
+function biggestStep(moves) {
+  const steps = moves.map(({ from, to }) => (from ? imageStep(from, to) : null));
+  return ["major", "minor", "patch"].find((step) => steps.includes(step)) ?? null;
 }
 
 /**
@@ -156,7 +168,7 @@ function withWindow(rows, { described, server, installed, settings, tries, now }
     if (row.kind === "boxpilot" && row.tag) moves.set(row.id, { operationId: "system.update", parameters: { tag: row.tag } });
     row.move = moves.get(row.id) ?? null;
     const app = apps.get(row.id);
-    if (app) row.step = imageStep(app.live.installedImage, app.manifest.image.reference);
+    if (app) row.step = row.parts ? biggestStep(app.live.imageMoves) : imageStep(app.live.installedImage, app.manifest.image.reference);
     row.window = windowRule(row, { settings, tries, app: apps.get(row.id) ?? null, seenAt: seen.get(row.id) ?? null, fromUbuntu: fromUbuntu.has(row.id), now });
     if (settings.enabled && row.window.runs && row.next?.by === "you") row.next = { by: "window", when: settings.startsAt, only: row.kind === "packages" && row.waiting > row.securityCount ? "security" : null };
   }

@@ -221,6 +221,7 @@ type RawLive = {
   updateAvailable?: boolean;
   updateHold?: { at?: string } | null;
   skippedVersion?: { version?: string | null } | null;
+  partsOnly?: boolean;
   folderProblems?: unknown[];
   killSwitchDrill?: { leaked?: boolean } | null;
   stoppedOnPurpose?: { at?: string | null } | null;
@@ -266,7 +267,7 @@ export function appFactsFrom(body: RawCatalog, serves: TailnetServe[]): CatalogF
       health: text(live.container?.health, "none"),
       troubledSidecar: troubled ? { id: text(troubled.id, "a helper"), status: text(troubled.status, "down") } : null,
       updateAvailable: Boolean(live.updateAvailable),
-      updatePassed: live.updateHold || live.skippedVersion ? { held: Boolean(live.updateHold), skipped: live.skippedVersion ? text(live.skippedVersion.version, "a version") : null } : null,
+      updatePassed: live.updateHold || live.skippedVersion ? { held: Boolean(live.updateHold), skipped: live.skippedVersion ? (live.partsOnly ? "an update of its helper containers" : text(live.skippedVersion.version, "a version")) : null } : null,
       folderProblems: list(live.folderProblems).length,
       vpnLeaked: Boolean(live.killSwitchDrill?.leaked),
       stoppedOnPurpose: Boolean(live.stoppedOnPurpose),

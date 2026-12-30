@@ -98,6 +98,10 @@ describe("what goes in by itself", () => {
     expect(why({ imageMoves: [{ service: "wiki", from: "a/wiki:1.0.0", to: "a/wiki:1.1.0" }] })).toContain("minor version");
     expect(why({ imageMoves: [{ service: "wiki", from: "a/wiki:1.0.0", to: "a/wiki:1.0.1" }, { service: "db", from: "postgres:16.15-alpine", to: "postgres:17.2-alpine" }] })).toBe("Its db moves too, from 16.15-alpine to 17.2-alpine");
     expect(why({ imageMoves: [{ service: "wiki", from: "a/wiki:1.0.0", to: "a/wiki:1.0.1" }, { service: "cache", from: null, to: "valkey:9" }] })).toBe("It brings a new part, cache");
+    // Its own version stays: a patch of its cache goes in, a bigger step of it waits, and "too" would be wrong.
+    const parts = (from, to) => ({ partsOnly: true, imageMoves: [{ service: "cache", from, to }] });
+    expect(rule({ kind: "app" }, { app: app(parts("valkey:9.1.1", "valkey:9.1.5")) }).runs).toBe(true);
+    expect(why(parts("valkey:9.1.5", "valkey:9.2.0"))).toBe("Its cache moves, from 9.1.5 to 9.2.0");
     // An answer without the images is no reason to go ahead.
     expect(why({ imageMoves: null })).toContain("could not be read");
   });

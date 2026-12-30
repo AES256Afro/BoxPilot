@@ -46,12 +46,16 @@ export interface LiveState {
   updateAvailable?: boolean;
   /** The catalog has a newer version, offered or not. */
   newerInCatalog?: boolean;
+  /** Set when the app's own image stays and only its helper containers (a database, a cache) would move. */
+  partsOnly?: boolean;
+  /** The images the catalog's version would change, while it has one; null when the deployed ones could not be read. */
+  imageMoves?: Array<{ service: string; from: string | null; to: string }> | null;
   /** Held at its version: no update moves it until released (M59). */
   updateHold?: { at: string | null } | null;
   /** The catalog's version, skipped: it failed to start, someone went back from it, or chose to (M59). */
   skippedVersion?: { reference: string; version: string | null; at: string | null; why: string | null } | null;
   /** Watched after its last update until `until`: it is put back if it keeps restarting (M59). */
-  trial?: { since: string; until: string; version: string | null; from: string | null; restarts: number } | null;
+  trial?: { since: string; until: string; version: string | null; from: string | null; restarts: number; parts?: string[] } | null;
   updateHistory?: Array<{ at: string; from: Record<string, string>; to: Record<string, string>; rolledBack?: boolean }>;
   installedImage?: string | null;
   folderProblems?: Array<{ path: string; volume: string; reason: string }>;

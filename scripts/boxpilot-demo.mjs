@@ -1341,12 +1341,15 @@ api.post("/schedules", (request, response) => {
   addedSchedules.push(schedule);
   response.status(201).json({ schedule });
 });
-// M59: one app held at its version, one with a version skipped after it failed, one watched after its update.
+// M59: one app held at its version, one with a version skipped after it failed, one watched after its update,
+// and one whose own version is current while a helper container of it has a newer image.
+const olderParts = { nextcloud: { redis: "valkey/valkey:8.1.9-alpine" } };
 const olderImages = { jellyfin: "jellyfin/jellyfin:10.11.10", "uptime-kuma": "louislam/uptime-kuma:2.4.1", vaultwarden: "vaultwarden/server:1.36.0-alpine", immich: "ghcr.io/immich-app/immich-server:v2.3.1" };
 function updatePolicyOf(manifest) {
   const version = manifest.image.version ?? manifest.image.reference;
   return {
-    newerInCatalog: manifest.id in olderImages,
+    newerInCatalog: manifest.id in olderImages || manifest.id in olderParts,
+    ...(olderParts[manifest.id] ? { updateAvailable: true, partsOnly: true, imageMoves: manifest.sidecars.filter(({ id }) => olderParts[manifest.id][id]).map(({ id, image }) => ({ service: id, from: olderParts[manifest.id][id], to: image })) } : {}),
     ...(olderImages[manifest.id] ? { installedImage: olderImages[manifest.id], imageMoves: [{ service: manifest.id, from: olderImages[manifest.id], to: manifest.image.reference }] } : {}),
     updateHold: manifest.id === "vaultwarden" ? { at: ago(72) } : null,
     skippedVersion: manifest.id === "immich" ? { reference: manifest.image.reference, version, at: ago(20), why: "it did not become healthy" } : null,

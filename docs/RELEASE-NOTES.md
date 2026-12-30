@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+- An app is offered an update when only its database, cache or another helper container has a newer image, such as a security fix for Redis. Before, that update waited until the app itself had a new version. The app's page and Updates name what moves, and Skip, Hold and Go back work for it too.
+
 ## 1.274.0 (2026-12-30)
 
 - Updates has a button that updates everything. Update everything lists all that waits on this server and in your repositories, with what each update does, and installs what you leave ticked, one after another. You can leave the page: it shows how far it is, you can stop it, and you get one message at the end. New major versions are listed but not ticked. BoxPilot's own update still asks for your password.

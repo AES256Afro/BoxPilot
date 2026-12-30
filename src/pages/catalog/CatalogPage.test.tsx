@@ -796,6 +796,38 @@ describe("App catalog: an installed app's sheet", () => {
     await waitFor(() => expect(JSON.parse(bodies.plex ?? "{}")).toEqual({ parameters: { id: "plex", skip: false } }));
   });
 
+  it("names the helper container an update is for when the app's own version stays", async () => {
+    const bodies: Record<string, string> = {};
+    const parts = { newerInCatalog: true, partsOnly: true, installedImage: manifest.image.reference, imageMoves: [{ service: "cache", from: "valkey:9.1.1", to: "valkey:9.1.5" }] };
+    const history = [{ at: "2026-12-20T03:00:00.000Z", from: { cache: "valkey:9.1.0" }, to: { cache: "valkey:9.1.1" } }];
+    serve(catalogOf([
+      { manifest, live: running("jellyfin", 8096, { ...parts, updateAvailable: true, updateHistory: history }) },
+      { manifest: { ...manifest, id: "plex", name: "Plex" }, live: running("plex", 32400, { ...parts, updateAvailable: false, skippedVersion: { reference: manifest.image.reference, version: "10.10.7", at: null, why: "you went back from it" } }) },
+    ]), (url, init) => {
+      const operation = /\/operations\/([a-z.]+)\/jobs$/.exec(url)?.[1];
+      if (operation) { bodies[operation] = init?.body as string; return stagedJob(operation); }
+      return undefined;
+    });
+    render(<CatalogPage csrfToken="csrf-token" />);
+    let sheet = await openApp("Jellyfin");
+    expect(within(sheet).getByText("update ready for its cache")).toBeTruthy();
+    expect(within(sheet).getByRole("button", { name: "Skip this update" })).toBeTruthy();
+    // An update of the cache alone is something to go back from as well.
+    expect(within(sheet).getByRole("button", { name: "Go back to cache valkey:9.1.0" })).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Update now" }));
+    const preview = (await screen.findByText(/itself stays on its version/)).textContent ?? "";
+    expect(preview).toContain("Jellyfin itself stays on its version. Its cache moves from valkey:9.1.1 to valkey:9.1.5. Pulls the image");
+    // The app's release notes say nothing about its cache.
+    expect(screen.queryByText(/elease notes/)).toBeNull();
+    expect(JSON.parse(bodies["app.update"] ?? "{}")).toEqual({ parameters: { id: "jellyfin", image: manifest.image.reference } });
+    cleanup();
+
+    render(<CatalogPage csrfToken="csrf-token" />);
+    sheet = await openApp("Plex");
+    expect(within(sheet).getByText("An update of its cache is skipped")).toBeTruthy();
+    expect(within(sheet).getByText(/The update after it will be offered as usual/)).toBeTruthy();
+  });
+
   it("says an app is watched after its update, and until when", async () => {
     const until = "2026-12-04T03:00:00.000Z";
     serve(catalogOf([{ manifest, live: running("jellyfin", 8096, { trial: { since: "2026-12-03T03:00:00.000Z", until, version: "10.10.7", from: "jellyfin/jellyfin:10.10.6", restarts: 0 } }) }]));

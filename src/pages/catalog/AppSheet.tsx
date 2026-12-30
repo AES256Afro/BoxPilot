@@ -155,15 +155,23 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
   const tunnel = tunnels[manifest.id];
   const verification = live?.backupVerification ?? null;
   const reach = installed && live ? reachOf(entry) : null;
-  const history = (live?.updateHistory ?? []).filter((update) => update.from?.[manifest.id]);
+  const history = (live?.updateHistory ?? []).filter((update) => Object.keys(update.from ?? {}).length > 0);
+  // What an entry goes back to: the app's own image, or its helper containers' when only those moved.
+  const wentFrom = (update: (typeof history)[number]) => update.from[manifest.id] ?? Object.entries(update.from).map(([service, reference]) => `${service} ${shortImage(reference)}`).join(", ");
   // M59: how this app's updates stand, said as the version fact's hint and a notice when it matters.
   const held = Boolean(installed && live?.updateHold);
   const skipped = installed ? live?.skippedVersion ?? null : null;
   const trial = installed ? live?.trial ?? null : null;
   const catalogVersion = manifest.image.version ?? shortImage(manifest.image.reference);
+  // The app's own version stays and its database or cache moves: said by name, for the versions are equal.
+  const parts = installed && live?.partsOnly ? (live.imageMoves ?? []).filter((move) => move.service !== manifest.id) : [];
+  const partNames = parts.map((move) => move.service).join(" and ");
+  const newest = parts.length ? `an update of its ${partNames}` : catalogVersion;
+  const newestTitle = `${newest[0].toUpperCase()}${newest.slice(1)}`;
   const versionHint = !installed ? undefined
-    : held ? (live?.newerInCatalog ? `held at this version; ${catalogVersion} is out` : "held at this version")
-      : skipped ? `${skipped.version ?? catalogVersion} skipped`
+    : held ? (live?.newerInCatalog ? `held at this version; ${newest} is out` : "held at this version")
+      : skipped ? `${parts.length ? newest : skipped.version ?? catalogVersion} skipped`
+        : live?.updateAvailable && parts.length ? `update ready for its ${partNames}`
         : live?.updateAvailable ? `update ready: ${live.installedImage ? shortImage(live.installedImage) : "installed image"} → ${shortImage(manifest.image.reference)}`
           : manifest.waiting ? `${manifest.waiting.version ?? "a newer version"} needs an update of BoxPilot first`
             : "up to date";
@@ -211,13 +219,13 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
       )}
 
       {held && (
-        <Notice tone="info" title={`${name} is held at its version`} action={may("app.update.hold") ? <Button risk={riskOf("app.update.hold")} onClick={() => act({ operationId: "app.update.hold", title: `Release the hold on ${name}`, parameters: { id: manifest.id, hold: false }, preview: <span>{name} is offered the catalog's version again{live?.newerInCatalog ? <> ({catalogVersion})</> : null}, and Update all and the nightly updates include it. Nothing about the app changes now.</span> })}>Release hold</Button> : undefined}>
+        <Notice tone="info" title={`${name} is held at its version`} action={may("app.update.hold") ? <Button risk={riskOf("app.update.hold")} onClick={() => act({ operationId: "app.update.hold", title: `Release the hold on ${name}`, parameters: { id: manifest.id, hold: false }, preview: <span>{name} is offered the catalog's version again{live?.newerInCatalog ? <> ({newest})</> : null}, and Update all and the nightly updates include it. Nothing about the app changes now.</span> })}>Release hold</Button> : undefined}>
           Update, Update all and the nightly updates leave it alone{live?.updateHold?.at ? <> (held since {new Date(live.updateHold.at).toLocaleDateString()})</> : null}.
         </Notice>
       )}
       {skipped && !held && (
-        <Notice tone="warning" title={`${skipped.version ?? catalogVersion} is skipped`} action={may("app.update.skip") ? <Button risk={riskOf("app.update.skip")} onClick={() => act({ operationId: "app.update.skip", title: `Offer ${name} ${skipped.version ?? catalogVersion} again`, parameters: { id: manifest.id, skip: false }, preview: <span>{name} is offered {skipped.version ?? catalogVersion} again, and Update all and the nightly updates include it. Nothing about the app changes now.</span> })}>Offer it again</Button> : undefined}>
-          {skipped.why ? <>Skipped because {skipped.why}{skipped.at ? <>, {new Date(skipped.at).toLocaleDateString()}</> : null}. </> : null}The version after it will be offered as usual.
+        <Notice tone="warning" title={`${parts.length ? newestTitle : skipped.version ?? catalogVersion} is skipped`} action={may("app.update.skip") ? <Button risk={riskOf("app.update.skip")} onClick={() => act({ operationId: "app.update.skip", title: parts.length ? `Offer ${name} ${newest} again` : `Offer ${name} ${skipped.version ?? catalogVersion} again`, parameters: { id: manifest.id, skip: false }, preview: <span>{name} is offered {parts.length ? newest : skipped.version ?? catalogVersion} again, and Update all and the nightly updates include it. Nothing about the app changes now.</span> })}>Offer it again</Button> : undefined}>
+          {skipped.why ? <>Skipped because {skipped.why}{skipped.at ? <>, {new Date(skipped.at).toLocaleDateString()}</> : null}. </> : null}The {parts.length ? "update" : "version"} after it will be offered as usual.
         </Notice>
       )}
 
@@ -238,12 +246,14 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
             </>
             : <Button risk={riskOf("app.action")} onClick={() => lifecycle("start", `Start ${name}`)}>Start</Button>)}
         {installed && !held && may("app.update") && (
-          <Button variant={live?.updateAvailable ? "primary" : "secondary"} risk={riskOf("app.update")} onClick={() => act({ operationId: "app.update", title: `Update ${name}`, parameters: { id: manifest.id, ...(live?.updateAvailable ? { image: manifest.image.reference } : {}) }, preview: <div><p>{live?.updateAvailable ? <>Updates from <code title={live.installedImage ?? undefined}>{shortImage(live.installedImage)}</code> to <code title={manifest.image.reference}>{shortImage(manifest.image.reference)}</code>. </> : null}Pulls the image and recreates the container. The previous image is restored if the new one fails to become healthy, and for a day after, BoxPilot puts it back by itself if it keeps restarting or stops.</p>{live?.updateAvailable ? <ReleaseNotes id={manifest.id} version={manifest.image.version} /> : null}</div> })}>
+          <Button variant={live?.updateAvailable ? "primary" : "secondary"} risk={riskOf("app.update")} onClick={() => act({ operationId: "app.update", title: `Update ${name}`, parameters: { id: manifest.id, ...(live?.updateAvailable ? { image: manifest.image.reference } : {}) }, preview: <div><p>{live?.updateAvailable && parts.length ? <>{name} itself stays on its version. {parts.map((move) => <span key={move.service}>{move.from ? <>Its {move.service} moves from <code title={move.from}>{shortImage(move.from)}</code> to <code title={move.to}>{shortImage(move.to)}</code>. </> : <>It brings a new helper container, {move.service}, on <code title={move.to}>{shortImage(move.to)}</code>. </>}</span>)}</> : live?.updateAvailable ? <>Updates from <code title={live.installedImage ?? undefined}>{shortImage(live.installedImage)}</code> to <code title={manifest.image.reference}>{shortImage(manifest.image.reference)}</code>. </> : null}Pulls the image and recreates the container. The previous image is restored if the new one fails to become healthy, and for a day after, BoxPilot puts it back by itself if it keeps restarting or stops.</p>{live?.updateAvailable && !parts.length ? <ReleaseNotes id={manifest.id} version={manifest.image.version} /> : null}</div> })}>
             {live?.updateAvailable ? "Update now" : "Update"}
           </Button>
         )}
         {installed && live?.updateAvailable && may("app.update.skip") && (
-          <Button risk={riskOf("app.update.skip")} onClick={() => act({ operationId: "app.update.skip", title: `Skip ${name} ${catalogVersion}`, parameters: { id: manifest.id, skip: true }, preview: <div><p>{name} stays on its version, and Update all and the nightly updates pass {catalogVersion} by. The version after it will be offered as usual.</p><ReleaseNotes id={manifest.id} version={manifest.image.version} /></div> })}>Skip this version</Button>
+          <Button risk={riskOf("app.update.skip")} onClick={() => act({ operationId: "app.update.skip", title: parts.length ? `Skip ${newest} for ${name}` : `Skip ${name} ${catalogVersion}`, parameters: { id: manifest.id, skip: true }, preview: parts.length
+            ? <p>{name} and its {partNames} stay as they are, and Update all and the nightly updates pass this update by. The one after it will be offered as usual.</p>
+            : <div><p>{name} stays on its version, and Update all and the nightly updates pass {catalogVersion} by. The version after it will be offered as usual.</p><ReleaseNotes id={manifest.id} version={manifest.image.version} /></div> })}>Skip this {parts.length ? "update" : "version"}</Button>
         )}
         {installed && may("app.reconfigure") && <Button onClick={() => ctx.configure(entry, "reconfigure")}>Settings</Button>}
         {installed && may("app.backup") && (
@@ -284,15 +294,15 @@ function Overview({ entry, ctx, onTab, backupCount }: { entry: Entry; ctx: Catal
             {history.map((update) => (
               <li key={update.at} className="catalog-row">
                 <span className="catalog-row__main">
-                  <code>{update.from[manifest.id]}</code>
+                  <code>{wentFrom(update)}</code>
                   <span className="catalog-row__dim">{update.rolledBack ? "before going back" : "before updating"}, {new Date(update.at).toLocaleDateString()}</span>
                 </span>
                 {may("app.rollback") && (
-                  <Button risk={riskOf("app.rollback")} aria-label={`Go back to ${update.from[manifest.id]}`} onClick={() => act({
+                  <Button risk={riskOf("app.rollback")} aria-label={`Go back to ${wentFrom(update)}`} onClick={() => act({
                     operationId: "app.rollback",
-                    title: `Put ${name} back on ${update.from[manifest.id]}`,
+                    title: `Put ${name} back on ${wentFrom(update)}`,
                     parameters: { id: manifest.id, at: update.at },
-                    preview: <span>Takes a backup of its data first, then puts {name} back on <code>{update.from[manifest.id]}</code>{Object.keys(update.from).length > 1 ? <> along with{Object.entries(update.from).filter(([service]) => service !== manifest.id).map(([service, reference]) => <span key={service}> its {service} on <code>{reference}</code></span>)}</> : null}. Your data and settings are untouched; only the versions change.</span>,
+                    preview: <span>Takes a backup of its data first, then puts {name} back on <code>{wentFrom(update)}</code>{update.from[manifest.id] && Object.keys(update.from).length > 1 ? <> along with{Object.entries(update.from).filter(([service]) => service !== manifest.id).map(([service, reference]) => <span key={service}> its {service} on <code>{reference}</code></span>)}</> : null}. Your data and settings are untouched; only the versions change.</span>,
                   })}>Go back to this</Button>
                 )}
               </li>

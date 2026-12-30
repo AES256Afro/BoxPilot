@@ -69,6 +69,20 @@ describe("Update everything", () => {
     }]);
   });
 
+  it("names the helper container that moves when an app's own version stays", async () => {
+    const cloud = row({ id: "app:cloud", name: "Cloud", installed: "31.0.1", newest: "31.0.1", step: "patch", parts: [{ name: "cache", from: "9.1.1", to: "9.1.5" }], reason: "An update of its cache waits", move: { operationId: "app.update", parameters: { id: "cloud", checkpoint: true, image: "cloud:31.0.1" } } });
+    serve(await reportOf({ rows: [cloud] }));
+    render(<UpdatesPage csrfToken="csrf-token" />);
+    await press("Update everything");
+    const sheet = await sheetNamed(/Update everything/);
+    expect(sheet.getByRole("checkbox", { name: /^Cloud cache 9\.1\.1 to 9\.1\.5/ })).toBeTruthy();
+    expect(sheet.getByText(/then updates its cache/)).toBeTruthy();
+    expect(sheet.queryByText(/31\.0\.1/)).toBeNull();
+    fireEvent.click(sheet.getByRole("button", { name: "Cancel" }));
+    await press("Update Cloud");
+    expect(await screen.findByRole("dialog", { name: "Update Cloud's cache" })).toBeTruthy();
+  });
+
   it("stays open and says why when nothing was started", async () => {
     serve(await reportOf(), { answer: () => json({ error: "Approvals ask for a second person", code: "run_refused" }, 409) });
     render(<UpdatesPage csrfToken="csrf-token" />);

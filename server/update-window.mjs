@@ -80,6 +80,8 @@ const waits = (why) => ({ runs: false, why });
 const bigger = { minor: "A new minor version can change how it works", major: "A new major version can break what is set up" };
 const waysIn = new Set(["cloudflared", "nginx-proxy-manager", "wg-easy"]);
 const triedKey = (id, version) => `${id}@${version}`;
+/** What a row's tries are counted under: its newest version, or the images when that is not what moves. */
+const triedFor = (row) => row.change ?? row.newest;
 const triedOut = (tries, id, version) => (tries?.[triedKey(id, version)]?.count ?? 0) >= mostTries;
 const triedWords = "BoxPilot tried this version twice and it did not hold";
 
@@ -95,7 +97,7 @@ function appRule({ live, manifest }) {
     const step = from ? imageStep(from, to) : null;
     if (step === "patch") continue;
     if (own) return waits(step ? bigger[step] : "Its version numbers do not say how big the step is");
-    return waits(from ? `Its ${service} moves too, from ${imageParts(from).tag} to ${imageParts(to).tag}` : `It brings a new part, ${service}`);
+    return waits(from ? `Its ${service} moves${live.partsOnly ? "" : " too"}, from ${imageParts(from).tag ?? "an image with no version"} to ${imageParts(to).tag}` : `It brings a new part, ${service}`);
   }
   return itself();
 }
@@ -109,7 +111,7 @@ export function windowRule(row, { settings, tries = {}, app = null, seenAt = nul
   const kind = row.kind === "tool" && !fromUbuntu ? "tools" : { app: "apps", node: "node" }[row.kind] ?? "security";
   const rule = ruleOf();
   if (!rule.runs) return rule;
-  if (kind !== "security" && triedOut(tries, row.id, row.newest)) return waits(triedWords);
+  if (kind !== "security" && triedOut(tries, row.id, triedFor(row))) return waits(triedWords);
   return settings.kinds.includes(kind) ? rule : waits("You left this kind out of the window");
 
   function ruleOf() {
@@ -145,7 +147,7 @@ export function windowPlan({ rows, packages = [], moves, tries = {}, now }) {
   for (const row of rows.filter((entry) => ["tool", "app", "node"].includes(entry.kind) && entry.window?.runs && !(Date.parse(entry.window.from ?? "") > now.getTime())).sort((left, right) => last(left) - last(right) || left.name.localeCompare(right.name))) {
     const move = moves.get(row.id);
     if (!move) continue;
-    items.push({ id: row.id, kind: row.kind === "tool" ? "tools" : row.kind === "app" ? "apps" : "node", name: row.name, where: row.where ?? null, from: row.installed ?? null, to: row.newest ?? null, keys: [triedKey(row.id, row.newest)], operationId: move.operationId, parameters: move.parameters, ...(row.role === "boxpilot" ? { restarts: true } : {}) });
+    items.push({ id: row.id, kind: row.kind === "tool" ? "tools" : row.kind === "app" ? "apps" : "node", name: row.name, where: row.where ?? null, from: row.change ? null : row.installed ?? null, to: row.change ? null : row.newest ?? null, keys: [triedKey(row.id, triedFor(row))], operationId: move.operationId, parameters: move.parameters, ...(row.role === "boxpilot" ? { restarts: true } : {}) });
   }
   return items;
 }

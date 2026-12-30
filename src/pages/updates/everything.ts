@@ -15,6 +15,8 @@ export interface OverviewRow {
   window?: { runs: boolean; from?: string; why?: string };
   /** The operation that updates it (server/updates-overview.mjs), only on what is behind and can be updated from here. */
   move?: { operationId: string; parameters: Record<string, unknown> } | null;
+  /** The app's own version stays and these helper containers of it move. */
+  parts?: Array<{ name: string; from: string | null; to: string | null }>;
   /** The Ubuntu packages behind a row that stands for several. */
   names?: string[];
   open: OverviewTarget; notes?: string | null; role?: string; where?: string; step?: "major" | "minor" | "patch" | null;
