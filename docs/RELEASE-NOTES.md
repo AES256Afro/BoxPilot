@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.274.0 (2026-12-30)
+
 - Updates has a button that updates everything. Update everything lists all that waits on this server and in your repositories, with what each update does, and installs what you leave ticked, one after another. You can leave the page: it shows how far it is, you can stop it, and you get one message at the end. New major versions are listed but not ticked. BoxPilot's own update still asks for your password.
 - Check everything replaces Check again on Updates. It reads Ubuntu's lists, the releases, your repositories and your websites again.
 - Each row on Updates has its own Update button. Until now a row only led to the page that updates it.
