@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.276.0 (2026-12-30)
+
 - Backups shows how much room each app's backups take, on this server and on the backup drive, and how soon the drive is full.
 - You can limit how many backups of each app are kept, for all apps or for one, on this server and on the backup drive. The page shows which ones a limit deletes before you save it. Until you set a limit for the backup drive, nothing is deleted from it.
 - Delete oldest removes as many of an app's oldest backups as you choose. The newest three always stay.
