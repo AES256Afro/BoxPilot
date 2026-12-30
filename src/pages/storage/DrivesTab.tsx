@@ -36,6 +36,8 @@ export interface DrivesTabProps {
   onReread?: () => void;
   /** "Share on network": open File sharing's Add a share with this folder filled in. */
   onShareFolder: (prefill: { name: string; path: string }) => void;
+  /** Opens a drive's files, by its managed name. Left out for a role that may not see them. */
+  onOpenDrive?: (drive: string) => void;
   /** Each drive's SMART health as the storage scan last read it, by device (/dev/sda). */
   driveHealth?: DriveHealth[];
 }
@@ -97,7 +99,7 @@ const healthRowStatus = (disk: DriveHealth | undefined): Status | undefined => {
   return status === "danger" || status === "warning" ? status : undefined;
 };
 
-export default function DrivesTab({ csrfToken, role, report, loading, autoReconnect, mapApps, sambaShares, onChanged, onReread, onShareFolder, driveHealth = [] }: DrivesTabProps) {
+export default function DrivesTab({ csrfToken, role, report, loading, autoReconnect, mapApps, sambaShares, onChanged, onReread, onShareFolder, onOpenDrive, driveHealth = [] }: DrivesTabProps) {
   const { start, dialog, active } = useOperation(csrfToken, () => onChanged());
   const [form, setForm] = useState<MountForm | null>(null);
   // The device just formatted, whose mount form opens once the drives are read again: its new
@@ -295,6 +297,7 @@ export default function DrivesTab({ csrfToken, role, report, loading, autoReconn
     {
       id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "Actions", className: "storage-actions-cell", cell: ({ name, mount }) => (
         <span className="storage-actions">
+          {onOpenDrive && <Button aria-label={`Open ${mount.target}`} onClick={() => onOpenDrive(name)}>Open</Button>}
           {may("storage.check") && mount.target === mountpointFor(name) && checkableFs(mount.fstype) && (
             <Button risk={riskOf("storage.check")} aria-label={`Check this drive: ${mount.target}`} onClick={() => checkDrive(name, mount)}>Check</Button>
           )}

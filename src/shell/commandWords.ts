@@ -120,6 +120,7 @@ export const moreFeatures: Array<{ id: string; label: string; view: ViewName; ta
   { id: "system:power", label: "Power: UPS, watchdog, after a power cut", view: "system", tab: "power", keywords: "shutdown shut down power off outage battery wake" },
   { id: "system:watchdog", label: "Watchdog", view: "system", tab: "power", keywords: "hang frozen reset hardware" },
   { id: "system:space", label: "Free up space", view: "system", tab: "housekeeping", keywords: "free space clean cleanup disk full reclaim housekeeping delete old" },
+  { id: "storage:files", label: "Files on a drive", view: "storage", tab: "drives", keywords: "open browse folder delete remove files free up room space largest trash empty" },
   { id: "storage:sharing", label: "File sharing", view: "storage", tab: "sharing", keywords: "nas windows mac smb samba nfs network drive share a folder recycle bin" },
   { id: "storage:health", label: "Drive health (SMART)", view: "storage", tab: "drives", keywords: "s.m.a.r.t disk failing temperature hours hdd ssd" },
   { id: "network:vpn", label: "VPN", view: "network", tab: "vpn", keywords: "wireguard openvpn provider exit tunnel kill switch" },

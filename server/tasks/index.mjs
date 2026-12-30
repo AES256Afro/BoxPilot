@@ -11,6 +11,7 @@ import { storageCheck, storageClearMark, storageFormat, storageLvmExtend, storag
 import { powerOffCheck, storageDockerOrder, storageSafelyRemove, storageVolumeState } from "./drive-shutdown.mjs";
 import { clearBootPartitionMark } from "./boot-partition.mjs";
 import { storageWritable } from "./drive-writable.mjs";
+import { driveFilesEmpty, driveFilesRestore, driveFilesTrash } from "./drive-files.mjs";
 import { shareMount, shareReconnect, shareUnmount } from "./shares.mjs";
 import { moveBackupMount } from "./backup-mount-move.mjs";
 import { appDataMove } from "./app-data-move.mjs";
@@ -102,6 +103,9 @@ export const tasks = Object.freeze({
   "storage.safely-remove": storageSafelyRemove,
   "storage.copy-drive": storageCopyDrive,
   "storage.swap-drive": storageSwapDrive,
+  "storage.files.trash": driveFilesTrash,
+  "storage.files.restore": driveFilesRestore,
+  "storage.files.trash.empty": driveFilesEmpty,
   "storage.clear-mark": storageClearMark,
   "storage.boot-mark-clear": clearBootPartitionMark,
   "storage.docker-order": storageDockerOrder,

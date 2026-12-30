@@ -2044,3 +2044,53 @@ way to delete the oldest.
 - An older machine snapshot on the drive may name a backup that is gone. It restores the app's settings
   then, without its data.
 - The copies to another machine and to the cloud still delete nothing. They have no limit yet.
+
+---
+
+## ADR-027: Files on a drive are deleted through a trash on that drive
+
+**Date:** 2026-12-30 · **Status:** Accepted · **Settles:** how BoxPilot deletes files and folders the owner no longer needs
+
+### Context
+
+The backup drive also holds the owner's own files, and BoxPilot had no way to look at them. Freeing
+room meant opening the drive on another computer or using a shell. The owner asked to open a drive in
+BoxPilot and remove files and folders there.
+
+Deleting runs as root, on drives where other programs and other computers write at the same time. A
+folder can become a link between a check and the deletion, and a drive can be unplugged, which leaves an
+ordinary folder of the system disk at the same path.
+
+### Decision
+
+- **Storage opens a drive or a network share** that BoxPilot mounts, shows a folder's items with the
+  largest first, and deletes the ticked ones. An operator can look. Only the owner can delete.
+- **Deleting is two operations.** `storage.files.trash` (medium) moves the items to `.boxpilot-trash` at
+  the top of the same drive, with a record of where each was. `storage.files.restore` (low) moves them
+  back. `storage.files.trash.empty` (high, with the drive's name typed) deletes them for good. Only the
+  third frees room, and the page says so.
+- **The approval shows each item and its size**, measured again just before. Emptying sends the ids of
+  the items shown, and the job deletes no others.
+- **Sizes have a time limit**: 20 seconds for a folder, 2 minutes on request. An item that was not
+  finished is shown as "more than" what was counted. The reads run in a process of their own, because a
+  network drive that stops answering would block the root helper.
+- **Every step starts from the open drive** (`server/drive-files.mjs`). The job opens the drive's top
+  folder once and checks it against the mount table. From there it goes down one folder at a time with
+  `O_NOFOLLOW`, through the folder it already holds open, and each folder must belong to the same mount.
+  A link is moved or deleted as a link. When the drive goes away, the job stops.
+- **What stays**, with the reason beside it: a folder that an installed app, a container or a VM uses,
+  with everything in it and every folder above it; a folder shared over Samba or NFS and the folders
+  above it; a mount point; BoxPilot's own records; and `boxpilot-local-mirror`, for which the page opens
+  Backups. A drive that is part of the system disk is refused.
+- **When BoxPilot cannot tell which folders are in use, nothing is deleted**: Docker or the app list
+  not answering is a reason to refuse.
+
+### Consequences
+
+- Files inside an app's folder, such as a film in Jellyfin's library, cannot be deleted here. The app
+  itself or the drive's share is the way to do that.
+- A full drive needs the trash emptied before it has more room. Nothing empties the trash by itself.
+- On a completely full drive the move to the trash can fail, because it writes a small record. The error
+  says to empty the trash first.
+- An item that is partly deleted, because emptying was interrupted, cannot be put back.
+- Drives that BoxPilot did not mount are not listed.

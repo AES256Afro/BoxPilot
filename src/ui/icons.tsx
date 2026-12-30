@@ -33,6 +33,10 @@ export function MonitorIcon(props: IconProps) {
 }
 
 /** The page header's "about this page" toggle (M33.8). */
+export function FolderIcon(props: IconProps) {
+  return <Svg {...props}><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2.2 2.5h8.2A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" /></Svg>;
+}
+
 export function InfoIcon(props: IconProps) {
   return <Svg {...props}><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></Svg>;
 }
