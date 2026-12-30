@@ -140,7 +140,7 @@ const swapFilePath = "/swap.boxpilot";
  * mounted where that name mounts (a share's marker is `share-<name>`; the backup destination may
  * still be at its old place), or the swap file.
  */
-function isEntryOf(name, line) {
+export function isEntryOf(name, line) {
   const text = String(line ?? "").trim();
   if (!text || text.startsWith("#")) return false;
   const [source, mountpoint] = text.split(/\s+/);

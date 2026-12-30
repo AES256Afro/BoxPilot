@@ -6,6 +6,7 @@ import { readJson } from "../../http";
 import { appFolders, type MapApp, type MapSambaShare } from "../../storageMap";
 import { useTailnetHosts } from "../../tailnetHosts";
 import { Button, Notice, PageHeader, Tabs, useUrlParam, type Status, type TabItem } from "../../ui";
+import DriveFiles, { useFilePlace } from "./DriveFiles";
 import DrivesTab from "./DrivesTab";
 import FileSharingTab from "./FileSharingTab";
 import MountsTab from "./MountsTab";
@@ -22,7 +23,8 @@ import "./storage.css";
  * space in mono, then the tabs by what the owner does: the drives BoxPilot mounted and every disk
  * (Drives), folders mounted from a NAS (Shares), this server's own file servers (File sharing),
  * restore points (Snapshots), and where the data lives and how full it is (Mounts). Long forms are
- * sheets; what the page is for is behind the header's info toggle.
+ * sheets; what the page is for is behind the header's info toggle. Opening a drive (ADR-027) puts its
+ * files in place of the tabs.
  */
 
 export interface StoragePageProps {
@@ -51,6 +53,7 @@ const tabIds: readonly TabId[] = ["drives", "shares", "sharing", "snapshots", "m
 
 export default function StoragePage({ csrfToken, role = "owner", onNavigate }: StoragePageProps) {
   const [tab, setTab] = useUrlParam<TabId>("tab", tabIds, "drives");
+  const [place, setPlace] = useFilePlace();
   const [report, setReport] = useState<StorageReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -160,6 +163,13 @@ export default function StoragePage({ csrfToken, role = "owner", onNavigate }: S
     { id: "mounts", label: "Mounts", count: report ? mounts.length : undefined, status: full.length ? "danger" : soon.length ? "warning" : undefined, statusLabel: full.length ? `${full.length} nearly full` : soon.length ? "filling up" : undefined },
   ];
 
+  // Every file name on a drive, whoever owns it: for operators and the owner, as the server has it.
+  const mayOpen = role !== "viewer";
+  const opened = mayOpen ? place : null;
+  const openDrive = mayOpen ? (drive: string) => setPlace({ drive, folder: "", trash: false }) : undefined;
+  // Back on the tabs, the address names the one showing again.
+  const showPlace = (next: typeof place) => { setPlace(next); if (!next) setTab(tab); };
+
   const shareFolder = (prefill: { name: string; path: string }) => {
     setSharePrefill({ ...prefill, key: Date.now() });
     setTab("sharing");
@@ -183,18 +193,20 @@ export default function StoragePage({ csrfToken, role = "owner", onNavigate }: S
 
       {error && <Notice tone="danger" live title="The storage state could not be read" action={<Button onClick={refreshAll}>Try again</Button>}>{error}</Notice>}
 
+      {opened ? <DriveFiles csrfToken={csrfToken} role={role} place={opened} onPlace={showPlace} onChanged={refreshAll} /> : <>
       {/* What the look puts above the tabs (M41): the disks to scale, or a glance at the drives. */}
       <StorageLead csrfToken={csrfToken} role={role} report={report} loading={loading} forecasts={forecasts} fsSnapshots={fsSnapshots} sambaShares={mapShares} shareHost={shareHost} autoReconnect={autoReconnect} onTab={setTab} onNavigate={onNavigate} onChanged={refreshAll} />
 
       <Tabs<TabId> label="Storage" tabs={tabs} value={tab} onChange={setTab}>
         {(current) => {
-          if (current === "shares") return <SharesTab csrfToken={csrfToken} role={role} report={report} loading={loading} tailnetHosts={tailnetHosts} onChanged={refreshAll} />;
+          if (current === "shares") return <SharesTab csrfToken={csrfToken} role={role} report={report} loading={loading} tailnetHosts={tailnetHosts} onChanged={refreshAll} onOpenDrive={openDrive} />;
           if (current === "sharing") return <FileSharingTab csrfToken={csrfToken} role={role} samba={samba} nfs={nfs} folders={shareableFolders(report)} prefill={sharePrefill} onPrefillUsed={() => setSharePrefill(null)} onChanged={refreshAll} onNavigate={onNavigate} />;
           if (current === "snapshots") return <SnapshotsTab csrfToken={csrfToken} role={role} report={report} loading={loading} fsSnapshots={fsSnapshots} onChanged={refreshAll} />;
           if (current === "mounts") return <MountsTab report={report} loading={loading} forecasts={forecasts} usage={usage} lastMeasured={lastMeasured} mapApps={mapApps} mapShares={mapShares} shareHost={shareHost} />;
-          return <DrivesTab csrfToken={csrfToken} role={role} report={report} loading={loading} autoReconnect={autoReconnect} mapApps={mapApps} sambaShares={mapShares} onChanged={refreshAll} onReread={rereadQuietly} onShareFolder={shareFolder} driveHealth={driveHealth} />;
+          return <DrivesTab csrfToken={csrfToken} role={role} report={report} loading={loading} autoReconnect={autoReconnect} mapApps={mapApps} sambaShares={mapShares} onChanged={refreshAll} onReread={rereadQuietly} onShareFolder={shareFolder} onOpenDrive={openDrive} driveHealth={driveHealth} />;
         }}
       </Tabs>
+      </>}
     </div>
   );
 }

@@ -372,6 +372,51 @@ const demoLimitsPreview = ({ id, server = 5, drive = 0 }) => {
   return { going, copies: going.reduce((sum, entry) => sum + entry.copies, 0), bytes: going.reduce((sum, entry) => sum + entry.bytes, 0), drive: { answered: true, reason: null } };
 };
 
+/**
+ * The files on the two drives the demo mounts (ADR-027), as {name: [bytes, days since it changed,
+ * what is in it]}: folders an app uses, BoxPilot's backups on the NAS, a folder too large to count
+ * in time (`slow`), a drive's copy and the leftovers someone would delete.
+ */
+const jellyfinUses = (words) => ({ by: "app", words });
+const demoDrives = {
+  media: { mountpoint: "/mnt/media", source: "/dev/sda1", fstype: "ext4", sizeBytes: 4000 * GiB, freeBytes: 1290 * GiB, files: {
+    films: { bytes: 1240 * GiB, days: 4, files: 812, blocked: jellyfinUses("Jellyfin uses this."), inside: { "Example Film (2019)": { bytes: 38 * GiB, days: 210, files: 3 }, "Another Film (2021)": { bytes: 24.5 * GiB, days: 96, files: 2 } } },
+    series: { bytes: 610 * GiB, days: 1, files: 2304, blocked: jellyfinUses("Jellyfin uses this.") },
+    "old-laptop-2019": { bytes: 412 * GiB, days: 1490, files: 184_220, inside: {
+      Pictures: { bytes: 268 * GiB, days: 1502, files: 61_204 }, Documents: { bytes: 12.4 * GiB, days: 1490, files: 8_112 }, "Virtual Machines": { bytes: 118 * GiB, days: 1611, files: 14 }, Downloads: { bytes: 13.1 * GiB, days: 1495, files: 2_240 }, "disk-image.vhdx": { bytes: 0.5 * GiB, days: 1601, file: true } } },
+    "copy-of-archive": { bytes: 268 * GiB, days: 38, files: 51_002, copyOf: "archive" },
+    torrents: { bytes: 96 * GiB, days: 2, slow: true }, music: { bytes: 44 * GiB, days: 19, files: 9_480, blocked: jellyfinUses("Jellyfin uses this.") },
+    "camera-sd-card.zip": { bytes: 29.7 * GiB, days: 402, file: true }, "notes.txt": { bytes: 4096, days: 800, file: true }, "lost+found": { bytes: 16_384, days: 1700, files: 0, blocked: { by: "filesystem", words: "The filesystem keeps this folder for repairs." } },
+  } },
+  "share-nas-public": { mountpoint: "/mnt/nas-public", source: "//nas.local/Public", fstype: "cifs", sizeBytes: 8000 * GiB, freeBytes: 4900 * GiB, files: {
+    "boxpilot-local-mirror": { bytes: 653 * GiB, days: 0, files: 4_120, blocked: { by: "backups", words: "BoxPilot keeps its backups here. Delete old ones on the Backups page." } },
+    "Family Videos": { bytes: 1420 * GiB, days: 61, slow: true }, "Phone Backup 2020": { bytes: 184 * GiB, days: 1980, files: 40_117 }, Scans: { bytes: 6.2 * GiB, days: 33, files: 911 },
+  } },
+};
+const demoDrive = (name) => (Object.hasOwn(demoDrives, name) ? demoDrives[name] : demoDrives.media);
+const demoFolder = (drive, folder = "") => String(folder).split("/").filter(Boolean).reduce((at, part) => ({ files: at.files?.[part]?.inside ?? {}, blocked: at.files?.[part]?.blocked ?? at.blocked ?? null }), { files: demoDrive(drive).files, blocked: null });
+const demoFiles = ({ drive = "media", folder = "" }) => {
+  const { mountpoint, source, fstype, sizeBytes, freeBytes } = demoDrive(drive);
+  const { files, blocked } = demoFolder(drive, folder);
+  return {
+    drive: { name: drive, mountpoint, source, fstype, readOnly: false, sizeBytes, freeBytes }, folder, left: 0, more: false, finished: true, blocked, usesUnknown: null,
+    entries: Object.entries(files).map(([name, item]) => ({ name, kind: item.file ? "file" : "folder", bytes: item.file ? item.bytes : null, modifiedAt: ago(24 * item.days), blocked: item.blocked ?? blocked })),
+  };
+};
+const demoFileSizes = ({ drive = "media", folder = "", names = null }) => {
+  const { files, blocked } = demoFolder(drive, folder);
+  const wanted = Object.entries(files).filter(([name, item]) => (names ? names.includes(name) : !item.file));
+  return { folder, usesUnknown: null, sizeBytes: demoDrive(drive).sizeBytes, freeBytes: demoDrive(drive).freeBytes,
+    items: wanted.map(([name, item]) => ({ name, kind: item.file ? "file" : "folder", bytes: item.bytes, files: item.files ?? (item.slow ? 21_400 : 1), finished: !item.slow, blocked: item.blocked ?? blocked, copyOf: item.copyOf ?? null })) };
+};
+const demoFileTrash = ({ drive = "media" }) => ({
+  readOnly: false, left: 0, sizeBytes: demoDrive(drive).sizeBytes, freeBytes: demoDrive(drive).freeBytes,
+  items: drive !== "media" ? [] : [
+    { id: "20260820T183000Z-1f0c22ab", name: "Windows.old", from: "old-laptop-2019/Windows.old", deletedAt: ago(26), kind: "folder", bytes: 31.2 * GiB, files: 118_400, finished: true, partly: false },
+    { id: "20260817T090500Z-77aa10ce", name: "unsorted", from: "unsorted", deletedAt: ago(100), kind: "folder", bytes: 88 * GiB, files: 20_011, finished: false, partly: false },
+  ],
+});
+
 export const inspections = {
   // The watchdog and Wake-on-LAN (M39): an AMD board whose watchdog Ubuntu does not load by itself,
   // and one wired port that can wake. The address is from the documentation range (RFC 7042).
@@ -547,6 +592,9 @@ export const inspections = {
     { id: "share.Media.write", state: "ok", title: "Media: read-only, as configured", detail: "/mnt/media is shared read-only.", hint: null, share: "Media" },
     { id: "share.Documents.write", state: "ok", title: "Documents: writable", detail: "Writes land as alex.", hint: null, share: "Documents" },
   ] },
+  "storage.files.list": demoFiles({}),
+  "storage.files.measure": demoFileSizes({}),
+  "storage.files.trash.list": demoFileTrash({}),
   "storage.folders": { path: "/mnt/media", folders: ["/mnt/media/films", "/mnt/media/music", "/mnt/media/series", "/mnt/media/torrents"], truncated: false },
   "storage.fs-snapshots.inspect": { supported: true, btrfs: { toolPresent: true, filesystems: [{ target: "/mnt/pool", source: "/dev/sdc1", snapshots: [{ name: "before-reorg", path: "/mnt/pool/.boxpilot-snapshots/before-reorg" }] }] }, zfs: { toolPresent: true, datasets: [{ name: "tank/media", mountpoint: "/tank/media", snapshots: [{ name: "nightly", path: "tank/media@nightly", used: "1.2G" }] }] } },
   "compose.project.logs": { name: "old-wordpress", lines: [
@@ -1814,6 +1862,9 @@ api.post("/operations/:id/run", (request, response) => {
     : request.params.id === "housekeeping.database-copies.inspect" && fixture?.copies?.length ? demoDatabaseCopies(request.body?.parameters ?? {})
     : request.params.id === "app.backups.oldest" ? demoOldBackups(request.body?.parameters ?? {})
     : request.params.id === "app.backups.limits.preview" ? demoLimitsPreview(request.body?.parameters ?? {})
+    : request.params.id === "storage.files.list" ? demoFiles(request.body?.parameters ?? {})
+    : request.params.id === "storage.files.measure" ? demoFileSizes(request.body?.parameters ?? {})
+    : request.params.id === "storage.files.trash.list" ? demoFileTrash(request.body?.parameters ?? {})
     : request.params.id === "space.cleanup.preview" && fixture?.categories?.length ? demoSpacePlan(request.body?.parameters ?? {}) : fixture ?? {};
   return json(response, { operation: request.params.id, result });
 });

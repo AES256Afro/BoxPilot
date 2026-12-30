@@ -316,6 +316,8 @@ describe("reads that go through the system's own permissions", () => {
       // answers something the caller could not have read - a journal, authorized_keys, a 0770
       // recycle bin, a query log, every mounted filesystem.
       "system.update.status", "users.inspect", "samba.inspect", "dns.blocker.clients", "host.snapshot.discover", "host.snapshot.restores", "router.leases", "router.inspect", "storage.usb.events", "storage.unclean.events", "storage.volumes.state",
+      // ADR-027: every name on a mounted drive, whoever owns it, and what was deleted from it.
+      "storage.files.list", "storage.files.measure", "storage.files.trash.list",
       // Sweep 1: every compose stack started outside BoxPilot, with where its files live, read as root.
       "compose.projects.inspect",
       // Sweep 4: what a backup's compose file mounts from this server, read inside the archive as root.

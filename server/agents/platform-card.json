@@ -418,6 +418,12 @@
       "description": "Disks, LVM, mounts, network shares, and sharing this server's folders.",
       "features": [
         {
+          "label": "Files on a drive, and what takes the most room"
+        },
+        {
+          "label": "Delete files and folders, with a trash"
+        },
+        {
           "label": "Disks and LVM",
           "tab": "drives"
         },
@@ -446,6 +452,11 @@
         },
         {
           "label": "Format empty disks"
+        },
+        {
+          "label": "Files on a drive",
+          "tab": "drives",
+          "words": "open browse folder delete remove files free up room space largest trash empty"
         },
         {
           "label": "File sharing",

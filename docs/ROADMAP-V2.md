@@ -4713,8 +4713,10 @@ Asked for 2026-12-30: the backup drive filled up, because the copy to it never d
 - ✅ **M122.1 Limits on app backups** (1.276.0, ADR-026): how many stay on this server and on the backup drive,
   for all apps or for one, a size that warns, a warning when the drive will be full within 30 days, and
   deleting an app's oldest backups from the Backups page.
-- **M122.2 Left.** Files on a drive in Storage: open a folder, see what takes the room, and delete files
-  and folders. The same limits for the copies on another machine and in the cloud.
+- ✅ **M122.2 Files on a drive** (unreleased, ADR-027): Storage opens a drive or a network share, shows
+  what takes the most room, and moves the ticked files and folders to a trash on the same drive. The
+  trash can be put back or emptied.
+- **M122.3 Left.** The limits of M122.1 for the copies on another machine and in the cloud.
 
 ## App catalogue candidates
 

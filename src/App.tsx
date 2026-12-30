@@ -141,6 +141,8 @@ function Console({ authStatus, onSignedOut, onAuthChanged }: { authStatus: AuthS
     // showing (the command bar's "Schedules" on System), it opens again, at that tab. Asked for the
     // tab it is on, nothing opens again: a form on it (the share a NAS just refused) keeps what it holds.
     if (!changedPage && options.tab && next !== "settings" && !viewIsShowing(next, options.tab)) setTabRequest((count) => count + 1);
+    // Storage with a drive's files open (ADR-027), asked for from the menu: its own first page again.
+    else if (!changedPage && next === "storage" && new URLSearchParams(window.location.search).has("files")) setTabRequest((count) => count + 1);
     setViewState(next);
     setFocusApp(options.app ?? null);
     if (options.app) setFocusRequest((count) => count + 1);

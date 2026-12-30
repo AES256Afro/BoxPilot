@@ -123,7 +123,7 @@ export const viewFeatures: Record<ViewName, string[]> = {
   performance: ["CPU, memory and swap live", "Load average and temperatures", "Disk use per filesystem", "CPU and memory per app", "Pause, resume, stop, restart", "AI services pinned to the top"],
   users: ["Accounts", "sudo membership", "SSH keys from GitHub", "Password-login policy"],
   firewall: ["Profiles", "Service presets", "Suggestions from what is listening", "fail2ban", "SSH, Tailscale, and BoxPilot always reachable"],
-  storage: ["Disks and LVM", "Grow the root volume", "Snapshots with rollback", "Mount by UUID", "SMB/NFS shares with LAN discovery", "Samba and NFS servers on your tailnet", "Swap files", "Format empty disks"],
+  storage: ["Files on a drive, and what takes the most room", "Delete files and folders, with a trash", "Disks and LVM", "Grow the root volume", "Snapshots with rollback", "Mount by UUID", "SMB/NFS shares with LAN discovery", "Samba and NFS servers on your tailnet", "Swap files", "Format empty disks"],
   network: ["Gateway and resolvers", "DNS listeners", "Devices on your LAN", "Wake-on-LAN", "Tailscale exit node", "Subnet router"],
   hosted: ["Names from the tunnel, configs and apps", "DNS, certificate and tunnel checks", "Answers from the internet and from inside", "Uptime over a day and a week", "The app's backups", "Alerts when down or a certificate is near its end"],
   traffic: ["Every domain on your Cloudflare account", "Visitors, page views and data sent", "Each site's usual day, and days busier than it", "Countries, browsers and busiest pages", "Where each site is served from", "A year of daily history"],

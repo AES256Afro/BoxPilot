@@ -22,6 +22,8 @@ export interface SharesTabProps {
   /** The other machines on the tailnet, as suggestions for the address. */
   tailnetHosts: string[];
   onChanged: () => void;
+  /** Opens a share's files, by its managed name. Left out for a role that may not see them. */
+  onOpenDrive?: (drive: string) => void;
 }
 
 type Kind = "smb" | "nfs";
@@ -33,7 +35,7 @@ function stateOf(share: ShareRow) {
   return { status: "warning" as const, label: "Not connected" };
 }
 
-export default function SharesTab({ csrfToken, role, report, loading, tailnetHosts, onChanged }: SharesTabProps) {
+export default function SharesTab({ csrfToken, role, report, loading, tailnetHosts, onChanged, onOpenDrive }: SharesTabProps) {
   const [open, setOpen] = useState(false);
   const [discovered, setDiscovered] = useState<{ devices: Discovered[]; scanned: number } | null>(null);
   const [discovering, setDiscovering] = useState(false);
@@ -139,6 +141,7 @@ export default function SharesTab({ csrfToken, role, report, loading, tailnetHos
     {
       id: "actions", header: <span className="ui-visually-hidden">Actions</span>, label: "Actions", className: "storage-actions-cell", cell: (entry) => (
         <span className="storage-actions">
+          {onOpenDrive && (entry.mounted || entry.automount) && <Button aria-label={`Open ${entry.name}`} onClick={() => onOpenDrive(`share-${entry.name}`)}>Open</Button>}
           {may("share.unmount") && <Button risk={riskOf("share.unmount")} aria-label={`Unmount ${entry.name}`} onClick={() => start({ operationId: "share.unmount", title: `Unmount ${entry.name}`, parameters: { name: entry.name }, preview: <span>Unmounts <code>{entry.mountpoint}</code>, removes its fstab entry and automount, and deletes the stored credentials. Nothing on the NAS is touched.</span> })}>Unmount</Button>}
         </span>
       ),

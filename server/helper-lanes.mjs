@@ -72,6 +72,13 @@ const isAppLane = (lane) => lane.startsWith("app:");
  * waits for it; putting it in place stops the apps and unmounts both, so it holds host and Docker too.
  */
 const driveCopyOperations = new Set(["storage.copy-drive", "storage.swap-drive"]);
+/**
+ * Moving files to a drive's trash and back (ADR-027) is over in moments and must not run while the
+ * drive is unmounted, checked or mirrored to, which hold the host's lane. Emptying the trash can take
+ * hours, so like a copy it holds only the drive's; it keeps the drive's folder open meanwhile, which
+ * makes an unmount fail and say so.
+ */
+const driveFileOperations = new Set(["storage.files.trash", "storage.files.restore", "storage.files.trash.empty"]);
 
 /** The lanes an operation must hold, as an array. Read-only operations never queue, so never get here. */
 export function laneFor(operation, parameters = {}) {
@@ -98,6 +105,11 @@ export function laneFor(operation, parameters = {}) {
     const drives = [subject(parameters?.from), subject(parameters?.to)].filter(Boolean).map((name) => `drive:${name}`);
     if (id === "storage.copy-drive") return drives.length === 2 ? [...new Set(drives)] : [hostLane];
     return [hostLane, dockerLane, ...new Set(drives)];
+  }
+  if (driveFileOperations.has(id)) {
+    const drive = subject(parameters?.drive);
+    if (!drive) return [hostLane];
+    return id === "storage.files.trash.empty" ? [`drive:${drive}`] : [hostLane, `drive:${drive}`];
   }
   // A DNS rehearsal stops and starts that DNS app's container, so an update of it waits.
   if (id === "dns.fallback.rehearse") { const app = subject(parameters?.app); return app ? [hostLane, `app:${app}`] : [hostLane, dockerLane]; }
