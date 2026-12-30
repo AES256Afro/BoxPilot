@@ -4710,7 +4710,7 @@ Asked for 2026-12-30: the Updates page named what was behind and left most of th
 
 Asked for 2026-12-30: the backup drive filled up, because the copy to it never deleted anything (ADR-026).
 
-- ✅ **M122.1 Limits on app backups** (unreleased): how many stay on this server and on the backup drive,
+- ✅ **M122.1 Limits on app backups** (1.276.0, ADR-026): how many stay on this server and on the backup drive,
   for all apps or for one, a size that warns, a warning when the drive will be full within 30 days, and
   deleting an app's oldest backups from the Backups page.
 - **M122.2 Left.** Files on a drive in Storage: open a folder, see what takes the room, and delete files
