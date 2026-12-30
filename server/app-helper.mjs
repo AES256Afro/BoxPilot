@@ -1036,28 +1036,30 @@ export function createAppHelper({
   }
 
   /**
-   * The compose file's published ports, parsed once per change of the file (M50): every inspect
-   * read and YAML-parsed all eighteen files again, under polls every few seconds. Null when there
-   * is no file to read, as before.
+   * The compose file's published ports and images, parsed once per change of the file (M50): every
+   * inspect read and YAML-parsed all eighteen files again, under polls every few seconds. Null when
+   * there is no file to read, as before. The inode is compared too: a new digest beside a tag leaves
+   * the size as it was, and every write of the file is a new file renamed over the old one.
    */
-  const portsParsed = new Map();
-  async function publishedPortsOf(id) {
+  const composeParsed = new Map();
+  async function deployedOf(id) {
     const file = path.join(dirFor(id), "compose.yaml");
     let info;
-    try { info = await lstat(file); } catch { portsParsed.delete(id); return null; }
-    if (!info.isFile()) { portsParsed.delete(id); return null; }
-    const held = portsParsed.get(id);
-    if (held && held.mtimeMs === info.mtimeMs && held.size === info.size) return held.entries;
+    try { info = await lstat(file); } catch { composeParsed.delete(id); return null; }
+    if (!info.isFile()) { composeParsed.delete(id); return null; }
+    const held = composeParsed.get(id);
+    if (held && held.mtimeMs === info.mtimeMs && held.size === info.size && held.ino === info.ino) return held;
     const text = await readFileWithoutFollowing(file).catch(() => null);
-    if (text === null) { portsParsed.delete(id); return null; }
-    const entries = publishedPorts(text);
-    portsParsed.set(id, { mtimeMs: info.mtimeMs, size: info.size, entries });
-    return entries;
+    if (text === null) { composeParsed.delete(id); return null; }
+    const read = { mtimeMs: info.mtimeMs, size: info.size, ino: info.ino, entries: publishedPorts(text), images: deployedImages(text) };
+    composeParsed.set(id, read);
+    return read;
   }
+  const publishedPortsOf = async (id) => (await deployedOf(id))?.entries ?? null;
 
   /** Which images the catalog's version would change, sidecars and new parts too: an app's update can move its database with it. */
   async function imageMovesOf(manifest, state) {
-    const deployed = deployedImages(await readFileWithoutFollowing(path.join(dirFor(manifest.id), "compose.yaml")).catch(() => ""));
+    const deployed = (await deployedOf(manifest.id))?.images ?? {};
     if (!Object.keys(deployed).length) return null;
     // On the host's own network an app runs without its sidecars.
     const sidecars = (state?.values?.networkMode ?? manifest.network) === "host" ? [] : manifest.sidecars ?? [];
@@ -1089,7 +1091,8 @@ export function createAppHelper({
       const env = await readEnv(manifest.id);
       secretsSaved = manifest.env.filter((entry) => entry.secret && !entry.generate && !entry.fixed && typeof env[entry.name] === "string" && env[entry.name] !== "").map((entry) => entry.name);
     }
-    const policy = updatePolicyOf(manifest, state);
+    const moves = state?.installed ? await imageMovesOf(manifest, state) : null;
+    const policy = updatePolicyOf(manifest, state, moves);
     return {
       sidecars,
       id: manifest.id,
@@ -1110,7 +1113,7 @@ export function createAppHelper({
       })() : [],
       // A newer catalog version is offered unless the app is held, or this version was skipped (M59).
       ...policy,
-      ...(policy.newerInCatalog ? { imageMoves: await imageMovesOf(manifest, state) } : {}),
+      ...(policy.newerInCatalog ? { imageMoves: moves } : {}),
       ...(manifest.pastCatalog ? { pastCatalog: manifest.pastCatalog } : {}),
       updateHistory: state?.updateHistory ?? [],
       installedImage: state?.image?.reference ?? null,
@@ -1343,6 +1346,7 @@ export function createAppHelper({
     const previous = await readProjectFiles(id);
     const runningBefore = deployedImages(previous.compose ?? "");
     const digestsBefore = await runningDigests(id, runningBefore);
+    const partsOnly = !isCatalogUpdate(state.image?.reference, manifest.image.reference);
     try {
       await writeProject(manifest, values, { existingEnv: await readEnv(id), devices }); // picks up manifest changes (new image tag)
       declaredUserCache.delete(manifest.image.reference); declaredOwnerCache.delete(manifest.image.reference);   // a pull can change the image's USER
@@ -1374,7 +1378,7 @@ export function createAppHelper({
       // the update-trials watcher puts it back if it keeps restarting or stops by itself.
       const { skipped: _taken, trial: earlierTrial, ...kept } = state;
       const trial = Object.keys(movedFrom).length
-        ? { since: clock().toISOString(), until: new Date(clock().getTime() + soakMs).toISOString(), reference: manifest.image.reference, version: manifest.image.version ?? null, from: runningBefore[id] ?? state.image?.reference ?? null, restarts: Number.isInteger(status.restarts) ? status.restarts : 0 }
+        ? { since: clock().toISOString(), until: new Date(clock().getTime() + soakMs).toISOString(), reference: manifest.image.reference, version: manifest.image.version ?? null, from: runningBefore[id] ?? state.image?.reference ?? null, restarts: Number.isInteger(status.restarts) ? status.restarts : 0, ...(movedFrom[id] ? {} : { parts: Object.keys(movedFrom) }) }
         : earlierTrial;
       await writeState(id, { ...kept, updatedAt: clock().toISOString(), manifestSha256: manifest.sha256 ?? null, image: { reference: manifest.image.reference, id: status.image }, values: storableValues(manifest, values, values.env), pinnedRollback: false, updateHistory: history, ...(trial ? { trial } : {}) });
       return { updated: true, id, previousImage: before.image, image: status.image, changed: before.image !== status.image, previousReference: runningBefore[id] ?? state.image?.reference ?? null, reference: manifest.image.reference, checkpoint: saved };
@@ -1388,7 +1392,8 @@ export function createAppHelper({
         const pinned = {
           ...manifest,
           image: { ...manifest.image, reference: before.image },
-          sidecars: (manifest.sidecars ?? []).map((sidecar) => (beforeSidecars[sidecar.id] ? { ...sidecar, image: beforeSidecars[sidecar.id] } : sidecar)),
+          // One Docker could not name is put back from the compose file it ran from, not left on the new image.
+          sidecars: (manifest.sidecars ?? []).map((sidecar) => ({ ...sidecar, image: beforeSidecars[sidecar.id] ?? runningBefore[sidecar.id] ?? sidecar.image })),
         };
         pinnedImages = await writeProject(pinned, values, { existingEnv: await readEnv(id), devices }).then(() => true, () => false);
       }
@@ -1400,10 +1405,12 @@ export function createAppHelper({
       // The new version started and did not come up (M59): skip it, so the nightly run does not pull
       // the same failing image every night. A failure before anything started (a pull, a port) may
       // pass by itself and is tried again. The catalog's next version is offered as usual.
-      const skipped = up.ok ? { reference: manifest.image.reference, version: manifest.image.version ?? null, at: clock().toISOString(), why: `the update failed: ${oneLineOf(error.message, 160)}` } : null;
+      const skipped = up.ok ? skipOf(manifest, `the update failed: ${oneLineOf(error.message, 160)}`, { partsOnly }) : null;
       if ((rolledBack && pinnedImages) || skipped) {
-        await writeState(id, { ...state, ...(rolledBack && pinnedImages ? { pinnedRollback: true, image: { reference: before.image, id: before.image } } : {}), ...(skipped ? { skipped } : {}) }).catch(() => {});
-        if (skipped) progress?.(`${manifest.name} ${manifest.image.version ?? manifest.image.reference} is skipped from now on; the catalog's next version will be offered.`, "stderr");
+        // The app's own image is the one its record names when only its parts moved: recorded as a
+        // bare id, it would read as an app that is behind, and the next change of a part as a new version.
+        await writeState(id, { ...state, ...(rolledBack && pinnedImages ? { pinnedRollback: true, image: { reference: partsOnly ? state.image?.reference ?? before.image : before.image, id: before.image } } : {}), ...(skipped ? { skipped } : {}) }).catch(() => {});
+        if (skipped) progress?.(partsOnly ? `This update of ${manifest.name}'s helper containers is skipped from now on; the next one will be offered.` : `${manifest.name} ${manifest.image.version ?? manifest.image.reference} is skipped from now on; the catalog's next version will be offered.`, "stderr");
       }
       // rolledBack says which in a field the job records from, rather than reading it from the words.
       throw keepTimeout(error, Object.assign(new Error(`${manifest.name} update failed${rolledBack ? "; the previous image was restored" : " and automatic rollback also failed"}. ${error.message}`), { rolledBack }));
@@ -1491,11 +1498,12 @@ export function createAppHelper({
     const entry = { at: clock().toISOString(), from: movedFrom, ...digestsOf(digestsBefore, movedFrom), to: restoreTo, rolledBack: true };
     // Going back is a verdict on the catalog's version (M59): it is skipped, or the nightly run would
     // move the app forward onto it again that night. A version after it is offered as usual.
-    const leaves = isCatalogUpdate(restoreTo[id] ?? state.image?.reference ?? null, manifest.image.reference);
+    const leavesVersion = isCatalogUpdate(restoreTo[id] ?? state.image?.reference ?? null, manifest.image.reference);
+    const leaves = leavesVersion || Object.entries(restoreTo).some(([service, reference]) => service !== id && isCatalogUpdate(reference, catalogImageOf(service)));
     const { trial: _ended, ...rest } = state;
     await writeState(id, {
       ...rest,
-      ...(leaves ? { skipped: { reference: manifest.image.reference, version: manifest.image.version ?? null, at: clock().toISOString(), why: oneLineOf(why ?? "you went back from it", 160) } } : {}),
+      ...(leaves ? { skipped: skipOf(manifest, oneLineOf(why ?? "you went back from it", 160), { partsOnly: !leavesVersion }) } : {}),
       updatedAt: clock().toISOString(),
       image: { reference: restoreTo[id] ?? state.image?.reference ?? null, id: status.image },
       pinnedRollback: true,
@@ -2045,23 +2053,55 @@ export function createAppHelper({
     return { id, secrets: entries };
   }
 
+  /** The image the catalog gives each helper container of an app: its database, its cache. */
+  const partImagesOf = (manifest) => Object.fromEntries((manifest.sidecars ?? []).map((sidecar) => [sidecar.id, sidecar.image]));
+
   /**
-   * What an installed app's update offer is (M59), from its record and the catalog. A newer version is
-   * offered unless the app is held, or that very version was skipped; a skip stops applying once the
-   * catalog moves past it. The trial is the watch after its last update, while it lasts.
-   * @param {any} manifest @param {any} state
+   * The record of a skip: the catalog's version, and the helper containers' images as well when they
+   * are all that moved, so that the next change of one is offered while the version stays the same.
+   * @param {any} manifest @param {string} why @param {{ partsOnly: boolean }} moved
    */
-  function updatePolicyOf(manifest, state) {
-    const newer = Boolean(state?.installed && isCatalogUpdate(state.image?.reference, manifest.image.reference));
-    const skipped = newer && state?.skipped?.reference === manifest.image.reference ? state.skipped : null;
+  const skipOf = (manifest, why, { partsOnly }) => ({ reference: manifest.image.reference, version: manifest.image.version ?? null, ...(partsOnly ? { parts: partImagesOf(manifest) } : {}), at: clock().toISOString(), why });
+
+  /**
+   * Whether an image may move for the sake of a helper container alone. Going back a version may not:
+   * a database does not open what a newer one wrote. In a compose file the owner edited, another
+   * image, or a part that is not there, is their choice, and an update would undo it.
+   * @param {{ from: string | null, to: string }} move @param {boolean} edited
+   */
+  function movesForPart({ from, to }, edited) {
+    if (from === null) return !edited;
+    if (edited && imageRepository(from) !== imageRepository(to)) return false;
+    return !compareImages(from, to)?.older;
+  }
+
+  /**
+   * What an installed app's update offer is (M59), from its record, the catalog and the images its
+   * compose file runs (imageMovesOf). A newer version is offered unless the app is held, or that very
+   * version was skipped; a skip stops applying once the catalog moves past it. `partsOnly` says the
+   * app's own image stays and only its helper containers move. The trial is the watch after its last
+   * update, while it lasts.
+   * @param {any} manifest @param {any} state @param {Array<{ service: string, from: string | null, to: string }> | null} moves
+   */
+  function updatePolicyOf(manifest, state, moves) {
+    const newVersion = Boolean(state?.installed && isCatalogUpdate(state.image?.reference, manifest.image.reference));
+    // An app past the catalog's version stays whole: the catalog's parts go with the older version.
+    const partsOnly = Boolean(state?.installed && !newVersion && !manifest.pastCatalog
+      && moves?.some((move) => move.service !== manifest.id) && moves.every((move) => movesForPart(move, Boolean(state.rawEdited))));
+    const newer = newVersion || partsOnly;
+    const wanted = partImagesOf(manifest);
+    const skips = state?.skipped?.reference === manifest.image.reference
+      && (state.skipped.parts ? Object.entries(wanted).every(([part, image]) => state.skipped.parts[part] === image) : newVersion);
+    const skipped = newer && skips ? state.skipped : null;
     const hold = state?.installed && state.updateHold ? { at: state.updateHold.at ?? null } : null;
     const trial = state?.installed && state.trial && Date.parse(state.trial.until) > clock().getTime() ? state.trial : null;
     return {
       updateAvailable: newer && !hold && !skipped,
       newerInCatalog: newer,
+      ...(partsOnly ? { partsOnly: true } : {}),
       updateHold: hold,
       skippedVersion: skipped ? { reference: skipped.reference, version: skipped.version ?? manifest.image.version ?? null, at: skipped.at ?? null, why: skipped.why ?? null } : null,
-      trial: trial ? { since: trial.since, until: trial.until, version: trial.version ?? null, from: trial.from ?? null, restarts: trial.restarts ?? 0 } : null,
+      trial: trial ? { since: trial.since, until: trial.until, version: trial.version ?? null, from: trial.from ?? null, restarts: trial.restarts ?? 0, ...(Array.isArray(trial.parts) ? { parts: trial.parts } : {}) } : null,
     };
   }
 
@@ -2077,8 +2117,9 @@ export function createAppHelper({
     const { updateHold, skipped, ...next } = state;
     if (hold === true || (hold === undefined && updateHold)) next.updateHold = updateHold ?? { at: clock().toISOString() };
     if (skip === true) {
-      if (!isCatalogUpdate(state.image?.reference, manifest.image.reference)) throw new Error(`${manifest.name} already runs the catalog's version, so there is no version to skip`);
-      next.skipped = skipped?.reference === manifest.image.reference ? skipped : { reference: manifest.image.reference, version: manifest.image.version ?? null, at: clock().toISOString(), why: "you chose to skip it" };
+      const policy = updatePolicyOf(manifest, state, await imageMovesOf(manifest, state));
+      if (!policy.newerInCatalog) throw new Error(`${manifest.name} already runs the catalog's version, so there is no version to skip`);
+      next.skipped = policy.skippedVersion ? skipped : skipOf(manifest, "you chose to skip it", { partsOnly: Boolean(policy.partsOnly) });
     } else if (skip === undefined && skipped) next.skipped = skipped;
     await writeState(id, next);
     return { id, held: Boolean(next.updateHold), skipped: next.skipped?.reference ?? null, version: manifest.image.version ?? null };
@@ -2087,11 +2128,13 @@ export function createAppHelper({
   async function checkUpdates() {
     const { manifests } = await catalog.all();
     const results = [];
-    for (const manifest of manifests) {
-      const state = await readState(manifest.id);
+    for (const entry of manifests) {
+      const state = await readState(entry.id);
       if (!state?.installed) continue;
-      const policy = updatePolicyOf(manifestOnServer(manifest, state), state);
-      results.push({ id: manifest.id, manifestChanged: state.manifestSha256 !== (manifest.sha256 ?? null), imageReference: manifest.image.reference, installedImage: state.image?.id ?? null, updateAvailable: policy.updateAvailable, held: Boolean(policy.updateHold), skipped: policy.skippedVersion?.reference ?? null });
+      const manifest = manifestOnServer(entry, state);
+      const moves = await imageMovesOf(manifest, state);
+      const policy = updatePolicyOf(manifest, state, moves);
+      results.push({ id: entry.id, imageReference: entry.image.reference, installedImage: state.image?.id ?? null, updateAvailable: policy.updateAvailable, ...(policy.newerInCatalog ? { imageMoves: moves } : {}), held: Boolean(policy.updateHold), skipped: policy.skippedVersion?.reference ?? null });
     }
     return { applications: results };
   }

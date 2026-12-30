@@ -2,7 +2,7 @@ import { useState } from "react";
 import { openView } from "../../activityEvents";
 import { countOf } from "../../data";
 import { Button, Checkbox, EmptyState, Notice, Sheet } from "../../ui";
-import { fromTo, moveRisk, whatItDoes } from "./moves";
+import { fromTo, moveRisk, versionsOf, whatItDoes } from "./moves";
 import type { OverviewReport, OverviewRow, RunRequest } from "./everything";
 
 /*
@@ -84,7 +84,7 @@ export default function UpdateSheet({ report, only, installing, underWay, onClos
             <p className="updates-note">Installed one after another. The rest goes on when one of them fails.</p>
             {server.map((row) => (
               <Checkbox
-                key={row.id} checked={ticked.has(`row:${row.id}`)} onChange={(on) => tick(`row:${row.id}`, on)} label={<>{row.name} <span className="updates-version">{fromTo({ from: row.installed, to: row.newest })}{row.where && `, ${row.where}`}</span></>}
+                key={row.id} checked={ticked.has(`row:${row.id}`)} onChange={(on) => tick(`row:${row.id}`, on)} label={<>{row.name} <span className="updates-version">{versionsOf(row)}{row.where && `, ${row.where}`}</span></>}
                 description={<>{row.step === "major" && "A new major version, which can break what is set up. "}{whatItDoes(row)}</>}
               />
             ))}
@@ -122,7 +122,7 @@ export default function UpdateSheet({ report, only, installing, underWay, onClos
         {password.length > 0 && (
           <section aria-label="Takes your password">
             <h3>Takes your password</h3>
-            {password.map((row) => <div key={row.id} className="updates-choose__own"><span className="updates-runtime"><span>{row.name} <span className="updates-version">{fromTo({ from: row.installed, to: row.newest })}</span></span><span className="updates-runtime__sub">{whatItDoes(row)}{choices.length > 0 && " Start it when the others are done."}</span></span><Button risk="high" onClick={() => startRow(row)}>Update {row.name}</Button></div>)}
+            {password.map((row) => <div key={row.id} className="updates-choose__own"><span className="updates-runtime"><span>{row.name} <span className="updates-version">{versionsOf(row)}</span></span><span className="updates-runtime__sub">{whatItDoes(row)}{choices.length > 0 && " Start it when the others are done."}</span></span><Button risk="high" onClick={() => startRow(row)}>Update {row.name}</Button></div>)}
           </section>
         )}
         {!choices.length && !password.length && !waiting.length && <EmptyState title="Nothing waits">What can be updated from here is up to date.</EmptyState>}

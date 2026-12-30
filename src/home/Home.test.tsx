@@ -76,7 +76,7 @@ describe("Home", () => {
     fireEvent.click(jellyfin);
     const sheet = screen.getByRole("dialog", { name: "Jellyfin" });
     expect(within(sheet).getByRole("link", { name: /Open Jellyfin/ }).getAttribute("href")).toBe("http://192.0.2.10:8096");
-    expect(within(sheet).getByText("A new version is ready")).toBeTruthy();
+    expect(within(sheet).getByText("An update is ready")).toBeTruthy();
     expect(within(sheet).getByText(/3 backups, the newest 10 hours ago/)).toBeTruthy();
     expect(within(sheet).getByRole("button", { name: "Update" }).getAttribute("data-risk")).toBe("medium");
     fireEvent.keyDown(document, { key: "Escape" });

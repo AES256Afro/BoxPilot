@@ -60,6 +60,8 @@ export function createUpdateTrials({ readApps, store, jobs, alerts, now = () => 
     const owner = store.listOwners().find((person) => person.role === "owner");
     const version = app.trial.version ?? "its new version";
     const from = app.trial.from ? app.trial.from.split("/").pop() : "the version it ran before";
+    // Only its helper containers moved: the app's own version is the same before and after.
+    const parts = Array.isArray(app.trial.parts) && app.trial.parts.length ? app.trial.parts.join(" and ") : null;
     if (!owner) return { staged: false };
     let job = null;
     try {
@@ -67,10 +69,14 @@ export function createUpdateTrials({ readApps, store, jobs, alerts, now = () => 
       await jobs.approveAndStart(job.id, owner.id, {});
     } catch (error) {
       if (job) { try { jobs.cancelJob?.(job.id, owner.id, { role: "owner", reason: `BoxPilot could not put it back: ${String(error.message).slice(0, 150)}` }); } catch { /* already moved on */ } }
-      await alerts.tell({ key: `app.update.reverted:${app.id}`, title: `${app.name} is unwell after its update`, priority: "high", message: `${app.name} ${version} ${why} after its update, and BoxPilot could not put it back by itself (${String(error.message).slice(0, 200)}). Go back to ${from} from its page under Apps.` }).catch(() => {});
+      await alerts.tell({ key: `app.update.reverted:${app.id}`, title: `${app.name} is unwell after its update`, priority: "high", message: parts
+        ? `${app.name}: ${why} after an update of its ${parts}, and BoxPilot could not put that back by itself (${String(error.message).slice(0, 200)}). Go back to the images before it from its page under Apps.`
+        : `${app.name} ${version} ${why} after its update, and BoxPilot could not put it back by itself (${String(error.message).slice(0, 200)}). Go back to ${from} from its page under Apps.` }).catch(() => {});
       return { staged: false };
     }
-    await alerts.tell({ key: `app.update.reverted:${app.id}`, title: `${app.name} put back on its earlier version`, priority: "high", message: `${app.name} ${version} ${why} after its update, so BoxPilot is putting it back on ${from} and skipping that version. The version after it will be offered as usual.` }).catch(() => {});
+    await alerts.tell({ key: `app.update.reverted:${app.id}`, title: `${app.name} put back on its earlier version`, priority: "high", message: parts
+      ? `${app.name}: ${why} after an update of its ${parts}, so BoxPilot is putting the images before it back and skipping that update. The next one will be offered as usual.`
+      : `${app.name} ${version} ${why} after its update, so BoxPilot is putting it back on ${from} and skipping that version. The version after it will be offered as usual.` }).catch(() => {});
     return { staged: true, jobId: job.id };
   }
 
@@ -97,7 +103,7 @@ export function createUpdateTrials({ readApps, store, jobs, alerts, now = () => 
       if (!earlier?.firstAt) { next[app.id] = { ...told, trial: app.trial.since, firstAt: at.toISOString(), why: verdict.why }; continue; }
       if (at.getTime() - Date.parse(earlier.firstAt) < secondLookMs) { next[app.id] = earlier; continue; }
       if (verdict.stopped) {
-        await alerts.tell({ key: `app.update.reverted:${app.id}`, title: `${app.name} is stopped after its update`, message: `${app.name} was updated to ${app.trial.version ?? "a new version"} in the last day and is now stopped${Number.isInteger(app.container.exitCode) ? ` (exit code ${app.container.exitCode})` : ""}. If you stopped it, there is nothing to do. If not, start it from its page; you can also go back to the version it ran before there.` });
+        await alerts.tell({ key: `app.update.reverted:${app.id}`, title: `${app.name} is stopped after its update`, message: `${app.name} was updated${app.trial.parts?.length ? ` (its ${app.trial.parts.join(" and ")})` : ` to ${app.trial.version ?? "a new version"}`} in the last day and is now stopped${Number.isInteger(app.container.exitCode) ? ` (exit code ${app.container.exitCode})` : ""}. If you stopped it, there is nothing to do. If not, start it from its page; you can also go back to the version it ran before there.` });
         next[app.id] = { trial: app.trial.since, toldStoppedAt: at.toISOString() };
         continue;
       }

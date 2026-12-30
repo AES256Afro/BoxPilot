@@ -4277,6 +4277,127 @@ describe("updates you can trust (M59)", () => {
     expect((await live()).skippedVersion).toMatchObject({ why: "you went back from it" });
   });
 
+  describe("when only a helper container moves", () => {
+    const digest = (letter) => `@sha256:${letter.repeat(64)}`;
+    async function withCache(options = {}) {
+      const context = await installed(options);
+      const cached = async (image, cache, extra = "") => {
+        await context.publish(image, { version: image.split(":")[1].split("@")[0] });
+        const file = path.join(context.catalogDirectory, "step.yaml");
+        await writeFile(file, (await readFile(file, "utf8")).replace("health:", `${cache ? `sidecars:\n  - id: cache\n    image: ${cache}\n` : ""}${extra}health:`));
+      };
+      await context.apps.uninstall({ id: "step", purge: true });
+      await cached("app:1.0", `valkey:9.1.1${digest("a")}`);
+      await context.apps.install({ id: "step" });
+      const runs = async () => (await readFile(path.join(context.catalogRoot, "step", "compose.yaml"), "utf8")).match(/image: "?(valkey:[^"\s]+)/)?.[1];
+      return { ...context, cached, runs };
+    }
+
+    it("offers the update, names what moves, and is up to date once it ran", async () => {
+      const { apps, live, cached, runs } = await withCache();
+      expect(await live()).toMatchObject({ updateAvailable: false, newerInCatalog: false });
+      await cached("app:1.0", `valkey:9.1.5${digest("b")}`);
+      const move = { service: "cache", from: `valkey:9.1.1${digest("a")}`, to: `valkey:9.1.5${digest("b")}` };
+      expect(await live()).toMatchObject({ updateAvailable: true, newerInCatalog: true, partsOnly: true, installedImage: "app:1.0", imageMoves: [move] });
+      expect((await apps.checkUpdates()).applications[0]).toMatchObject({ updateAvailable: true, imageMoves: [move] });
+      await apps.update({ id: "step", image: "app:1.0" }, { checkpoint: false });
+      expect(await runs()).toBe(move.to);
+      const after = await live();
+      expect(after).toMatchObject({ updateAvailable: false, newerInCatalog: false, trial: { parts: ["cache"] }, updateHistory: [{ from: { cache: move.from }, to: { cache: move.to } }] });
+      expect(after).not.toHaveProperty("partsOnly");
+      // A new build of the same tag is a move too, although the compose file keeps its size.
+      await cached("app:1.0", `valkey:9.1.5${digest("c")}`);
+      expect(await live()).toMatchObject({ updateAvailable: true, partsOnly: true });
+      await apps.setUpdatePolicy({ id: "step", hold: true });
+      expect(await live()).toMatchObject({ updateAvailable: false, newerInCatalog: true, updateHold: { at: expect.any(String) } });
+    });
+
+    it("is an ordinary new version when the app's own image moves as well", async () => {
+      const { live, cached } = await withCache();
+      await cached("app:2.0", `valkey:9.1.5${digest("b")}`);
+      expect(await live()).toMatchObject({ updateAvailable: true });
+      expect(await live()).not.toHaveProperty("partsOnly");
+    });
+
+    it("offers a part the catalog added, and nothing for a digest put beside the tag it runs", async () => {
+      const { apps, live, cached } = await withCache();
+      await cached("app:1.0", "valkey:9.1.1");
+      await apps.update({ id: "step" }, { checkpoint: false });
+      await cached("app:1.0", `valkey:9.1.1${digest("a")}`);
+      expect(await live()).toMatchObject({ updateAvailable: false, newerInCatalog: false });
+      await cached("app:1.0", `valkey:9.1.1${digest("a")}`, "  - id: search\n    image: meili:1.2\n");
+      expect(await live()).toMatchObject({ updateAvailable: true, partsOnly: true, imageMoves: [{ service: "search", from: null, to: "meili:1.2" }] });
+    });
+
+    it("never offers one that would take a part back a version, alone or beside one that moves on", async () => {
+      const { live, cached } = await withCache();
+      await cached("app:1.0", `valkey:8.1.4${digest("b")}`);
+      expect(await live()).toMatchObject({ updateAvailable: false, newerInCatalog: false });
+      await cached("app:1.0", `valkey:8.1.4${digest("b")}`, "  - id: search\n    image: meili:1.2\n");
+      expect(await live()).toMatchObject({ updateAvailable: false, newerInCatalog: false });
+    });
+
+    it("leaves alone what the owner chose in an edited compose file, and still offers that image's newer version", async () => {
+      const { apps, live, cached, catalogRoot } = await withCache();
+      const file = path.join(catalogRoot, "step", "compose.yaml");
+      const written = await readFile(file, "utf8");
+      const edit = async (image) => apps.editCompose({ id: "step", compose: written.replace(/valkey:[^"\s]+/, image) }, { checkpoint: false });
+      await edit("redis:8.2");
+      await cached("app:1.0", `valkey:9.1.5${digest("b")}`);
+      expect(await live()).toMatchObject({ updateAvailable: false, newerInCatalog: false });
+      await edit("valkey:9.1.9");
+      expect(await live()).toMatchObject({ updateAvailable: false });
+      await edit("valkey:9.0.1");
+      expect(await live()).toMatchObject({ updateAvailable: true, partsOnly: true });
+    });
+
+    it.each([["Docker names", true], ["only the compose file names", false]])("skips one that did not come up, not again every night, and offers the next change of the part (the old image: %s)", async (_how, known) => {
+      const { apps, live, cached, runs, containers, breaking, runDocker, original } = await withCache();
+      if (known) containers.set("bp-step-cache", { running: true, status: "running", health: "none", restarts: 0, image: `sha256:${"9".repeat(64)}`, startedAt: "x", exitCode: 0 });
+      await cached("app:1.0", `valkey:9.1.5${digest("b")}`);
+      breaking("valkey:9.1.5");
+      const lines = [];
+      await expect(apps.update({ id: "step" }, { checkpoint: false, progress: (line) => lines.push(line) })).rejects.toThrow(/previous image was restored/);
+      expect(lines.join("\n")).toContain("This update of Step's helper containers is skipped from now on; the next one will be offered.");
+      expect(await runs()).toBe(known ? undefined : `valkey:9.1.1${digest("a")}`);
+      // Its own image is still named by its version, not by the bare id the rollback pinned.
+      expect(await live()).toMatchObject({ installedImage: "app:1.0", updateAvailable: false, newerInCatalog: true, partsOnly: true, skippedVersion: { reference: "app:1.0", why: expect.stringMatching(/^the update failed/) } });
+      runDocker.mockImplementation(original);
+      await cached("app:1.0", `valkey:9.1.6${digest("c")}`);
+      expect(await live()).toMatchObject({ updateAvailable: true, partsOnly: true, skippedVersion: null });
+      await apps.update({ id: "step" }, { checkpoint: false });
+      expect(await live()).toMatchObject({ updateAvailable: false, newerInCatalog: false, skippedVersion: null });
+    });
+
+    it("skips it when someone goes back from it or chooses to, and a skipped version stays skipped when only its parts change", async () => {
+      const { apps, live, cached, runs } = await withCache();
+      await cached("app:1.0", `valkey:9.1.5${digest("b")}`);
+      await apps.update({ id: "step" }, { checkpoint: false });
+      expect(await apps.rollbackApp({ id: "step" }, { checkpoint: false })).toMatchObject({ restored: { cache: `valkey:9.1.1${digest("a")}` }, skipped: "app:1.0" });
+      expect(await runs()).toBe(`valkey:9.1.1${digest("a")}`);
+      expect(await live()).toMatchObject({ updateAvailable: false, partsOnly: true, skippedVersion: { why: "you went back from it" } });
+      await cached("app:1.0", `valkey:9.1.6${digest("c")}`);
+      expect(await live()).toMatchObject({ updateAvailable: true, skippedVersion: null });
+      await apps.setUpdatePolicy({ id: "step", skip: true });
+      expect(await live()).toMatchObject({ updateAvailable: false, skippedVersion: { why: "you chose to skip it" } });
+      // A whole version is skipped by its number: a new build of its cache does not bring it back.
+      await cached("app:2.0", `valkey:9.1.6${digest("c")}`);
+      expect(await live()).toMatchObject({ updateAvailable: true });
+      await apps.setUpdatePolicy({ id: "step", skip: true });
+      await cached("app:2.0", `valkey:9.1.7${digest("d")}`);
+      expect(await live()).toMatchObject({ updateAvailable: false, skippedVersion: { version: "2.0" } });
+    });
+
+    it("offers one to an app whose earlier update to the version it runs had failed", async () => {
+      const { live, cached, catalogRoot } = await withCache();
+      const file = path.join(catalogRoot, "step", "boxpilot.json");
+      const state = JSON.parse(await readFile(file, "utf8"));
+      await writeFile(file, JSON.stringify({ ...state, skipped: { reference: "app:1.0", version: "1.0", at: "2026-08-01T00:00:00.000Z", why: "the update failed: it stopped" } }));
+      await cached("app:1.0", `valkey:9.1.5${digest("b")}`);
+      expect(await live()).toMatchObject({ updateAvailable: true, skippedVersion: null });
+    });
+  });
+
   it("keeps a hold and a skip apart, each kept when the other changes", async () => {
     const { apps, publish, live } = await installed();
     await publish("app:2.0", { version: "2.0" });

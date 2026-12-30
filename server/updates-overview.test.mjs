@@ -66,6 +66,26 @@ describe("everything on this server that can be out of date", () => {
     expect(row(result, "app:unused")).toBeUndefined();
   });
 
+  it("names the helper container that moves when an app's own version stays, and counts its tries by the image", () => {
+    const parts = (to) => ({ newerInCatalog: true, partsOnly: true, container: { running: true }, imageMoves: [{ service: "cache", from: "valkey:9.1.1", to }] });
+    const window = readWindow({ getSetting: (_key, fallback) => fallback });
+    const seen = (more, extra = {}) => overview({ window: { ...window, enabled: true, kinds: ["apps"] }, ...extra, apps: { live: [live("photos", "2.4.0", { ...parts("valkey:9.1.5"), ...more })], manifests: [manifest("photos", "2.4.0")] } });
+    const waiting = seen({ updateAvailable: true });
+    expect(row(waiting, "app:photos")).toMatchObject({ state: "behind", installed: "2.4.0", newest: "2.4.0", reason: "An update of its cache waits", window: { runs: true } });
+    // The night's summary says "Photos", not "Photos 2.4.0 to 2.4.0".
+    expect(waiting.plan).toEqual([expect.objectContaining({ id: "app:photos", from: null, to: null, keys: ["app:photos@cache=valkey:9.1.5"] })]);
+    // A run the owner starts counts the same tries, and names the image, so that a later one is not taken for it.
+    expect(waiting.choices.filter((item) => item.kind === "app")).toEqual([expect.objectContaining({ id: "app:photos", from: null, to: "cache 9.1.5", keys: ["app:photos@cache=valkey:9.1.5"] })]);
+    expect(row(waiting, "app:photos")).toMatchObject({ step: "patch", parts: [{ name: "cache", from: "9.1.1", to: "9.1.5" }] });
+    expect(row(seen(parts("valkey:10.0.0")), "app:photos").step).toBe("major");
+    // Two tries of the app's version, or of an earlier image of its cache, say nothing about this one.
+    expect(seen({}, { tries: { "app:photos@2.4.0": { count: 2 }, "app:photos@cache=valkey:9.1.4": { count: 2 } } }).plan).toHaveLength(1);
+    expect(seen({}, { tries: { "app:photos@cache=valkey:9.1.5": { count: 2 } } }).plan).toEqual([]);
+    expect(row(seen({ skippedVersion: { version: "2.4.0", why: "you chose to skip it" } }), "app:photos").reason).toBe("You skipped an update of its cache");
+    expect(row(seen({ skippedVersion: { version: "2.4.0", why: "the update failed" } }), "app:photos").reason).toBe("BoxPilot skips an update of its cache: the update failed");
+    expect(row(seen({ updateHold: { at: readAt } }), "app:photos").reason).toBe("You hold it at its version");
+  });
+
   it("lists the tools with the same states as Runtimes, and those of people only for who may see them", () => {
     const owners = [{ owner: "alex", tools: [{ venv: "cowsay", name: "cowsay", version: "6.0", pinned: false, python: "3.14.4", fromPypi: true, apps: [] }] }];
     const server = { report: report({ packages: [{ name: "composer", security: false }] }), releases, toolReleases: { ...npm, "pypi:cowsay": { value: { latest: "6.1", python: null }, readAt, error: null } }, tools: { ...noTools, composer: { own: null, ubuntu: { version: "2.9.5-1", upstream: "2.9.5", candidate: "2.9.6-1" } }, pipx: { ...noTools.pipx, owners } } };
