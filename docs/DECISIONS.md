@@ -2000,3 +2000,47 @@ The owner asked for each of these to be fixed from BoxPilot, and for exact steps
 - Cloudflare cannot build a website that needs a file or a passcode from the owner's computer. BoxPilot
   compares it with its repository and names the script to run.
 - A build that fails changes nothing: the version that was live stays live.
+
+## ADR-026: The owner limits how many app backups are kept, and a size only warns
+
+**Date:** 2026-12-30 · **Status:** Accepted · **Settles:** whether BoxPilot may delete from the backup drive · **Amends:** the rule that the copy to the backup drive never deletes
+
+### Context
+
+Each app kept its newest five backups on this server, a number nobody could change. The nightly copy
+to the backup drive deleted nothing, so every backup ever made stayed there. On the owner's drive that
+was 650 GB of app backups, growing by about 10 GB a day, on a drive that would have been full in 12
+days. Deleting by hand did not hold: a backup that is still on this server is copied again the next night.
+
+The owner asked for a limit on how many backups an app has, a soft size limit, a warning, and an easy
+way to delete the oldest.
+
+### Decision
+
+- **Two numbers, for all apps or for one**: how many backups stay on this server (3 to 30, 5 until it is
+  set) and how many on the backup drive (3 to 1,000, or all of them, which is the default). An update of
+  BoxPilot alone deletes nothing from a drive.
+- **The size only warns.** An app over it is marked on the Backups page and listed in Repair. A size
+  that deleted would remove more backups the larger an app grew, without anyone choosing it.
+- **Repair also warns when the drive will be full within 30 days**, from what the last two weeks added.
+  It reads the last measurement, because asking the drive would wake it for every scan.
+- **What goes is shown first.** The page lists the number, the dates and the room per app before a limit
+  is saved. Deleting the oldest sends the names of the backups shown, and the job deletes no other.
+- **Some always stay**, whatever is set (`planBackups` in `server/backup-limits.mjs`): the newest three
+  of each kind, one that a machine snapshot on this server or one of the drive's newest three restores
+  from, one that is still on this server while the drive is cleaned, one that another server made, and
+  one named for a time still to come.
+- **When something cannot be read, nothing is deleted**: a snapshot, a backup's record, the limits file,
+  or this server's own id.
+- **Both changes are medium and the owner's.** An operator sees the room and the limits.
+- **The limits are held after each copy to the drive**, in the same job. A failed copy deletes nothing,
+  and a deletion that fails does not fail the copy; the job's log says it.
+
+### Consequences
+
+- A limit on the drive makes its older backups go every night without asking again. That is what the
+  owner approves when the limit is saved.
+- Backups taken before a change are counted apart from the others, so an app can have twice the number.
+- An older machine snapshot on the drive may name a backup that is gone. It restores the app's settings
+  then, without its data.
+- The copies to another machine and to the cloud still delete nothing. They have no limit yet.

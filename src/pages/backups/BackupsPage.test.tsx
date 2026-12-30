@@ -330,7 +330,7 @@ describe("Backups page", () => {
       expect(screen.getByText("Copied off this server today")).toBeTruthy();
       expect(screen.getByText("A nightly copy is scheduled.")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Sync to backup drive" }));
-      expect(await screen.findByText(/never deleted/)).toBeTruthy();
+      expect(await screen.findByText(/hash-verified copies/)).toBeTruthy();
       expect(staged).toEqual(["backup.sync"]);
     });
 

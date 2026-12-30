@@ -4698,13 +4698,23 @@ Asked for 2026-12-30: the Updates page named what was behind and left most of th
 - ✅ **M121.2 The owner's repositories** (1.274.0): a second GitHub token, merging Dependabot's
   updates once their checks pass, failed checks run again once, Skip, `dependabot.yml` added through a
   pull request, and a kind of its own in the update window.
-- ✅ **M121.3 Websites, and what a row still sent elsewhere** (unreleased, ADR-025): deploy the newest
+- ✅ **M121.3 Websites, and what a row still sent elsewhere** (1.275.0, ADR-025): deploy the newest
   commit from the row or with Update everything, have Cloudflare build a Worker that was deployed from
   a computer, choose or accept the repository of a website, turn on GitHub's security updates with a
   token for one run, alerts by package, the log of a failed check, "Merge it anyway" where the check
   fails on the default branch too, websites that do not answer, and domains with no website.
 - **M121.4 Left.** A check that fails because of the update itself needs a change in the code. BoxPilot
   copies what the check printed for a coding agent; its own agents could propose the change.
+
+## M122: Room on the backup drive
+
+Asked for 2026-12-30: the backup drive filled up, because the copy to it never deleted anything (ADR-026).
+
+- ✅ **M122.1 Limits on app backups** (unreleased): how many stay on this server and on the backup drive,
+  for all apps or for one, a size that warns, a warning when the drive will be full within 30 days, and
+  deleting an app's oldest backups from the Backups page.
+- **M122.2 Left.** Files on a drive in Storage: open a folder, see what takes the room, and delete files
+  and folders. The same limits for the copies on another machine and in the cloud.
 
 ## App catalogue candidates
 

@@ -58,3 +58,10 @@
 
 /* A review's system settings applied with a way back (M64): the choices in a row. */
 .backups-review__apply { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* What a limit or a deletion takes, before it is approved (ADR-026). */
+.backups-going { display: grid; gap: 3px; max-height: 15rem; margin: 6px 0 0; padding-left: 18px; overflow-y: auto; color: var(--text); font-size: 13px; line-height: 1.45; }
+.backups-answer { color: var(--text); font-size: 13px; line-height: 1.45; }
+.backups-answer p, .backups-preview p { margin: 0; }
+.backups-preview { display: grid; gap: 8px; }
+.backups-picks { display: flex; flex-wrap: wrap; gap: 4px; }

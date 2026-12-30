@@ -90,7 +90,7 @@ export function backupPolicy(inputs: PolicyInputs): PolicyRow[] {
     return { id, what, often: !found ? unread : cadence(found) ?? "not scheduled", kept, where, last, status: found && !found.length ? "warning" : undefined };
   };
   rows.push(copy("drive", "Copy to the backup drive", machine ? machine.sync.mount.mounted || Boolean(machine.sync.lastSync) : null, /^backup\.sync$/,
-    "what is on this server, as it is", machine?.sync.destination ?? "", machine?.sync.lastSync?.completedAt ?? null));
+    "what is on this server, within the limits under Apps", machine?.sync.destination ?? "", machine?.sync.lastSync?.completedAt ?? null));
   const ssh = inputs.remoteSettings;
   const sshWhere = !ssh?.destination ? "" : "hidden" in ssh.destination ? "another machine" : `${ssh.destination.user}@${ssh.destination.host}:${ssh.destination.path}`;
   rows.push(copy("ssh", "Copy to another machine", ssh ? Boolean(ssh.destination) : null, /^backup\.remote\.sync$/, "what is on this server, as it is", sshWhere, syncedAt(ssh?.lastSync)));

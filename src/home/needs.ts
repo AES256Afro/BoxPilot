@@ -357,7 +357,7 @@ export function buildNeeds(facts: FactValues, { now, role, history = null }: Nee
     // No space left on the device fails the same way every time: the button frees space instead.
     const advice = adviseRetry(job.error);
     const action = advice.retry
-      ? act("app.backup", "Back up again", `Back up ${appName(id)}`, { id }, `Stops ${appName(id)} briefly, archives its data and configuration, restarts it, and keeps the newest 5 copies.`)
+      ? act("app.backup", "Back up again", `Back up ${appName(id)}`, { id }, `Stops ${appName(id)} briefly, archives its data and configuration, restarts it, and keeps the newest copies, as many as its limit says.`)
       : advice.next && mayStart(role, "app.backup") ? openAction(advice.next) : null;
     needs.push({ id: `backup-failed:${id}`, kind: "backup", severity: "danger", title: `The last backup of ${appName(id)} failed`, detail: job.error ? failureLine("", job.error) : null, view: "backups", appId: id, action });
   }

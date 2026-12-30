@@ -338,6 +338,40 @@ function demoSpacePlan(parameters = {}) {
   return { generatedAt: now().toISOString(), bounds, categories, totalBytes, totalHumanBytes: humanBytes(totalBytes), totalInodes: categories.reduce((total, category) => total + (category.inodes ?? 0), 0) };
 }
 
+/** The room the app backups take (ADR-026), and what a number typed on the Backups page would delete of it. */
+// App, size of one backup, then how many the drive and this server hold: nightly ones and those before a change.
+// This server's are the counts app.backup.protection gives.
+const demoBackupHeld = [
+  ["immich", 1.9 * GiB, [112, 6], [2, 0]], ["jellyfin", 0.62 * GiB, [96, 9], [5, 4]], ["open-webui", 0.9 * GiB, [34, 2], [1, 0]], ["pi-hole", 0.02 * GiB, [88, 4], [4, 0]],
+];
+const demoBackupLimits = { server: 5, drive: 0, warnGib: 100 };
+const demoBackupUsage = () => ({
+  measuredAt: ago(0.1), all: demoBackupLimits, defaults: { server: 5, drive: 0, warnGib: 0 }, alwaysKept: 3,
+  ranges: { server: [3, 30], drive: [3, 1000], warnGib: [1, 100_000] },
+  places: {
+    server: { answered: true, reason: null, freeBytes: 412 * GiB, totalBytes: 916 * GiB },
+    drive: { answered: true, reason: null, freeBytes: 61 * GiB, totalBytes: 916 * GiB, addedPerDayBytes: Math.round(3.4 * GiB), fullInDays: 17 },
+  },
+  apps: demoBackupHeld.map(([id, bytes, drive, server]) => {
+    const held = ([copies, beforeChange]) => ({ copies, beforeChange, bytes: Math.round(bytes * (copies + beforeChange)), over: bytes * (copies + beforeChange) > demoBackupLimits.warnGib * GiB });
+    return { id, limits: { ...demoBackupLimits, own: false }, server: held(server), drive: held(drive) };
+  }),
+});
+const demoOldBackups = ({ id, place }) => {
+  const [, bytes, drive, server] = demoBackupHeld.find(([app]) => app === id) ?? demoBackupHeld[0];
+  const [count] = place === "server" ? server : drive;
+  return { id, place, archives: Array.from({ length: count }, (_, index) => {
+    const createdAt = ago(24 * (count - index) - 16);
+    return { artifact: `${createdAt.replace(/[-:]|\.\d+/g, "")}.tar.gz`, createdAt, sizeBytes: Math.round(bytes), beforeChange: false, keptBecause: index >= count - 5 ? (index >= count - 3 ? "newest" : "on-server") : null };
+  }) };
+};
+const demoLimitsPreview = ({ id, server = 5, drive = 0 }) => {
+  const going = demoBackupHeld.filter(([app]) => !id || app === id).flatMap(([app, bytes, onDrive, here]) => [["drive", onDrive[0], drive], ["server", here[0], server]]
+    .filter(([, held, keep]) => keep > 0 && held > keep)
+    .map(([place, held, keep]) => ({ place, id: app, copies: held - keep, bytes: Math.round(bytes * (held - keep)), oldestAt: ago(24 * held), newestAt: ago(24 * (keep + 1)) })));
+  return { going, copies: going.reduce((sum, entry) => sum + entry.copies, 0), bytes: going.reduce((sum, entry) => sum + entry.bytes, 0), drive: { answered: true, reason: null } };
+};
+
 export const inspections = {
   // The watchdog and Wake-on-LAN (M39): an AMD board whose watchdog Ubuntu does not load by itself,
   // and one wired port that can wake. The address is from the documentation range (RFC 7042).
@@ -488,6 +522,9 @@ export const inspections = {
     { name: "qwen3:30b-a3b", id: "aabbccddeeff", size: "19 GB", modified: "3 weeks ago", bytes: 19e9 },
     { name: "nomic-embed-text:latest", id: "0a109f422b47", size: "274 MB", modified: "3 weeks ago", bytes: 274e6 },
   ] },
+  "app.backups.usage": demoBackupUsage(),
+  "app.backups.oldest": demoOldBackups({ id: "immich", place: "drive" }),
+  "app.backups.limits.preview": demoLimitsPreview({}),
   "app.backup.protection": { available: true, generatedAt: now().toISOString(), keepPerApp: 5, apps: [
     { id: "vaultwarden", name: "Vaultwarden", protectable: true, backups: 0, newestAt: null },
     { id: "immich", name: "Immich", protectable: true, backups: 2, newestAt: ago(24 * 63) },
@@ -1482,6 +1519,7 @@ const freshWords = {
   "cloudflare.tunnel.check": { status: "inactive", connectors: 0, routesAtCloudflare: [], checkedAt: now().toISOString() },
   // A new server can read its backup folder; it just has no apps in it yet.
   "app.backup.protection": { available: true, apps: [] },
+  "app.backups.usage": { ...demoBackupUsage(), apps: [], places: { server: demoBackupUsage().places.server, drive: { answered: false, reason: "No backup drive is mounted", freeBytes: null, totalBytes: null, addedPerDayBytes: null, fullInDays: null } } },
   // The machine itself is there on a new server (M33.12): its name, clock, memory and swap. Only
   // what BoxPilot would have done to it is not, so there is nothing yet to clean up.
   "system.settings.inspect": inspections["system.settings.inspect"],
@@ -1774,6 +1812,8 @@ api.post("/operations/:id/run", (request, response) => {
   // database-copy rule (M36) and the disk-space cleanup's bounds (M30.8).
   const result = request.params.id === "users.keys.inspect" ? demoAccountKeys(String(request.body?.parameters?.username ?? ""))
     : request.params.id === "housekeeping.database-copies.inspect" && fixture?.copies?.length ? demoDatabaseCopies(request.body?.parameters ?? {})
+    : request.params.id === "app.backups.oldest" ? demoOldBackups(request.body?.parameters ?? {})
+    : request.params.id === "app.backups.limits.preview" ? demoLimitsPreview(request.body?.parameters ?? {})
     : request.params.id === "space.cleanup.preview" && fixture?.categories?.length ? demoSpacePlan(request.body?.parameters ?? {}) : fixture ?? {};
   return json(response, { operation: request.params.id, result });
 });

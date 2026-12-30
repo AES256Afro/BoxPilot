@@ -5,7 +5,8 @@
  * to the app data backups, netplan/ufw/fstab, and each libvirt domain's XML definition.
  *
  * Also the off-box mirror: copies the local backup roots (controller backups, application
- * backups, machine snapshots) onto the independent backup mount, hash-verified, no deletes.
+ * backups, machine snapshots) onto the independent backup mount, hash-verified, no deletes (the owner's
+ * limits on old app backups are held after it: backup-limits.mjs).
  *
  * The archive contains secrets (app .env files), so it is written 0600 root-only and the
  * operator is told to keep copies only on encrypted or physically controlled media.
@@ -532,7 +533,7 @@ export function createMachineSnapshotHelper({
     return { removed };
   }
 
-  /** Mirror the local backup roots onto the independent mount. Copies and verifies; never deletes. */
+  /** Mirror the local backup roots onto the independent mount. Copies and verifies; deletes nothing itself (backup-limits.mjs does, after it, where the owner set a limit). */
   async function sync() {
     const mount = await mountState();
     if (!mount.mounted) throw new Error(mount.blocker);
@@ -1405,5 +1406,5 @@ export function createMachineSnapshotHelper({
     return { kind, id, ...found };
   }
 
-  return { inspect, create, sync, sources, discover, describe, restore, listRestores, discardRestore, databaseSources, databaseSource, sweepInterrupted, internals: { locateAppArchive, resolveArtifact, resolveDiscovered, snapshotsIn } };
+  return { inspect, mountState, create, sync, sources, discover, describe, restore, listRestores, discardRestore, databaseSources, databaseSource, sweepInterrupted, internals: { locateAppArchive, resolveArtifact, resolveDiscovered, snapshotsIn } };
 }

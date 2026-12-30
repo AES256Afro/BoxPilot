@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseUncleanMounts } from "./ops/storage.mjs";
 import { agentsRaisedByOperators, readableNotificationTarget, releasesNotChecked, sharesServingBackups } from "./remediations.mjs";
 import { guessableNtfyTarget } from "./notifications.mjs";
-import { appsWithoutContainer, backupDestinationToMove, backupsDue, bootPartitionUnclean, scheduledBackupApps, containersOnStaleMounts, detectRemediations, fingerprintOf, mountFor, nameLookupsBroken, nothingCanReachYou, splitDataFolders, failedRehearsals, permissionlessMounts, portConflicts, staleMounts, unwritableAppFolders, unwritableShares, vpnLeaks, windowsCannotDiscover, readOnlyRemounts, exfatCheckerMissing, flakyDrives, drivesNeedingCheck, installDriveToolsFix, drivesNotOrderedAroundDocker } from "./remediations.mjs";
+import { appsWithoutContainer, backupDestinationToMove, backupRoom, backupsDue, bootPartitionUnclean, scheduledBackupApps, containersOnStaleMounts, detectRemediations, fingerprintOf, mountFor, nameLookupsBroken, nothingCanReachYou, splitDataFolders, failedRehearsals, permissionlessMounts, portConflicts, staleMounts, unwritableAppFolders, unwritableShares, vpnLeaks, windowsCannotDiscover, readOnlyRemounts, exfatCheckerMissing, flakyDrives, drivesNeedingCheck, installDriveToolsFix, drivesNotOrderedAroundDocker } from "./remediations.mjs";
 
 /**
  * The situation each of these was written from, on a real server:
@@ -1038,5 +1038,33 @@ describe("state saved before 1.255.0 that it now refuses", () => {
     })]);
     expect(found[0].detail).toContain("sends its work to Claude and lets Claude read your documents");
     expect(agentsRaisedByOperators({})).toEqual([]);
+  });
+});
+
+describe("app backups that take too much room", () => {
+  const gib = 1024 ** 3;
+  const app = (id, bytes, over = false) => ({ id, limits: { server: 5, drive: 0, warnGib: 100, own: false }, server: null, drive: { copies: 200, beforeChange: 5, bytes, over } });
+  const usage = (drive, apps) => ({ apps, places: { server: { answered: true }, drive: { answered: true, freeBytes: 114 * gib, addedPerDayBytes: 9.5 * gib, fullInDays: null, ...drive } } });
+  const protection = { apps: [{ id: "plex", name: "Plex" }] };
+
+  it("says when the drive is full and which apps take the most, and offers no automatic deletion", () => {
+    const [found] = backupRoom({ backupUsage: usage({ fullInDays: 12 }, [app("plex", 90 * gib), app("jellyfin", 200 * gib)]), protection });
+    expect(found).toMatchObject({ id: "backup-room", severity: "warning", title: "App backups will fill the backup drive in about 12 days", view: "backups" });
+    expect(found.evidence[0]).toContain("jellyfin: ");
+    expect(found.evidence[1]).toContain("Plex: ");
+    expect(found.fix ?? null).toBeNull();
+    expect(found.fixes ?? []).toEqual([]);
+  });
+
+  it("names the apps over the size the owner set", () => {
+    const [found] = backupRoom({ backupUsage: usage({}, [app("plex", 120 * gib, true)]), protection });
+    expect(found.title).toBe("Plex: backups are over the size you set");
+    expect(found.evidence).toEqual([expect.stringMatching(/^Plex: .* on the backup drive, over 100 GiB$/)]);
+  });
+
+  it("is quiet with room left, with nothing measured yet, and with a drive that did not answer", () => {
+    expect(backupRoom({ backupUsage: usage({ fullInDays: 90 }, [app("plex", 90 * gib)]) })).toEqual([]);
+    expect(backupRoom({ backupUsage: null })).toEqual([]);
+    expect(backupRoom({ backupUsage: { apps: [], places: { drive: { answered: false, fullInDays: null } } } })).toEqual([]);
   });
 });

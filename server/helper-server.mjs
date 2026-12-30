@@ -29,6 +29,7 @@ import { createVmHelper } from "./vm-helper.mjs";
 import { createVmProtectionHelper } from "./vm-protection-helper.mjs";
 import { createMachineSnapshotHelper } from "./machine-snapshot-helper.mjs";
 import { readPending } from "./tasks/restore-config.mjs";
+import { createBackupLimits } from "./backup-limits.mjs";
 import { createHousekeepingService } from "./housekeeping.mjs";
 import { createPerformanceService } from "./performance.mjs";
 import { createLocalDnsService } from "./local-dns.mjs";
@@ -95,10 +96,11 @@ const hostInspect = createHostInspectHelper();
 const virtualization = createVmHelper();
 const vmProtection = createVmProtectionHelper();
 const machineSnapshot = createMachineSnapshotHelper({ controllerBackups });
+const backupLimits = createBackupLimits({ mountState: machineSnapshot.mountState });
 const housekeeping = createHousekeepingService({ apps, runUnit });
 const performance = createPerformanceService();
 const localDns = createLocalDnsService({ apps, runDocker: fixedRun });
-const helperDependencies = { runUnit, credentials, vpnProfile, privateCatalog, registryAuth, apps, housekeeping, performance, localDns, vmCloud, hostInspect, controllerBackups, controllerProtection, controllerRetention, prerequisites, foundation, vmMedia, virtualization, vmProtection, vmRestoreDrill, vmRecovery, vmRetention, machineSnapshot, selfRestart };
+const helperDependencies = { runUnit, credentials, vpnProfile, privateCatalog, registryAuth, apps, backupLimits, housekeeping, performance, localDns, vmCloud, hostInspect, controllerBackups, controllerProtection, controllerRetention, prerequisites, foundation, vmMedia, virtualization, vmProtection, vmRestoreDrill, vmRecovery, vmRetention, machineSnapshot, selfRestart };
 if (recovery.blocked) {
   console.error("BoxPilot is serving requests; restore drills stay unavailable until that is resolved.");
 }

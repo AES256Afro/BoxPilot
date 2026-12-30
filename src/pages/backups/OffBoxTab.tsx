@@ -252,9 +252,9 @@ export default function OffBoxTab({ csrfToken, role, tailnetHosts, machine, remo
       <Panel
         title="Backup drive"
         count={machine ? { status: mounted ? "good" : "neutral", label: mounted ? "Mounted" : "Not mounted" } : undefined}
-        meta={mounted ? "hash-verified copies, never deleted" : undefined}
+        meta={mounted ? "hash-verified copies" : undefined}
         padded={mounted}
-        actions={mounted && may("backup.sync") ? <Button risk={riskOf("backup.sync")} onClick={() => start({ operationId: "backup.sync", title: "Mirror local backups to the backup drive", parameters: {}, preview: <span>Copies the local backup folders (database backups, app backups, machine snapshots) onto the independent backup drive and verifies every copied file's hash. Nothing on the drive is ever deleted.</span> })}>Sync to backup drive</Button> : undefined}
+        actions={mounted && may("backup.sync") ? <Button risk={riskOf("backup.sync")} onClick={() => start({ operationId: "backup.sync", title: "Mirror local backups to the backup drive", parameters: {}, preview: <span>Copies the local backup folders (database backups, app backups, machine snapshots) onto the independent backup drive and verifies every copied file's hash. Then deletes the oldest app backups there beyond the limit set under Apps; without a limit, nothing on the drive is deleted.</span> })}>Sync to backup drive</Button> : undefined}
       >
         {!machine
           ? <p className="backups-pad backups-dim">The backup drive's state could not be read.</p>

@@ -130,7 +130,7 @@ export const viewFeatures: Record<ViewName, string[]> = {
   audit: ["Cloudflare domains, rules, Workers, tunnels and tokens", "GitHub CVEs, leaked keys and code alerts", "Read-only tokens, refused if they can write", "On a schedule, with what changed", "The fix and its page for each finding", "A Markdown report"],
   repairs: ["Find what is broken", "Reconnect a drive that dropped out", "Fix a folder nothing can write to", "See what a job did, step by step", "Rebuild-from-scratch checklist"],
   virtualization: ["QEMU/KVM setup", "VMs from cloud images or ISOs", "Start, stop, snapshots", "Encrypted exports", "Restore drills", "Recover as a clone"],
-  backups: ["Database backups with restore drills", "Encrypted second copies", "Retention", "Machine snapshots", "Mirrors to a drive, SSH host, or cloud", "Restore from a snapshot"],
+  backups: ["Limits on how many app backups are kept", "Database backups with restore drills", "Encrypted second copies", "Retention", "Machine snapshots", "Mirrors to a drive, SSH host, or cloud", "Restore from a snapshot"],
   github: ["Release and commit metadata", "Asset digests", "No token needed"],
   logs: ["Any unit, container, or journal group", "Tail and follow", "Filter", "Download", "Support bundle"],
   changes: ["Every job as it ended, with its log", "Schedules, settings and people changed", "Who changed it", "Sign-ins and job steps on request", "Since you last looked, on Today"],
