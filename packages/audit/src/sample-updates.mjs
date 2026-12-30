@@ -18,19 +18,19 @@ export function sampleUpdates({ now = new Date() } = {}) {
   const looked = (hours, conclusion = "success") => [{ path: "dynamic/pages/pages-build-deployment", status: "completed", conclusion: "success", created_at: ago(1) }, { path: "dynamic/dependabot/dependabot-updates", status: "completed", conclusion, created_at: ago(hours), html_url: "https://github.com/example-org/web-shop/actions/runs/1" }];
   const merging = { allow_auto_merge: true, allow_squash_merge: true, allow_merge_commit: true, allow_rebase_merge: false };
   const branch = (head, hours, checks = []) => ({ name: "main", commit: { sha: sha(head), commit: { committer: { date: ago(hours) } } }, protection: { enabled: checks.length > 0, required_status_checks: { contexts: checks } } });
-  const alert = (severity) => ({ number: 1, state: "open", security_vulnerability: { severity } });
+  const alert = (number, severity, name, fixed, summary) => ({ number, state: "open", html_url: `https://github.com/example-org/web-shop/security/dependabot/${number}`, security_advisory: { summary }, security_vulnerability: { severity, package: { ecosystem: "npm", name }, first_patched_version: fixed && { identifier: fixed } } });
   return {
     login: "example-org",
     cloudflare: sampleCloudflare({ now }),
     repos: [repository("web-shop"), repository("home-scripts", { private: true }), repository("recipes", { homepage: "https://recipes.example" }), repository("status-page"), repository("notes", { private: true }), repository("old-site", { archived: true }), repository("borrowed", { fork: true })],
-    details: { "example-org/web-shop": { allow_auto_merge: false, allow_squash_merge: true }, "example-org/status-page": merging, "example-org/recipes": merging, "example-org/home-scripts": { allow_auto_merge: false, allow_merge_commit: true }, "example-org/notes": {} },
+    details: { "example-org/web-shop": { allow_auto_merge: false, allow_squash_merge: true, security_and_analysis: { dependabot_security_updates: { status: "disabled" } } }, "example-org/status-page": merging, "example-org/recipes": merging, "example-org/home-scripts": { allow_auto_merge: false, allow_merge_commit: true }, "example-org/notes": {} },
     pulls: {
       "example-org/web-shop": [pull("web-shop", 41, "Bump express from 4.19.2 to 4.21.0", "a", 50), pull("web-shop", 42, "Bump vite from 7.3.1 to 8.0.0", "b", 20), { ...pull("web-shop", 40, "New checkout page", "c", 90), user: { login: "example-org" } }],
       "example-org/status-page": [pull("status-page", 12, "Bump the patches group across 1 directory with 3 updates", "d", 3)],
     },
     runs: { "example-org/web-shop": [run("a", "success"), run("a", "success", 2), run("b", "failure"), run("b", "success", 2)], "example-org/status-page": [run("d", null)] },
     dynamic: { "example-org/web-shop": looked(6), "example-org/status-page": looked(5), "example-org/recipes": looked(7) },
-    alerts: { "example-org/web-shop": [alert("medium"), alert("high")] },
+    alerts: { "example-org/web-shop": [alert(7, "medium", "cookie", "0.7.0", "cookie accepts names with characters it should refuse"), alert(9, "high", "express", "4.20.0", "express can be sent to another site by a crafted address")] },
     trees: {
       "example-org/web-shop": ["package.json", "package-lock.json", "packages/cart/package.json", "Dockerfile", ".github/workflows/ci.yml", ".github/dependabot.yml", "test/fixtures/old/package.json"],
       "example-org/home-scripts": ["README.md", "requirements.txt", "tools/composer.json", ".github/workflows/lint.yml"],

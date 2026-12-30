@@ -29,15 +29,29 @@ const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one :
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const same = (left, right) => String(left ?? "").toLowerCase() === String(right ?? "").toLowerCase();
 
+/** How big a step an update makes; a group of patches is a patch. */
+const stepOf = (pull) => (pull.group === patchGroup ? "patch" : stepBetween(pull.from, pull.to));
+
+/**
+ * What becomes of a repository's alerts: fixed by an update that waits, waiting for Dependabot to
+ * make one, or with no version yet that fixes it. An update of a group does not name its packages,
+ * so an alert is never called fixed by one.
+ */
+function alertsBy(alerts, pulls) {
+  const by = { waiting: 0, fixable: 0, unfixed: 0 };
+  for (const alert of alerts?.list ?? []) by[pulls.some((pull) => pull.package && pull.package === alert.package) ? "waiting" : alert.fixedIn ? "fixable" : "unfixed"] += 1;
+  return by;
+}
+
 /** What one repository's row says. `null` when nothing in it has versions to update. */
 function repositoryRow(repository, source, now) {
-  const pulls = (repository.pulls ?? []).map((pull) => ({ ...pull, step: pull.group === patchGroup ? "patch" : stepBetween(pull.from, pull.to) }));
+  const pulls = (repository.pulls ?? []).map((pull) => ({ ...pull, step: stepOf(pull) }));
   const alerts = repository.alerts?.count ?? 0;
   const missing = uncovered(repository);
   const { allowed, checks, workflow } = repository.merge ?? {};
   const merges = Boolean(allowed && checks?.length && workflow);
   const base = {
-    id: `repository:${repository.name}`, kind: "repository", name: repository.name, url: repository.url, private: repository.private, pulls, alerts, waiting: pulls.reduce((sum, pull) => sum + pull.count, 0),
+    id: `repository:${repository.name}`, kind: "repository", name: repository.name, url: repository.url, private: repository.private, pulls, alerts, alertList: repository.alerts?.list ?? [], alertsBy: alertsBy(repository.alerts, pulls), fixes: repository.fixes ?? null, waiting: pulls.reduce((sum, pull) => sum + pull.count, 0),
     security: alerts > 0, step: sizes.findLast((size) => pulls.some((pull) => pull.step === size)) ?? null, lookedAt: repository.looked?.at ?? null, merges,
     // What its sheet still has to offer: somebody to look, or patches that merge by themselves.
     setup: missing.length ? "look" : repository.lists?.length && !merges ? "merge" : null, next: null, open: { view: "audit" },
@@ -111,10 +125,10 @@ function permissionsLacking(problems) {
 
 /**
  * The two groups of the list. Pure.
- * @param {{ github?: any, cloudflare?: any, saved?: { github: boolean, cloudflare: boolean } | null, links?: Record<string, string>, running?: boolean, scheduled?: boolean }} look
+ * @param {{ github?: any, cloudflare?: any, saved?: { github: boolean, cloudflare: boolean } | null, writer?: boolean, links?: Record<string, string>, running?: boolean, scheduled?: boolean }} look
  * @param {Date} now
  */
-export function describeSources({ github = null, cloudflare = null, saved = null, links = {}, running = false, scheduled = true }, now) {
+export function describeSources({ github = null, cloudflare = null, saved = null, writer = false, links = {}, running = false, scheduled = true }, now) {
   const groups = [];
   const repositories = github?.data?.repositories ?? [];
   const judged = repositories.filter((repository) => !repository.skipped).map((repository) => ({ repository, row: repositoryRow(repository, github, now) }));
@@ -141,7 +155,7 @@ export function describeSources({ github = null, cloudflare = null, saved = null
       repositories: repositories.filter((repository) => !repository.skipped).map((repository) => repository.name).sort((left, right) => left.localeCompare(right)),
     });
   }
-  return { groups, connect: saved ? ["github", "cloudflare"].filter((source) => !saved[source]) : [], running };
+  return { groups, connect: saved ? ["github", "cloudflare"].filter((source) => !saved[source]) : [], writer, running };
 }
 
 /**
@@ -150,6 +164,7 @@ export function describeSources({ github = null, cloudflare = null, saved = null
 export function createSourceUpdates({ helper, store, settings = () => ({ enabled: true, githubRepos: [] }), now = () => new Date() }) {
   let reading = null;
   let saved = null;
+  let writes = false;
   const kept = () => { const value = store.getSetting(readSetting, null); return isObject(value) ? value : {}; };
   const links = () => { const value = store.getSetting(linkSetting, null); return isObject(value) ? value : {}; };
 
@@ -157,6 +172,7 @@ export function createSourceUpdates({ helper, store, settings = () => ({ enabled
   async function tokens() {
     const answer = await helper.request("audit.tokens.inspect", {}, { timeoutMs: 30_000 }).catch(() => null);
     if (isObject(answer?.tokens)) saved = { github: answer.tokens.github?.saved === true, cloudflare: answer.tokens.cloudflare?.saved === true };
+    if (isObject(answer?.writer)) writes = answer.writer.saved === true;
     return saved;
   }
 
@@ -182,13 +198,26 @@ export function createSourceUpdates({ helper, store, settings = () => ({ enabled
     if (refresh && !(now().getTime() - Date.parse(kept().triedAt ?? "") < pressedMs)) read().catch(logged("The repositories and websites"));
     const has = await tokens();
     const { github = null, cloudflare = null } = kept();
-    return { github, cloudflare, saved: has, links: links(), running: Boolean(reading), scheduled: settings().enabled };
+    return { github, cloudflare, saved: has, writer: writes, links: links(), running: Boolean(reading), scheduled: settings().enabled };
   }
 
   const repositories = () => (kept().github?.data?.repositories ?? []).filter((repository) => !repository.skipped);
   /** What one repository still needs, or null when it is not one that was read. */
   const setup = (name) => { const found = repositories().find((repository) => same(repository.name, name)); return found?.lists && found.merge ? repositorySetup(found) : null; };
   const script = () => setupScript(repositories().filter((repository) => repository.lists));
+
+  /** Whether the token that may update the repositories is saved (ADR-024). */
+  const writer = async () => { await tokens(); return writes; };
+  /** Every update that waits, with its repository and how big a step it is. */
+  const waiting = () => repositories().flatMap((repository) => (repository.pulls ?? []).map((pull) => ({ ...pull, repository: repository.name, step: stepOf(pull) })));
+  const maySet = (name) => repositories().some((repository) => same(repository.name, name));
+  /** Updates that were merged or closed just now are gone from the list before the next read. */
+  function settled(results) {
+    const state = kept();
+    if (!results.length || !state.github?.data?.repositories) return;
+    for (const repository of state.github.data.repositories) if (repository.pulls) repository.pulls = repository.pulls.filter((pull) => !results.some((entry) => same(entry.repository, repository.name) && entry.number === pull.number));
+    store.setSetting(readSetting, state, { updatedBy: null });
+  }
 
   /** Which repository a site is built from, as the owner says; null forgets it, and BoxPilot goes by what it can tell. */
   function link(site, repository, updatedBy) {
@@ -226,5 +255,5 @@ export function createSourceUpdates({ helper, store, settings = () => ({ enabled
     return () => { clearTimeout(first); clearInterval(timer); };
   }
 
-  return { look, read, tick, setup, script, link, start };
+  return { look, read, tick, setup, script, link, writer, waiting, maySet, settled, start };
 }

@@ -87,7 +87,7 @@ export function buildReachability({ webHost, webPort, lanIp, dnsName, tls, serve
   return { ways, onLan, tlsProvisioned: Boolean(tls?.provisioned), servePublished: Boolean(servePublished), serveOverLoopback: Boolean(servePublished && serveOverLoopback) };
 }
 
-export function createHostRouter({ state, helper, catalogService, inventory, network, appGlances = createAppGlances({ helper }), releaseNotes = createAppReleaseNotes(), dnsResilience = null, notifications = null, raisedAgents = null, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, runtimes = null, updatesOverview = null, updateNights = null, setup, supportBundle, auth, identity = null, now = () => new Date(), webHost = "127.0.0.1", webPort = 8787, tlsDir = process.env.BOXPILOT_TLS_DIR ?? "/etc/boxpilot/tls", collect = collectStorage, fileExists = (file) => access(file).then(() => true, () => false), readListeners = listListeners, inspectNames = inspectNameLookups, hostname = os.hostname() }) {
+export function createHostRouter({ state, helper, catalogService, inventory, network, appGlances = createAppGlances({ helper }), releaseNotes = createAppReleaseNotes(), dnsResilience = null, notifications = null, raisedAgents = null, controllerProtection, controllerRetention, githubProvenance, releaseUpdates, runtimes = null, updatesOverview = null, updateNights = null, repositoryRun = null, setup, supportBundle, auth, identity = null, now = () => new Date(), webHost = "127.0.0.1", webPort = 8787, tlsDir = process.env.BOXPILOT_TLS_DIR ?? "/etc/boxpilot/tls", collect = collectStorage, fileExists = (file) => access(file).then(() => true, () => false), readListeners = listListeners, inspectNames = inspectNameLookups, hostname = os.hostname() }) {
   const router = Router();
   router.get("/diagnostics/runtime", async (_request, response) => {
     const [web, worker] = await Promise.allSettled([
@@ -366,6 +366,31 @@ export function createHostRouter({ state, helper, catalogService, inventory, net
     const patch = Object.fromEntries(["enabled", "startsAt", "endsAt", "kinds"].filter((key) => Object.hasOwn(body, key)).map((key) => [key, body[key]]));
     const problem = updateNights.change(patch, request.boxpilotSession.owner.id);
     return problem ? response.status(400).json({ error: problem, code: "invalid_setting" }) : response.json(updateNights.status());
+  });
+
+  // "Update everything": what the owner chose, on this server and in their repositories. All the
+  // owner's, because each update in it is approved in their name.
+  const runStatus = () => ({ server: updateNights?.status().run ?? null, repositories: repositoryRun?.status() ?? null });
+  router.get("/updates/run", auth.requireRole("owner"), (_request, response) => response.json(runStatus()));
+
+  router.post("/updates/run", auth.requireCsrf, auth.requireRole("owner"), async (request, response) => {
+    if (!updateNights || !repositoryRun) return response.status(503).json({ error: "Updates cannot be started on this server", code: "updates_unavailable" });
+    const { rows = [], updates = [], setup: added = [] } = request.body ?? {};
+    const text = (value) => typeof value === "string" && value.length > 0 && value.length <= 300;
+    const isUpdate = (value) => value !== null && typeof value === "object" && text(value.repository) && Number.isInteger(value.number) && [undefined, true, false].includes(value.unchecked);
+    if (![rows, updates, added].every((list) => Array.isArray(list) && list.length <= 200) || !rows.every(text) || !added.every(text) || !updates.every(isUpdate)) return response.status(400).json({ error: "Name the rows, the updates and the repositories to update", code: "invalid_run" });
+    if (!rows.length && !updates.length && !added.length) return response.status(400).json({ error: "Choose at least one update", code: "invalid_run" });
+    const by = request.boxpilotSession.owner.id;
+    // The two run beside each other, so one that cannot start does not hold up the other.
+    const problems = [await updateNights.run(rows, by), await repositoryRun.begin({ updates, setup: added, by })].filter(Boolean);
+    const started = Number(rows.length > 0) + Number(updates.length + added.length > 0) > problems.length;
+    return response.status(started ? 202 : 409).json({ ...runStatus(), started, problems, ...(started ? {} : { error: problems.join(". "), code: "run_refused" }) });
+  });
+
+  router.post("/updates/run/stop", auth.requireCsrf, auth.requireRole("owner"), async (_request, response) => {
+    updateNights?.stopRun();
+    await repositoryRun?.stop();
+    return response.json(runStatus());
   });
 
   // Node.js, PHP and Python on this server, each beside its newest release.

@@ -20,7 +20,7 @@ const node = { id: "node", kind: "node", name: "Node.js 24", where: null, from: 
 
 async function setup({ plan = [], busy = null, conditions = () => [] } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "boxpilot-nights-"));
-  const world = { at: new Date("2026-12-23T20:00:00"), plan, busy, conditions, switch: null, told: [], running: new Map() };
+  const world = { at: new Date("2026-12-23T20:00:00"), plan, busy, conditions, switch: null, told: [], running: new Map(), nightly: vi.fn(async (_by) => {}) };
   const store = createStateStore({ stateDirectory: directory, now: () => world.at });
   cleanups.push(async () => { store.close(); await rm(directory, { recursive: true, force: true }); });
   const owner = store.consumeBootstrapToken(store.createBootstrapToken().token, { username: "alex", passwordHash: "hash" });
@@ -30,7 +30,7 @@ async function setup({ plan = [], busy = null, conditions = () => [] } = {}) {
   }) };
   const jobs = createJobService(store, helper);
   const alerts = { tell: async (notice) => { world.told.push(notice); } };
-  const make = () => createUpdateNights({ store, jobs, helper, alerts, now: () => world.at, conditions: () => world.conditions(), overview: { plan: async () => world.plan }, runtimes: { inspect: async () => ({ switch: world.switch }) } });
+  const make = () => createUpdateNights({ store, jobs, helper, alerts, now: () => world.at, conditions: () => world.conditions(), repositories: { nightly: world.nightly }, overview: { plan: async () => world.plan, choices: async () => world.plan }, runtimes: { inspect: async () => ({ switch: world.switch }) } });
   const nights = make();
   const clock = (text, day = 24) => { world.at = new Date(`2026-12-${day}T${text}:00`); };
   /** End the operation that runs and wait until its job is written down. */
@@ -240,6 +240,99 @@ describe("whose name it runs in", () => {
     // An operator reads the tool, and not whose job it was.
     const read = nights.status({ people: true, owner: false });
     expect([read.settings.by, read.nights[0].done[0].jobId]).toEqual([null, null]);
+  });
+});
+
+describe("a run the owner starts", () => {
+  const ids = (...items) => items.map((item) => item.id);
+  it("installs what was chosen, one after another, outside the window's hours, and tells how it went", async () => {
+    const { nights, world, clock, finish, started, store, owner } = await setup({ plan: [tool("typescript"), tool("eslint"), wiki] });
+    clock("14:00");
+    expect(await nights.run(ids(tool("typescript"), wiki), owner.id)).toBeNull();
+    await vi.waitFor(() => expect(started()).toEqual(["runtime.npm.update"]));
+    expect(nights.status().run).toMatchObject({ closedAt: null, running: { name: "typescript" }, wanted: [{ name: "typescript" }, { name: "Wiki" }] });
+    const [job] = store.listActiveJobs();
+    expect([job.createdBy, windowOwns(store, job.id)]).toEqual([owner.id, true]);
+    expect(await nights.run(ids(wiki), owner.id)).toMatch(/being installed already/);
+    await finish("runtime.npm.update");
+    world.plan = [tool("eslint"), wiki];
+    await nights.tick();
+    await finish("app.update", "it did not become healthy");
+    await nights.tick();
+    expect(started()).toEqual(["runtime.npm.update", "app.update"]);
+    expect(nights.status()).toMatchObject({ open: null, nights: [], run: { closedAt: expect.any(String), stopped: null, left: [], done: [{ name: "typescript", result: "updated" }, { name: "Wiki", result: "failed", reason: expect.stringContaining("did not become healthy") }] } });
+    expect(world.told).toEqual([expect.objectContaining({ key: "updates.run", title: "1 update did not hold" })]);
+  });
+
+  it("does not install another version than the one that was chosen", async () => {
+    const { nights, world, clock, finish, started, owner } = await setup({ plan: [tool("typescript"), wiki] });
+    clock("14:00");
+    await nights.run(ids(tool("typescript"), wiki), owner.id);
+    await vi.waitFor(() => expect(started()).toHaveLength(1));
+    world.plan = [{ ...wiki, to: "2.0.0", keys: ["app:wiki@2.0.0"] }];
+    await finish("runtime.npm.update");
+    await nights.tick(); await nights.tick();
+    expect(started()).toEqual(["runtime.npm.update"]);
+    expect(nights.status().run).toMatchObject({ closedAt: expect.any(String), done: [{ result: "updated" }, { name: "Wiki", result: "not-started", reason: expect.stringContaining("2.0.0 came out meanwhile") }] });
+  });
+
+  it("stops after what is being installed, and names what was left", async () => {
+    const { nights, world, clock, finish, started, owner } = await setup({ plan: [tool("typescript"), wiki] });
+    clock("14:00");
+    await nights.run(ids(tool("typescript"), wiki), owner.id);
+    await vi.waitFor(() => expect(started()).toHaveLength(1));
+    nights.stopRun();
+    expect(nights.status().run.stopping).toBe(true);
+    await finish("runtime.npm.update");
+    world.plan = [wiki];
+    await nights.tick();
+    expect(started()).toHaveLength(1);
+    expect(nights.status().run).toMatchObject({ stopped: "You stopped it", left: [{ name: "Wiki" }], done: [{ result: "updated" }] });
+    // The next run is not stopped by it.
+    clock("14:10");
+    expect(await nights.run(ids(wiki), owner.id)).toBeNull();
+    await vi.waitFor(() => expect(started()).toHaveLength(2));
+  });
+
+  it("starts nothing beside an open night, on a server in trouble, or for who is no owner", async () => {
+    const { nights, world, clock, owner, started, finish } = await setup({ plan: [wiki] });
+    clock("14:00");
+    expect(await nights.run([], owner.id)).toBeNull();
+    expect(await nights.run(["app:gone"], owner.id)).toMatch(/None of these wait/);
+    expect(await nights.run(ids(wiki), "somebody")).toMatch(/owner/);
+    world.conditions = () => ["storage.root.full"];
+    expect(await nights.run(ids(wiki), owner.id)).toMatch(/nearly full/);
+    world.conditions = () => [];
+    clock("04:30", 25); await nights.tick();
+    expect(await nights.run(ids(wiki), owner.id)).toMatch(/update window is installing/);
+    expect(started()).toEqual(["app.update"]);
+    await finish("app.update");
+  });
+
+  it("holds a night back until it is done", async () => {
+    const { nights, world, clock, finish, owner } = await setup({ plan: [wiki] });
+    clock("04:29"); await nights.run(ids(wiki), owner.id);
+    await vi.waitFor(() => expect(world.running.has("app.update")).toBe(true));
+    clock("04:30"); await nights.tick();
+    expect(nights.status().open).toBeNull();
+    await finish("app.update");
+    world.plan = [];
+    await nights.tick(); await nights.tick();
+    expect(nights.status().nights).toHaveLength(1);
+  });
+});
+
+describe("the repositories", () => {
+  it("are given their patches once, as the window opens, once that kind is ticked", async () => {
+    const { nights, world, clock, owner } = await setup();
+    clock("04:30", 22); await nights.tick();
+    expect(world.nightly).not.toHaveBeenCalled();
+    nights.change({ kinds: ["security", "tools", "apps", "node", "repositories"] }, owner.id);
+    clock("04:30"); await nights.tick(); await nights.tick();
+    expect(world.nightly.mock.calls).toEqual([[owner.id]]);
+    nights.change({ kinds: ["apps"] }, owner.id);
+    clock("04:30", 25); await nights.tick();
+    expect(world.nightly).toHaveBeenCalledTimes(1);
   });
 });
 

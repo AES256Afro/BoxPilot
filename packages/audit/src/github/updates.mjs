@@ -85,6 +85,15 @@ const hostOf = (value) => {
 };
 const ranks = { low: 1, medium: 2, high: 3, critical: 4 };
 
+/** The most alerts of one repository kept by name; the count is of all of them. */
+const alertLimit = 60;
+/** One alert: which package, how bad, and the first version without the problem, when there is one. */
+const alertOf = (alert) => ({
+  number: Number.isInteger(alert?.number) ? alert.number : null, url: str(alert?.html_url, 300), summary: str(alert?.security_advisory?.summary, 200),
+  package: str(alert?.security_vulnerability?.package?.name ?? alert?.dependency?.package?.name, 200), severity: String(alert?.security_vulnerability?.severity ?? alert?.security_advisory?.severity ?? "").toLowerCase().slice(0, 20),
+  fixedIn: str(alert?.security_vulnerability?.first_patched_version?.identifier, 60),
+});
+
 async function readUpdates(reader, entry) {
   const name = entry.full_name;
   const branch = str(entry.default_branch, 200);
@@ -127,7 +136,7 @@ async function readUpdates(reader, entry) {
     const run = (Array.isArray(result?.workflow_runs) ? result.workflow_runs : []).find((item) => String(item?.path ?? "").startsWith("dynamic/dependabot/") && item.status === "completed");
     return { at: str(run?.created_at, 40), ok: run ? good.has(run.conclusion) : null, url: str(run?.html_url, 300) };
   });
-  const open = alerts.off ? [] : take(alerts, "its Dependabot alerts", "Dependabot alerts · Read", (result) => result.map((alert) => String(alert?.security_vulnerability?.severity ?? alert?.security_advisory?.severity ?? "").toLowerCase()));
+  const open = alerts.off ? [] : take(alerts, "its Dependabot alerts", "Dependabot alerts · Read", (result) => result.map(alertOf).sort((left, right) => (ranks[right.severity] ?? 0) - (ranks[left.severity] ?? 0)));
   const setting = details.ok ? details.result ?? {} : {};
   const byProtection = head.ok ? head.result?.protection?.required_status_checks?.contexts : null;
   const byRules = rules.ok && Array.isArray(rules.result) ? rules.result.filter((rule) => rule?.type === "required_status_checks").flatMap((rule) => (Array.isArray(rule.parameters?.required_status_checks) ? rule.parameters.required_status_checks : []).map((check) => check?.context)) : [];
@@ -135,7 +144,9 @@ async function readUpdates(reader, entry) {
     ...base,
     problems,
     pulls: waiting?.map((pull, index) => ({ number: pull.number, title: str(pull.title, 200), url: str(pull.html_url, 300), createdAt: str(pull.created_at, 40), ...updateOf(String(pull.title ?? "").slice(0, 300)), checks: checks[index] ?? null })) ?? null,
-    alerts: open && { count: open.length, worst: [...open].sort((left, right) => (ranks[right] ?? 0) - (ranks[left] ?? 0))[0] ?? null, off: alerts.off === true },
+    alerts: open && { count: open.length, worst: open[0]?.severity ?? null, off: alerts.off === true, list: open.slice(0, alertLimit) },
+    // Whether Dependabot opens a pull request for each alert that has a fix. GitHub says so only to who may change it.
+    fixes: { enabled: true, disabled: false }[setting.security_and_analysis?.dependabot_security_updates?.status] ?? null,
     lists: paths && packageListsIn(paths),
     config,
     looked,

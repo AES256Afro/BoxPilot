@@ -57,6 +57,8 @@ const fixtures = {
   "cloudflare.connect": (s) => ({ token: s("token") }),
   // M117: a read-only audit token, kept as a root-only credential.
   "audit.connect": (s) => ({ source: "github", token: s("token") }),
+  // ADR-024: the GitHub token that may update the owner's repositories.
+  "repository.updates.connect": (s) => ({ token: s("token") }),
   // M71: a container registry's token, for private apps' images.
   "registry.signin": (s) => ({ registry: "ghcr.io", username: "someone", token: s("token") }),
   // M45.3: the owner's Anthropic key, shaped as one (a key has no dots).

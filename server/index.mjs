@@ -86,6 +86,7 @@ import { createUpdateNotifier } from "./update-notifier.mjs";
 import { createUpdateNights, windowOwns } from "./update-nights.mjs";
 import { createUpdatesOverview } from "./updates-overview.mjs";
 import { createSourceUpdates } from "./source-updates.mjs";
+import { createRepositoryRun, repositoryRunOwns } from "./repository-run.mjs";
 import { createAptLists } from "./apt-lists.mjs";
 import { createKeptRead } from "./kept-read.mjs";
 import { createHealthAlerts, jobNoticeKey, tellInterrupted } from "./health-alerts.mjs";
@@ -212,7 +213,7 @@ registry.useRiskHooks(operationRiskHooks);
 // only read when a job event arrives, which is after notifications.start() below, once both exist.
 // What BoxPilot told the owner and whether it arrived: the notification centre's record (M36).
 const notificationHistory = createNotificationHistory({ store: state });
-const notifications = createNotificationService({ store: state, history: notificationHistory, claimed: (job) => scheduler.owns(job.id) || flows.owns(job.id) || windowOwns(state, job.id) || recordFailed(job) });
+const notifications = createNotificationService({ store: state, history: notificationHistory, claimed: (job) => scheduler.owns(job.id) || flows.owns(job.id) || windowOwns(state, job.id) || repositoryRunOwns(state, job.id) || recordFailed(job) });
 const healthAlerts = createHealthAlerts({ inventory, notifications, store: state, history: notificationHistory, resolveScheduleTitle: (operationId) => registry.get(operationId)?.title ?? operationId });
 const jobs = createJobService(state, helper, {
   alerts: healthAlerts,
@@ -221,6 +222,9 @@ const jobs = createJobService(state, helper, {
   jobLog: jobLogReader,
   // Registry ops whose results become durable evidence rows.
   operationRecordHooks: {
+    // What a round over the owner's repositories merged, and what still waits (ADR-024).
+    "repository.updates.merge": (job, result) => repositoryRun.record(job, result),
+    "repository.updates.setup": (job, result) => repositoryRun.record(job, result),
     // Serve now forwards to the socket: stop believing the loopback port now, not when the cache ages out.
     "tailscale.serve.socket": () => identity.forgetServeState(),
     "controller.backup.create": (job, result) => {
@@ -390,7 +394,7 @@ const scheduler = createSchedulerService({ store: state, jobs, secretEnvNamesFor
 // A job cut off by a restart - a crash, or BoxPilot updating itself mid-install - was marked failed
 // in silence: recovery ran before the notifier existed, so the one failure that happens while the
 // owner is away was the one never announced. A scheduled run's is its schedule's failure.
-const scheduledInterrupted = new Set([...scheduler.recover(interruptedJobs), ...interruptedJobs.filter((job) => windowOwns(state, job.id)).map((job) => job.id)]);
+const scheduledInterrupted = new Set([...scheduler.recover(interruptedJobs), ...interruptedJobs.filter((job) => windowOwns(state, job.id) || repositoryRunOwns(state, job.id)).map((job) => job.id)]);
 // M30.2: a job whose operation is safe to repeat runs again instead, once; started further down.
 // A rerun that cannot start is told like any other interrupted job.
 const tellOneInterrupted = (job) => { void tellInterrupted({ alerts: healthAlerts, store: state, interrupted: [job], owned: scheduledInterrupted }); };
@@ -457,8 +461,11 @@ const catalogPins = createKeptRead({
 });
 catalogPins.start();
 const updatesOverview = createUpdatesOverview({ helper, runtimes, releaseUpdates, catalogService, store: state, lists: aptLists, sources: sourceUpdates, pins: catalogPins });
+// The updates in the owner's repositories (ADR-024): only with the token they saved for it, and only what they start or gave the window.
+const repositoryRun = createRepositoryRun({ store: state, jobs, sources: sourceUpdates, alerts: healthAlerts });
+repositoryRun.start();
 // The hours in which small updates install themselves (ADR-022): off until the owner turns it on.
-const updateNights = createUpdateNights({ store: state, jobs, helper, overview: updatesOverview, runtimes, alerts: healthAlerts, conditions: () => lastActiveAlerts });
+const updateNights = createUpdateNights({ store: state, jobs, helper, overview: updatesOverview, runtimes, alerts: healthAlerts, repositories: repositoryRun, conditions: () => lastActiveAlerts });
 updateNights.start();
 // Every public name this server answers for (M42.2), checked on the owner's cadence: the tunnel's
 // routes, hand-made configs, apps that say their address, and names typed in. Pushes once when a
@@ -692,7 +699,7 @@ app.use("/api/v1", createChecklistRouter({ state, helper, notifications, invento
 app.use("/api/v1", createHostedDomainsRouter({ hostedDomains, auth }));
 app.use("/api/v1", createAuditRouter({ audit, sources: sourceUpdates, auth }));
 app.use("/api/v1", createSiteTrafficRouter({ siteTraffic, auth }));
-app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, raisedAgents: () => agents.agentsRaisedByOperators(), controllerProtection, controllerRetention, githubProvenance, releaseUpdates, runtimes, updatesOverview, updateNights, setup, supportBundle, auth, identity, webHost: host, webPort: port }));
+app.use("/api/v1", createHostRouter({ state, helper, catalogService, inventory, network, appGlances, dnsResilience, notifications, raisedAgents: () => agents.agentsRaisedByOperators(), controllerProtection, controllerRetention, githubProvenance, releaseUpdates, runtimes, updatesOverview, updateNights, repositoryRun, setup, supportBundle, auth, identity, webHost: host, webPort: port }));
 app.use("/api/v1", createOidcAdminRouter({ oidc, auth }));
 // The runbook for this server (M34.4), from the same services the pages read.
 const runbook = createRunbookService({ store: state, helper, catalogService, inventory, network, notifications, autoReconnect, identity, secretEnvNamesFor, collect: storageRead, webHost: host, webPort: port, tlsDir });

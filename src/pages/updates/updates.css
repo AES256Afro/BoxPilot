@@ -105,3 +105,16 @@
 @media (pointer: coarse) {
   .updates-nights__night summary { padding-block: 14px; }
 }
+
+/* Choosing what to update: one tick a line, a repository's under its name. */
+.updates-choose { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0 0 0 12px; border: 0; border-left: 2px solid var(--border); }
+.updates-choose legend { padding: 0 0 4px; color: var(--text-strong); font-weight: 600; overflow-wrap: anywhere; }
+.updates-choose__own { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.updates-choose__own > .updates-runtime { flex: 1 1 18rem; }
+.updates-setup ul { display: grid; gap: 2px; margin: 4px 0 0; padding-left: 1.2em; }
+
+/* What is being updated, and how the last run ended. */
+.updates-run > li { padding-left: 12px; border-top: 1px solid var(--border); }
+.updates-run > li:first-child { border-top: 0; }
+.updates-run__said { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.updates-next .ui-button { min-height: 26px; }

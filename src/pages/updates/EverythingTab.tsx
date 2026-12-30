@@ -1,14 +1,17 @@
 import { useState, type ReactNode } from "react";
 import { countOf } from "../../data";
 import { Button, EmptyState, Notice, Panel, RelativeTime, Segmented, StatusChip, Table, type Status, type TableColumn } from "../../ui";
-import { ConnectSources, SourceSheets, sourceView, type SourceSheet } from "./SourcePanels";
+import type { PendingOperation } from "../../shell/ApproveDialog";
+import { moveOperation, moveRisk } from "./moves";
+import { ConnectSources, SourceSheets, sourceView, updatableRepositories, type SourceActions, type SourceSheet } from "./SourcePanels";
 import { stateChips as chips, type OverviewGroup, type OverviewReport, type OverviewRow, type OverviewTarget, type RowState } from "./everything";
 
 /*
  * Updates, Everything: one row for each thing on this server that can be out of date, whatever
  * updates it, and for the owner their repositories and websites. The states, reasons and what
  * happens next come from the server (server/updates-overview.mjs); a part that could not be read is
- * a row that says so. Each row leads to the page that updates it: nothing is run from here.
+ * a row that says so. A row's Update starts the operation the server named for it, and its name
+ * leads to the page with the rest about it.
  */
 
 /** The page's verdict: green only when every row was read and none is behind, and about no more than was read. */
@@ -33,8 +36,13 @@ export interface EverythingTabProps {
   csrfToken: string;
   /** Reads the list again after a choice made here. */
   reread: () => void;
-  /** Said above the list: the update window, while it is off. */
+  /** Said above the list: what is being updated, and the update window while it is off. */
   offer?: ReactNode;
+  role: string;
+  start: (operation: PendingOperation) => void;
+  /** Opens the sheet that updates these rows. */
+  choose: (rows: string[]) => void;
+  addToken: () => void;
 }
 
 function runsNow(row: OverviewRow) {
@@ -45,22 +53,31 @@ function runsNow(row: OverviewRow) {
 
 const placeOf = ({ view, tab }: OverviewTarget) => (view === "catalog" ? "Apps" : view === "system" ? "System" : tab === "runtimes" ? "Runtimes" : "Packages");
 
-function whatNext(row: OverviewRow, open: EverythingTabProps["open"], windowOn: boolean, now: number) {
+/** What happens to a row next, and the button that updates it now. */
+function WhatNext({ row, role, start, ...rest }: { row: OverviewRow; open: EverythingTabProps["open"]; windowOn: boolean; now: number; role: string; start: EverythingTabProps["start"] }) {
+  const risk = moveRisk(row, role);
+  const said = whatNext(row, rest.open, rest.windowOn, rest.now, risk !== null);
+  if (!risk) return said;
+  return <span className="updates-runtime">{said}<Button risk={risk} aria-label={`Update ${row.name}`} onClick={() => start(moveOperation(row))}>{said ? "Update now" : "Update"}</Button></span>;
+}
+
+function whatNext(row: OverviewRow, open: EverythingTabProps["open"], windowOn: boolean, now: number, button: boolean) {
   const go = (words: string) => <button type="button" className="updates-link" aria-label={`${words}: ${row.name}`} onClick={() => open(row.open)}>{words}</button>;
   if (row.state === "current") return null;
   if (row.kind === "unread" && row.problemUrl) return <a className="updates-runtime__link" href={row.problemUrl} target="_blank" rel="noreferrer">How to sign the list</a>;
   if (row.state === "unknown") return row.kind === "unread" ? go(`Open ${placeOf(row.open)}`) : null;
   if (row.needs === "boxpilot") return <button type="button" className="updates-link" aria-label={`Update BoxPilot for ${row.name}`} onClick={() => open({ view: "system", tab: "updates" })}>Update BoxPilot in System</button>;
   if (row.state === "held") return go(row.open.view === "catalog" ? "Change it in Apps" : `Open ${placeOf(row.open)}`);
-  if (row.next?.by === "itself") return <span className="updates-runtime"><span>{row.next.only ? "The security ones by themselves" : "By itself"}, {row.next.when}</span>{go(row.next.only ? `The others in ${placeOf(row.open)}` : `Or now, in ${placeOf(row.open)}`)}</span>;
+  if (row.next?.by === "itself") return <span className="updates-runtime"><span>{row.next.only ? "The security ones by themselves" : "By itself"}, {row.next.when}</span>{!button && go(row.next.only ? `The others in ${placeOf(row.open)}` : `Or now, in ${placeOf(row.open)}`)}</span>;
   if (row.next?.by === "window") {
     const settles = Date.parse(row.window?.from ?? "") > now ? new Date(row.window!.from!) : null;
-    return <span className="updates-runtime"><span>{row.next.only ? "The security ones in the update window" : "In the update window"}, {settles ? `from ${settles.toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : `at ${row.next.when}`}</span>{go(row.next.only ? `The others in ${placeOf(row.open)}` : `Or now, in ${placeOf(row.open)}`)}</span>;
+    return <span className="updates-runtime"><span>{row.next.only ? "The security ones in the update window" : "In the update window"}, {settles ? `from ${settles.toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : `at ${row.next.when}`}</span>{!button && go(row.next.only ? `The others in ${placeOf(row.open)}` : `Or now, in ${placeOf(row.open)}`)}</span>;
   }
+  if (button) return windowOn && row.window?.why ? <span className="updates-runtime__sub">{row.window.why}</span> : null;
   return <span className="updates-runtime">{go(`Update it in ${placeOf(row.open)}`)}{windowOn && row.window?.why && <span className="updates-runtime__sub">{row.window.why}</span>}</span>;
 }
 
-export default function EverythingTab({ report, error, loading, retry, open, csrfToken, reread, offer }: EverythingTabProps) {
+export default function EverythingTab({ report, error, loading, retry, open, csrfToken, reread, offer, role, start, choose, addToken }: EverythingTabProps) {
   const [sheet, setSheet] = useState<SourceSheet | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   if (!report) {
@@ -77,8 +94,15 @@ export default function EverythingTab({ report, error, loading, retry, open, csr
     { id: "now", header: "Runs now", cell: runsNow },
     { id: "newest", header: "Newest", cell: (row) => (row.kind === "packages" ? <span className="updates-runtime__sub">{row.waiting ? "each listed under Packages" : "nothing newer known"}</span> : row.newest && row.notes ? <a className="updates-runtime__link updates-version" href={row.notes} target="_blank" rel="noreferrer" title="What changed">{row.newest}</a> : <span className="updates-version">{row.newest ?? "not read"}</span>) },
     { id: "state", header: "State", cell: (row) => <span className="updates-runtime"><StatusChip status={chips[row.state].status}>{row.state === "behind" && row.security ? "Security update" : row.state === "behind" && row.step === "major" ? "New major version" : chips[row.state].label}</StatusChip>{row.reason && <span className="updates-runtime__sub">{row.reason}</span>}</span> },
-    { id: "next", header: "What happens next", className: "updates-next-cell", cell: (row) => <span className="updates-next">{whatNext(row, open, Boolean(report.window?.enabled), now)}</span> },
+    { id: "next", header: "What happens next", className: "updates-next-cell", cell: (row) => <span className="updates-next"><WhatNext row={row} open={open} windowOn={Boolean(report.window?.enabled)} now={now} role={role} start={start} /></span> },
   ];
+  const writer = report.writer === true;
+  const actions: SourceActions = {
+    show: setSheet, open, choose, addToken, writer,
+    forgetToken: () => start({ operationId: "repository.updates.disconnect", title: "Remove the GitHub token that may update your repositories", parameters: {}, preview: <span>Deletes the token from this server. The updates in your repositories then wait for you on GitHub. The token itself stays valid until you delete it on GitHub's list of your tokens.</span> }),
+    skip: writer ? (row, pull) => start({ operationId: "repository.updates.skip", title: `Skip ${pull.package} ${pull.to}`, parameters: { repository: row.name, number: pull.number, step: pull.step }, preview: <span>Asks Dependabot to close this update in {row.name} and not to offer that {pull.step} version again. A newer one still comes.</span> }) : null,
+  };
+  const updatable = updatableRepositories(report.groups);
   const isSource = (group: OverviewGroup) => group.id === "repositories" || group.id === "websites";
 
   return (
@@ -100,7 +124,7 @@ export default function EverythingTab({ report, error, loading, retry, open, csr
         const of = (state: RowState) => group.rows.filter((row) => row.state === state).length;
         const said = [[of("behind"), "behind"], [of("held"), "held back"], [of("unknown"), "not checked"], [of("current"), "up to date"]].filter(([count]) => count).map(([count, words]) => `${count} ${words}`).join(" · ");
         const apps = group.id === "apps";
-        const source = isSource(group) ? sourceView(group, now, setSheet, open) : null;
+        const source = isSource(group) ? sourceView(group, now, actions, updatable) : null;
         const table = (list: OverviewRow[], more = "") => <Table className="updates-everything__table" caption={`${group.title}${more}`} columns={source?.columns ?? columns} rows={list} rowKey={(row) => row.id} />;
         const first = rows.length > longList.over ? rows.slice(0, longList.shown) : rows;
         const rest = rows.slice(first.length);
@@ -123,7 +147,7 @@ export default function EverythingTab({ report, error, loading, retry, open, csr
                 {table(rest, ", the rest")}
               </details>
             )}
-            {!group.rows.length && <EmptyState title={source ? source.empty.title : apps ? "No apps to compare" : "Nothing to compare"}>{source ? source.empty.text : apps ? "Apps you install are listed here with their newest version." : "Check again reads the server once more."}</EmptyState>}
+            {!group.rows.length && <EmptyState title={source ? source.empty.title : apps ? "No apps to compare" : "Nothing to compare"}>{source ? source.empty.text : apps ? "Apps you install are listed here with their newest version." : "Check everything reads the server once more."}</EmptyState>}
             {current.length > 0 && (
               <details className="updates-everything__current">
                 <summary>{rows.length ? `Show ${current.length} up to date` : `All ${current.length} up to date`}</summary>
@@ -134,7 +158,7 @@ export default function EverythingTab({ report, error, loading, retry, open, csr
         );
       })}
       {shown === "all" && Boolean(report.connect?.length) && <ConnectSources missing={report.connect!} open={open} />}
-      <SourceSheets sheet={sheet} repositories={report.groups.find((group) => group.id === "websites")?.repositories ?? []} csrfToken={csrfToken} onClose={() => setSheet(null)} onSaved={() => { setSheet(null); reread(); }} />
+      <SourceSheets sheet={sheet} repositories={report.groups.find((group) => group.id === "websites")?.repositories ?? []} writer={writer} csrfToken={csrfToken} onClose={() => setSheet(null)} onSaved={() => { setSheet(null); reread(); }} />
     </div>
   );
 }

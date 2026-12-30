@@ -7,6 +7,7 @@
  */
 import { defineOperation } from "./registry.mjs";
 import { auditCredentials, auditSources } from "../audit.mjs";
+import { writerCredential } from "../repository-writer.mjs";
 import { parseServiceAccount } from "../../packages/audit/src/index.mjs";
 
 const minutes = (count) => count * 60_000;
@@ -14,8 +15,7 @@ const sourceField = { type: "string", enum: auditSources };
 const sourceName = { cloudflare: "Cloudflare", github: "GitHub", google: "Google Cloud" };
 const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 
-async function savedTokens(credentials) {
-  const names = await credentials.listNames().catch(() => []);
+function savedTokens(names) {
   return Object.fromEntries(auditSources.map((source) => {
     const entry = names.find((item) => item.name === auditCredentials[source]);
     return [source, { saved: Boolean(entry), savedAt: entry?.updatedAt ?? entry?.createdAt ?? null }];
@@ -28,9 +28,13 @@ const watchedNames = (parameters) => ({ githubRepos: Array.isArray(parameters.gi
 export function auditOperations() {
   return [
     defineOperation({
-      id: "audit.tokens.inspect", title: "List the audit's saved tokens", risk: "low", readOnly: true, internal: true, minimumRole: "owner", timeoutMs: 30_000,
+      id: "audit.tokens.inspect", title: "List the saved Cloudflare, GitHub and Google tokens", risk: "low", readOnly: true, internal: true, minimumRole: "owner", timeoutMs: 30_000,
       parameters: { fields: {} },
-      run: async (_parameters, { credentials }) => ({ tokens: await savedTokens(credentials) }),
+      run: async (_parameters, { credentials }) => {
+        const names = await credentials.listNames().catch(() => []);
+        const writer = names.find((item) => item.name === writerCredential);
+        return { tokens: savedTokens(names), writer: { saved: Boolean(writer), savedAt: writer?.updatedAt ?? writer?.createdAt ?? null } };
+      },
     }),
     defineOperation({
       id: "audit.collect", title: "Run the audit", risk: "low", readOnly: true, internal: true, minimumRole: "owner", timeoutMs: minutes(7),

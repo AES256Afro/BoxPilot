@@ -72,15 +72,15 @@ export const demoAuditRefusal = "The demo does not run the audit: these results 
 /**
  * The same account under Updates: the real service and root task over packages/audit's repositories
  * and websites. In "trouble" the GitHub token was made before Updates asked for more permissions.
- * @param {{ world?: "default" | "fresh" | "trouble", now?: Date }} [options]
+ * @param {{ world?: "default" | "fresh" | "trouble", now?: Date, writer?: boolean }} [options] writer: whether the token that may update the repositories is saved
  */
-export async function demoSourceUpdates({ world = "default", now = new Date() } = {}) {
+export async function demoSourceUpdates({ world = "default", now = new Date(), writer = false } = {}) {
   const saved = world !== "fresh";
   const account = sampleUpdates({ now });
   if (world === "trouble") account.denied = ["contents", "actions"];
   const helper = {
     async request(operation, parameters) {
-      if (operation === "audit.tokens.inspect") return { tokens: { cloudflare: { saved }, github: { saved } } };
+      if (operation === "audit.tokens.inspect") return { tokens: { cloudflare: { saved }, github: { saved } }, writer: { saved: writer } };
       if (operation === "audit.updates.collect") return auditUpdates(parameters, { credentials: sampleCredentials(saved), fetcher: sampleUpdatesFetch({ world: account }), now: () => new Date(now.getTime() - 2 * 3600_000) });
       throw new Error(`The demo has no ${operation}`);
     },

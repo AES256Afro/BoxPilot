@@ -7,8 +7,10 @@ import { compareImages, imageParts } from "./catalog/image-reference.mjs";
 import { stepBetween } from "./tool-versions.mjs";
 
 const windowSetting = "updateWindow";
-/** What may be left out: Ubuntu's security updates, Node.js, the command-line tools, the apps. */
-const windowKinds = Object.freeze(["security", "tools", "apps", "node"]);
+/** What may be left out: Ubuntu's security updates, Node.js, the command-line tools, the apps, the patches in the owner's repositories. */
+const windowKinds = Object.freeze(["security", "tools", "apps", "node", "repositories"]);
+/** The repositories are the owner's own tick: a merge there can put a website live. */
+const chosenAtFirst = Object.freeze(windowKinds.filter((kind) => kind !== "repositories"));
 const clockPattern = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const dayMinutes = 24 * 60;
 /** Long enough for a backup and an update to fit, short enough to stay a night. */
@@ -23,7 +25,7 @@ const minuteOf = (text) => { const match = clockPattern.exec(text); return match
 /** The saved settings, with the hours that follow BoxPilot's own nightly backup until somebody says otherwise. Off until the owner turns it on: each update is approved in the name of who did. */
 export function readWindow(store) {
   const saved = store.getSetting(windowSetting, null) ?? {};
-  const kinds = Array.isArray(saved.kinds) ? windowKinds.filter((kind) => saved.kinds.includes(kind)) : [...windowKinds];
+  const kinds = Array.isArray(saved.kinds) ? windowKinds.filter((kind) => saved.kinds.includes(kind)) : [...chosenAtFirst];
   return {
     enabled: saved.enabled === true && typeof saved.by === "string", startsAt: clockPattern.test(saved.startsAt) ? saved.startsAt : "04:30", endsAt: clockPattern.test(saved.endsAt) ? saved.endsAt : "06:30",
     kinds, by: typeof saved.by === "string" ? saved.by : null, since: typeof saved.since === "string" ? saved.since : null,

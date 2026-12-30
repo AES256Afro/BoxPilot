@@ -34,6 +34,7 @@ import { fail2banApply } from "./fail2ban.mjs";
 import { backupCloudFetch, backupCloudSetup, backupCloudSnapshots, backupCloudSync, backupCloudTest } from "./backup-cloud.mjs";
 import { tailscaleSet } from "./tailscale.mjs";
 import { auditCollect, auditTokenCheck, auditUpdates } from "./audit.mjs";
+import { repositoryUpdatesMerge, repositoryUpdatesSetup, repositoryUpdatesSkip, repositoryUpdatesTokenCheck } from "./repository-updates.mjs";
 import { siteTrafficCollect } from "./site-traffic.mjs";
 import { ensureCloudImage } from "./cloud-images.mjs";
 import { systemUpdate } from "./update.mjs";
@@ -193,6 +194,11 @@ export const tasks = Object.freeze({
   "catalog.pins.read": (parameters, context) => catalogPinsRead(parameters, { log: context?.log, run: context?.run }),
   "audit.updates": (parameters, context) => auditUpdates(parameters, { log: context?.log }),
   "audit.token.check": (parameters) => auditTokenCheck(parameters),
+  // Updates in the owner's repositories (ADR-024), with the one token here that can change them.
+  "repository.updates.merge": (parameters, context) => repositoryUpdatesMerge(parameters, { log: context?.log }),
+  "repository.updates.skip": (parameters, context) => repositoryUpdatesSkip(parameters, { log: context?.log }),
+  "repository.updates.setup": (parameters, context) => repositoryUpdatesSetup(parameters, { log: context?.log }),
+  "repository.updates.token.check": () => repositoryUpdatesTokenCheck(),
   // Site traffic: Cloudflare's analytics for every domain, with the API token only root tasks read.
   "traffic.collect": (parameters, context) => siteTrafficCollect(parameters, { log: context?.log }),
 });

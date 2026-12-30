@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { readWindow } from "./update-window.mjs";
 import { createUpdatesOverview, describeOverview, imageTag } from "./updates-overview.mjs";
 
 const now = new Date("2026-12-23T14:10:00.000Z");
@@ -129,6 +130,23 @@ describe("everything on this server that can be out of date", () => {
     const off = overview({ ...parts, window: { ...window, enabled: false } });
     expect(row(off, "app:photos")).toMatchObject({ next: { by: "you" }, window: { runs: true } });
     expect(off.window).toEqual({ enabled: false, startsAt: "04:30", endsAt: "06:30" });
+  });
+
+  it("gives each row that is behind its operation, and lists them in the order a run takes them", () => {
+    const newer = { newerInCatalog: true };
+    const docker = { ...engine, candidate: "5:29.2.0-1~ubuntu.26.04~resolute", updates: ["docker-ce", "containerd.io"] };
+    const result = overview({
+      server: { report: report({ docker, packages: [...report().packages, { name: "docker-ce", security: false }, { name: "containerd.io", security: false }] }), releases },
+      release: release({ latest: { tag: "v1.272.0", version: "1.272.0", url: "https://example.test/v1.272.0" } }), window: readWindow({ getSetting: () => null }),
+      apps: { live: [live("photos", "2.4.0", newer), live("dns", "2026.10.0", { ...newer, updateHold: { at: readAt } })], manifests: [manifest("photos", "2.5.0"), manifest("dns", "2026.12.1")] },
+    });
+    expect(row(result, "packages").move).toEqual({ operationId: "apt.upgrade", parameters: { packages: ["openssl", "tzdata"] } });
+    expect(row(result, "docker").move).toEqual({ operationId: "apt.upgrade", parameters: { packages: ["docker-ce", "containerd.io"] } });
+    expect(row(result, "boxpilot").move).toEqual({ operationId: "system.update", parameters: { tag: "v1.272.0" } });
+    expect(row(result, "app:photos").move).toMatchObject({ operationId: "app.update", parameters: { id: "photos", checkpoint: true } });
+    expect(row(result, "app:dns").move).toBeUndefined();
+    // BoxPilot's own update takes a password, so a run leaves it out; what is held back is the owner's to let go.
+    expect(result.choices.map((item) => item.id)).toEqual(["packages", "php8.5", "docker", "app:photos"]);
   });
 
   it("says when nobody can vouch for newer app versions, once and not on every app", () => {

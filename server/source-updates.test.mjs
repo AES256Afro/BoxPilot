@@ -35,6 +35,23 @@ describe("the repositories' rows", () => {
     expect(await row("status-page")).toMatchObject({ state: "behind", waiting: 3, step: "patch", merges: true, next: { by: "itself", when: "once its checks pass", only: null }, setup: null });
   });
 
+  it("say what becomes of each alert: fixed by an update that waits, waiting for one, or without a fix", async () => {
+    const { service, row } = setup({ change: (world) => { world.alerts["example-org/web-shop"].push({ number: 11, state: "open", security_vulnerability: { severity: "low", package: { name: "left-pad" }, first_patched_version: null } }); } });
+    await service.read();
+    expect(await row("web-shop")).toMatchObject({ alerts: 3, alertsBy: { waiting: 1, fixable: 1, unfixed: 1 }, fixes: false, alertList: [{ package: "express" }, { package: "cookie" }, { package: "left-pad", fixedIn: null }] });
+    expect(await row("status-page")).toMatchObject({ alerts: 0, alertsBy: { waiting: 0, fixable: 0, unfixed: 0 }, fixes: null });
+  });
+
+  it("lose an update as soon as it is merged, and name the ones a run may take", async () => {
+    const { service, row } = setup();
+    await service.read();
+    expect(service.waiting().map((pull) => [pull.repository, pull.number, pull.step, pull.checks])).toEqual([["example-org/web-shop", 41, "minor", "passing"], ["example-org/web-shop", 42, "major", "failing"], ["example-org/status-page", 12, "patch", "pending"]]);
+    service.settled([{ repository: "Example-Org/web-shop", number: 41 }, { repository: "example-org/web-shop", number: 12 }]);
+    expect((await row("web-shop")).pulls.map((pull) => pull.number)).toEqual([42]);
+    expect((await row("status-page")).pulls).toHaveLength(1);
+    expect([service.maySet("example-org/home-scripts"), service.maySet("example-org/old-site"), service.maySet("example-org/other")]).toEqual([true, false, false]);
+  });
+
   it("say up to date only where Dependabot looks at everything and looked lately", async () => {
     const { service, row, state } = setup();
     await service.read();
