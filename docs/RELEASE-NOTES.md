@@ -4,6 +4,8 @@ One section per release, newest first. Changes merged since the last release go 
 
 ## Unreleased
 
+## 1.277.0 (2026-12-30)
+
 - Storage can open a drive or a network share: see its folders and files, what takes the most room, and delete what you no longer need. Deleted items go to a trash on the same drive, where you can put them back. The drive has the room again after you empty the trash.
 
 ## 1.276.0 (2026-12-30)
