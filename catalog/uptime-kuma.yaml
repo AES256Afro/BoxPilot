@@ -7,8 +7,8 @@ description: Self-hosted uptime monitoring with status pages and notifications f
 website: https://uptime.kuma.pet
 risk: low
 image:
-  reference: louislam/uptime-kuma:2.5.13@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e
-  version: 2.5.13
+  reference: louislam/uptime-kuma:2.5.14@sha256:fd09f16a2ba7e7f46e41938c3bdd3c9be29838b5123f9c5699658316d6a96e8a
+  version: 2.5.14
   releaseNotes: https://github.com/louislam/uptime-kuma/releases/tag/{version}
 ports:
   - id: web
