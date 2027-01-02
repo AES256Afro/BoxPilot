@@ -7,7 +7,7 @@ description: File sync and sharing with phone and desktop apps, plus calendar, c
 website: https://nextcloud.com
 risk: medium
 image:
-  reference: nextcloud:34.0.7-apache@sha256:36d602920e7bea51b323869acfd1ea0293d9813b15496eab8ccbcb5ff21ae441
+  reference: nextcloud:34.0.7-apache@sha256:7a66d41166645d1927cae821f9261c4c0f07e5a9faa3a1d8bd8857bd5a930169
   version: 34.0.7
 ports:
   - id: web
