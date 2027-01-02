@@ -9,6 +9,7 @@ risk: medium
 image:
   reference: ghcr.io/maintainerr/maintainerr:3.33.0@sha256:124b53cfec9c17dae03a69243b0a2e7b6de740150112b5210b784ce8fa0a2852
   version: 3.33.0
+  formerRepositories: [ghcr.io/jorenn92/maintainerr]   # releases up to 2.19.0, for a rollback or restore from before 3.x
 ports:
   - id: web
     label: Web UI
