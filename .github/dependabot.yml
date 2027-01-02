@@ -15,8 +15,9 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
-      # The fonts are published together, so their major versions arrive together as well. First in
-      # the list, because a package joins the first group it matches.
+      # The fonts are published together, so their major versions arrive together as well. They are
+      # excluded from `development`, which Dependabot prefers otherwise: a group without patterns
+      # counts as more specific than one with a wildcard, whatever their order here.
       fonts:
         patterns: ["@fontsource/*", "@fontsource-variable/*"]
       production:
@@ -24,6 +25,7 @@ updates:
         update-types: [minor, patch]
       development:
         dependency-type: development
+        exclude-patterns: ["@fontsource/*", "@fontsource-variable/*"]
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions
@@ -53,6 +55,9 @@ updates:
       - "/"
     schedule:
       interval: daily
+    # Built here from the Dockerfile and in no registry, so looking it up fails the whole run.
+    ignore:
+      - dependency-name: boxpilot
     groups:
       patches:
         update-types: [patch]
