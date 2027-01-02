@@ -22,8 +22,8 @@ shmSize: 2g
 # docker stop gives the engine two minutes to unload the model; at Docker's default 10 seconds a big model is killed mid-unload (exit 137).
 stopGracePeriod: 2m
 image:
-  reference: ghcr.io/niko1221/strata:0.2.48-cuda13@sha256:0f6952342bcd189cf592fa5b1c63c4a662c6d94d52962c3561184dcb43b9b32f
-  version: "0.2.48-cuda13"
+  reference: ghcr.io/niko1221/strata:0.2.49-cuda13@sha256:11dd986c3dc2610b8512cb39f51a2ce1ae474abddc6c810924b2e89e6213b0a4
+  version: "0.2.49-cuda13"
 ports:
   - id: web
     label: Chat page and API
