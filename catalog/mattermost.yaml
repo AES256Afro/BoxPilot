@@ -7,8 +7,8 @@ description: "Slack-style team chat with channels, threads, calls, and file shar
 website: https://mattermost.com
 risk: medium
 image:
-  reference: mattermost/mattermost-team-edition:11.7.17@sha256:e0aff1abb7a1edcdb692cf541dc11ac74757707bab061de9974f910e4b6a1d96
-  version: "11.7.17"
+  reference: mattermost/mattermost-team-edition:11.7.18@sha256:712b3365aa9eeae9f1aec06e5e2145b204418294dd50a724d9ce5b1c505a2da2
+  version: "11.7.18"
 user: "2000:2000"
 ports:
   - id: web
