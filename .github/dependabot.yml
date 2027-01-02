@@ -15,6 +15,10 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
+      # The fonts are published together, so their major versions arrive together as well. First in
+      # the list, because a package joins the first group it matches.
+      fonts:
+        patterns: ["@fontsource/*", "@fontsource-variable/*"]
       production:
         dependency-type: production
         update-types: [minor, patch]
@@ -36,6 +40,11 @@ updates:
       - "/tests/ubuntu"
     schedule:
       interval: daily
+    # The images follow the Node runtime BoxPilot ships on, as @types/node does above. A new major is
+    # moved by hand, together with the one the installer puts on servers.
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
     groups:
       patches:
         update-types: [patch]
